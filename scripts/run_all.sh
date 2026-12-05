@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Run every model in models.txt in both modes (oneshot, loadtest); models run in parallel.
+#   EPOCHS=3 (use 2 if launching after 16:00)   LIMIT=<n tasks, for pilots>
+#   MODELS_FILTER=<regex on the model string>   MODELS_FILE=models.txt   LOG_DIR=logs
+#   MAX_SAMPLES=64 (tools are local CPU)         MAX_CONNECTIONS=16
+# models.txt: "<inspect model string> <generation flags>"; '#' lines and blanks ignored.
+set -u
+cd "$(dirname "$0")/.."
+
+MODELS_FILE="${MODELS_FILE:-models.txt}"
+LOG_DIR="${LOG_DIR:-logs}"
+EPOCHS="${EPOCHS:-3}"
+MAX_SAMPLES="${MAX_SAMPLES:-64}"
+MAX_CONNECTIONS="${MAX_CONNECTIONS:-16}"
+mkdir -p "$LOG_DIR"
+
+run_model() {
+  local model="$1"; shift
+  local mode
+  for mode in oneshot loadtest; do
+    echo "[run_all] start $model $mode"
+    inspect eval capacitybench/inspect_task.py -T "mode=$mode" --model "$model" "$@" \
+      --epochs "$EPOCHS" --log-dir "$LOG_DIR" \
+      --max-samples "$MAX_SAMPLES" --max-connections "$MAX_CONNECTIONS" \
+      --no-fail-on-error ${LIMIT:+--limit "$LIMIT"} || return 1
+  done
+}
+
+pids=(); names=()
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in ''|'#'*) continue ;; esac
+  # shellcheck disable=SC2086
+  set -- $line
+  model="$1"; shift
+  if [ -n "${MODELS_FILTER:-}" ] && ! printf '%s\n' "$model" | grep -Eq "$MODELS_FILTER"; then
+    continue
+  fi
+  run_model "$model" "$@" &
+  pids+=("$!"); names+=("$model")
+done < "$MODELS_FILE"
+
+fail=0
+for i in "${!pids[@]}"; do
+  if ! wait "${pids[$i]}"; then echo "[run_all] FAILED: ${names[$i]}" >&2; fail=1; fi
+done
+echo "[run_all] done (fail=$fail). Next: python analysis/report.py $LOG_DIR; bash scripts/modal_teardown.sh"
+exit "$fail"
