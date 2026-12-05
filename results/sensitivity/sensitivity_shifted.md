@@ -2,6 +2,8 @@
 
 Same as above, except that each overhead is also added to the task's p95 target (idle budget, served fraction, seeds, traffic, grid and prices unchanged). This asks whether the ranking survives a slower world whose targets were set with the overhead in mind. 0 ms is identical to the first section (same tasks, the 24 frozen oracles and 720 logged scores reproduced there) and is not re-solved; "still pass" uses the logged 0 ms passes.
 
+This file is the script's output only. The hand-written headline for this variant, and the 0 ms control on the same task subsets (computed by hand from the logs, not by `analysis/sensitivity.py`), are in `sensitivity.md`, section "Targets shifted by Δ".
+
 ### Oracles
 
 - **45 ms:** 9 of 24 tasks infeasible (no grid config passes on >= 4 of 5 oracle seeds): burst-embed-small-t0.8-a4, diurnal-embed-small-t1.0-a1, burst-embed-small-t1.0-a0, steady-embed-small-t0.6-a1, diurnal-rerank-large-t0.6-a11, burst-embed-small-t0.6-a11, diurnal-embed-small-t0.6-r4-a3, diurnal-rerank-large-t0.6-r3-a2, burst-embed-small-t0.6-r0-a10; 13 of 15 feasible oracles changed config: steady-embed-small-t0.8-a4, steady-rerank-large-t0.8-a0, diurnal-embed-small-t0.8-a0, burst-rerank-large-t0.8-a1, steady-embed-small-t1.0-a1, steady-rerank-large-t1.0-a2, diurnal-rerank-large-t1.0-a5, burst-rerank-large-t1.0-a0, steady-rerank-large-t0.6-a2, diurnal-embed-small-t0.6-a1, burst-rerank-large-t0.6-a1, steady-embed-small-t0.6-r6-a0, steady-rerank-large-t0.6-r7-a5. Re-solve wall time 174 s.
