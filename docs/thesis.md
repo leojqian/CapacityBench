@@ -101,6 +101,8 @@ Per-item latency falls as batches grow. No GPU dominates on every task: cheap GP
 
 - **Clock and order.** Time is in milliseconds. Events are processed in (time, sequence-number) order, so the simulator is deterministic.
 - **Queue and batching.** There is one global FIFO queue. A ready, free container opens a batch and immediately takes up to `max_batch_size` queued requests. If the batch is full, it executes. Otherwise new arrivals join the **oldest open batch** until the batch is full or `wait_ms` has passed since it opened. This follows Modal's documented `@modal.batched` rule: the timer starts when the first input is added to the batch, not when a request arrived. With `wait_ms = 0` it executes immediately. Execution takes `latency_ms[gpu][batch_size]`.
+- **Which free container takes a batch.** When several warm containers are free, a new batch goes to the one that became idle most recently (LIFO), so the others stay idle and can scale down. This is our assumption about Modal's routing; the A6 calibration checks it, and A9 lists it as a limitation.
+  - **Why it matters:** in the simulator review, FIFO dispatch (longest-idle first) instead of LIFO changed cost on 360 random configs by a median of 0, a 90th percentile of +37% and a maximum of +300%, with 0 pass/fail flips.
 - **Autoscaler.**
   - When it runs: on every arrival, on every batch completion, every 1000 ms, and at the moment a container's idle time reaches `scaledown_window_s`.
   - Target count: `desired = clamp(ceil(outstanding / max_batch_size) + buffer, min_containers, max_containers)`, where `outstanding` = queued + forming + executing requests, and `buffer = buffer_containers` if `outstanding > 0`, else 0.
@@ -118,16 +120,19 @@ Per-item latency falls as batches grow. No GPU dominates on every task: cheap GP
   - **Burst tasks keep their scale-from-zero test:** their warm-up traffic is the near-zero base rate, so the fleet still meets each burst at about `min_containers`.
   - **Unit tests** use a warm-up of 0, so hand-traced timings stay simple.
 - **Timeout.** A request not placed into a batch within `timeout_ms = 30000` is dropped.
-- **Billing.** Each container is billed continuously, in fractional seconds, from its start request until shutdown, including cold start. The run ends at max(horizon, last completion).
+- **Billing.** Each container is billed continuously, in fractional seconds, from its start request until shutdown, including cold start. The run ends at the later of the horizon and the last completion or timeout drop. The drop only matters when a cold start exceeds the 30 s timeout, which no current profile does.
 - **Idle spend** = (billed − executing − cold-start time) × price.
 
 **Traffic.** Each trace has 300 s of measured traffic after the 60 s warm-up, generated from a seed with NumPy.
 
 | Scenario | Arrival process |
 |---|---|
-| `steady` | Poisson, 5–25 rps |
-| `diurnal` | Non-homogeneous Poisson (NHPP), `base + (peak−base)(1−cos 2πt/300)/2`, base 2–6 rps, peak 3–5 × base |
-| `burst` | NHPP, rate 0–0.2 rps outside two bursts of 20–40 rps lasting 30–45 s, starting in [30, 90] s and [170, 230] s |
+| `steady` | Poisson, rate log-uniform in 4–120 rps |
+| `diurnal` | Non-homogeneous Poisson (NHPP), `base + (peak−base)(1−cos 2πt/300)/2`, base log-uniform in 2–40 rps, peak = base × U[3, 5] |
+| `burst` | NHPP, rate U[0, 0.2] rps outside two bursts at a peak log-uniform in 20–150 rps, lasting 30–45 s, starting in [30, 90] s and [170, 230] s |
+
+- **Why these ranges.** Log-uniform rates spread the tasks from one container to many. The first ranges (steady 5–25 rps, diurnal base 2–6 rps, burst peak 20–40 rps) were too low: at batch 16 one L4 container serves about 380 rps on `embed-small` and about 95 rps on `rerank-large`, so one container covered all the traffic. Full-grid oracle runs gave the same oracle on all three scenarios (L4, batch 16, min 1, buffer 0, max 4, scaledown 10), and `max_containers` and scaling never mattered.
+- **Fallback:** if generation's projected finish passes 16:05, the upper bounds drop to steady 80 rps, diurnal base 25 rps and burst peak 100 rps. The generator records which set it used, and A9 reports it.
 
 **Targets.**
 - p95 latency ≤ `p95_ms`. p95 is the **nearest-rank** percentile: the smallest latency L such that at least 95% of requests have latency ≤ L (`np.percentile(lat, 95, method="inverted_cdf")`). Equivalently, a trace meets the target exactly when at most 5% of its requests exceed `p95_ms`. Interpolated percentiles are not used (see A6);
@@ -266,6 +271,7 @@ Together with naive and over-provision, these form a ladder that gives the score
   - **Criterion, committed in advance:** the simulator's pass/fail verdict matches on all 4 configs, and the cost order matches.
   - **What we report:** the relative error of p95 and of cost for each config. With 4 configs, rank correlation means little, so we do not report it.
   - **If verdicts disagree:** the realism claim narrows to simulator-internal results, and A9 says so.
+  - **Routing question:** does Modal send a new batch to the most recently idle container, as A5 assumes? The burst replay shows it. After a burst, LIFO lets the extra containers go idle and shut down after the scaledown window; FIFO keeps giving them work, so they stay up and cost more.
   - **Scope:** this checks queueing, autoscaling and billing dynamics. GPU speed is not checked: both latency tables are synthetic, and only `embed-small`'s cold starts are measured (A5, A9).
   - **Stretch:** an end-to-end check on a real GPU running the real `embed-small` model, using one task's oracle config, with the same verdict and relative errors reported.
 - **Free-form probe.** This is the evidence for A2; it runs after the full run is launched.
@@ -302,10 +308,10 @@ Update this table at each gate, and keep the history.
 | Novel as an agent eval | Prior work found is systems tools and OR word-problem benchmarks | Moderate; claim scoped | — |
 | Agents mishandle these choices in practice | No published evidence found | Unsupported until measured | H1 in the full run; free-form probe at G3 |
 | Experts would agree on tasks | Optimum follows from stated semantics; real Modal list prices; one profile's cold starts measured on real GPUs (latency tables synthetic) | Supported if the semantics are fully in the prompt | G2 prompt review, plus a 15-minute review of the semantics paragraph by a Modal engineer at the event |
-| Grader trustworthy | Planned: M/D/1, Erlang C, oracle equals exhaustive search, bound valid on passing configs, exact fail-fast. Two spec bugs found and fixed before any code: interpolated p95 (fail-fast was inexact and drops gave NaN) and a buffer that never shut down. | Pending | G1 |
-| Compute fits the clock | A throwaway pre-event prototype of the A5 simulator (not in the repo):<ul><li>17–32 ms per 7,491-request trace.</li><li>One oracle search took 13–62 s on one core.</li><li>The bound pruned about 58% of the 5,184 configs.</li><li>Tasks with no passing config cost the full grid (23–81 s); the 1-seed screen rejects them before the oracle.</li></ul>About 35 oracle searches fit in minutes on 10 cores. | Likely; prototype only | G1 runtime benchmark on the real code |
+| Grader trustworthy | Checks: M/D/1, Erlang C, oracle equals exhaustive search, bound valid on passing configs, exact fail-fast. Two spec bugs found and fixed before any code: interpolated p95 (fail-fast was inexact and drops gave NaN) and a buffer that never shut down.<br>Independent simulator review at the event:<ul><li>Erlang C P(wait) 0.598 against 0.596, p95 wait +3.1%;</li><li>M/D/1 mean latency 302 against 300 ms;</li><li>exact fail-fast: 0 mismatches in a one-ulp boundary sweep over 360 runs;</li><li>lower bound: 0 violations in 360 configs;</li><li>buffer scale-down: 0 violations over the grid;</li><li>warm-up billing hand-traced exactly.</li></ul>Oracle tests: all 14 in `test_oracle.py` pass, 6 of them on the real simulator, including `test_pruned_equals_exhaustive`. Two were checked by breaking the code on purpose: the tie-break test fails if the stop rule is `LB >= best`, and the re-simulation test fails if aborted runs are not re-simulated. | Supported, pending the oracle review | Independent oracle review (running) |
+| Compute fits the clock | A throwaway pre-event prototype of the A5 simulator (not in the repo):<ul><li>17–32 ms per 7,491-request trace.</li><li>One oracle search took 13–62 s on one core.</li><li>The bound pruned about 58% of the 5,184 configs.</li><li>Tasks with no passing config cost the full grid (23–81 s); the 1-seed screen rejects them before the oracle.</li></ul>About 35 oracle searches fit in minutes on 10 cores.<br>The real code at G1: the oracle took 12–46 s per full-grid task on one core (`embed-small`, first traffic ranges: steady 45 s with 2,592 configs evaluated, burst 12 s, diurnal 27 s, infeasible tasks 12–46 s; pruning skips about half the grid), and the simulator ran 220–420 simulations per second on one core of a heavily loaded machine (load average 26 on 14 cores). | Supported at the first traffic ranges. The widest traces at the new ranges have about 5× more requests. | Generation wall time at the new ranges (A5 fallback) |
 | Separates models | Settings interact; difficulty is tunable; 8 reserve tasks allow a swap at G2 without regenerating | Pending | G2 pilot; H5 |
-| Cheap and fast | Under 0.25 s per 7,500-request trace (test); the prototype ran about 10× faster; no sandbox | Pending | G1 runtime test |
+| Cheap and fast | `test_runtime_budget` (under 0.25 s per 7,500-request trace) passed at G1, at 18–30 ms per trace; no sandbox | Supported | — |
 | Realistic | Modal's real setting names, batching rule and buffer semantics; list prices fetched 2026-12-05; simplified autoscaler | Partial: simulation | G1 GPU measurement; G3 calibration (required) |
 | Re-runnable on the same traffic | Exact numpy pin; per-trace sha256; the grader refuses on a mismatch | Pending | Fresh-clone rerun |
 | Modal spend stays in budget ($280 of credits) | Expected $12–42: GPU measurement under $1, calibration under $2, open-weight model serving about $10–30, GPU spot check $1–9 | Pending | Every gate: check spend and `modal app list` |
@@ -352,6 +358,25 @@ Update this table at each gate, and keep the history.
   - `embed-small` keeps its synthetic latency table and takes the measured cold starts: T4 18.2 s, L4 13.1 s, A100 15.2 s (median of 3).
   - Modal served the A100-40GB request on an A100-SXM4-80GB.
   - Modal spend so far: about $0.15.
+- Traffic ranges and G1 compute, 2026-12-05 (about 15:00):
+  - **Traffic rates are now log-uniform and wider** (A5): steady 4–120 rps, diurnal base 2–40 rps, burst peak 20–150 rps. At the first ranges one L4 container served all the traffic, and full-grid oracle runs gave the same oracle on all three scenarios, so `max_containers` and scaling never mattered.
+  - **G1 compute:** the oracle took 12–46 s per full-grid task on one core (`embed-small`, first ranges), and the simulator ran 220–420 simulations per second on one core of a heavily loaded machine (load average 26 on 14 cores). `test_runtime_budget` passed at 18–30 ms per 7,500-request trace. The G1 compute rule was not needed.
+- Schedule, at the event, 2026-12-05 (about 15:00):
+  - **The G2 slip limit moves to 16:20,** because the build is about an hour behind. A full run launched after 16:00 uses 2 epochs, and one launched after 16:20 uses 1 epoch in both modes. Submission stays at 17:45.
+  - **The generation fallback (A5) triggers when the projected finish passes 16:05,** not 16:15.
+- Real-model path, 2026-12-05 (about 15:00):
+  - `inspect eval` in `loadtest` mode ran `qwen3-30b-a3b`, served on Modal, against a tiny task: status success, 21 s, 7 `load_test` calls, a valid passing submission, score 1.0. The `openai-api` provider string works.
+  - Two open-weight models are serving on Modal and need no API key: `gpt-oss-20b` and `Qwen3-30B-A3B-Instruct-2507-FP8`, each on its own H100 (vLLM 0.34.0).
+  - Modal serving spend so far: about $1.5.
+- Independent simulator review, 2026-12-05 (about 15:00):
+  - **Approved.** Every simulator check passed (A8 table, "Grader trustworthy").
+  - **One docs gap, fixed in A5:** the dispatch rule (a new batch goes to the most recently idle container) was not written down. FIFO against LIFO on 360 random configs changed cost by a median of 0, a 90th percentile of +37% and a maximum of +300%, with 0 pass/fail flips.
+  - **The run end** now includes the last timeout drop. This only matters when a cold start exceeds the 30 s timeout, so it changes nothing with the current profiles.
+  - The prompt states both rules.
+- Oracle tests, 2026-12-05 (about 15:05):
+  - All 14 tests in `test_oracle.py` pass, 6 of them on the real simulator, including `test_pruned_equals_exhaustive`. Two were checked by breaking the code on purpose: the tie-break test fails if the stop rule is `LB >= best`, and the re-simulation test fails if aborted runs are not re-simulated.
+  - Oracle wall time per full-grid task on one core (`embed-small`, first ranges): steady 45 s (2,592 configs evaluated), burst 12 s, diurnal 27 s, infeasible 12–46 s. Pruning skips about half the grid.
+  - An independent review of the oracle is running.
 
 **Decision rules at the gates.** The clock is wall time on 2026-12-05. Submission is due at 18:00, and we submit by 17:45.
 
@@ -360,14 +385,15 @@ Update this table at each gate, and keep the history.
 | G1 (14:45) | Simulator not validated | Shrink the grid: freeze `buffer_containers = 0` and `scaledown_window_s = 60` |
 | G1 (14:45) | Estimated time for acceptance plus 24 oracles, using the measured simulations per second and available workers, runs past 15:45 | Apply the same shrink first; then fan the oracle out on Modal (`.map`) |
 | G1 (14:45) | `embed-small` GPU measurement not finished | Keep the synthetic `embed-small` profile; A9 says so |
+| Generation (Task 5) | The projected finish of generation at the A5 ranges passes 16:05 | Lower the upper bounds to steady 80 rps, diurnal base 25 rps and burst peak 100 rps; the generator records which set it used |
 | G2 (15:45) | A frontier model's pilot mean efficiency among its passing `oneshot` answers > 0.9 | Swap reserve tasks in for the loosest-tightness tasks of the same scenario. Choose them by baseline difficulty (the heuristic baseline fails), never by pilot-model scores. Never swap out a pilot task. Do not regenerate. |
 | G2 (15:45) | Every model scores 0 | Check the prompt and the oracle's margins |
 | G2 (15:45) | Fewer than 24 tasks accepted | Freeze what exists if there are at least 12, and report the smaller N |
-| G2 (15:45) | Pipeline not ready to freeze | The freeze may slip to 16:00 at the latest. After that, cut epochs from 3 to 2 rather than move the write-up. |
+| G2 (15:45) | Pipeline not ready to freeze | The freeze may slip to 16:20 at the latest. A full run launched after 16:00 uses 2 epochs; one launched after 16:20 uses 1 epoch in both modes. Cut epochs rather than move the write-up or the 17:45 submission. |
 | G2 (15:45) | No open-weight model is serving on Modal | Run the API models only; A9 says so |
 | Any gate | Modal spend over $120, or an app left deployed | Stop all non-required Modal work, and run the teardown script |
-| G3 (full run launched, 15:50–16:00) | The full run launches after about 16:10 | Cut the Modal calibration (Task 9); A9 states it as a limitation. This is the default, since the build is about an hour behind. |
-| G3 (full run launched, 15:50–16:00) | Calibration verdicts disagree with the simulator | Narrow the realism claim in A9 to simulator-internal results |
+| G3 (full run launched, 15:50–16:20) | The full run launches after about 16:10 | Cut the Modal calibration (Task 9); A9 states it as a limitation. This is the default, since the build is about an hour behind. |
+| G3 (full run launched, 15:50–16:20) | Calibration verdicts disagree with the simulator | Narrow the realism claim in A9 to simulator-internal results |
 | G3 | Docker is unavailable | Skip the `loadtest+python` ablation; keep it as a stated limitation |
 
 ## A9. Results, limitations, and how this maps to the judging criteria
@@ -382,13 +408,15 @@ Update this table at each gate, and keep the history.
   - the oracle's held-out pass rate across tasks;
   - the GPU measurement (A5 outcome): `BAAI/bge-small-en-v1.5` ran at 3–26 ms per batch, 3–5× faster than the synthetic `embed-small` table, and the synthetic table was kept, for the reasons in A5. Only the measured cold starts are used (T4 18.2 s, L4 13.1 s, A100 15.2 s; median of 3; `data/measured/embed_small.json`). Modal served the A100-40GB request on an A100-SXM4-80GB, so that cold start comes from the larger card;
   - that acceptance checks 2 and 3 used the naive and over-provision configs' held-out results, so those two baselines' held-out scores are filtered by construction;
+  - which traffic-range set the generator used (A5), and that the ranges were widened before the freeze because at the first ranges every scenario had the same oracle;
+  - the number of epochs the full run used (A8 epoch rule);
   - any slot substitutions or reserve swaps;
   - GPU coverage and the number of distinct oracle configs;
   - Modal spend.
 
 **Limitations:**
 - Both latency tables are synthetic. `embed-small` was measured on real GPUs, but only its cold starts are used; its real batch latencies were 3–5× faster than the table. The calibration checks queueing, autoscaling and billing dynamics, not GPU speed.
-- The autoscaler is a documented simplification of Modal's: the buffer applies while any request is outstanding, and the full scaledown window is always waited out.
+- The autoscaler is a documented simplification of Modal's: the buffer applies while any request is outstanding, the full scaledown window is always waited out, and a new batch goes to the most recently idle container (LIFO), which is our assumption about Modal's routing.
 - There is one endpoint per task.
 - 24 tasks give wide confidence intervals.
 - Agents get no code execution in the main modes.
@@ -414,7 +442,7 @@ Update this table at each gate, and keep the history.
 | "Pass or fail is decided by noise." | Chance-constrained: pass on 4 of 5 held-out traces. The oracle is chosen on one set of seeds, checked for robustness on a second, and graded on a third, the held-out traces. | The oracle's held-out pass rate, reported for every task and never used to select tasks |
 | "It's a maths quiz, not agent skill." | Two modes separate planning from a spec from experimenting under a budget. | `oneshot` vs. `loadtest`; the `loadtest+python` ablation if run |
 | "Agents don't really make these choices badly." | We measure it rather than assert it. | H1; the free-form probe (A6) |
-| "Differences are noise." | Tasks are the resampling unit. We use paired comparisons on shared tasks and 3 epochs per task. | H5 paired CI; `results/paired_diffs.csv` |
+| "Differences are noise." | Tasks are the resampling unit. We use paired comparisons on shared tasks and 3 epochs per task (2 or 1 if the full run launches late; A8). | H5 paired CI; `results/paired_diffs.csv` |
 | "Scores have no scale." | Non-LLM baselines bracket the models. | naive < random < heuristic < oracle; H6 |
 | "Results were tuned after the fact." | Tasks, grader, hypotheses and the H5 pair are frozen before scored runs. The G2 swap rule uses baseline difficulty, not pilot-model scores, and never removes a pilot task. | `frozen-v1` tag and sha256; disclosed pilot task IDs |
 | "I can't reproduce your numbers." | Exact numpy pin; every trace's sha256 is stored, and the grader refuses on a mismatch. | Fresh-clone rerun |

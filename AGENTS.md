@@ -34,7 +34,7 @@ Both costs are means over the same 5 held-out traces. In code the numerator is `
 |---|---|
 | A1–A10 | Sections of `docs/thesis.md`. A5 = design and simulator semantics, A6 = grader validity, A7 = hypotheses, A8 = gate rules and running status, A9 = results and disclosures. |
 | H1–H6 | Pre-registered hypotheses (thesis A7) |
-| G1, G2, G3 | Gates, in wall-clock time on 2026-12-05:<ul><li>G1 at 14:45: simulator validated, compute benchmark, walking skeleton.</li><li>G2 at 15:45, slipping to 16:00 at the latest: pilot, then freeze.</li><li>G3 when the full run is launched (15:50–16:00).</li></ul>Submission is due at 18:00, and we submit by 17:45. The decision rules are in thesis A8. |
+| G1, G2, G3 | Gates, in wall-clock time on 2026-12-05:<ul><li>G1 at 14:45: simulator validated, compute benchmark, walking skeleton.</li><li>G2 at 15:45, slipping to 16:20 at the latest: pilot, then freeze.</li><li>G3 when the full run is launched (15:50–16:20).</li></ul>Submission is due at 18:00, and we submit by 17:45. The decision rules are in thesis A8. |
 | warm-up | The first 60 s of every trace (t < 0). It is simulated but not measured or billed. |
 | P1, P2, P3 | The three people. See section 3. Priorities are words, never "P" labels: **must** (before G2), **required-late** (after the full run is launched), **stretch**. |
 | `oneshot`, `loadtest` | The two agent modes. `loadtest` adds 8 budgeted `load_test` calls on the dev trace. |

@@ -34,7 +34,7 @@
 - **Score and agent limits:**
   - `score = pass × min(1, oracle_heldout_cost / agent_heldout_cost)`
   - Both costs are means over the 5 held-out traces. The numerator is `OracleResult.heldout_cost_usd`, never `oracle_cost_usd`, which is the oracle-seed mean the search uses.
-  - `load_test` budget 8; message limit 30 (`loadtest`) or 6 (`oneshot`); 3 epochs.
+  - `load_test` budget 8; message limit 30 (`loadtest`) or 6 (`oneshot`); 3 epochs, fewer if the full run launches late (thesis A8).
 - **Determinism:** same inputs give byte-identical `SimResult`. Events are ordered by `(time_ms, seq)`.
 - **Grading process:** no LLM anywhere in grading. Tasks and grader are frozen (git tag `frozen-v1` plus the sha256 of `data/tasks.jsonl` in the README) before scored runs.
   - **Frozen at the tag:** `data/tasks.jsonl`, `data/profiles.json`, `pyproject.toml`, `models.txt`, and `capacitybench/{schema,traffic,sim,grade,prompts,inspect_task}.py`.
@@ -258,6 +258,8 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
     - `TIMEOUT_CHECK`
     - `IDLE_EXPIRE`, scheduled at `idle_since + scaledown_window_s · 1000` each time a container becomes idle. When it fires, shut the container down if it has stayed idle since then and live > max(`min_containers`, `desired`); otherwise ignore it. Without this event, scale-down waits for the next tick, and `test_scaledown_boundary_inclusive` cannot pass.
   - Batch latency comes from `schema.interp_latency`: linear interpolation between table sizes.
+  - **Dispatch (A5):** when several warm containers are free, a new batch goes to the one that became idle most recently (LIFO).
+  - **Run end (A5):** the later of the horizon and the last completion or timeout drop.
   - **Autoscaler target:** `desired = clamp(ceil(outstanding/b) + (buffer_containers if outstanding > 0 else 0), min_containers, max_containers)`.
   - **p95:** report it with `np.percentile(lat, 95, method="inverted_cdf")`, where dropped requests count as `inf`. Put this in one helper, `p95(lat)`, which the grader and the tool also use.
   - **No measured requests** (n = 0): `p95_ms = 0`, `mean_latency_ms = 0`, `served_frac = 1.0`. `mean_latency_ms` always covers served requests only.
@@ -381,10 +383,12 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
     - "fastest" = lowest `interp_latency(gpu, 32)`.
 
     With the current profiles these are T4, L4 and A100-40GB.
-  - **Traffic draws** in `sample_task`, uniform unless stated:
-    - `steady`: `base_rps` 5–25.
-    - `diurnal`: `base_rps` 2–6; `peak_rps` = `base_rps` × 3–5.
-    - `burst`: `base_rps` 0–0.2; `peak_rps` 20–40; two bursts lasting 30–45 s each, starting at whole seconds in [30, 90] and [170, 230]. They never overlap, and the gap between them is at least 35 s, so the warm pool matters.
+  - **Traffic draws** in `sample_task`, uniform unless stated. Log-uniform means `exp(U[ln lo, ln hi])`.
+    - `steady`: `base_rps` log-uniform 4–120.
+    - `diurnal`: `base_rps` log-uniform 2–40; `peak_rps` = `base_rps` × U[3, 5].
+    - `burst`: `base_rps` U[0, 0.2]; `peak_rps` log-uniform 20–150; two bursts lasting 30–45 s each, starting at whole seconds in [30, 90] and [170, 230]. They never overlap, and the gap between them is at least 35 s, so the warm pool matters.
+    - **Why** (thesis A5): at the first ranges (steady 5–25, diurnal base 2–6, burst peak 20–40) one L4 container served all the traffic, and every scenario had the same oracle.
+    - **Fallback:** if generation's projected finish passes 16:05, the upper bounds drop to steady 80, diurnal base 25 and burst peak 100. Record which set was used; A9 reports it.
   - **Targets:** set `p95_ms` as `tightness ∈ {0.6, 0.8, 1.0, 1.5}` × the dev-trace p95 of a mid reference config (mid GPU, batch 16, wait 20, min 1, buffer 1, max 8, scaledown 60). Set `idle_budget_usd` to U[0.5, 1.5] × that reference's dev-trace idle spend, drawn independently of tightness.
   - **Hashes first:** right after sampling, store `trace_sha256` for every oracle and held-out seed, so every later `evaluate` and `grade` call checks its traces.
   - **Acceptance** (A5 criteria 1–4), cheapest step first. A task is rejected at the first step it fails:
@@ -461,7 +465,7 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
 - [ ] **Run the tests** → expect PASS.
 - [ ] **Smoke test with one real cheap model on 2 tasks:** `inspect eval capacitybench/inspect_task.py -T mode=oneshot --model anthropic/claude-haiku-5-5 --limit 2` → the log contains scores, and `inspect view` opens.
 - [ ] **Commit:** `feat: inspect task with oneshot/loadtest modes`.
-- [ ] **Gate G2 (15:45; may slip to 16:00 at the latest).** P3 runs the pilot and owns `models.txt`; P1 tags the freeze.
+- [ ] **Gate G2 (15:45; may slip to 16:20 at the latest).** P3 runs the pilot and owns `models.txt`; P1 tags the freeze.
   - Pilot one API model and one open-weight model (if one is serving) in `oneshot` on the first 6 accepted tasks.
   - Run `loadtest` on 1 task, so the tool loop is exercised before the freeze.
   - Record the pilot task IDs for the A9 disclosure. From the pilot's token use, estimate the full run's API cost.
@@ -506,9 +510,9 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
     - **Open-weight models on Modal:** 1–2 models we serve ourselves with vLLM, starting from Modal's vLLM example, behind an OpenAI-compatible endpoint with tool calling enabled. Inspect reaches them through its OpenAI-compatible provider; check the model-string form and the base-URL and key variables with Context7 `/ukgovernmentbeis/inspect_ai`.
       - The serving cap is $60. An H100 costs about $4.29/h at list price.
       - Run teardown after the runs.
-  - Run the models in parallel, one background job per model, each running `oneshot` then `loadtest` with `inspect eval ... --epochs 3 --log-dir logs/`. If the full run launches after 16:00, use `--epochs 2` (A8).
+  - Run the models in parallel, one background job per model, each running `oneshot` then `loadtest` with `inspect eval ... --epochs 3 --log-dir logs/`. If the full run launches after 16:00, use `--epochs 2`; after 16:20, `--epochs 1` in both modes (A8).
 - [ ] **Run the tests** → expect PASS.
-- [ ] **Launch the full run.** Expect about 24 tasks × ~5 models × 2 modes × 3 epochs ≈ 720 samples. Then run `python analysis/report.py logs/` → `results/summary.csv` exists, with one row per model × mode.
+- [ ] **Launch the full run.** Expect about 24 tasks × ~5 models × 2 modes × 3 epochs ≈ 720 samples (480 with 2 epochs, 240 with 1). Then run `python analysis/report.py logs/` → `results/summary.csv` exists, with one row per model × mode.
 - [ ] **Commit:** `feat: run script and analysis`.
 
 ### Task 8: Write-up, README and video (P2 leads; all contribute)
@@ -572,7 +576,7 @@ Already confirmed in Modal's docs (2026-12-05):
      - Then run `scripts/modal_teardown.sh`.
   4. **Measured cold start:** put it into `calib-slow`, then simulate the same 4 configs.
   5. **Criterion, committed in A6 before running:** the pass/fail verdicts match on all 4 configs, and the cost order matches.
-  6. **Report:** the relative errors of p95 and cost for each config, the round-trip median that was subtracted, and the spend, in `results/calibration.md` and A6. Do not report rank correlation; 4 configs is too few.
+  6. **Report:** the relative errors of p95 and cost for each config, the round-trip median that was subtracted, and the spend, in `results/calibration.md` and A6. Do not report rank correlation; 4 configs is too few. Also record whether, after a burst, the extra containers shut down after the scaledown window (consistent with A5's LIFO dispatch) or keep getting work.
 - [ ] **Free-form probe (owner: P2):** `probe/freeform.py`, on 6 tasks × every model.
   1. **Prompt:** "Write a Modal app that serves this endpoint (the GPU table and traffic description from `render`) with p95 under `p95_ms`, served fraction ≥ 0.995 and idle spend under the budget, at minimum cost." Show no grid.
   2. **Extract:** regex the knobs out of the returned code, using the rules fixed in A6:
@@ -608,7 +612,7 @@ The schedule, not compute, is the main risk: the pre-event prototype put a whole
 1. Task 10;
 2. the free-form probe, down to 3 tasks;
 3. calibration, down to 2 configs (oracle and failing);
-4. epochs, from 3 to 2;
+4. epochs, from 3 to 2, and to 1 if the full run launches after 16:20 (A8);
 5. the second open-weight model.
 
 Never cut the G1 validity tests or the freeze.
@@ -620,7 +624,7 @@ Never cut the G1 validity tests or the freeze.
 | **G1 14:45** | Simulator validated? Compute benchmark → shrink or fan out. Walking skeleton end to end with P2. | Walking skeleton | GPU profile in, or fall back to synthetic |
 | 14:45–15:20 | Task 4 (oracle) | Task 3 finished; Task 5 code, including baselines, slot caps, reserve tasks, hashes and the calibration task | Task 6 finished; serve 1–2 open-weight models on Modal with vLLM (timeboxed to 20 minutes); write `models.txt` |
 | 15:20–15:45 | Run generation with P2; tasks are appended as they are accepted | Run generation, then the 8 reserve tasks and the calibration task; check the output | Pilot on the first 6 accepted tasks, plus a `loadtest` run on 1 task; estimate API cost |
-| **G2 15:45 (slip limit 16:00)** | Freeze: check that `models.txt`, with its `# H5:` line, is committed; then tag plus sha | | Pilot result in; reserve swap if the A8 rule fires |
+| **G2 15:45 (slip limit 16:20)** | Freeze: check that `models.txt`, with its `# H5:` line, is committed; then tag plus sha | | Pilot result in; reserve swap if the A8 rule fires |
 | 15:45–16:45 | Task 9: calibration | Task 9: free-form probe | Task 7: launch the full run; write and test the analysis code while it runs |
 | 16:45–17:30 | Fresh-clone check; write up calibration in A6; teardown and spend check | Task 8: A9 results and README | `analysis/report.py` → tables and figures |
 | 17:30–17:45 | Video (all) | Video | Final commit and **submit** |

@@ -203,7 +203,7 @@ Each task is a written description containing:
   - `embed-small`, whose cold starts were measured on real Modal GPUs at the start of the event. Its batch times were measured too, but they came out 3–5× faster than the invented table, and the team kept the invented table, so its speeds are synthetic;
   - `rerank-large`, which is synthetic and labelled that way.
 - **Prices.** Cost per second for each GPU type, taken from Modal's real price list on the day, with the date recorded.
-- **Traffic shape.** One of three: "steady at 5–25 per second", "a daily cycle", or "almost nothing, then two sudden bursts of 20–40 per second". This is a description, not the exact traffic.
+- **Traffic shape.** One of three: "steady at 4–120 per second", "a daily cycle", or "almost nothing, then two sudden bursts of 20–150 per second". This is a description, not the exact traffic. The rates are spread so that some tasks need one container and others need many. With the first, lower rates, one container handled every task's traffic and every scenario had the same best config, so scaling was never tested.
 - **Targets.**
   - a p95 limit;
   - at least 99.5% of requests served (almost none dropped);
@@ -251,7 +251,7 @@ The simulator jumps from one event to the next in time order. It updates who is 
 - `min_containers` stay warm even with no traffic;
 - buffer containers are kept only while there is traffic.
 
-For the parts Modal doesn't document, such as exactly when the autoscaler reacts, we write down our own simple rules. The task description states all of these rules, so experts can check the reasoning. We check the simulator against real Modal deployments (5.4) and report how far off it is.
+For the parts Modal doesn't document, such as exactly when the autoscaler reacts, we write down our own simple rules. One example: when several containers are free, the next batch goes to the one that became free most recently, so the others can stay idle and shut down. The task description states all of these rules, so experts can check the reasoning. We check the simulator against real Modal deployments (5.4) and report how far off it is.
 
 ### 4.4 Traffic, and "random but repeatable"
 
@@ -535,7 +535,7 @@ Possibly. The topic isn't the moat; the measurement quality is. What we have tha
 | **Fail-fast** | Stopping a simulation once failure is certain. Used by the oracle and task generation, never by the grader. |
 | **Free-form probe** | Asking models to write a Modal app with no menu, then simulating the settings they chose. |
 | **`frozen-v1`** | The git tag at the G2 checkpoint; tasks and grader can't change after it. |
-| **G1, G2, G3** | Checkpoints at 14:45, 15:45 (slipping to 16:00 at the latest) and when the full run is launched, with submission due at 18:00, each with written rules for what to do if something is off. |
+| **G1, G2, G3** | Checkpoints at 14:45, 15:45 (slipping to 16:20 at the latest) and when the full run is launched, with submission due at 18:00, each with written rules for what to do if something is off. |
 | **GPU** | A chip specialized for the maths AI models do. |
 | **Held-out (exam) traffic** | Traffic used only for grading, never shown to the agent or used to build the answer key. |
 | **Idle spend / idle budget** | Money paid for containers that exist but aren't working; the limit on it. |
