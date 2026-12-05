@@ -16,15 +16,15 @@ Both costs are means over the same 5 held-out traces. In code the numerator is `
 
 ## 1. Read in this order
 
-**At the event (2026-12-05, from 15:15):** read [`docs/team-brief.md`](docs/team-brief.md) first. It gives the current status, who does what, and the extra rules for the rest of the event.
+**At the event (2026-12-05, from 15:15):** read [`docs/process/team-brief.md`](docs/process/team-brief.md) first. It gives the current status, who does what, and the extra rules for the rest of the event.
 
 | # | File | Role |
 |---|---|---|
 | 1 | `AGENTS.md` (this file) | How to work here |
 | 2 | [`docs/thesis.md`](docs/thesis.md) | **The spec.** It defines the simulator's behaviour, targets, grid, oracle, scoring and hypotheses. If the plan and the thesis disagree, the thesis wins: flag the conflict, don't pick silently. |
-| 3 | [`docs/superpowers/plans/2026-12-05-capacitybench.md`](docs/superpowers/plans/2026-12-05-capacitybench.md) | **The build plan.** Read *Global Constraints*, *Review Focus* and *Shared interfaces* in full, then your own task. |
+| 3 | [`docs/process/plan.md`](docs/process/plan.md) | **The build plan.** Read *Global Constraints*, *Review Focus* and *Shared interfaces* in full, then your own task. |
 | 4 | [`docs/explainer.md`](docs/explainer.md) | Optional: a plain-language walkthrough for orientation. It is not normative; if it disagrees with the thesis or plan, they win. |
-| 5 | [`reports/AI frontier evals hackathon ideas.md`](reports/AI%20frontier%20evals%20hackathon%20ideas.md) | Optional background: the 2026 evals landscape, and why we chose this project |
+| 5 | [`docs/process/reports/AI frontier evals hackathon ideas.md`](docs/process/reports/AI%20frontier%20evals%20hackathon%20ideas.md) | Optional background: the 2026 evals landscape, and why we chose this project |
 
 **Ignore:**
 - any other copy of the plan, for example under `~/.claude/plans/`. Those are stale drafts.

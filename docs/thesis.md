@@ -1,6 +1,6 @@
 # CapacityBench: do frontier agents buy the cheapest capacity that meets the SLO?
 
-*Thesis and spec for the Frontier AI Evals Hackathon at Cornell, Systems track (Modal), 2026-12-05. Implementation plan: [`docs/superpowers/plans/2026-12-05-capacitybench.md`](superpowers/plans/2026-12-05-capacitybench.md). Background research: [`reports/AI frontier evals hackathon ideas.md`](../reports/AI%20frontier%20evals%20hackathon%20ideas.md).*
+*Thesis and spec for the Frontier AI Evals Hackathon at Cornell, Systems track (Modal), 2026-12-05. Implementation plan: [`docs/process/plan.md`](process/plan.md). Background research: [`docs/process/reports/AI frontier evals hackathon ideas.md`](process/reports/AI%20frontier%20evals%20hackathon%20ideas.md).*
 
 ## A1. Claim
 
