@@ -55,7 +55,7 @@
 - **Profiles:** per-item latency `latency(b)/b` must be non-increasing in `b` for every GPU, including at the interpolated sizes the simulator uses. The oracle's bound depends on it.
 - **Oracle bound (A6):** `LB = price · max(min_containers · horizon_s, 0.8 · 0.995 · n_min · latency(b)/b / 1000)`.
   - `b = max_batch_size`.
-  - `n_min` is the smallest arrival count over the oracle seeds.
+  - `n_min` is the smallest **measured** arrival count (t ≥ 0) over the oracle seeds. Warm-up arrivals are not billed, so counting them would raise the bound above the true cost and invalidate it.
 
 ## Review Focus
 
@@ -346,7 +346,7 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
   2. Evaluate the oracle seeds one at a time with `fail_fast=True`, abandoning a config once it has 2 failures.
      - If a config ends with exactly 1 failure and that run was aborted, re-simulate that one trace with `fail_fast=False`. An aborted run has no full cost.
      - Only then compute its mean cost.
-  3. Stop when the next config's LB ≥ the best passing mean cost.
+  3. Stop when the next config's `LB > best · (1 + 1e-9)`, where `best` is the best passing mean cost so far. **Do not change this to `LB ≥ best`:** at the `min_containers` floor a config's LB can equal its cost, so `≥` prunes a config that ties the best, and the grid-order tie-break no longer matches exhaustive search (thesis A6). The tie-break test fails if this is changed back.
   4. Parallelize with `ProcessPoolExecutor(workers)` over chunks of the sorted list.
   5. Finally, evaluate the winner on the held-out seeds **with `fail_fast=False`** to fill `heldout_cost_usd` and `heldout_passes`. An aborted run would leave the held-out cost partial, and then the oracle's own answer would not score 1.0.
 - [ ] **Run the tests** → expect PASS. Record the wall time per task in the thesis A8 table.

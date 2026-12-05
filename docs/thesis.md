@@ -234,11 +234,13 @@ Together with naive and over-provision, these form a ladder that gives the score
   `LB = price · max(min_containers · horizon_s, 0.8 · 0.995 · n_min · latency(b)/b / 1000)`
 
   - `b = max_batch_size`.
-  - `n_min` is the smallest arrival count over the oracle seeds.
+  - `n_min` is the smallest **measured** arrival count (t ≥ 0) over the oracle seeds. Warm-up arrivals are not billed, so counting them would raise the bound above the true cost and invalidate it.
   - The factor 0.8 · 0.995 covers the 4-of-5 rule (one trace may drop everything) and the served-fraction floor.
   - Per-item latency must be non-increasing in `b`; this is a profile check.
 
   The earlier bound, `n · latency(b)/b`, counted dropped requests as served. A passing config can cost less than that bound, so the search could have pruned the true optimum.
+
+  **Stop rule:** the search stops at the first config, in LB order, with `LB > best · (1 + 1e-9)`, where `best` is the lowest passing mean cost found so far. It must not be `LB ≥ best`. At the `min_containers` floor a config's LB can equal its cost exactly, so `≥` would prune a config that ties the best, and the tie-break by grid order would then differ from exhaustive search. The 1e-9 margin keeps floating-point rounding from pruning an exact tie. The tie-break test fails if the rule is changed back.
 - **Fail-fast is exact.** A trace simulation stops early only once failure is certain:
   - drops exceed 0.5% of its arrivals; or
   - more than 5% of its requests already exceed `p95_ms`; or
@@ -308,8 +310,8 @@ Update this table at each gate, and keep the history.
 | Novel as an agent eval | Prior work found is systems tools and OR word-problem benchmarks | Moderate; claim scoped | — |
 | Agents mishandle these choices in practice | No published evidence found | Unsupported until measured | H1 in the full run; free-form probe at G3 |
 | Experts would agree on tasks | Optimum follows from stated semantics; real Modal list prices; one profile's cold starts measured on real GPUs (latency tables synthetic) | Supported if the semantics are fully in the prompt | G2 prompt review, plus a 15-minute review of the semantics paragraph by a Modal engineer at the event |
-| Grader trustworthy | Checks: M/D/1, Erlang C, oracle equals exhaustive search, bound valid on passing configs, exact fail-fast. Two spec bugs found and fixed before any code: interpolated p95 (fail-fast was inexact and drops gave NaN) and a buffer that never shut down.<br>Independent simulator review at the event:<ul><li>Erlang C P(wait) 0.598 against 0.596, p95 wait +3.1%;</li><li>M/D/1 mean latency 302 against 300 ms;</li><li>exact fail-fast: 0 mismatches in a one-ulp boundary sweep over 360 runs;</li><li>lower bound: 0 violations in 360 configs;</li><li>buffer scale-down: 0 violations over the grid;</li><li>warm-up billing hand-traced exactly.</li></ul>Oracle tests: all 14 in `test_oracle.py` pass, 6 of them on the real simulator, including `test_pruned_equals_exhaustive`. Two were checked by breaking the code on purpose: the tie-break test fails if the stop rule is `LB >= best`, and the re-simulation test fails if aborted runs are not re-simulated. | Supported, pending the oracle review | Independent oracle review (running) |
-| Compute fits the clock | A throwaway pre-event prototype of the A5 simulator (not in the repo):<ul><li>17–32 ms per 7,491-request trace.</li><li>One oracle search took 13–62 s on one core.</li><li>The bound pruned about 58% of the 5,184 configs.</li><li>Tasks with no passing config cost the full grid (23–81 s); the 1-seed screen rejects them before the oracle.</li></ul>About 35 oracle searches fit in minutes on 10 cores.<br>The real code at G1: the oracle took 12–46 s per full-grid task on one core (`embed-small`, first traffic ranges: steady 45 s with 2,592 configs evaluated, burst 12 s, diurnal 27 s, infeasible tasks 12–46 s; pruning skips about half the grid), and the simulator ran 220–420 simulations per second on one core of a heavily loaded machine (load average 26 on 14 cores). | Supported at the first traffic ranges. The widest traces at the new ranges have about 5× more requests. | Generation wall time at the new ranges (A5 fallback) |
+| Grader trustworthy | Checks: M/D/1, Erlang C, oracle equals exhaustive search, bound valid on passing configs, exact fail-fast. Two spec bugs found and fixed before any code: interpolated p95 (fail-fast was inexact and drops gave NaN) and a buffer that never shut down.<br>Independent simulator review at the event:<ul><li>Erlang C P(wait) 0.598 against 0.596, p95 wait +3.1%;</li><li>M/D/1 mean latency 302 against 300 ms;</li><li>exact fail-fast: 0 mismatches in a one-ulp boundary sweep over 360 runs;</li><li>lower bound: 0 violations in 360 configs;</li><li>buffer scale-down: 0 violations over the grid;</li><li>warm-up billing hand-traced exactly.</li></ul>Oracle tests: all 14 in `test_oracle.py` pass, 6 of them on the real simulator, including `test_pruned_equals_exhaustive`. Two were checked by breaking the code on purpose: the tie-break test fails if the stop rule is `LB >= best`, and the re-simulation test fails if aborted runs are not re-simulated.<br>Independent oracle review at the event:<ul><li>the bound is proven valid on the mean of 5 full simulations for every config that passes ≥ 4 of 5;</li><li>0 violations in 1,178 passing configs (30 of them passed exactly 4 of 5; the largest LB ÷ mean cost was 1.0);</li><li>the stop rule gives exactly the exhaustive-search answer;</li><li>results are the same across worker counts, `n_min` counts only measured arrivals, and re-simulation cannot miss an aborted seed.</li></ul> | Supported | — |
+| Compute fits the clock | A throwaway pre-event prototype of the A5 simulator (not in the repo):<ul><li>17–32 ms per 7,491-request trace.</li><li>One oracle search took 13–62 s on one core.</li><li>The bound pruned about 58% of the 5,184 configs.</li><li>Tasks with no passing config cost the full grid (23–81 s); the 1-seed screen rejects them before the oracle.</li></ul>About 35 oracle searches fit in minutes on 10 cores.<br>The real code at G1: the oracle took 12–46 s per full-grid task on one core (`embed-small`, first traffic ranges: steady 45 s with 2,592 configs evaluated, burst 12 s, diurnal 27 s, infeasible tasks 12–46 s; pruning skips about half the grid, and 42–50% of the grid is evaluated on feasible tasks; a fail-fast simulation of a ~7k-request trace takes about 23 ms), and the simulator ran 220–420 simulations per second on one core of a heavily loaded machine (load average 26 on 14 cores). | Supported at the first traffic ranges. The widest traces at the new ranges have about 5× more requests. | Generation wall time at the new ranges (A5 fallback) |
 | Separates models | Settings interact; difficulty is tunable; 8 reserve tasks allow a swap at G2 without regenerating | Pending | G2 pilot; H5 |
 | Cheap and fast | `test_runtime_budget` (under 0.25 s per 7,500-request trace) passed at G1, at 18–30 ms per trace; no sandbox | Supported | — |
 | Realistic | Modal's real setting names, batching rule and buffer semantics; list prices fetched 2026-12-05; simplified autoscaler | Partial: simulation | G1 GPU measurement; G3 calibration (required) |
@@ -377,6 +379,27 @@ Update this table at each gate, and keep the history.
   - All 14 tests in `test_oracle.py` pass, 6 of them on the real simulator, including `test_pruned_equals_exhaustive`. Two were checked by breaking the code on purpose: the tie-break test fails if the stop rule is `LB >= best`, and the re-simulation test fails if aborted runs are not re-simulated.
   - Oracle wall time per full-grid task on one core (`embed-small`, first ranges): steady 45 s (2,592 configs evaluated), burst 12 s, diurnal 27 s, infeasible 12–46 s. Pruning skips about half the grid.
   - An independent review of the oracle is running.
+- Independent oracle review, 2026-12-05 (about 15:05):
+  - **Approved.** The lower bound is proven valid on the mean of 5 full simulations for every config that passes ≥ 4 of 5: the failing trace contributes ≥ 0, and the 4 passing traces contribute ≥ 4/5 of the busy time. The `min_containers` term holds on every trace.
+  - **Empirical check:** 0 violations in 1,178 passing configs, 30 of which passed exactly 4 of 5. The largest LB ÷ mean cost was 1.0.
+  - **The stop rule is `LB > best · (1 + 1e-9)`** (A6). It gives exactly the exhaustive-search answer; `LB ≥ best` would prune ties at the `min_containers` floor.
+  - Results are the same across worker counts, `n_min` counts only measured arrivals (t ≥ 0), and re-simulation cannot miss an aborted seed.
+  - Measured: 42–50% of the grid is evaluated on feasible tasks; a fail-fast simulation of a ~7k-request trace takes about 23 ms.
+- Generation status, 2026-12-05 (15:06), at the widened A5 ranges:
+  - 23 tasks accepted so far. Generation is much faster than feared.
+  - 16 distinct oracle configs across the 23 tasks:
+    - GPU: L4 16, A100-40GB 6, T4 1;
+    - `max_batch_size`: 16 in 12 tasks, 32 in 7, 4 in 3, 1 in 1;
+    - `min_containers`: 1 in 14, 0 in 5, 2 in 4;
+    - `buffer_containers` 1 in 4 tasks;
+    - `max_containers` 4 in 22 of 23. Ties go to the smallest value, because a cap that is never reached costs nothing.
+  - The oracle passed 5 of 5 held-out traces on 22 tasks and 4 of 5 on 1.
+  - The Claude API models will be in the run, alongside the open-weight models.
+- Scaling check, 2026-12-05 (about 15:10), on all 24 accepted tasks. Each oracle config was simulated on its 5 held-out traces, and the peak number of live containers at t ≥ 0 was recorded.
+  - **Autoscaling is part of the optimum in 14 of 24 tasks,** where the oracle's fleet peaks at 2–4 containers. Such peaks occur in every scenario, both profiles and every tightness except 1.5. All 6 tasks at tightness 1.5 run a single container.
+  - **The `max_containers` cap binds in 3 of 24:** `burst-embed-small-t0.8-a4`, `burst-embed-small-t0.6-a11` and `steady-rerank-large-t0.6-a2`. There the oracle caps the fleet on purpose and accepts queueing, because a higher cap would cost more.
+  - In the other 21 tasks the cap does not bind, so 4, 8 and 16 cost the same, and the tie goes to the smallest value. The widened ranges (A5) therefore fixed scaling, while the cap is mostly a free choice.
+  - **The grader's mean cost now uses `np.mean`, like the oracle's,** so the oracle's own answer scores exactly 1.0 on any Python version.
 
 **Decision rules at the gates.** The clock is wall time on 2026-12-05. Submission is due at 18:00, and we submit by 17:45.
 
@@ -412,6 +435,7 @@ Update this table at each gate, and keep the history.
   - the number of epochs the full run used (A8 epoch rule);
   - any slot substitutions or reserve swaps;
   - GPU coverage and the number of distinct oracle configs;
+  - how much the oracle scales: autoscaling matters in 14 of 24 tasks, where the oracle's fleet peaks at 2–4 containers. The `max_containers` cap binds in 3 of 24. In the rest, any cap at or above the peak costs the same, and ties break to the smallest grid value;
   - Modal spend.
 
 **Limitations:**
