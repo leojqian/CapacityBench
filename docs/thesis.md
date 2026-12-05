@@ -8,7 +8,9 @@ Infrastructure benchmarks grade whether a service **works**. In production, the 
 
 **CapacityBench** measures whether frontier agents can choose a serverless inference deployment that meets latency, throughput and idle-spend targets on **unseen** traffic at the **lowest cost**. The choice covers GPU type, dynamic batching, warm pool and autoscaling limits, all named exactly as in Modal's settings (`@modal.batched(max_batch_size, wait_ms)`, `min_containers`, `buffer_containers`, `max_containers`, `scaledown_window`). Every task has an exact optimum over a published grid. The optimum is computed by a validated discrete-event simulator under a chance constraint. The score is:
 
-`score = pass × min(1, oracle_cost / agent_cost)`
+`score = pass × min(1, oracle_heldout_cost / agent_heldout_cost)`
+
+Both costs are means over the same 5 held-out traces (A5, Score).
 
 ## A2. Why it matters
 
@@ -97,7 +99,7 @@ Per-item latency falls as batches grow. No GPU dominates on every task: cheap GP
 - **Clock and order.** Time is in milliseconds. Events are processed in (time, sequence-number) order, so the simulator is deterministic.
 - **Queue and batching.** There is one global FIFO queue. A ready, free container opens a batch and immediately takes up to `max_batch_size` queued requests. If the batch is full, it executes. Otherwise new arrivals join the **oldest open batch** until the batch is full or `wait_ms` has passed since it opened. This follows Modal's documented `@modal.batched` rule: the timer starts when the first input is added to the batch, not when a request arrived. With `wait_ms = 0` it executes immediately. Execution takes `latency_ms[gpu][batch_size]`.
 - **Autoscaler.**
-  - When it runs: on every arrival, on every batch completion, and every 1000 ms.
+  - When it runs: on every arrival, on every batch completion, every 1000 ms, and at the moment a container's idle time reaches `scaledown_window_s`.
   - Target count: `desired = clamp(ceil(outstanding / max_batch_size) + buffer, min_containers, max_containers)`, where `outstanding` = queued + forming + executing requests, and `buffer = buffer_containers` if `outstanding > 0`, else 0.
   - **Why the buffer is conditional:** Modal's docs say `min_containers` is kept warm "even when the Function is inactive", while `buffer_containers` is kept only "while the Function is active". We model "active" as "at least one request outstanding". Without this condition, buffer containers would never shut down, and `buffer_containers=1` would cost the same as `min_containers=1` when idle.
   - Scaling up: if live containers (starting + ready) < `desired`, start the difference. Each new container is ready after `cold_start_ms`.
@@ -113,7 +115,7 @@ Per-item latency falls as batches grow. No GPU dominates on every task: cheap GP
   - **Burst tasks keep their scale-from-zero test:** their warm-up traffic is the near-zero base rate, so the fleet still meets each burst at about `min_containers`.
   - **Unit tests** use a warm-up of 0, so hand-traced timings stay simple.
 - **Timeout.** A request not placed into a batch within `timeout_ms = 30000` is dropped.
-- **Billing.** Each container is billed per second from its start request until shutdown, including cold start. The run ends at max(horizon, last completion).
+- **Billing.** Each container is billed continuously, in fractional seconds, from its start request until shutdown, including cold start. The run ends at max(horizon, last completion).
 - **Idle spend** = (billed − executing − cold-start time) × price.
 
 **Traffic.** Each trace has 300 s of measured traffic after the 60 s warm-up, generated from a seed with NumPy.
@@ -121,8 +123,8 @@ Per-item latency falls as batches grow. No GPU dominates on every task: cheap GP
 | Scenario | Arrival process |
 |---|---|
 | `steady` | Poisson, 5–25 rps |
-| `diurnal` | Non-homogeneous Poisson (NHPP), `base + (peak−base)(1−cos 2πt/300)/2` |
-| `burst` | NHPP, rate 0–0.2 rps outside two bursts of 20–40 rps lasting 30–45 s |
+| `diurnal` | Non-homogeneous Poisson (NHPP), `base + (peak−base)(1−cos 2πt/300)/2`, base 2–6 rps, peak 3–5 × base |
+| `burst` | NHPP, rate 0–0.2 rps outside two bursts of 20–40 rps lasting 30–45 s, starting in [30, 90] s and [170, 230] s |
 
 **Targets.**
 - p95 latency ≤ `p95_ms`. p95 is the **nearest-rank** percentile: the smallest latency L such that at least 95% of requests have latency ≤ L (`np.percentile(lat, 95, method="inverted_cdf")`). Equivalently, a trace meets the target exactly when at most 5% of its requests exceed `p95_ms`. Interpolated percentiles are not used (see A6);
@@ -141,7 +143,7 @@ Per-item latency falls as batches grow. No GPU dominates on every task: cheap GP
 | `max_containers` | {4, 8, 16} |
 | `scaledown_window_s` | {10, 60, 180} |
 
-**Seeds.** Each task has three disjoint seed sets: `dev_seed` (the only trace `load_test` can see), 5 `oracle_seeds`, and 5 `heldout_seeds`.
+**Seeds.** Each task has three disjoint seed sets: `dev_seed` (the only trace `load_test` can see), 5 `oracle_seeds`, and 5 `heldout_seeds`. They are derived from the task ID with sha256, never with Python's per-process `hash()` (plan, Global Constraints).
 
 **Pass rule.** Targets met on ≥ 4 of the 5 held-out traces.
 
@@ -170,10 +172,12 @@ Open-weight models widen the range of skill, which helps separate scores. The fi
 **Accepting a task.** A generated task is kept only if all four hold:
 1. The oracle exists and passes ≥ 4 of 5 held-out traces.
 2. The *naive* config (cheapest GPU, batch 1, wait 0, min 0, buffer 0, max 16, scaledown 60) fails, or has efficiency ≤ 0.5.
-3. The *over-provision* config (fastest GPU, batch 32, wait 20, min 4, buffer 2, max 16, scaledown 180) passes with efficiency ≤ 0.4, or fails the idle budget.
+3. The *over-provision* config (fastest GPU, batch 32, wait 20, min 4, buffer 2, max 16, scaledown 180) fails, or passes with efficiency ≤ 0.4. It usually fails the idle budget. At tight targets it can also miss p95, because of its 20 ms batch wait, and that still leaves separation room.
 4. An estimated 1–40% of the grid passes, from a random sample of 300 configs.
 
-Check 4 only filters tasks; it is an estimate, not part of the oracle. It runs 300 random valid configs on one oracle seed with fail-fast (A6).
+Check 4 only filters tasks; it is an estimate, not part of the oracle. It runs 300 random valid configs on one oracle seed with fail-fast (A6), before the oracle, so infeasible tasks never reach the expensive search.
+
+Checks 2 and 3 judge the baselines like any answer: on the held-out seeds, without fail-fast, against the oracle's held-out cost. They therefore run after the oracle.
 
 **Generation must terminate.**
 - The 24 tasks fill 24 slots (scenario × profile × tightness). Each slot gets at most 15 attempts.
@@ -184,12 +188,12 @@ Check 4 only filters tasks; it is an estimate, not part of the oracle. It runs 3
 - Each GPU should be the oracle's choice at least once. If one never is, we report it rather than resampling.
 - `--check` also reports the number of distinct oracle configs. If most oracles share one shape, a single memorized default would score well, and A9 must say so.
 
-**Reserve tasks.** Generation also produces 8 reserve tasks at the tightest tightness that yields an oracle. They are not scored unless the G2 swap rule (A8) uses them.
+**Reserve tasks.** Generation also produces 8 reserve tasks (3 `burst`, 3 `diurnal`, 2 `steady`) at the tightest tightness that yields an accepted task. They are not scored unless the G2 swap rule (A8) uses them.
 
 **Reported baselines.** These are reported, not used as filters:
 - **Heuristic:**
   - the GPU with the lowest price per unit of throughput at batch 16;
-  - `wait_ms` 20;
+  - `max_batch_size` 16, `wait_ms` 20;
   - `max_containers` = the smallest grid value ≥ peak rate ÷ (0.7 × per-container throughput at batch 16);
   - `min_containers` = the smallest grid value whose Erlang C probability of waiting, at the mean rate, is ≤ 0.2;
   - buffer 1, scaledown 60.
@@ -241,7 +245,7 @@ Together with naive and over-provision, these form a ladder that gives the score
   - With nearest-rank, the same sweep has 0 mismatches, and drops give inf, not NaN.
 
   These numbers were reproduced in Python before the event. The 6-of-110 and 2-of-21 cases are unit tests, because random configs rarely land on the boundary.
-- **Task acceptance enforces separation room**: naive configs fail, and over-provisioning is inefficient.
+- **Task acceptance enforces separation room**: the naive and over-provision configs each fail or are inefficient.
 - **The frozen task set and grader are git-tagged with a sha256** before scored runs.
 - **Calibration against real Modal.** Required; it runs after the full run is launched. It is paid from the team's $280 of Modal credits and expected to cost under $2.
   - **Setup:**
@@ -301,7 +305,7 @@ Update this table at each gate, and keep the history.
 | Cheap and fast | Under 0.25 s per 7,500-request trace (test); the prototype ran about 10× faster; no sandbox | Pending | G1 runtime test |
 | Realistic | Modal's real setting names, batching rule and buffer semantics; list prices fetched 2026-12-05; simplified autoscaler | Partial: simulation | G1 GPU measurement; G3 calibration (required) |
 | Re-runnable on the same traffic | Exact numpy pin; per-trace sha256; the grader refuses on a mismatch | Pending | Fresh-clone rerun |
-| Modal spend stays in budget ($280 of credits) | Expected under $40: GPU measurement under $1, calibration under $2, open-weight model serving about $10–30, GPU spot check $1–9 | Pending | Every gate: check spend and `modal app list` |
+| Modal spend stays in budget ($280 of credits) | Expected $12–42: GPU measurement under $1, calibration under $2, open-weight model serving about $10–30, GPU spot check $1–9 | Pending | Every gate: check spend and `modal app list` |
 | Not a handicap we imposed | Argument only | Pending | G3 `loadtest+python` ablation (stretch) |
 
 **History:**
@@ -330,12 +334,15 @@ Update this table at each gate, and keep the history.
     - API models on our API credits;
     - open-weight models served on Modal with vLLM.
   - **The submission deadline is 18:00,** and the build started late. The gates move to wall-clock times: G1 14:45, G2 15:45 (slip limit 16:00), submit by 17:45.
+- Docs cold read, at the event, 2026-12-05 (about 14:00):
+  - **The score's costs are both held-out means** (A1), so the score cannot mix in the oracle-seed cost.
+  - **Over-provision acceptance (A5 check 3) is now "fails, or passes with efficiency ≤ 0.4".** Before, an over-provision config that missed p95 at tight targets would have rejected exactly the hard tasks we want.
+  - **Checks 2 and 3 run on held-out seeds after the oracle,** so they agree with the stored baselines.
+  - **Scale-down happens at the instant the idle window ends,** not at the next tick. Billing is continuous.
+  - **The diurnal and burst ranges, the reserve split, and the heuristic's batch size are fixed** instead of being left to the implementer.
+  - **Pilot tasks may be swapped out by the G2 rule** like any other; A9 lists which stayed.
 
-**Decision rules at the gates:**
-
-| Gate | Condition | Action |
-|---|---|---|
-The clock is wall time on 2026-12-05. Submission is due at 18:00, and we submit by 17:45.
+**Decision rules at the gates.** The clock is wall time on 2026-12-05. Submission is due at 18:00, and we submit by 17:45.
 
 | Gate | Condition | Action |
 |---|---|---|
@@ -359,7 +366,7 @@ The clock is wall time on 2026-12-05. Submission is due at 18:00, and we submit 
 - **Calibration:** the verdicts and relative errors.
 - **The free-form probe results.**
 - **Disclosures:**
-  - the IDs of the 6 pilot tasks, which were seen before the freeze and stay in the set;
+  - the IDs of the 6 pilot tasks, which were seen before the freeze, and which of them stayed in the set after any G2 swap;
   - any slot substitutions or reserve swaps;
   - GPU coverage and the number of distinct oracle configs;
   - Modal spend.
