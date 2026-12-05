@@ -1,0 +1,16 @@
+# One model per line: <Inspect model string> <generation flags passed to `inspect eval`>.
+# Lines starting with '#' and blank lines are ignored. Set max_tokens high so truncation is rare.
+#
+# H5 pair, named before the freeze (A - B is the reported difference):
+# H5: anthropic/claude-opus-5-5 vs anthropic/claude-haiku-5-5
+#
+# API models (keys in the environment, never committed):
+# anthropic/claude-opus-5-5 --temperature 0 --max-tokens 16000
+# anthropic/claude-haiku-5-5 --temperature 0 --max-tokens 16000
+#
+# Open-weight model served on Modal with vLLM (OpenAI-compatible, tool calling enabled).
+# Form: openai-api/<provider>/<model-name>. Inspect reads <PROVIDER>_BASE_URL and <PROVIDER>_API_KEY
+# (provider name upper-cased), e.g. for "modalvllm":
+#   export MODALVLLM_BASE_URL=https://<workspace>--<app>-serve.modal.run/v1
+#   export MODALVLLM_API_KEY=<token or any non-empty string>
+# openai-api/modalvllm/Qwen/Qwen3-32B --temperature 0 --max-tokens 16000
