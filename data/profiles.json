@@ -5,14 +5,14 @@
     "note": "prices taken from the task brief; not re-fetched at build time"
   },
   "embed-small": {
-    "provenance": "synthetic",
+    "provenance": "latency synthetic (measured bge-small is 3-5x faster, see A9); cold starts measured",
     "formula": "t0*(1+k*(b-1)^0.8)",
     "k": 0.08,
     "gpus": {
       "T4": {
         "name": "T4",
         "price_per_s": 0.00015,
-        "cold_start_ms": 6000,
+        "cold_start_ms": 18157,
         "max_batch": 32,
         "latency_ms": {
           "1": 40.0,
@@ -22,12 +22,12 @@
           "16": 67.927,
           "32": 89.916
         },
-        "provenance": "synthetic"
+        "provenance": "latency: synthetic; cold_start: measured on Modal 2026-12-05: BAAI/bge-small-en-v1.5 (see data/measured/embed_small.json), median of 3 cold starts"
       },
       "L4": {
         "name": "L4",
         "price_per_s": 0.000206,
-        "cold_start_ms": 6000,
+        "cold_start_ms": 13069,
         "max_batch": 32,
         "latency_ms": {
           "1": 25.0,
@@ -37,12 +37,12 @@
           "16": 42.454,
           "32": 56.197
         },
-        "provenance": "synthetic"
+        "provenance": "latency: synthetic; cold_start: measured on Modal 2026-12-05: BAAI/bge-small-en-v1.5 (see data/measured/embed_small.json), median of 3 cold starts"
       },
       "A100-40GB": {
         "name": "A100-40GB",
         "price_per_s": 0.000608,
-        "cold_start_ms": 8000,
+        "cold_start_ms": 15168,
         "max_batch": 32,
         "latency_ms": {
           "1": 12.0,
@@ -52,7 +52,7 @@
           "16": 20.378,
           "32": 26.975
         },
-        "provenance": "synthetic"
+        "provenance": "latency: synthetic; cold_start: measured on Modal 2026-12-05: BAAI/bge-small-en-v1.5 (see data/measured/embed_small.json), median of 3 cold starts; requested A100-40GB, Modal ran it on A100-SXM4-80GB"
       }
     }
   },

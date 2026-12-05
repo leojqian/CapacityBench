@@ -143,8 +143,9 @@ class TaskSpec(BaseModel):
     dev_seed: int
     oracle_seeds: list[int]
     heldout_seeds: list[int]
-    # Acceptance-only seeds (Ruling R3, independent review finding 3): acceptance checks the
-    # oracle's robustness and the baselines' efficiency here, so held-out seeds never select tasks.
+    # Acceptance-only seeds (Ruling R3 revised, independent review finding 3): acceptance criterion 1
+    # (the oracle passes >= 4 of 5) is checked here, so held-out passes never decide whether the
+    # oracle is good enough. Criteria 2-3 (baselines) use held-out traces; disclosed in A9.
     validation_seeds: list[int] = []
     trace_sha256: dict[int, str] = {}  # seed -> sha256 of arrivals(spec, seed).tobytes()
     oracle: OracleResult | None = None
