@@ -24,11 +24,11 @@ def tool_configs(sample) -> list[dict]:
     Returns raw config dicts (as the agent sent them, with the {"config": ...} wrapper removed).
     """
     results = {}
-    for m in sample.messages:
+    for m in sample.messages or []:
         if getattr(m, "role", None) == "tool" and getattr(m, "tool_call_id", None):
             results[m.tool_call_id] = m.content if isinstance(m.content, str) else str(m.content)
     out = []
-    for m in sample.messages:
+    for m in sample.messages or []:
         if getattr(m, "role", None) != "assistant":
             continue
         for tc in m.tool_calls or []:
@@ -69,15 +69,20 @@ def load_samples(log_dir, *, complete_only: bool = True, skipped_logs: list | No
             continue
         if lg.samples:
             logs.append(lg)
-    logs.sort(key=lambda lg: lg.eval.created)
+    return samples_from_logs(logs)
+
+
+def samples_from_logs(logs) -> list[dict]:
+    """Flatten Inspect-like log objects (eval.model/task_args/created, samples) into sorted records."""
+    logs = sorted(logs, key=lambda lg: lg.eval.created)
     out: dict[tuple, dict] = {}
     for lg in logs:
         mode = str((lg.eval.task_args or {}).get("mode", "unknown"))
         for s in lg.samples:
             rec = report.sample_to_record(lg.eval.model, mode, s)
-            if rec is None:
-                continue
-            rec["answer"] = s.scores[report.SCORER].answer
+            if rec.get("errored") and rec["error"] == "error:TraceMismatchError":
+                raise report.TraceMismatch(f"trace-hash mismatch: {rec['model']} {rec['task_id']}")
+            rec["answer"] = None if rec.get("errored") else s.scores[report.SCORER].answer
             rec["tool_configs"] = tool_configs(s)
             out[(rec["model"], rec["mode"], rec["task_id"], rec["epoch"])] = rec
     return [out[k] for k in sorted(out)]

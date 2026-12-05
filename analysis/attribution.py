@@ -10,7 +10,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import sys
+from collections import Counter
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -20,7 +22,7 @@ from capacitybench import grade as G  # noqa: E402
 from capacitybench.schema import KNOBS, Config, TaskSpec  # noqa: E402
 
 EPS = 1e-12
-CAUSES = ("no_submission", "unparseable", "off_grid", "grader_exception")
+CAUSES = ("no_submission", "unparseable", "off_grid", "min_gt_max", "grader_exception", "other")
 _TASKS: dict[str, TaskSpec] = {}
 _CACHE: dict[tuple, G.GradeResult] = {}
 
@@ -37,26 +39,33 @@ def _grade_cfg(task: TaskSpec, cfg: Config):
 
 
 def classify_invalid(error: str | None) -> str:
+    """Map a grader error message to a cause. Unrecognised text is "other" (raw text kept by caller)."""
     e = error or ""
     if e == "no submission":
         return "no_submission"
     if e.startswith("grader exception"):
         return "grader_exception"
-    if "is not one of" in e or "exceeds" in e or "max_containers=" in e:
+    if "is not one of" in e or "exceeds" in e:
         return "off_grid"
-    return "unparseable"
+    if re.fullmatch(r"max_containers=\d+ < min_containers=\d+", e):
+        return "min_gt_max"
+    if e.startswith("no JSON object") or e.startswith("invalid answer fields"):
+        return "unparseable"
+    return "other"
 
 
 def attribute_answer(task: TaskSpec, raw: str | None) -> dict:
     """Attribute one answer. status: ok | not_needed | invalid."""
-    base = dict(status="invalid", cause=None, old_score=0.0, rows=[], n_skipped_invalid=0,
+    if task.oracle is None:
+        raise ValueError(f"attribution needs an oracle: task {task.task_id} has none")
+    base = dict(status="invalid", cause=None, cause_text=None, old_score=0.0, rows=[], n_skipped_invalid=0,
                 best_knob=None, best_recovery=0.0)
     if raw is None:
         return {**base, "cause": "no_submission"}
     try:
         ans = G.parse_answer(raw, task)
     except G.AnswerError as e:
-        return {**base, "cause": classify_invalid(str(e))}
+        return {**base, "cause": classify_invalid(str(e)), "cause_text": str(e)}
     old = _grade_cfg(task, ans.config)
     if not old.valid:  # cannot happen after parse_answer; kept defensive
         return {**base, "cause": classify_invalid(old.error)}
@@ -96,7 +105,13 @@ def _init(tasks_path: str):
 
 
 def _work(rec: dict) -> dict:
-    out = attribute_answer(_TASKS[rec["task_id"]], rec["answer"])
+    if rec["task_id"] not in _TASKS:
+        raise KeyError(f"log sample for unknown task_id {rec['task_id']!r} (not in the tasks file)")
+    if rec.get("errored"):  # unscored/errored sample (ruling R25): invalid, counted by its error cause
+        out = dict(status="invalid", cause="errored", cause_text=rec["error"], old_score=0.0, rows=[],
+                   n_skipped_invalid=0, best_knob=None, best_recovery=0.0)
+    else:
+        out = attribute_answer(_TASKS[rec["task_id"]], rec["answer"])
     meta = {k: rec[k] for k in ("model", "mode", "task_id", "epoch")}
     out.update(meta, logged_score=rec["score"],
                score_mismatch=abs(out["old_score"] - rec["score"]) > 1e-9 if out["status"] != "invalid" else False)
@@ -126,6 +141,9 @@ def summarize(results: list[dict]) -> list[dict]:
             row[f"n_invalid_{c}"] = sum(r["status"] == "invalid" and r["cause"] == c for r in rs)
         for k in KNOBS:
             row[f"share_{k}"] = sum(r["best_knob"] == k for r in att) / n if n else None
+        row["errored_causes"] = "; ".join(
+            f"{c}={n}" for c, n in sorted(Counter(r["cause_text"] for r in rs if r.get("cause") == "errored").items()))
+        row["n_invalid_errored"] = sum(r.get("cause") == "errored" for r in rs)
         row["share_none"] = sum(r["best_knob"] == "none" for r in att) / n if n else None
         row["mean_best_recovery"] = sum(r["best_recovery"] for r in att) / n if n else None
         row["n_skipped_invalid_copies"] = sum(r.get("n_skipped_invalid", 0) for r in att)
@@ -169,20 +187,30 @@ def write_md(path: Path, summary: list[dict], extra_note: str = ""):
              "| model | mode | attributed | " + " | ".join(KNOBS) + " | none | mean best recovery | invalid |",
              "|---|---|---|" + "---|" * (len(KNOBS) + 3)]
     for s in summary:
-        inv = sum(s[f"n_invalid_{c}"] for c in CAUSES)
+        inv = sum(s[f"n_invalid_{c}"] for c in CAUSES) + s["n_invalid_errored"]
         pct = lambda v: "-" if v is None else f"{100 * v:.0f}%"
         lines.append(f"| {s['model']} | {s['mode']} | {s['n_attributed']} | "
                      + " | ".join(pct(s[f"share_{k}"]) for k in KNOBS)
                      + f" | {pct(s['share_none'])} | {_fmt(s['mean_best_recovery'])} | {inv} |")
     lines.append("")
-    lines.append("Shares are of attributed answers. `invalid` counts answers not attributed (no submission, unparseable, off-grid).")
+    lines.append("Shares are of attributed answers. `invalid` counts answers not attributed "
+                 "(errored/unscored sample, no submission, unparseable, off-grid, min>max, other); causes are in attribution_summary.csv.")
+    lines += ["", "## Reading the table (generated from the numbers above)", ""]
+    for s in summary:
+        if not s["n_attributed"]:
+            continue
+        shares = [(s[f"share_{k}"], k) for k in KNOBS]
+        top_share, top = max(shares, key=lambda x: (x[0], -KNOBS.index(x[1])))
+        lines.append(f"- {s['model']} {s['mode']}: of {s['n_attributed']} attributed answers, no single knob fixes "
+                     f"{100 * s['share_none']:.0f}%; the most frequent best single knob is {top} ({100 * top_share:.0f}%); "
+                     f"mean best-knob recovery {s['mean_best_recovery']:.3f}.")
     if extra_note:
         lines += ["", extra_note]
     path.write_text("\n".join(lines) + "\n")
 
 
 SUMMARY_COLS = (["model", "mode", "n_answers", "n_attributed", "n_not_needed"]
-                + [f"n_invalid_{c}" for c in CAUSES] + [f"share_{k}" for k in KNOBS]
+                + [f"n_invalid_{c}" for c in CAUSES] + ["n_invalid_errored", "errored_causes"] + [f"share_{k}" for k in KNOBS]
                 + ["share_none", "mean_best_recovery", "n_skipped_invalid_copies"])
 
 
