@@ -482,6 +482,7 @@ Update this table at each gate, and keep the history.
     - A separate "extended" table includes the extra models, labelled "post-freeze addition".
     - gpt-oss-120b must be serving by about 16:15, or it is dropped. **It made it:** the endpoint answered at 16:05, and its run (both modes, 3 epochs, the `frozen-v1` tasks and grader) launched at 16:05 into `logs-extra/`. It is listed in `models_extra.txt` as `openai-api/cbgptoss120/gpt-oss-120b --max-tokens 8192` (commit 3b7b712).
     - **Serving:** `openai/gpt-oss-120b` at revision b5c939de, on one H100 with vLLM 0.34.0, `--max-model-len 32768` and the openai tool-call parser, on its own app `capacitybench-vllm-big` with `min_containers=0`. The serve spend was about $1.5 by 16:06, against a $15 cap. While cold, the endpoint answers with an HTTP 303 redirect, which Inspect's client follows.
+    - **The gpt-oss-120b run finished at 16:14:** both modes exited 0, with 72 scored samples each. Results are in A9's extended table (commit ee5c9bc). Every CapacityBench Modal app was stopped by about 16:15.
   - **Workstream C** (loss attribution and the search-pattern statistic) is taken by the implementation session, on branch `task-10-analysis`.
   - **Ruling: context-length failures count as invalid.** Two Qwen3-30B `loadtest` samples (`steady-rerank-large-t0.8-a0` in epoch 1, `burst-embed-small-t1.0-a0` in epoch 2) failed with HTTP 400, because the conversation passed 32,768 tokens. That is the `--max-model-len` of our vLLM serving config; Qwen3 itself supports more. They score 0 as invalid, like an answer with no submission, with cause `context_length`. Until the report fix lands, `report.py` drops errored samples.
   - **Sonnet 5.5 (post-freeze addition, `logs-extra/`) finished at 15:43:** `oneshot` mean score 0.734 (57 of 72 passed, 70 valid); `loadtest` 0.828 (63 of 72 passed). On point estimates, the order is the same in both modes: Opus > Sonnet > Haiku > gpt-oss-20b > Qwen3-30B. The CIs come from the extended report after the `report.py` fixes.
@@ -553,16 +554,26 @@ Update this table at each gate, and keep the history.
   - **Search pattern** (`results/search_pattern.md`):
     - The share of consecutive load tests that changed exactly one knob was 28% for Opus, 37% for Haiku, 46% for gpt-oss-20b, 52% for Qwen3-30B and 27% for Sonnet; 40% pooled over 1,841 pairs.
     - gpt-oss-20b and Qwen3-30B submitted a config they had never load-tested in 15% and 12% of samples; the Claude models did so in at most 1%.
-- **Extended table (post-freeze addition),** from `logs-extra/` on the same `frozen-v1` tasks, grader and prompt; it will be committed as `results/extended/`. These are not part of the pre-registered tests, and their pairwise p-values form a separate family from the pre-registered ones.
+- **Extended table (post-freeze addition),** from `logs-extra/` on the same `frozen-v1` tasks, grader and prompt, committed as `results/extended/` (commit ee5c9bc). These are not part of the pre-registered tests, and their pairwise p-values form a separate family from the pre-registered ones.
 
   | Model | Mode | Pass rate | Mean score [95% CI] | H1 median efficiency, passing | H4 overclaim |
   |---|---|---|---|---|---|
   | Sonnet 5.5 | `oneshot` | 0.79 | 0.734 [0.616, 0.833] | 0.987 | 21% |
   | Sonnet 5.5 | `loadtest` | 0.88 | 0.828 [0.717, 0.928] | 1.000 | 13% |
+  | gpt-oss-120b | `oneshot` | 0.07 | 0.047 [0.009, 0.093] | 0.671 | 93% |
+  | gpt-oss-120b | `loadtest` | 0.43 | 0.358 [0.228, 0.493] | 0.926 | 54% |
 
   - Sonnet's `loadtest` gain is +0.094 [−0.001, 0.198]; the CI touches 0.
+  - **gpt-oss-120b's `loadtest` gain is +0.311 [0.189, 0.440].**
+    - In `oneshot`, 24 of its 72 answers were invalid. Most were off-grid values (`max_batch_size` 8 or 2, `max_containers` 1 or 2); there were also 2 answers with a misspelled `scaleddown_window_s` field, and some with no submission.
+    - In `loadtest`, 8 of 72 were invalid, including 4 with no submission and 2 with no JSON.
+  - **Bigger is not better within the gpt-oss family here.** gpt-oss-20b scored above gpt-oss-120b in both modes:
+    - `oneshot`: +0.073 [0.021, 0.133], raw p 0.005, Holm 0.010 within the extended family;
+    - `loadtest`: +0.116 [0.029, 0.208], raw p 0.013, Holm 0.065.
+
+    This is an observation on 24 tasks with our serving setup (vLLM 0.34.0, the openai tool-call parser, 8,192 max tokens), not a claim about the model in general. gpt-oss-120b vs Qwen3-30B is not significant (raw p 0.32 in `oneshot` and 0.63 in `loadtest`). Opus, Sonnet and Haiku are each above gpt-oss-120b (raw p < 0.001).
   - Paired differences (raw p): Opus − Sonnet +0.175 [0.080, 0.289] in `oneshot` (p < 0.001) and +0.063 [0.005, 0.133] in `loadtest` (p = 0.027). Sonnet − Haiku +0.310 [0.148, 0.466] in `oneshot` (p < 0.001) and +0.201 [0.074, 0.322] in `loadtest` (p = 0.001).
-  - The order Opus > Sonnet > Haiku > gpt-oss-20b > Qwen3-30B holds in both modes. In `loadtest`, the Haiku–gpt-oss-20b and gpt-oss-20b–Qwen3-30B gaps are significant on raw p but not after the Holm correction (0.062 each).
+  - **Order:** on point estimates, Opus > Sonnet > Haiku > gpt-oss-20b > gpt-oss-120b > Qwen3-30B in both modes. Not every adjacent gap is significant. gpt-oss-120b vs Qwen3-30B is not. In `loadtest`, the Haiku–gpt-oss-20b and gpt-oss-20b–Qwen3-30B gaps are significant on raw p but not after the Holm correction in the pre-registered family (0.062 each).
 - **Calibration** (A6 outcome; one trace, one run; a consistency check, not an estimate of error rates): 11 of 12 per-target verdicts matched, but the one config that tests the p95 boundary disagreed on p95. The criterion committed in advance held (4 of 4 overall verdicts, same cost order), but three of those matches are fails on idle spend. Simulated p95 was 10–36% lower than real on every config. The cost error was −9.3% and −6.8% on the two configs that test billing.
 - **The free-form probe results** (`results/probe.md`, `results/probe.csv`). This is a probe, not a benchmark result: the 6 pilot tasks × the 4 frozen models, one sample each, scored on the held-out traces with off-grid values allowed.
 
@@ -603,7 +614,7 @@ Update this table at each gate, and keep the history.
   - the number of epochs the full run used (A8 epoch rule);
   - the calibration's scope and three deviations (A6): one trace and one run on CPU sleep containers, so a consistency check rather than an estimate of error rates; container and replay clocks on different hosts, with the skew not measured. The deviations: batch latencies of 500–1,500 ms instead of the planned 200–1,500 ms (not recorded in a commit message); the task built in its own module, not with `generate --calibration`; and a cold-start filter chosen after seeing the data, on 2 samples, on which the one p95 disagreement depends;
   - the 2 Qwen3-30B `loadtest` samples that hit the 32,768-token context limit of our vLLM serving config, not of the model, and score 0 as invalid (A8);
-  - the models added after the freeze (A8): Sonnet 5.5 and gpt-oss-120b were added after the frozen models' results were seen. No task, grader or prompt changed. They appear only in a separate extended table labelled "post-freeze addition"; the pre-registered tests use the 4 frozen models only;
+  - the models added after the freeze (A8): Sonnet 5.5 and gpt-oss-120b were added after the frozen models' results were seen. No task, grader or prompt changed. They appear only in a separate extended table labelled "post-freeze addition"; the pre-registered tests use the 4 frozen models only. The gpt-oss-120b logs carry code revision 3b7b712, not `frozen-v1` (2b0b2e6), so the report prints a revision warning for them. `git diff --stat 2b0b2e6 3b7b712` over the frozen files is empty, so the task set, grader and prompt are identical;
   - slot substitutions (0) and the G2 reserve swap (A8): all six tightness-1.5 tasks were replaced by tightness-0.6 reserves. The scored set therefore has no tightness-1.5 tasks (0.6 ×12, 0.8 ×6, 1.0 ×6), and A5's four tightness levels describe generation, not the scored set. The swap rule was registered in advance, but what triggered it, Opus's pilot efficiency of 0.981 among passing answers, bears on H1, so the scored set depends on pilot evidence about H1;
   - GPU coverage and the number of distinct oracle configs. After the swap: L4 14, A100-40GB 10, T4 0, with 15 distinct configs. No scored oracle uses the T4, the cheapest GPU per second;
   - knob concentration in the frozen set's oracles (A8 table): 23 of 24 use `max_containers` 4, 23 use `scaledown_window_s` 10, 22 use `wait_ms` 0, and 18 use `buffer_containers` 0. A fixed guess at those values is therefore often right. Most of the variation between oracles is in the GPU, batch size and `min_containers`, plus `buffer_containers` in 6 tasks;
