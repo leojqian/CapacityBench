@@ -44,7 +44,7 @@ Config search by simulation (Vidur, inference-fleet-sim) and grading against a s
 - a budget of load tests, graded on traffic the agent never sees;
 - non-LLM baselines, so scores have a scale.
 
-We froze and hashed the tasks, grader, prompt and model list, and registered our hypotheses, before any scored run.
+We froze and hashed the tasks, grader, prompt and model list, and registered our hypotheses, before the full run. A 6-task pilot came first; all 6 tasks stayed in the set.
 
 ## Tasks
 
@@ -52,7 +52,7 @@ We froze and hashed the tasks, grader, prompt and model list, and registered our
 
 Answers come from a published grid of 5,184 configs. An off-grid answer scores 0.
 
-We kept a task only if it separates agents: the naive and over-provisioned configs must fail or cost at least twice the oracle, and an estimated 1–40% of the grid must pass. We threw out 141 of 199 generated tasks. In 18 of the 24, the oracle scales to 2–4 containers.
+We kept a task only if it separates agents: the naive config must fail or cost at least 2× the oracle, the over-provisioned config must fail or cost at least 2.5×, and an estimated 1–40% of the grid must pass. We threw out 141 of 199 generated tasks. In 18 of the 24, the oracle scales to 2–4 containers.
 
 Example (`burst-rerank-large-t0.6-a1`): a reranker sits near idle, then gets two bursts of about 100 requests per second. The oracle runs one warm L4 with batch 32 and no buffer. One Qwen3-30B answer kept 2 warm containers plus 2 buffer containers. It passed, at 3.5× the cost, and scored 0.29.
 
@@ -90,7 +90,7 @@ Mean score with a 95% bootstrap CI over the 24 tasks, 3 runs each, under our sta
 - **gpt-oss-120b (post-freeze) scored below gpt-oss-20b,** significant after Holm in `oneshot` only. A third of its `oneshot` answers were invalid, mostly off-grid.
 - **Opus is near the ceiling:** 68 of 72 `oneshot` runs pass.
 
-Hypotheses: H1 (agents overspend) not supported. H2 (burst is hardest) not supported. H3 (load tests help stronger models more) not supported. H4 (agents overclaim) supported in 5 of 8 cells. H5 (Opus beats Haiku) supported in both modes. H6 (Opus beats the heuristic) yes, but the heuristic passes only 2 of 24 tasks.
+Hypotheses: H1 (agents overspend) not supported. H2 (burst is hardest) not supported. H3 (load tests help every model, stronger ones more) not supported. H4 (agents overclaim) supported in 5 of 8 cells. H5 (Opus beats Haiku) supported in both modes. H6 (Opus beats the heuristic) yes, but the heuristic passes only 2 of 24 tasks.
 
 **Caveat.** Our latency scale is synthetic. When we made every batch 45 or 90 ms slower and raised the targets to match, Opus's lead over Haiku was no longer detectable on the 15 or 8 tasks left. That's inconclusive, not a reversal.
 
