@@ -203,7 +203,7 @@ Each task is a written description containing:
   - `embed-small`, whose cold starts were measured on real Modal GPUs at the start of the event. Its batch times were measured too, but they came out 3–5× faster than the invented table, and the team kept the invented table, so its speeds are synthetic;
   - `rerank-large`, which is synthetic and labelled that way.
 - **Prices.** Cost per second for each GPU type, taken from Modal's real price list on the day, with the date recorded.
-- **Traffic shape.** One of three: "steady at 4–120 per second", "a daily cycle", or "almost nothing, then two sudden bursts of 20–150 per second". This is a description, not the exact traffic. The rates are spread so that some tasks need one container and others need many. With the first, lower rates, one container handled every task's traffic and every scenario had the same best config, so scaling was never tested. With the wider rates, the best config grows to 2–4 containers at peak in 14 of the 24 tasks.
+- **Traffic shape.** One of three: "steady at 4–120 per second", "a daily cycle", or "almost nothing, then two sudden bursts of 20–150 per second". This is a description, not the exact traffic. The rates are spread so that some tasks need one container and others need many. With the first, lower rates, one container handled every task's traffic and every scenario had the same best config, so scaling was never tested. With the wider rates, the best config grows to 2–4 containers at peak in 18 of the 24 final tasks.
 - **Targets.**
   - a p95 limit;
   - at least 99.5% of requests served (almost none dropped);

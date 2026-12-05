@@ -312,7 +312,7 @@ Update this table at each gate, and keep the history.
 | Experts would agree on tasks | Optimum follows from stated semantics; real Modal list prices; one profile's cold starts measured on real GPUs (latency tables synthetic) | Supported if the semantics are fully in the prompt | G2 prompt review, plus a 15-minute review of the semantics paragraph by a Modal engineer at the event |
 | Grader trustworthy | Checks: M/D/1, Erlang C, oracle equals exhaustive search, bound valid on passing configs, exact fail-fast. Two spec bugs found and fixed before any code: interpolated p95 (fail-fast was inexact and drops gave NaN) and a buffer that never shut down.<br>Independent simulator review at the event:<ul><li>Erlang C P(wait) 0.598 against 0.596, p95 wait +3.1%;</li><li>M/D/1 mean latency 302 against 300 ms;</li><li>exact fail-fast: 0 mismatches in a one-ulp boundary sweep over 360 runs;</li><li>lower bound: 0 violations in 360 configs;</li><li>buffer scale-down: 0 violations over the grid;</li><li>warm-up billing hand-traced exactly.</li></ul>Oracle tests: all 14 in `test_oracle.py` pass, 6 of them on the real simulator, including `test_pruned_equals_exhaustive`. Two were checked by breaking the code on purpose: the tie-break test fails if the stop rule is `LB >= best`, and the re-simulation test fails if aborted runs are not re-simulated.<br>Independent oracle review at the event:<ul><li>the bound is proven valid on the mean of 5 full simulations for every config that passes ≥ 4 of 5;</li><li>0 violations in 1,178 passing configs (30 of them passed exactly 4 of 5; the largest LB ÷ mean cost was 1.0);</li><li>the stop rule gives exactly the exhaustive-search answer;</li><li>results are the same across worker counts, `n_min` counts only measured arrivals, and re-simulation cannot miss an aborted seed.</li></ul> | Supported | — |
 | Compute fits the clock | A throwaway pre-event prototype of the A5 simulator (not in the repo):<ul><li>17–32 ms per 7,491-request trace.</li><li>One oracle search took 13–62 s on one core.</li><li>The bound pruned about 58% of the 5,184 configs.</li><li>Tasks with no passing config cost the full grid (23–81 s); the 1-seed screen rejects them before the oracle.</li></ul>About 35 oracle searches fit in minutes on 10 cores.<br>The real code at G1: the oracle took 12–46 s per full-grid task on one core (`embed-small`, first traffic ranges: steady 45 s with 2,592 configs evaluated, burst 12 s, diurnal 27 s, infeasible tasks 12–46 s; pruning skips about half the grid, and 42–50% of the grid is evaluated on feasible tasks; a fail-fast simulation of a ~7k-request trace takes about 23 ms), and the simulator ran 220–420 simulations per second on one core of a heavily loaded machine (load average 26 on 14 cores). | Supported at the first traffic ranges. The widest traces at the new ranges have about 5× more requests. | Generation wall time at the new ranges (A5 fallback) |
-| Separates models | Settings interact; difficulty is tunable; 8 reserve tasks allow a swap at G2 without regenerating | Pending | G2 pilot; H5 |
+| Separates models | Settings interact; difficulty is tunable; 8 reserve tasks allow a swap at G2 without regenerating.<br>G2 pilot (1 epoch, 6 tasks at tightness 0.8): Opus passed 6 of 6 (mean efficiency 0.981), Qwen3-30B 0 of 6. The swap rule fired and replaced the six tightness-1.5 tasks with tighter reserves. | Partly supported (pilot only) | Full run; H5 |
 | Cheap and fast | `test_runtime_budget` (under 0.25 s per 7,500-request trace) passed at G1, at 18–30 ms per trace; no sandbox | Supported | — |
 | Realistic | Modal's real setting names, batching rule and buffer semantics; list prices fetched 2026-12-05; simplified autoscaler | Partial: simulation | G1 GPU measurement; G3 calibration (required) |
 | Re-runnable on the same traffic | Exact numpy pin; per-trace sha256; the grader refuses on a mismatch | Pending | Fresh-clone rerun |
@@ -402,6 +402,56 @@ Update this table at each gate, and keep the history.
   - **The `max_containers` cap binds in 3 of 24:** `burst-embed-small-t0.8-a4`, `burst-embed-small-t0.6-a11` and `steady-rerank-large-t0.6-a2`. There the oracle caps the fleet on purpose and accepts queueing, because a higher cap would cost more.
   - In the other 21 tasks the cap does not bind, so 4, 8 and 16 cost the same, and the tie goes to the smallest value. The widened ranges (A5) therefore fixed scaling, while the cap is mostly a free choice.
   - **The grader's mean cost now uses `np.mean`, like the oracle's,** so the oracle's own answer scores exactly 1.0 on any Python version.
+- G2 pilot, reserve swap and freeze, 2026-12-05 (about 15:14–15:22):
+  - **The pilot found and fixed a bug in the Inspect task's default path before the freeze.** `inspect eval` builds the task with `capacitybench/` as its working directory, so the default `tasks_path="data/tasks.jsonl"` was not found, and every model crashed (about 15:14). The smoke tests had passed an absolute path, which is why they missed it. Relative paths now resolve from the repo root, a new test covers this, and 115 tests pass. The pilot was relaunched at about 15:17.
+  - **Task 5 review: approved,** with no Critical or Important findings; its Minors are deferred to the final review.
+  - **Pilot results** (1 epoch, the first 6 tasks, all at tightness 0.8):
+    - Opus, `oneshot`: 6 of 6 passed, with a mean efficiency of 0.981 among passing answers; the exact oracle config on 4 of 6;
+    - Opus, `loadtest`: 1 of 1 passed (`steady-embed-small-t0.8-a4`), efficiency 1.0, using 5 `load_test` calls;
+    - Qwen3-30B, `oneshot`: 0 of 6 passed. All 6 answers were valid but failed on the held-out traces.
+  - **The swap rule fired** (Opus's 0.981 > 0.9). Each tightness-1.5 task was replaced by the reserve with the same scenario and profile; all 8 reserves fail the heuristic. Ruling: swap all six, since the rule names no count; ties go to the tighter reserve, then the lower reserve index. Which tasks to swap was decided without pilot scores, and all 6 pilot tasks stayed in the set.
+    - `steady-embed-small-t1.5-a0` → `steady-embed-small-t0.6-r6-a0`
+    - `steady-rerank-large-t1.5-a0` → `steady-rerank-large-t0.6-r7-a5`
+    - `diurnal-embed-small-t1.5-a0` → `diurnal-embed-small-t0.6-r4-a3`
+    - `diurnal-rerank-large-t1.5-a1` → `diurnal-rerank-large-t0.6-r3-a2`
+    - `burst-embed-small-t1.5-a0` → `burst-embed-small-t0.6-r0-a10`
+    - `burst-rerank-large-t1.5-a0` → `burst-rerank-large-t0.6-r1-a4`
+    - Unused reserves: `burst-embed-small-t0.8-r2-a19` and `diurnal-rerank-large-t0.6-r5-a12`.
+  - **The set after the swap:**
+    - `--check` finds 0 problems, and all 360 trace hashes match;
+    - all 24 oracles pass at least 4 of 5 held-out traces; 4 pass exactly 4, three of them swapped-in reserves; the mean is 4.83;
+    - the heuristic passes 8% (mean score 0.058), and random passes 3%;
+    - oracle GPUs: L4 14, A100-40GB 10, T4 0. The only T4 oracle was a tightness-1.5 task;
+    - 15 distinct oracle configs;
+    - tightness: 0.6 in 12 tasks, 0.8 in 6, 1.0 in 6, and none at 1.5;
+    - all 24 oracle answers grade 1.0 through the grade CLI, and 115 tests pass.
+  - **API cost estimate from the pilot's tokens:** Opus about $0.09 per `oneshot` sample and $0.10 per `loadtest` sample, so about $15–20 for the full run at 3 epochs; Haiku under $1.
+  - **Freeze:** the sha256 of `data/tasks.jsonl` is `ad88c3795b426be11faccf349192d7992cb4980ff0d9d655f11483dec503e9e5`. The `frozen-v1` tag follows a 2-sample `gpt-oss-20b` check, because gpt-oss had not yet run through Inspect and its `models.txt` flags freeze with the tag.
+- Recheck on the frozen set, 2026-12-05 (about 15:25), at sha `ad88c379…e9e5`, by the same method as the 15:10 scaling check:
+  - **Scaling:** the oracle's fleet peaks at 2–4 containers in 18 of 24 tasks, up from 14. All 6 tasks swapped out ran one container; of the 6 reserves swapped in, 4 scale and 2 run one container.
+    - One container: `steady-embed-small-t0.8-a4`, `steady-rerank-large-t0.8-a0`, `steady-rerank-large-t1.0-a2`, `diurnal-rerank-large-t1.0-a5`, `diurnal-rerank-large-t0.6-r3-a2` and `burst-rerank-large-t0.6-r1-a4`.
+    - The cap binds (peak = `max_containers` = 4) in 3 tasks: `burst-embed-small-t0.8-a4`, `steady-rerank-large-t0.6-a2` and `burst-embed-small-t0.6-a11`.
+  - **Knob values across the 24 oracles** (15 distinct configs):
+
+    | Knob | Values (number of tasks) |
+    |---|---|
+    | `gpu` | L4 14, A100-40GB 10 |
+    | `max_batch_size` | 16 ×12, 32 ×7, 4 ×4, 1 ×1 |
+    | `wait_ms` | 0 ×22, 20 ×2 |
+    | `min_containers` | 1 ×15, 0 ×5, 2 ×4 |
+    | `buffer_containers` | 0 ×18, 1 ×6 |
+    | `max_containers` | 4 ×23, 8 ×1 |
+    | `scaledown_window_s` | 10 ×23, 180 ×1 |
+- G3, 2026-12-05 (15:26):
+  - **The full run launched at 15:26:06 at `frozen-v1`:** 4 models × 2 modes × 24 tasks × 3 epochs. It launched before 16:00, so it keeps 3 epochs. Opus and Haiku started at once; Qwen and gpt-oss start when their endpoints answer, after a cold start of about 4 minutes.
+  - **The tag `frozen-v1` is on commit 2b0b2e6,** which adds the README freeze section. The data were frozen at 4478743. The tag and `impl/capacitybench` are pushed.
+  - **gpt-oss pre-freeze check:** two samples ran end to end; the submit tool and the scorer both worked. Both answers were off-grid (`max_batch_size` 8), so they score 0 as invalid. That is a model result, and its `models.txt` flags are unchanged.
+  - **The Modal calibration is not cut,** because its trigger is a launch after about 16:10. This supersedes the earlier expectation that it would be cut.
+    - It runs on branch `task-9-calibration`, capped at $10 and expected to cost under $2.
+    - It uses CPU apps named `capacitybench-calib-*`, which it stops by name. It never runs the teardown script, which would stop the vLLM endpoints mid-run.
+    - Its profile and task live in `data/calibration/`, so no frozen file changes.
+    - If Modal produces no measurements by 16:35, it stops and A9 reports the gap.
+    - The pass criterion in A6 has been unchanged since the first commit (ce7fc79) and is identical at `frozen-v1`.
 
 **Decision rules at the gates.** The clock is wall time on 2026-12-05. Submission is due at 18:00, and we submit by 17:45.
 
@@ -417,7 +467,7 @@ Update this table at each gate, and keep the history.
 | G2 (15:45) | Pipeline not ready to freeze | The freeze may slip to 16:20 at the latest. A full run launched after 16:00 uses 2 epochs; one launched after 16:20 uses 1 epoch in both modes. Cut epochs rather than move the write-up or the 17:45 submission. |
 | G2 (15:45) | No open-weight model is serving on Modal | Run the API models only; A9 says so |
 | Any gate | Modal spend over $120, or an app left deployed | Stop all non-required Modal work, and run the teardown script |
-| G3 (full run launched, 15:50–16:20) | The full run launches after about 16:10 | Cut the Modal calibration (Task 9); A9 states it as a limitation. This is the default, since the build is about an hour behind. |
+| G3 (full run launched, 15:50–16:20) | The full run launches after about 16:10 | Cut the Modal calibration (Task 9); A9 states it as a limitation. Did not fire: the full run launched at 15:26, so the calibration runs. |
 | G3 (full run launched, 15:50–16:20) | Calibration verdicts disagree with the simulator | Narrow the realism claim in A9 to simulator-internal results |
 | G3 | Docker is unavailable | Skip the `loadtest+python` ablation; keep it as a stated limitation |
 
@@ -429,16 +479,16 @@ Update this table at each gate, and keep the history.
 - **Calibration:** the verdicts and relative errors.
 - **The free-form probe results.**
 - **Disclosures:**
-  - the IDs of the 6 pilot tasks, which were seen before the freeze and are never swapped out;
+  - the IDs of the 6 pilot tasks, which were seen before the freeze and are never swapped out: `steady-embed-small-t0.8-a4`, `steady-rerank-large-t0.8-a0`, `diurnal-embed-small-t0.8-a0`, `diurnal-rerank-large-t0.8-a0`, `burst-embed-small-t0.8-a4` and `burst-rerank-large-t0.8-a1`. They are also the free-form probe's 6 tasks;
   - the oracle's held-out pass rate across tasks;
   - the GPU measurement (A5 outcome): `BAAI/bge-small-en-v1.5` ran at 3–26 ms per batch, 3–5× faster than the synthetic `embed-small` table, and the synthetic table was kept, for the reasons in A5. Only the measured cold starts are used (T4 18.2 s, L4 13.1 s, A100 15.2 s; median of 3; `data/measured/embed_small.json`). Modal served the A100-40GB request on an A100-SXM4-80GB, so that cold start comes from the larger card;
   - that acceptance checks 2 and 3 used the naive and over-provision configs' held-out results, so those two baselines' held-out scores are filtered by construction;
   - which traffic-range set the generator used (A5), and that the ranges were widened before the freeze because at the first ranges every scenario had the same oracle;
   - the number of epochs the full run used (A8 epoch rule);
-  - any slot substitutions or reserve swaps;
-  - GPU coverage and the number of distinct oracle configs (L4 16, A100-40GB 7, T4 1; 16 distinct);
-  - knob concentration in the oracles: 23 of 24 use `max_containers` 4, 22 use `wait_ms` 0, 22 use `scaledown_window_s` 10, and 20 use `buffer_containers` 0. A fixed guess at those values is therefore often right, and most of the variation between oracles is in the GPU, batch size and `min_containers`;
-  - how much the oracle scales: autoscaling matters in 14 of 24 tasks, where the oracle's fleet peaks at 2–4 containers. The `max_containers` cap binds in 3 of 24. In the rest, any cap at or above the peak costs the same, and ties break to the smallest grid value;
+  - slot substitutions (0) and the G2 reserve swap (A8): all six tightness-1.5 tasks were replaced by tightness-0.6 reserves. The scored set therefore has no tightness-1.5 tasks (0.6 ×12, 0.8 ×6, 1.0 ×6), and A5's four tightness levels describe generation, not the scored set;
+  - GPU coverage and the number of distinct oracle configs. After the swap: L4 14, A100-40GB 10, T4 0, with 15 distinct configs. No scored oracle uses the T4, the cheapest GPU per second;
+  - knob concentration in the frozen set's oracles (A8 table): 23 of 24 use `max_containers` 4, 23 use `scaledown_window_s` 10, 22 use `wait_ms` 0, and 18 use `buffer_containers` 0. A fixed guess at those values is therefore often right. Most of the variation between oracles is in the GPU, batch size and `min_containers`, plus `buffer_containers` in 6 tasks;
+  - how much the oracle scales: on the frozen set, the oracle's fleet peaks at 2–4 containers in 18 of 24 tasks, and the `max_containers` cap binds in 3. In the rest, any cap at or above the peak costs the same, and ties go to the smallest grid value;
   - Modal spend.
 
 **Limitations:**
