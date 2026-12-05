@@ -54,3 +54,38 @@ def tiny_task(hand_gpu, tiny_space) -> TaskSpec:
         heldout_seeds=[derive_seed(tid, "heldout", i) for i in range(5)],
         validation_seeds=[derive_seed(tid, "validation", i) for i in range(5)],
     )
+
+
+HAND_PASSING_CONFIG = dict(
+    gpu="HAND", max_batch_size=16, wait_ms=20, min_containers=1,
+    buffer_containers=0, max_containers=8, scaledown_window_s=60,
+)
+
+
+@pytest.fixture
+def tiny_task_with_oracle(tiny_task) -> TaskSpec:
+    """tiny_task plus trace hashes for every seed and an OracleResult from a hand-picked passing config.
+
+    The oracle config is not optimal; grader tests only need its held-out cost. Needs traffic and sim.
+    """
+    import hashlib
+
+    from capacitybench.grade import evaluate
+    from capacitybench.schema import Config, OracleResult
+    from capacitybench.sim import meets
+    from capacitybench.traffic import arrivals
+
+    seeds = [tiny_task.dev_seed, *tiny_task.oracle_seeds, *tiny_task.heldout_seeds, *tiny_task.validation_seeds]
+    hashes = {s: hashlib.sha256(arrivals(tiny_task.traffic, s).tobytes()).hexdigest() for s in seeds}
+    task = tiny_task.model_copy(update={"trace_sha256": hashes})
+    cfg = Config(**HAND_PASSING_CONFIG)
+    held = evaluate(task, cfg, task.heldout_seeds)
+    orc = evaluate(task, cfg, task.oracle_seeds)
+    oracle = OracleResult(
+        config=cfg,
+        oracle_cost_usd=sum(r.cost_usd for r in orc) / len(orc),
+        heldout_cost_usd=sum(r.cost_usd for r in held) / len(held),
+        heldout_passes=sum(all(meets(task, r).values()) for r in held),
+        evaluated=1,
+    )
+    return task.model_copy(update={"oracle": oracle})
