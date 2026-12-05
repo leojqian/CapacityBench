@@ -43,7 +43,7 @@ Source: `results/summary.csv`, `results/paired_diffs.csv`, `results/report_outpu
 bash scripts/reproduce.sh
 ```
 
-It creates a Python 3.11 venv from the lock file, runs the tests, verifies the frozen task set, regenerates every results table from the committed logs and compares them byte for byte with `results/`, and re-grades the oracle answers. It needs no API keys. `bash scripts/reproduce.sh --live` also runs a 2-task Haiku eval if `ANTHROPIC_API_KEY` is set. The individual commands are under [Step by step](#step-by-step).
+It creates a Python 3.11 venv from the lock file, runs the tests, verifies the frozen task set, regenerates the three results CSVs (summary, paired differences, invalid causes) for the main and post-freeze sets from the committed logs and compares them byte for byte with `results/` and `results/extended/`, and re-grades the oracle answers. It needs no API keys. `bash scripts/reproduce.sh --live` also runs a 2-task Haiku eval if `ANTHROPIC_API_KEY` is set. The individual commands are under [Step by step](#step-by-step).
 
 ## How CapacityBench meets the judging criteria
 
