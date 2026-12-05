@@ -1,0 +1,16 @@
+model,mode,cause,count
+anthropic/claude-haiku-5-5,oneshot,"max_batch_size=2 is not one of [1, 4, 16, 32]",1
+anthropic/claude-haiku-5-5,oneshot,"max_batch_size=8 is not one of [1, 4, 16, 32]",3
+anthropic/claude-haiku-5-5,oneshot,"max_containers=2 is not one of [4, 8, 16]",1
+anthropic/claude-haiku-5-5,oneshot,"min_containers=3 is not one of [0, 1, 2, 4]",1
+openai-api/cbgptoss/gpt-oss-20b,loadtest,"max_batch_size=8 is not one of [1, 4, 16, 32]",1
+openai-api/cbgptoss/gpt-oss-20b,loadtest,no submission,4
+openai-api/cbgptoss/gpt-oss-20b,oneshot,"max_batch_size=2 is not one of [1, 4, 16, 32]",7
+openai-api/cbgptoss/gpt-oss-20b,oneshot,"max_batch_size=8 is not one of [1, 4, 16, 32]",10
+openai-api/cbgptoss/gpt-oss-20b,oneshot,"max_containers=2 is not one of [4, 8, 16]",2
+openai-api/cbgptoss/gpt-oss-20b,oneshot,"min_containers=6 is not one of [0, 1, 2, 4]",2
+openai-api/cbgptoss/gpt-oss-20b,oneshot,no submission,1
+openai-api/cbqwen/qwen3-30b-a3b,loadtest,error:context_length,2
+openai-api/cbqwen/qwen3-30b-a3b,loadtest,"max_batch_size=8 is not one of [1, 4, 16, 32]",1
+openai-api/cbqwen/qwen3-30b-a3b,loadtest,"max_containers=2 is not one of [4, 8, 16]",1
+openai-api/cbqwen/qwen3-30b-a3b,loadtest,no submission,3
