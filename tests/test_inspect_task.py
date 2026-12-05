@@ -2,6 +2,7 @@
 tests use small fakes (`fake_backends`) injected through inspect_task's lazy accessors."""
 import json
 import math
+import re
 import tempfile
 from types import SimpleNamespace
 
@@ -157,6 +158,7 @@ def test_prompt_hides_secrets(task_with_oracle):
         assert json.dumps(t.oracle.config.model_dump()) not in p
         assert "0.123456" not in p and "0.234567" not in p
         assert "sha256" not in p
+        assert not re.search(r"\d{10}", p)
     p = render(t, "loadtest", 8)
     for needle in ("batching", "buffer", "warm-up", "Billing", "timeout_ms = 30000", "pass", "score =", "nearest-rank", "load_test"):
         assert needle in p
@@ -167,7 +169,38 @@ def test_sample_metadata_and_no_leak_in_input(backends, tasks_file, task_with_or
     t = it.capacitybench(tasks_path=tasks_file)
     s = t.dataset[0]
     assert s.id == task_with_oracle.task_id
-    assert set(s.metadata) == {"task_id", "scenario", "profile", "tightness"}
+    assert set(s.metadata) == {"task_id", "scenario", "profile", "tightness", "tasks_path"}
     assert t.message_limit == 30 and t.epochs == 3
     assert it.capacitybench(mode="oneshot", tasks_path=tasks_file).message_limit == 6
     assert str(task_with_oracle.heldout_seeds[0]) not in s.input
+
+
+def test_grader_exception_scored_invalid(backends, tasks_file, monkeypatch):
+    def boom(task, raw):
+        raise KeyError("x")
+
+    g = SimpleNamespace(AnswerError=AnswerError, parse_answer=_parse, grade=boom)
+    monkeypatch.setattr(it, "_grade", lambda: g)
+    s = _run(tasks_file, [_submit("{}")], mode="oneshot")
+    sc = s.scores["capacity_scorer"]
+    assert sc.value["valid"] == 0.0 and sc.metadata["error"].startswith("grader exception: KeyError")
+
+
+def test_trace_mismatch_reraised(backends, tasks_file, monkeypatch):
+    class TraceMismatchError(Exception):
+        pass
+
+    def boom(task, raw):
+        raise TraceMismatchError("hash")
+
+    g = SimpleNamespace(AnswerError=AnswerError, parse_answer=_parse, grade=boom, TraceMismatchError=TraceMismatchError)
+    monkeypatch.setattr(it, "_grade", lambda: g)
+    t = it.capacitybench(mode="oneshot", tasks_path=tasks_file, epochs=1)
+    model = get_model("mockllm/model", custom_outputs=[_submit("{}")])
+    log = inspect_eval(t, model=model, display="none", log_dir=tempfile.mkdtemp())[0]
+    assert log.status == "error"
+
+
+def test_lazy_reload_in_fresh_process(backends, tasks_file, task_with_oracle):
+    it._TASKS.clear()
+    assert it._spec(task_with_oracle.task_id, tasks_file).task_id == task_with_oracle.task_id

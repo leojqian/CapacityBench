@@ -53,11 +53,20 @@ def load_tasks(path: str) -> list[TaskSpec]:
     return [TaskSpec.model_validate_json(ln) for ln in Path(path).read_text().splitlines() if ln.strip()]
 
 
+def _spec(task_id: str, tasks_path: str | None) -> TaskSpec:
+    """Look up a TaskSpec; reload from tasks_path in a fresh process (inspect score, eval-retry)."""
+    if task_id not in _TASKS and tasks_path:
+        for t in load_tasks(tasks_path):
+            _TASKS[t.task_id] = t
+    return _TASKS[task_id]
+
+
 @solver
 def init_store(budget: int) -> Solver:
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         store().set("task_id", state.sample_id)
         store().set("budget", budget)
+        store().set("tasks_path", (state.metadata or {}).get("tasks_path"))
         store().set(CALLS_KEY, 0)
         return state
 
@@ -83,7 +92,7 @@ def load_test() -> Tool:
             Invalid configs return the reason and do not use up the budget.
         """
         st = store()
-        spec = _TASKS[st.get("task_id")]
+        spec = _spec(st.get("task_id"), st.get("tasks_path"))
         budget = st.get("budget")
         used = st.get(CALLS_KEY, 0)
         grade, sim = _grade(), _sim()
@@ -142,9 +151,20 @@ def _predicted_pass(raw: str) -> bool | None:
 @scorer(metrics={k: [mean(), stderr()] for k in SCORE_KEYS})
 def capacity_scorer():
     async def score(state: TaskState, target: Target) -> Score:
-        spec = _TASKS[str(state.sample_id)]
+        spec = _spec(str(state.sample_id), (state.metadata or {}).get("tasks_path"))
         raw = _submitted_answer(state)
-        res = _no_submission() if raw is None else _grade().grade(spec, raw)
+        if raw is None:
+            res = _no_submission()
+        else:
+            g = _grade()
+            try:
+                res = g.grade(spec, raw)
+            except getattr(g, "TraceMismatchError", ()):
+                raise  # a trace-hash mismatch must fail loudly, never be scored
+            except Exception as e:
+                res = _no_submission().model_copy(
+                    update={"error": f"grader exception: {type(e).__name__}: {e}"}
+                )
         value = {
             "score": float(res.score),
             "passed": float(res.passed),
@@ -187,6 +207,7 @@ def capacitybench(
                     "scenario": t.scenario,
                     "profile": t.profile,
                     "tightness": _tightness(t.task_id),
+                    "tasks_path": tasks_path,
                 },
             )
         )
