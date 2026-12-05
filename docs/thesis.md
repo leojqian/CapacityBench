@@ -461,6 +461,7 @@ Update this table at each gate, and keep the history.
     - gpt-oss-120b must be serving by about 16:15, or it is dropped.
   - **Workstream C** (loss attribution and the search-pattern statistic) is taken by the implementation session, on branch `task-10-analysis`.
   - **Ruling: context-length failures count as invalid.** Two Qwen3-30B `loadtest` samples (`steady-rerank-large-t0.8-a0` in epoch 1, `burst-embed-small-t1.0-a0` in epoch 2) failed with HTTP 400, because the conversation passed 32,768 tokens. That is the `--max-model-len` of our vLLM serving config; Qwen3 itself supports more. They score 0 as invalid, like an answer with no submission, with cause `context_length`. Until the report fix lands, `report.py` drops errored samples.
+  - **Sonnet 5.5 (post-freeze addition, `logs-extra/`) finished at 15:43:** `oneshot` mean score 0.734 (57 of 72 passed, 70 valid); `loadtest` 0.828 (63 of 72 passed). On point estimates, the order is the same in both modes: Opus > Sonnet > Haiku > gpt-oss-20b > Qwen3-30B. The CIs come from the extended report after the `report.py` fixes.
 
 **Decision rules at the gates.** The clock is wall time on 2026-12-05. Submission is due at 18:00, and we submit by 17:45.
 
