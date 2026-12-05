@@ -1,3 +1,4 @@
 # Models added AFTER the frozen-v1 freeze (task set and grader unchanged). Not part of the pre-registered set;
 # reported separately and disclosed in thesis A9. Same format as models.txt.
 anthropic/claude-sonnet-5-5 --max-tokens 16000
+openai-api/cbgptoss120/gpt-oss-120b --max-tokens 8192
