@@ -2,15 +2,17 @@
 
 Entry for the **Systems track (Modal)** of the Frontier AI Evals Hackathon at Cornell, 2026-12-05. Team: dridteam.
 
-**The claim.** Infrastructure benchmarks grade whether a service *works*. In production, the costly mistakes are services that work but are *provisioned wrongly*: too much capacity pays for idle GPUs, and too little misses the latency target when a burst arrives. CapacityBench gives an agent a batched inference endpoint, its GPU menu with Modal's list prices, a description of its traffic and three targets (p95 latency, served fraction, idle spend). The agent picks a Modal deployment config with Modal's own setting names: the GPU, `@modal.batched(max_batch_size, wait_ms)`, `min_containers`, `buffer_containers`, `max_containers` and `scaledown_window`. A deterministic simulator grades that config on 5 traffic traces the agent never saw, against the exact cheapest config on the grid that passes (the *oracle*):
+**The claim.** Infrastructure benchmarks grade whether a service *works*. In production, the costly mistakes are services that work but are *provisioned wrongly*: too much capacity pays for idle GPUs, and too little misses the latency target when a burst arrives. CapacityBench gives an agent a batched inference endpoint, its GPU menu with Modal's list prices, a description of its traffic and three targets (p95 latency, served fraction, idle spend).
+
+The agent picks a Modal deployment config with Modal's own setting names: the GPU, `@modal.batched(max_batch_size, wait_ms)`, `min_containers`, `buffer_containers`, `max_containers` and `scaledown_window`. A deterministic simulator grades that config on 5 traffic traces the agent never saw, against the cheapest config on the grid that passes (the *oracle*, chosen on separate seeds):
 
 `score = passed × min(1, oracle held-out cost ÷ agent held-out cost)`
 
-*Passed* means every target met on at least 4 of the 5 held-out traces. So 1.0 means "passed at the lowest possible cost", and 0.5 means "passed, but paid twice the oracle's cost". There is no LLM anywhere in grading.
+*Passed* means every target met on at least 4 of the 5 held-out traces. So 1.0 means "passed at or below the oracle's cost", and 0.5 means "passed, but paid twice the oracle's cost". There is no LLM anywhere in grading.
 
 ## Headline result
 
-**Claude Opus 5.5 lands close to the optimum (0.91). The open-weight models we served mostly fail when they plan from the spec alone (0.02–0.12), and recover partly when they can load-test.** Pre-registered run at tag `frozen-v1`: 4 models × 2 modes × 24 tasks × 3 epochs. Mean score, with a 95% bootstrap CI over the 24 tasks.
+**Claude Opus 5.5 lands close to the optimum (0.91). The open-weight models we served mostly fail when they plan from the spec alone (0.02–0.12), and recover partly when they can load-test.** Pre-registered run at tag `frozen-v1`: 4 models × 2 modes × 24 tasks × 3 epochs. Mean score, with a 95% bootstrap CI over the 24 tasks. Opus is near the ceiling on this 24-task set (68 of 72 `oneshot` samples pass), and scores are defined by our simulator, which is not Modal (see [Limitations](#limitations)).
 
 | Model | `oneshot` (plan from the spec) | `loadtest` (+ 8 load tests on one visible trace) |
 |---|---|---|
@@ -32,7 +34,8 @@ Source: `results/summary.csv`, `results/paired_diffs.csv`, `results/report_outpu
 | gpt-oss-120b (post-freeze) | 0.047 [0.009, 0.093] | 0.358 [0.228, 0.493] |
 
 - Order by mean score, both modes: Opus > Sonnet > Haiku > gpt-oss-20b > gpt-oss-120b > Qwen3-30B.
-- **gpt-oss-120b scored below gpt-oss-20b in both modes, significant after Holm correction in `oneshot` only** (`oneshot` +0.073 for 20b, p = 0.005, Holm 0.010; `loadtest` +0.116, p = 0.013, Holm 0.065). A third of its `oneshot` answers (24 of 72) were invalid, mostly off-grid values such as `max_containers` 1 or 2 and `max_batch_size` 8. This is an observation on 24 tasks with our serving setup (vLLM on one H100), not a general claim about the model. Its `loadtest` lead over Qwen3-30B is not significant (0.358 vs 0.318, p = 0.63).
+- **Post-freeze, exploratory: gpt-oss-120b scored below gpt-oss-20b in both modes, significant after Holm correction in `oneshot` only** (`oneshot` +0.073 for 20b, p = 0.005, Holm 0.010; `loadtest` +0.116, p = 0.013, Holm 0.065). A third of its `oneshot` answers (24 of 72) were invalid, mostly off-grid values such as `max_containers` 1 or 2 and `max_batch_size` 8. This is an observation on 24 tasks with our serving setup (vLLM on one H100), not a general claim about the model. Its `loadtest` lead over Qwen3-30B is not significant (0.358 vs 0.318, p = 0.63).
+- Holm values in the extended table are over the 6-model family and differ from the pre-registered ones (for example Haiku vs gpt-oss-20b `loadtest`: 0.062 pre-registered, 0.108 extended). Opus vs Sonnet in `loadtest` is +0.063 [0.005, 0.133], Holm p = 0.108, so it is not separated after correction (`oneshot`: +0.175, Holm 0.007).
 
 ## How CapacityBench meets the judging criteria
 
@@ -74,9 +77,9 @@ Pre-registered hypotheses (thesis A7), with the verdicts from thesis A9:
 | Terminal-Bench 4.1 | Command-line and software-engineering correctness | Non-functional targets |
 
 What CapacityBench adds:
-- **An exact optimum.** Every task has an exact cheapest passing config on the published grid, so the score is in dollars left on the table, not just pass or fail.
+- **An exact optimum on the grid.** Every task has an exact cheapest passing config on the published grid (cheapest on the oracle seeds), so the score is in dollars left on the table, not just pass or fail.
 - **Experimental design under a budget.** In `loadtest` mode the agent gets 8 load tests on one visible trace and is graded on 5 traces it never sees.
-- **Real settings.** The knobs, the batching rule and the buffer rule follow Modal's documentation. Prices are Modal's list prices (recorded 2026-12-05); cold starts were measured on real Modal GPUs.
+- **Real settings.** The knobs, the batching rule and the buffer rule follow Modal's documentation. Prices are Modal's list prices as cited in our planning docs (not re-fetched at build time). Cold starts for `embed-small` were measured on real Modal GPUs; `rerank-large` uses synthetic ones.
 - **A ladder of non-LLM baselines** (naive < random < heuristic < oracle), so scores have a scale.
 - **Frozen before any scored run.** Tasks, grader, prompt and model list were tagged and hashed, and the hypotheses registered, before any scored run.
 
@@ -100,38 +103,40 @@ Every check below is code: a unit test, a reproducible run, or a measurement.
 
 - **No LLM in the scoring path.** Scoring is deterministic code with fixed seeds.
 - **Queueing theory.** One container, deterministic service: the simulated mean latency is 302 ms against the M/D/1 (Pollaczek–Khinchine) value of 300 ms. Four containers: the probability of waiting is 0.598 against Erlang C's 0.596, and the p95 queue wait is within 3.1%.
-- **The oracle really is the optimum.** It is a branch-and-bound search over the full grid, with a lower bound proven valid for every config that can pass; an independent review found 0 violations in 1,178 passing configs. A test checks that the pruned search returns exactly what exhaustive search returns, and the tie-break test fails if the stop rule is changed to `LB ≥ best`.
+- **The oracle really is the optimum on the grid.** It is a branch-and-bound search over the full grid, with a lower bound that is valid by proof and was checked on 1,178 passing configs with 0 violations. A test checks that the pruned search returns exactly what exhaustive search returns on a reduced grid, and the tie-break test fails if the stop rule is changed to `LB ≥ best`.
 - **p95 is nearest-rank,** so "at most 5% of requests over target" and "p95 ≤ target" are the same statement. NumPy's default interpolated p95 would have made the early stop reject a passing run at 2,682 of 2,980 trace sizes; nearest-rank gives 0 mismatches.
 - **The oracle never sees the grading traffic.** It is chosen on 5 oracle seeds and checked on 5 validation seeds. The oracle and the agent are then both graded on the same 5 held-out traces, which neither saw. All 24 oracles pass at least 4 of 5 held-out traces (mean 4.83).
 - **Same traffic on every re-run.** NumPy is pinned to an exact version. Each task stores the sha256 of every trace, and the grader refuses to score on a mismatch (all 360 hashes match).
 - **Deterministic analysis.** Re-running `analysis/report.py` on the same logs reproduced `summary.csv`, `paired_diffs.csv` and `invalid_causes.csv` byte for byte. The loss attribution re-graded 720 logged answers and matched the logged score on all 720.
-- **Calibration against real Modal.** We deployed 4 configs of a dedicated calibration task on Modal and replayed one burst trace. Per target (4 configs × p95, served fraction and idle spend), 11 of 12 verdicts matched the simulator. The one config at the p95 boundary (`fail`) disagreed on p95. This is one trace and one run, so it is a consistency check, not an error-rate estimate (`results/calibration.md`).
+- **Checked against one real Modal deployment (a consistency check: one trace, one run).** We deployed 4 configs of a dedicated slow test task on Modal and replayed one burst trace once. Per target (4 configs × p95, served fraction and idle spend), 11 of 12 verdicts matched the simulator. The one config at the p95 boundary (`fail`) disagreed on p95 (real 1,841 ms, simulated 1,185 ms). The 4 of 4 overall verdicts are weak evidence: three of them are fails on idle spend, and the oracle's real p95 margin was only 6%, which depends on subtracting the 178.6 ms no-op round trip. With one trace and one run, this is a consistency check, not an error-rate estimate (`results/calibration.md`).
 
 Details and every number's source: [thesis A6](docs/thesis.md#a6-why-the-grader-can-be-trusted) and [A8](docs/thesis.md#a8-running-evaluation-of-the-idea).
 
 ## Limitations
 
-- **The simulator is not Modal.** We claim agreement on verdicts and cost order on one calibration trace, nothing more. **Simulated p95 is optimistic:** it was 10–36% lower than real p95 on all 4 calibration configs. Scores are defined by the simulator's documented rules; we do not present simulated p95 as a prediction of real p95.
-- **The autoscaler is a documented simplification.** On the calibration trace, real Modal spread work across containers instead of dispatching LIFO, and kept buffer containers up through gaps between requests. Simulated cost was 9.3% and 6.8% below the measured cost on the two configs that test billing.
+- **The simulator is not Modal.** Checked against one real Modal deployment (a consistency check: one trace, one run), the overall pass/fail verdicts and the cost order matched, nothing more. **Simulated p95 is optimistic:** it was 10–36% lower than real p95 on all 4 configs in that check. Scores are defined by the simulator's documented rules; we do not present simulated p95 as a prediction of real p95.
+- **The latency scale is synthetic, and the p95 targets are set from it.** In a post-hoc sensitivity run, adding a constant 45 ms to every batch made 20 of the 24 tasks impossible to pass as written, and 90 ms made 22 of 24 impossible. The 12 `embed-small` tasks have p95 targets of 28–50 ms, below the roughly 75–105 ms of per-call overhead we measured on Modal in that check. So CapacityBench measures planning against a stated service model. It does not show whether a config meets these targets on real Modal.
+
+<!-- FILL: sensitivity -->
+
+- **The autoscaler is a documented simplification.** On that one real-Modal trace, Modal spread work across containers instead of dispatching LIFO, and kept buffer containers up through gaps between requests. Simulated cost was 9.3% and 6.8% below the measured cost on the two configs that test billing.
 - **Both latency tables are synthetic.** `embed-small` was measured on real Modal GPUs, but only its cold starts are used: its real batch latencies were 3–5× faster than the table.
 - **Opus is near saturation.** It passes 68 of 72 `oneshot` samples at about the oracle's cost, which leaves little room to rank stronger models. Future work: harder tiers, for example tighter targets or several endpoints per task.
 - **The heuristic baseline is a low bar.** It passes 2 of 24 tasks, so "beats the heuristic" says little.
 - **The oracles are concentrated.** 23 of 24 use `max_containers` 4, 23 use a 10 s scale-down window, and 22 use `wait_ms` 0, so a fixed guess at those values is often right.
 - **24 tasks give wide CIs.** One endpoint per task, and no code execution for the agent.
 
-<!-- FILL: sensitivity -->
-
 **Disclosures** (the full list is in [thesis A9](docs/thesis.md#a9-results-limitations-and-how-this-maps-to-the-judging-criteria)):
 - **Post-freeze models.** Sonnet 5.5 and gpt-oss-120b were added after the frozen results were seen. They appear only in the separate table above; the pre-registered tests use the 4 frozen models.
 - **G2 reserve swap.** The Opus pilot (efficiency 0.981 among passing answers) triggered the pre-registered swap rule: the 6 loosest tasks (tightness 1.5) were replaced by tightness-0.6 reserves, chosen by baseline difficulty, never by model scores. The scored set therefore has no tightness-1.5 tasks.
 - **Qwen context-length errors.** 2 Qwen3-30B `loadtest` samples hit the 32,768-token limit of our vLLM serving config (not of the model). They score 0 as invalid (ruling R25).
 - **Pilot overlap.** The 6 pilot tasks were seen by Opus and Qwen3-30B before the freeze, and 2 of them by gpt-oss-20b. All 6 stayed in the set; A9 lists their IDs.
-- **Calibration scope.** One trace, one run, on CPU containers that sleep. Three deviations from the plan, including a cold-start filter chosen after seeing the data, on which the one p95 disagreement depends (A6).
-- **Modal spend:** about $8 of our $280 credit, mostly serving the open-weight models. All apps were verified stopped.
+- **Scope of the real-Modal check.** One trace, one run, on CPU containers that sleep. Three deviations from the plan, including a cold-start filter chosen after seeing the data, on which the one p95 disagreement depends (A6).
+- **Modal spend:** $7.86 of our $280 credit, from `modal billing report --for today` at 16:16: $5.72 serving gpt-oss-20b and Qwen3-30B, $2.09 serving gpt-oss-120b, about $0.04 for the GPU measurement and about $0.01 for the real-Modal check. All apps were verified stopped at 16:16 (`modal app list`).
 
 ## Quickstart
 
-Verified from a fresh clone on Python 3.11: clone to green tests takes about 78 s, and 194 tests pass.
+Verified from a fresh clone on Python 3.11, on one machine: clone to green tests took about 78 s, and 194 tests pass.
 
 ```bash
 git clone --branch impl/capacitybench https://github.com/leojqian/dridteam.git && cd dridteam
@@ -180,14 +185,14 @@ G2 pilot (before the freeze, 1 epoch): the first 6 tasks (all at tightness 0.8) 
 | Folder | What it holds |
 |---|---|
 | `capacitybench/` | The benchmark: traffic generator, simulator, oracle, grader, task generator, prompts and the Inspect task |
-| `data/` | The 24 frozen tasks, GPU profiles, reserve tasks, measured cold starts and the calibration task |
+| `data/` | The 24 frozen tasks, GPU profiles, reserve tasks, measured cold starts and the task used for the real-Modal check |
 | `tests/` | The test suite, including the queueing-theory and oracle checks |
 | `scripts/` | `run_all.sh` (full run) and `modal_teardown.sh` |
 | `analysis/` | `report.py` (tables, CIs, figures), loss attribution and search-pattern analysis |
 | `results/` | Every reported number and figure; `results/extended/` holds the post-freeze models |
 | `logs/`, `logs-extra/`, `logs-pilot/` | Inspect eval logs: the pre-registered run, the post-freeze models and the G2 pilot |
 | `modal_serving/` | vLLM apps serving the open-weight models on Modal |
-| `modal_profiling/`, `modal_calibration/` | GPU cold-start measurement and the real-Modal calibration |
+| `modal_profiling/`, `modal_calibration/` | GPU cold-start measurement and the one-trace real-Modal consistency check |
 | `probe/` | The free-form probe: models write a Modal app with no grid |
 | `docs/` | Thesis (spec and write-up), build plan, explainer, video script |
 
@@ -195,12 +200,12 @@ G2 pilot (before the freeze, 1 epoch): the first 6 tasks (all at tightness 0.8) 
 
 | Document | What it holds |
 |---|---|
-| [`docs/thesis.md`](docs/thesis.md) | **The spec and the write-up:** claim (A1), prior work (A3), construct (A4), design (A5), grader validity and calibration (A6), hypotheses (A7), gates and measured numbers (A8), results, disclosures and limitations (A9), objections (A10) |
+| [`docs/thesis.md`](docs/thesis.md) | **The spec and the write-up:** claim (A1), prior work (A3), construct (A4), design (A5), grader validity and the real-Modal check (A6), hypotheses (A7), gates and measured numbers (A8), results, disclosures and limitations (A9), objections (A10) |
 | [`docs/explainer.md`](docs/explainer.md) | A plain-language walkthrough of the whole project, from zero background |
 | [`docs/video_script.md`](docs/video_script.md) | The 2–3 minute video script |
 | [`docs/superpowers/plans/2026-12-05-capacitybench.md`](docs/superpowers/plans/2026-12-05-capacitybench.md) | The implementation plan: tasks, interfaces, tests, timeline and gates |
-| [`results/calibration.md`](results/calibration.md), [`results/probe.md`](results/probe.md) | The real-Modal calibration and the free-form probe |
+| [`results/calibration.md`](results/calibration.md), [`results/probe.md`](results/probe.md) | The one-trace real-Modal consistency check and the free-form probe |
 | [`results/attribution.md`](results/attribution.md), [`results/search_pattern.md`](results/search_pattern.md) | Where agents lose money, and how they search with load tests |
-| [`AGENTS.md`](AGENTS.md) | **Start here if you are an agent, or are briefing one:** reading order, shorthand, ownership and the rules that must not break |
+| [`AGENTS.md`](AGENTS.md) | Instructions for coding agents working on this repo: reading order, shorthand, ownership and the rules that must not break. Its section 8 commands predate the freeze; use the Quickstart above |
 | [`reports/AI frontier evals hackathon ideas.md`](reports/AI%20frontier%20evals%20hackathon%20ideas.md) | Background research on the 2026 evals landscape, and why we chose this project |
 | [`research_notes/`](research_notes/) | Source notes behind the report |
