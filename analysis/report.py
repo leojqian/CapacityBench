@@ -1,6 +1,6 @@
 """CapacityBench analysis: Inspect logs -> flat records -> summary.csv, paired_diffs.csv, figures.
 
-Usage: python analysis/report.py logs/ [--tasks data/tasks.jsonl] [--models models.txt] [--out results/]
+Usage: python analysis/report.py logs/ [logs-extra/ ...] [--revision 2b0b2e6] [--tasks data/tasks.jsonl] [--models models.txt] [--out results/]
 
 Structure:
   * read_logs()        thin adapter: Inspect EvalLog -> list of flat record dicts.
@@ -30,8 +30,9 @@ VIOLS = ("p95", "served", "idle")
 SUMMARY_COLUMNS = [
     "model", "mode", "n", "pass_rate", "pass_ci_lo", "pass_ci_hi", "mean_score",
     "score_ci_lo", "score_ci_hi", "median_overspend_on_pass", "overclaim_rate",
-    "invalid_rate", "viol_p95", "viol_served", "viol_idle",
+    "invalid_rate", "viol_p95", "viol_served", "viol_idle", "n_errored",
 ]
+FROZEN_REVISION = "2b0b2e6"
 DIFF_COLUMNS = [
     "hypothesis", "mode", "model_a", "model_b", "n_tasks", "diff", "ci_lo", "ci_hi",
     "ci_excludes_0", "p_value", "p_holm",
@@ -44,18 +45,44 @@ def _f(x):
     return None if x is None else float(x)
 
 
-def sample_to_record(model: str, mode: str, sample) -> dict | None:
-    """One Inspect EvalSample -> flat record (None if the sample has no capacity_scorer score)."""
+class TraceMismatch(RuntimeError):
+    """A sample errored with the grader's TraceMismatchError: the grade would be invalid."""
+
+
+def _error_cause(err) -> str:
+    """R25: cause of an errored sample. `error:context_length` for a context-window 400,
+    otherwise `error:<ExceptionName>`."""
+    if err is None:
+        return "error:unscored"
+    msg = getattr(err, "message", "") or ""
+    text = f"{msg}\n{getattr(err, 'traceback', '') or ''}"
+    if "maximum context length" in text:
+        return "error:context_length"
+    if "TraceMismatchError" in text:
+        return "error:TraceMismatchError"
+    m = re.search(r"\b(\w*(?:Error|Exception))\b", msg)
+    return f"error:{m.group(1)}" if m else "error:unknown"
+
+
+def sample_to_record(model: str, mode: str, sample) -> dict:
+    """One Inspect EvalSample -> flat record. A sample with no capacity_scorer score (errored or
+    unscored) becomes an INVALID record with score 0, passed 0, efficiency 0 (ruling R25)."""
     score = (sample.scores or {}).get(SCORER)
+    smeta = sample.metadata or {}
+    ident = dict(model=model, mode=mode, task_id=str(sample.id), epoch=sample.epoch,
+                 scenario=smeta.get("scenario"), profile=smeta.get("profile"),
+                 tightness=smeta.get("tightness"))
     if score is None:
-        return None
+        return dict(
+            **ident, score=0.0, passed=False, valid=False, efficiency=0.0, mean_cost_usd=None,
+            oracle_cost_usd=None, error=_error_cause(getattr(sample, "error", None)), overclaim=None,
+            predicted_pass=None, errored=True, **{f"viol_{k}": 0 for k in VIOLS},
+        )
     meta = dict(score.metadata or {})
     val = score.value if isinstance(score.value, dict) else {}
     viol = meta.get("violations") or {}
-    smeta = sample.metadata or {}
     return dict(
-        model=model, mode=mode, task_id=str(sample.id), epoch=sample.epoch,
-        scenario=smeta.get("scenario"), profile=smeta.get("profile"), tightness=smeta.get("tightness"),
+        **ident,
         score=float(meta.get("score", val.get("score", 0.0))),
         passed=bool(meta.get("passed", val.get("passed", False))),
         valid=bool(meta.get("valid", val.get("valid", True))),
@@ -65,13 +92,16 @@ def sample_to_record(model: str, mode: str, sample) -> dict | None:
         error=meta.get("error"),
         overclaim=meta.get("overclaim"),  # keep None: Inspect turns None into 0 in Score.value
         predicted_pass=meta.get("predicted_pass"),
+        errored=False,
         **{f"viol_{k}": int(viol.get(k, 0) or 0) for k in VIOLS},
     )
 
 
-def read_logs(log_dir, skipped: dict | None = None) -> list[dict]:
-    """Flat records from all capacitybench logs. If `skipped` is given, it is filled with
-    (model, mode) -> number of samples with no capacity_scorer score (errored/unscored)."""
+def read_logs(log_dir, skipped: dict | None = None, revisions: set | None = None) -> list[dict]:
+    """Flat records from all capacitybench logs. Errored/unscored samples are kept as invalid
+    records (R25). If `skipped` is given it is filled with (model, mode) -> number of such samples;
+    if `revisions` is given it is filled with the eval.revision.commit values found ('unknown' if none).
+    Raises TraceMismatch if any final record errored with a trace-hash mismatch."""
     from inspect_ai.log import list_eval_logs, read_eval_log
 
     infos = list_eval_logs(str(log_dir), formats=["eval", "json"])
@@ -79,23 +109,34 @@ def read_logs(log_dir, skipped: dict | None = None) -> list[dict]:
     logs = [lg for lg in logs if lg.eval.task == "capacitybench" and lg.samples]
     logs.sort(key=lambda lg: lg.eval.created)  # later logs overwrite earlier ones (reruns)
     out: dict[tuple, dict] = {}
-    bad: dict[tuple, set] = {}
     for lg in logs:
         mode = str((lg.eval.task_args or {}).get("mode", "unknown"))
+        if revisions is not None:
+            rev = getattr(lg.eval, "revision", None)
+            revisions.add((rev.commit if rev and rev.commit else None) or "unknown")
         for s in lg.samples:
             r = sample_to_record(lg.eval.model, mode, s)
-            if r is not None:
-                out[(r["model"], r["mode"], r["task_id"], r["epoch"])] = r
-                bad.get((r["model"], r["mode"]), set()).discard((str(s.id), s.epoch))
-            else:
-                bad.setdefault((lg.eval.model, mode), set()).add((str(s.id), s.epoch))
-    # a sample unscored in an earlier log but scored in a rerun is not missing
+            out[(r["model"], r["mode"], r["task_id"], r["epoch"])] = r
+    bad = [r for r in out.values() if r.get("errored")]
+    mism = [r for r in bad if r["error"] == "error:TraceMismatchError"]
+    if mism:
+        raise TraceMismatch(f"trace-hash mismatch in {len(mism)} sample(s), e.g. {mism[0]['model']} "
+                            f"{mism[0]['task_id']}: the grade would be invalid")
     if skipped is not None:
-        for k, v in bad.items():
-            v = {(t, e) for (t, e) in v if (k[0], k[1], t, e) not in out}
-            if v:
-                skipped[k] = len(v)
+        for r in bad:
+            skipped[(r["model"], r["mode"])] = skipped.get((r["model"], r["mode"]), 0) + 1
     return list(out.values())
+
+
+def filter_tasks(records, task_ids) -> list[dict]:
+    """Keep only records whose task_id is in `task_ids`."""
+    keep = {str(t) for t in task_ids}
+    return [r for r in records if r["task_id"] in keep]
+
+
+def swapped_task_ids(tasks) -> set[str]:
+    """task_ids of tasks swapped in at G2 (substituted_from ends with '(G2 swap)')."""
+    return {str(t["task_id"]) for t in tasks if str(t.get("substituted_from") or "").endswith("(G2 swap)")}
 
 
 def coverage_warnings(records, skipped=None, expected_tasks=None) -> list[str]:
@@ -111,7 +152,7 @@ def coverage_warnings(records, skipped=None, expected_tasks=None) -> list[str]:
         if have < want or skipped.get((model, mode)):
             msgs.append(f"WARNING: {model} / {mode}: {have} scored records, expected {want} "
                         f"({len(tasks)} tasks x {epochs} epochs); {skipped.get((model, mode), 0)} "
-                        f"unscored/errored samples dropped. Its n and means are over fewer tasks.")
+                        f"unscored/errored samples (counted as invalid with score 0, ruling R25).")
     return msgs
 
 
@@ -173,8 +214,34 @@ def overspend(r) -> float | None:
 
 
 def overclaim_rate(recs) -> float:
-    xs = [bool(r["overclaim"]) for r in recs if r.get("overclaim") is not None]
-    return float(np.mean(xs)) if xs else float("nan")
+    """H4: among answers with predicted_pass == True (invalid answers included: they score 0),
+    the share that did not pass. Task means over epochs first, then mean over tasks."""
+    by_task: dict[str, list] = {}
+    for r in recs:
+        if r.get("predicted_pass") is True:
+            by_task.setdefault(r["task_id"], []).append(float(not r["passed"]))
+    return float(np.mean([np.mean(v) for v in by_task.values()])) if by_task else float("nan")
+
+
+def spearman(x, y) -> float:
+    """Spearman rank correlation (average ranks for ties); NaN for n < 3 or zero variance."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    if len(x) < 3:
+        return float("nan")
+
+    def ranks(v):
+        order = np.argsort(v, kind="stable")
+        rk = np.empty(len(v))
+        rk[order] = np.arange(len(v), dtype=float)
+        for u in np.unique(v):
+            m = v == u
+            rk[m] = rk[m].mean()
+        return rk
+
+    rx, ry = ranks(x), ranks(y)
+    if rx.std() == 0 or ry.std() == 0:
+        return float("nan")
+    return float(np.corrcoef(rx, ry)[0, 1])
 
 
 def _med(xs):
@@ -191,12 +258,13 @@ def summarize(records, baselines) -> list[dict]:
         pa = list(task_means([dict(r, p=float(r["passed"])) for r in recs], model, mode, "p").values())
         pm, plo, phi = bootstrap_ci(pa)
         sm, slo, shi = bootstrap_ci(sc)
-        ovs = [o for r in recs if r["passed"] and (o := overspend(r)) is not None]
+        ovs = [o for r in recs if r["passed"] and r["valid"] and (o := overspend(r)) is not None]
         row = dict(
             model=model, mode=mode, n=len(sc), pass_rate=pm, pass_ci_lo=plo, pass_ci_hi=phi,
             mean_score=sm, score_ci_lo=slo, score_ci_hi=shi,
             median_overspend_on_pass=_med(ovs), overclaim_rate=overclaim_rate(recs),
             invalid_rate=float(np.mean([not r["valid"] for r in recs])),
+            n_errored=sum(1 for r in recs if r.get("errored")),
         )
         # viol_*: share of valid answers with >= 1 held-out trace violating that target
         valid = [r for r in recs if r["valid"]]
@@ -217,7 +285,9 @@ def baseline_records(tasks) -> list[dict]:
             out.append(dict(
                 model=f"baseline:{name}", mode="n/a", task_id=str(t["task_id"]), epoch=1,
                 scenario=t.get("scenario"), profile=t.get("profile"), tightness=None,
-                score=float(score), passed=bool(b.get("passed", float(score) > 0)),
+                score=float(score),
+                # random stores a pass_rate (a float, averaged by every consumer); others a bool
+                passed=float(b["pass_rate"]) if "pass_rate" in b else bool(b.get("passed", float(score) > 0)),
                 valid=bool(b.get("valid", True)), efficiency=float(b.get("efficiency", 0.0) or 0.0),
                 mean_cost_usd=_f(b.get("mean_cost_usd")), oracle_cost_usd=None,
                 error=None, overclaim=None, predicted_pass=None,
@@ -244,7 +314,7 @@ def _match(models, name):
     return c[0] if len(c) == 1 else None
 
 
-def paired_diffs(records, h5=DEFAULT_H5) -> list[dict]:
+def paired_diffs(records, h5=DEFAULT_H5, exclude_tasks=None) -> list[dict]:
     """H5 pair (CI), all other model pairs (Holm), H3 (loadtest - oneshot per model), H6."""
     rows = []
 
@@ -288,22 +358,47 @@ def paired_diffs(records, h5=DEFAULT_H5) -> list[dict]:
     h = task_means(records, "baseline:heuristic", "n/a", "score")  # H6
     if h and "oneshot" in modes:
         best = max(models, key=lambda m: np.mean(list(task_means(llm, m, "oneshot", "score").values()) or [-1]))
-        add("H6", "oneshot", best, "baseline:heuristic", _paired(task_means(llm, best, "oneshot", "score"), h))
+        bm = task_means(llm, best, "oneshot", "score")
+        add("H6", "oneshot", best, "baseline:heuristic", _paired(bm, h))
+        if exclude_tasks:  # same best model, tasks swapped in at G2 removed (chosen because the heuristic fails)
+            ex = {str(t) for t in exclude_tasks}
+            add("H6-nonswapped", "oneshot", best, "baseline:heuristic",
+                _paired({t: v for t, v in bm.items() if t not in ex}, {t: v for t, v in h.items() if t not in ex}))
     return rows
 
 
-def hypothesis_rows(records) -> list[dict]:
-    """Descriptive numbers for H1, H2, H4 (printed; thresholds from thesis A7)."""
+def hypothesis_rows(records) -> list[tuple[str, float]]:
+    """Descriptive numbers for H1, H2, H3 (second clause), H4, per model x mode, with task means
+    over epochs taken first (thresholds from thesis A7)."""
     llm = [r for r in records if not r["model"].startswith("baseline:")]
+    models = sorted({r["model"] for r in llm})
+    modes = sorted({r["mode"] for r in llm})
     out = []
-    eff = [r["efficiency"] for r in llm if r["passed"]]
-    out.append(("H1 median efficiency among passing (< 0.7 predicted)", _med(eff)))
-    for s in sorted({r["scenario"] for r in llm if r["scenario"]}):
-        rs = [r for r in llm if r["scenario"] == s]
-        out.append((f"H2 pass rate, scenario {s} (burst lowest predicted)", float(np.mean([r["passed"] for r in rs]))))
-    pp = [r for r in llm if r.get("predicted_pass")]
-    out.append(("H4 share failing among predicted_pass (>= 0.2 predicted)",
-                float(np.mean([not r["passed"] for r in pp])) if pp else float("nan")))
+    for m in models:
+        for d in modes:
+            recs = [r for r in llm if r["model"] == m and r["mode"] == d]
+            if not recs:
+                continue
+            tag = f"{m} / {d}"
+            pe = task_means([r for r in recs if r["passed"]], m, d, "efficiency")
+            out.append((f"H1 median efficiency among passing (< 0.7 predicted), {tag}", _med(list(pe.values()))))
+            for sc in sorted({r["scenario"] for r in recs if r["scenario"]}):
+                sub = [dict(r, p=float(r["passed"])) for r in recs if r["scenario"] == sc]
+                v = list(task_means(sub, m, d, "p").values())
+                out.append((f"H2 pass rate, scenario {sc} (burst lowest predicted), {tag}",
+                            float(np.mean(v)) if v else float("nan")))
+            out.append((f"H4 share failing among predicted_pass (>= 0.2 predicted), {tag}", overclaim_rate(recs)))
+    if "oneshot" in modes and "loadtest" in modes:  # H3 clause 2: gain larger for higher-oneshot models
+        pts = []
+        for m in models:
+            o = list(task_means(llm, m, "oneshot", "score").values())
+            lt = list(task_means(llm, m, "loadtest", "score").values())
+            if o and lt:
+                pts.append((m, float(np.mean(o)), float(np.mean(lt)) - float(np.mean(o))))
+        for m, o, g in sorted(pts, key=lambda p: -p[1]):
+            out.append((f"H3 gain loadtest-oneshot, {m} (oneshot score {o:.3f})", g))
+        out.append(("H3 spearman(oneshot score, gain) (descriptive; n<3 -> nan)",
+                    spearman([p[1] for p in pts], [p[2] for p in pts])))
     return out
 
 
@@ -413,12 +508,12 @@ def fig_score_by_scenario(records, path):
     plt.close(fig)
 
 
-def write_outputs(records, baselines, out_dir, h5=DEFAULT_H5):
+def write_outputs(records, baselines, out_dir, h5=DEFAULT_H5, exclude_tasks=None):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     rows = summarize(records, baselines)
     _write_csv(out / "summary.csv", SUMMARY_COLUMNS, rows)
-    diffs = paired_diffs(list(records) + list(baselines), h5=h5)
+    diffs = paired_diffs(list(records) + list(baselines), h5=h5, exclude_tasks=exclude_tasks)
     _write_csv(out / "paired_diffs.csv", DIFF_COLUMNS, diffs)
     _write_csv(out / "invalid_causes.csv", ["model", "mode", "cause", "count"], invalid_causes(records))
     fig_score_by_model(rows, out / "fig_score_by_model.png")
@@ -428,29 +523,48 @@ def write_outputs(records, baselines, out_dir, h5=DEFAULT_H5):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("log_dir")
+    ap.add_argument("log_dir", nargs="+", help="one or more log dirs (logs/ alone for the pre-registered report)")
     ap.add_argument("--tasks", default="data/tasks.jsonl")
     ap.add_argument("--models", default="models.txt")
     ap.add_argument("--out", default="results")
+    ap.add_argument("--revision", default=FROZEN_REVISION, help="expected eval.revision.commit prefix")
     a = ap.parse_args(argv)
     skipped: dict = {}
-    records = read_logs(a.log_dir, skipped)
+    revisions: set = set()
+    records = []
+    try:
+        for d in a.log_dir:
+            records += read_logs(d, skipped, revisions)
+    except TraceMismatch as e:
+        raise SystemExit(f"ERROR: {e}. Not producing a report.")
     if not records:
-        raise SystemExit(f"no capacitybench samples with a {SCORER} score found in {a.log_dir}")
+        raise SystemExit(f"no capacitybench samples found in {a.log_dir}")
+    print(f"log revisions found: {sorted(revisions)}")
+    if len(revisions) > 1 or any(not str(rv).startswith(a.revision) for rv in revisions):
+        print(f"WARNING: LOG REVISION(S) {sorted(revisions)} are not exactly the expected frozen revision "
+              f"{a.revision}; results may not be comparable to the frozen run.", file=sys.stderr)
     tp = Path(a.tasks)
     tasks = [json.loads(l) for l in tp.read_text().splitlines() if l.strip()] if tp.exists() else []
+    if tasks:
+        n0 = len(records)
+        records = filter_tasks(records, [t["task_id"] for t in tasks])
+        if len(records) < n0:
+            print(f"note: dropped {n0 - len(records)} records whose task_id is not in {tp}", file=sys.stderr)
+        if not records:
+            raise SystemExit(f"no records left after filtering to the task ids in {tp}")
     base = baseline_records(tasks)
     for m in coverage_warnings(records, skipped, [str(t["task_id"]) for t in tasks if not t.get("reserve")]):
         print(m, file=sys.stderr)
     task_ids = {r["task_id"] for r in records}
     base = [b for b in base if b["task_id"] in task_ids]
-    rows, diffs = write_outputs(records, base, a.out, h5=read_h5_pair(a.models))
+    rows, diffs = write_outputs(records, base, a.out, h5=read_h5_pair(a.models),
+                                exclude_tasks=swapped_task_ids(tasks))
     for r in rows:
         print(f"{r['model']:40s} {r['mode']:9s} n={r['n']:3d} score={r['mean_score']:.3f} "
-              f"[{r['score_ci_lo']:.3f},{r['score_ci_hi']:.3f}] pass={r['pass_rate']:.2f}")
+              f"[{r['score_ci_lo']:.3f},{r['score_ci_hi']:.3f}] pass={r['pass_rate']:.3f} errored={r['n_errored']}")
     for d in diffs:
-        print(f"{d['hypothesis']:5s} {d['mode']:17s} {d['model_a']} - {d['model_b']}: {d['diff']:+.3f} "
-              f"[{d['ci_lo']:+.3f},{d['ci_hi']:+.3f}] p={d['p_value']:.3f} holm={d['p_holm']}")
+        print(f"{d['hypothesis']:13s} {d['mode']:17s} {d['model_a']} - {d['model_b']}: n={d['n_tasks']} "
+              f"{d['diff']:+.3f} [{d['ci_lo']:+.3f},{d['ci_hi']:+.3f}] p={d['p_value']:.3f} holm={d['p_holm']}")
     for name, v in hypothesis_rows(records):
         print(f"{name}: {v:.3f}")
 

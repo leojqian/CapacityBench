@@ -699,6 +699,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-reserve", action="store_true", help="skip the 8 reserve tasks")
     ap.add_argument("--workers", type=int, default=None, help="default os.cpu_count()")
     ap.add_argument("--log", default=None, help="per-attempt JSONL log")
+    ap.add_argument("--force", action="store_true",
+                    help="allow overwriting an existing, non-empty --out / --reserve-out")
     ap.add_argument("--check", default=None, metavar="TASKS_JSONL", help="report on a task file and exit")
     ap.add_argument("--oracle-answers", default=None, metavar="OUT",
                     help="with --check: write the oracle answers of the checked file")
@@ -709,6 +711,13 @@ def main(argv: list[str] | None = None) -> int:
             write_oracle_answers(read_jsonl(args.check), args.oracle_answers)
         return rc
     reserves = [] if args.no_reserve else reserve_slots()
+    if not args.force:
+        for f in [args.out] + ([] if args.no_reserve else [args.reserve_out]):
+            if Path(f).exists() and Path(f).stat().st_size > 0:
+                print(f"error: refusing to overwrite existing non-empty {f}. The frozen task set is verified "
+                      f"by its sha256 and `--check`, never by regenerating it. Pass --force only to "
+                      f"deliberately replace the file.", file=sys.stderr)
+                return 2
     summary = generate(main_slots(args.n), reserves, seed=args.seed, out=args.out,
                        reserve_out=args.reserve_out, workers=args.workers, log_path=args.log)
     print(f"done in {summary['wall_s']} s: {summary['main']} main tasks, {summary['reserve']} reserve tasks",
