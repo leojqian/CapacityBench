@@ -10,7 +10,9 @@ Read this file before touching anything in this repo.
 
 The agent picks a Modal deployment config: the GPU, `@modal.batched(max_batch_size, wait_ms)`, `min_containers`, `buffer_containers`, `max_containers` and `scaledown_window`. A deterministic simulator grades that config on traffic the agent never saw, against the cheapest config that passes (the "oracle"):
 
-`score = passed × min(1, oracle cost ÷ agent cost)`
+`score = passed × min(1, oracle held-out cost ÷ agent held-out cost)`
+
+Both costs are means over the same 5 held-out traces. In code the numerator is `OracleResult.heldout_cost_usd`, not `oracle_cost_usd` (the oracle-seed mean, which only the search uses).
 
 ## 1. Read in this order
 
@@ -51,9 +53,9 @@ Fill in the names at kickoff.
 
 | Role | Person | Owns (plan tasks) |
 |---|---|---|
-| P1 | _(name)_ | Task 2 simulator, Task 4 oracle, Task 9 Modal calibration |
+| P1 | _(name)_ | Task 2 simulator, Task 4 oracle, Task 9 Modal calibration; the G2 freeze (tag and sha) and the Task 8 fresh-clone check |
 | P2 | _(name)_ | Task 1 schema, traffic and profiles; Task 3 grader; Task 5 generator; Task 9 free-form probe; Task 8 write-up |
-| P3 | _(name)_ | Task 1b GPU measurement; Task 6 prompts and Inspect; Task 7 full runs and analysis; `scripts/modal_teardown.sh` |
+| P3 | _(name)_ | Task 1b GPU measurement; Task 6 prompts and Inspect, including the G2 pilot and `models.txt`; Task 7 full runs and analysis; `scripts/modal_teardown.sh`; the final submission |
 
 Task 10 (stretch) belongs to whoever is free. An agent works on the tasks its human owns, unless that human says otherwise.
 
@@ -88,14 +90,14 @@ Each of these holds up the benchmark's validity. A "simplification" here quietly
    - All randomness comes from `np.random.default_rng(seed)`.
    - Events are ordered by `(time_ms, seq)`.
    - No wall-clock time, global RNG, or dependence on set order anywhere in results.
-7. **The grid is exactly as in thesis A5.** An off-grid answer is invalid and scores 0; never round it to the nearest value.
+7. **The grid is exactly as in thesis A5,** unless the G1 shrink rule (thesis A8) is applied and recorded there. An off-grid answer is invalid and scores 0; never round it to the nearest value.
 8. **Don't change the oracle's lower bound** without re-running `test_lower_bound_valid` and `test_pruned_equals_exhaustive`.
 9. **Reproducibility.**
    - numpy is pinned to an exact version; don't upgrade it.
    - Each task stores a `trace_sha256` per seed, and the grader refuses to score on a mismatch.
    - Never "fix" a mismatch by regenerating the hashes.
 10. **After the `frozen-v1` tag,** the following files are frozen. Changing any of them needs the team's agreement, a new tag, and a disclosure in A9.
-    - `data/tasks.jsonl`, `data/profiles.json`, `pyproject.toml`
+    - `data/tasks.jsonl`, `data/profiles.json`, `pyproject.toml`, `models.txt`
     - `capacitybench/{schema,traffic,sim,grade,prompts,inspect_task}.py`
 11. **Choose reserve swaps at G2 by baseline difficulty,** never by pilot-model scores. The H5 model pair is named in `models.txt` before the freeze.
 12. **60 s warm-up.** Only requests arriving at t ≥ 0 are measured, and billing and idle spend count from t = 0. Unit tests pass `warmup_s=0`.
@@ -103,7 +105,7 @@ Each of these holds up the benchmark's validity. A "simplification" here quietly
 
 ## 7. Modal, money and secrets
 
-- **Credits.** The team has $280 of Modal credit. The per-activity caps are in the plan's Global Constraints, and total spend over $120 stops all optional Modal work.
+- **Credits.** The team has $280 of Modal credit. The plan's Global Constraints give a cap per activity. Total spend over $120 stops all optional Modal work, and that stop overrides the caps, which add up to $130.
 - **Models we evaluate:** API models on our API credits, plus 1–2 open-weight models that we serve on Modal with vLLM (OpenAI-compatible, with tool calling enabled). Each model and its generation settings go in `models.txt` before the freeze.
 - **Timeouts.** Every Modal function sets `timeout=`.
 - **Teardown.** After every Modal session, run `scripts/modal_teardown.sh` and check `modal app list`. An app left deployed with `min_containers > 0` bills every second.
