@@ -5,8 +5,8 @@ export default function Navbar() {
 <span className="logo" aria-hidden="true">▥</span> CapacityBench<span className="beta">EVAL / 01</span>
 </a>
 <nav aria-label="Main navigation">
-<a href="#challenge">Simulator</a>
 <a href="#results">Results</a>
+<a href="#challenge">Simulator</a>
 <a href="#method">Method</a>
 <a className="repo" href="https://github.com/leojqian/CapacityBench">GitHub</a>
 </nav>
