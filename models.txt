@@ -1,0 +1,17 @@
+# CapacityBench models — frozen with the task set at tag frozen-v1.
+# One model per line: <Inspect model string> <generation flags passed to `inspect eval`>.
+# Lines starting with '#' and blank lines are ignored. Generation settings: provider defaults
+# (temperature not set), max_tokens high so truncation is rare.
+#
+# H5 pair, named before the freeze (A - B is the reported difference):
+# H5: anthropic/claude-opus-5-5 vs anthropic/claude-haiku-5-5
+#
+# API models (ANTHROPIC_API_KEY in .env, never committed):
+anthropic/claude-opus-5-5 --max-tokens 16000
+anthropic/claude-haiku-5-5 --max-tokens 16000
+#
+# Open-weight models served on Modal with vLLM 0.34.0, one H100 each (modal_serving/vllm_app.py).
+# Inspect reads <PROVIDER>_BASE_URL / <PROVIDER>_API_KEY from .env (see modal_serving/README.md).
+# gpt-oss-20b is a reasoning model: max_tokens must be >= 4096 or its content can come back empty.
+openai-api/cbgptoss/gpt-oss-20b --max-tokens 8192
+openai-api/cbqwen/qwen3-30b-a3b --max-tokens 8192
