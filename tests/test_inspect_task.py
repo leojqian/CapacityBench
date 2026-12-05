@@ -204,3 +204,13 @@ def test_trace_mismatch_reraised(backends, tasks_file, monkeypatch):
 def test_lazy_reload_in_fresh_process(backends, tasks_file, task_with_oracle):
     it._TASKS.clear()
     assert it._spec(task_with_oracle.task_id, tasks_file).task_id == task_with_oracle.task_id
+
+
+def test_relative_tasks_path_resolves_from_repo_root(tmp_path, monkeypatch):
+    # inspect eval runs the task with the task file's folder as cwd, so a relative
+    # tasks_path (including the default) must not depend on the working directory.
+    monkeypatch.chdir(tmp_path)
+    assert len(it.load_tasks("data/tasks.jsonl")) == 24
+    t = it.capacitybench(mode="oneshot")
+    assert len(t.dataset) == 24
+    assert t.dataset[0].metadata["tasks_path"] == "data/tasks.jsonl"

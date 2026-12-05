@@ -49,8 +49,16 @@ def _tightness(task_id: str) -> float | None:
     return float(m.group(1)) if m else None
 
 
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
 def load_tasks(path: str) -> list[TaskSpec]:
-    return [TaskSpec.model_validate_json(ln) for ln in Path(path).read_text().splitlines() if ln.strip()]
+    # A relative path is taken from the repo root: `inspect eval` builds the task with the
+    # task file's folder as the working directory, so cwd-relative paths would not resolve.
+    p = Path(path)
+    if not p.is_absolute():
+        p = _REPO_ROOT / p
+    return [TaskSpec.model_validate_json(ln) for ln in p.read_text().splitlines() if ln.strip()]
 
 
 def _spec(task_id: str, tasks_path: str | None) -> TaskSpec:
