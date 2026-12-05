@@ -308,7 +308,7 @@ Update this table at each gate, and keep the history.
 |---|---|---|---|
 | Better than the starting points | None of them grades cost against an optimum | Supported (from their descriptions) | Kickoff: check what InfraBench measures (10 min) |
 | Novel as an agent eval | Prior work found is systems tools and OR word-problem benchmarks | Moderate; claim scoped | — |
-| Agents mishandle these choices in practice | No published evidence found | Unsupported until measured | H1 in the full run; free-form probe at G3 |
+| Agents mishandle these choices in practice | No published evidence found.<br>Free-form probe (A9; 6 tasks, one sample each): the open-weight models' Modal apps passed 0 of 6 scored answers, with no batching, `min_containers` 0 and no `max_containers`, at 3–58× the oracle's cost; several used Modal APIs that don't exist. Opus and Haiku passed 8 of 11 scored answers. | Supported for the open-weight models; mostly not for the Claude models (probe only) | — |
 | Experts would agree on tasks | Optimum follows from stated semantics; real Modal list prices; one profile's cold starts measured on real GPUs (latency tables synthetic) | Supported if the semantics are fully in the prompt | G2 prompt review, plus a 15-minute review of the semantics paragraph by a Modal engineer at the event |
 | Grader trustworthy | Checks: M/D/1, Erlang C, oracle equals exhaustive search, bound valid on passing configs, exact fail-fast. Two spec bugs found and fixed before any code: interpolated p95 (fail-fast was inexact and drops gave NaN) and a buffer that never shut down.<br>Independent simulator review at the event:<ul><li>Erlang C P(wait) 0.598 against 0.596, p95 wait +3.1%;</li><li>M/D/1 mean latency 302 against 300 ms;</li><li>exact fail-fast: 0 mismatches in a one-ulp boundary sweep over 360 runs;</li><li>lower bound: 0 violations in 360 configs;</li><li>buffer scale-down: 0 violations over the grid;</li><li>warm-up billing hand-traced exactly.</li></ul>Oracle tests: all 14 in `test_oracle.py` pass, 6 of them on the real simulator, including `test_pruned_equals_exhaustive`. Two were checked by breaking the code on purpose: the tie-break test fails if the stop rule is `LB >= best`, and the re-simulation test fails if aborted runs are not re-simulated.<br>Independent oracle review at the event:<ul><li>the bound is proven valid on the mean of 5 full simulations for every config that passes ≥ 4 of 5;</li><li>0 violations in 1,178 passing configs (30 of them passed exactly 4 of 5; the largest LB ÷ mean cost was 1.0);</li><li>the stop rule gives exactly the exhaustive-search answer;</li><li>results are the same across worker counts, `n_min` counts only measured arrivals, and re-simulation cannot miss an aborted seed.</li></ul> | Supported | — |
 | Compute fits the clock | A throwaway pre-event prototype of the A5 simulator (not in the repo):<ul><li>17–32 ms per 7,491-request trace.</li><li>One oracle search took 13–62 s on one core.</li><li>The bound pruned about 58% of the 5,184 configs.</li><li>Tasks with no passing config cost the full grid (23–81 s); the 1-seed screen rejects them before the oracle.</li></ul>About 35 oracle searches fit in minutes on 10 cores.<br>The real code at G1: the oracle took 12–46 s per full-grid task on one core (`embed-small`, first traffic ranges: steady 45 s with 2,592 configs evaluated, burst 12 s, diurnal 27 s, infeasible tasks 12–46 s; pruning skips about half the grid, and 42–50% of the grid is evaluated on feasible tasks; a fail-fast simulation of a ~7k-request trace takes about 23 ms), and the simulator ran 220–420 simulations per second on one core of a heavily loaded machine (load average 26 on 14 cores). | Supported at the first traffic ranges. The widest traces at the new ranges have about 5× more requests. | Generation wall time at the new ranges (A5 fallback) |
@@ -487,7 +487,27 @@ Update this table at each gate, and keep the history.
 - **Per model × mode:** pass rate, mean score (bootstrap 95% CI clustered by task), median overspend on passing answers, overclaim rate, violations by target, and scores by scenario.
 - **The baseline ladder,** and the H6 comparison.
 - **Calibration:** the verdicts and relative errors.
-- **The free-form probe results.**
+- **The free-form probe results** (`results/probe.md`, `results/probe.csv`). This is a probe, not a benchmark result: the 6 pilot tasks × the 4 frozen models, one sample each, scored on the held-out traces with off-grid values allowed.
+
+  | Model | Scored (`ok`) | Passed | Median cost ÷ oracle cost (scored) |
+  |---|---|---|---|
+  | Opus | 6 of 6 | 4 | 1.00 |
+  | Haiku | 5 of 6 | 4 | 0.89 |
+  | gpt-oss-20b | 2 of 6 | 0 | 12.2 |
+  | Qwen3-30B | 4 of 6 | 0 | 21.2 |
+
+  - **Excluded answers (7 of 24):**
+    - 3 `unparsed`: `gpu=True`, settings read from a Python dictionary (Haiku), and `gpu=gpu.L4`;
+    - 2 `off-menu`: no valid GPU on the chosen decorator, e.g. `gpus=1, gpu_kind="L4"`, which Modal doesn't accept;
+    - 2 `no config`: no Modal app.
+
+    The extraction rules were fixed before any real answer was seen (the A6 rules plus the rulings on branch `task-9-probe-score`), and were not changed after scoring.
+  - **The open-weight models misconfigure.** Every scored answer used no batching, `min_containers` 0 and no `max_containers`, and failed the p95 target, the idle budget or both, at 3–58× the oracle's cost. Several unscored answers used Modal APIs that don't exist.
+  - **The Claude models mostly pass.**
+    - Opus and Haiku both failed `diurnal-rerank-large-t0.8-a0` on the idle budget; Haiku also missed p95.
+    - Opus failed `burst-embed-small-t0.8-a4` on p95, but that app used `@modal.concurrent` with no batching, which the simulator models as one request at a time. That failure may be an artifact.
+    - `@modal.concurrent` appeared in 5 answers. It is not modelled, and those answers were scored on their other settings.
+  - **Cost ratios below 1.0 are not errors.** Some passing Claude answers cost less than the oracle (0.61–0.89), using values off the grid, such as `wait_ms` of 3–15 or `max_containers` of 1–2. The oracle is the cheapest config on the grid only, so the probe's cost ratios are not efficiency scores.
 - **Disclosures:**
   - the IDs of the 6 pilot tasks, which were seen before the freeze and are never swapped out: `steady-embed-small-t0.8-a4`, `steady-rerank-large-t0.8-a0`, `diurnal-embed-small-t0.8-a0`, `diurnal-rerank-large-t0.8-a0`, `burst-embed-small-t0.8-a4` and `burst-rerank-large-t0.8-a1`. They are also the free-form probe's 6 tasks. `gpt-oss-20b`'s 2 pre-freeze check samples also ran on two of them, `steady-embed-small-t0.8-a4` and `steady-rerank-large-t0.8-a0`;
   - the oracle's held-out pass rate across tasks: all 24 pass at least 4 of 5 (mean 4.83). Exactly 4 of 5 on `burst-rerank-large-t1.0-a0`, `steady-embed-small-t0.6-r6-a0`, `diurnal-rerank-large-t0.6-r3-a2` and `burst-embed-small-t0.6-r0-a10`;
