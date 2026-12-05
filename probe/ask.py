@@ -127,7 +127,7 @@ async def run(
                 _append(err_path, {**base, "error": f"{type(e).__name__}: {e}"})
                 print(f"error  {model}  {task.task_id}: {e}", file=sys.stderr)
                 return
-        _append(raw_path, {**base, "prompt": prompt, "completion": reply["completion"],
+        _append(raw_path, {**base, "prompt": prompt, "reply": reply["completion"],
                            "stop_reason": reply["stop_reason"], "input_tokens": reply["input_tokens"],
                            "output_tokens": reply["output_tokens"]})
         print(f"saved  {model}  {task.task_id}  ({reply['output_tokens']} tokens, {reply['stop_reason']})")
