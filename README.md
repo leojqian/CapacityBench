@@ -1,1 +1,16 @@
-# dridteam
+# dridteam: CapacityBench
+
+Entry for the **Systems track (Modal)** of the Frontier AI Evals Hackathon at Cornell (2026-12-05).
+
+**CapacityBench** asks frontier agents to configure a serverless inference endpoint so that it meets its p95 latency, throughput and idle-spend targets on traffic it has never seen, at the lowest cost. The settings the agent controls are GPU, `@modal.batched(max_batch_size, wait_ms)`, `min_containers`, `buffer_containers`, `max_containers` and `scaledown_window`. Each answer is scored against the exact optimum, which a validated discrete-event simulator computes.
+
+| Document | What it holds |
+|---|---|
+| [`AGENTS.md`](AGENTS.md) | **Start here if you are an agent, or are briefing one:** the reading order, shorthand, ownership, how to claim a task, and the rules that must not break |
+| [`docs/thesis.md`](docs/thesis.md) | The thesis and spec: claim, novelty, construct, design, grader validity, pre-registered hypotheses, and a running evaluation of the idea |
+| [`docs/superpowers/plans/2026-12-05-capacitybench.md`](docs/superpowers/plans/2026-12-05-capacitybench.md) | The implementation plan: tasks, interfaces, tests, a 3-person timeline and gates |
+| [`docs/explainer.md`](docs/explainer.md) | A plain-language walkthrough of the whole project, from zero background |
+| [`reports/AI frontier evals hackathon ideas.md`](reports/AI%20frontier%20evals%20hackathon%20ideas.md) | Background research on the 2026 evals landscape, the hackathon's tracks and sponsors, and project ideas we ranked |
+| [`research_notes/`](research_notes/) | Source notes behind the report |
+
+Status: planning complete; implementation not started.
