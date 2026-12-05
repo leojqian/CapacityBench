@@ -52,6 +52,7 @@ All limitations and disclosures: [`docs/writeup.md`](docs/writeup.md#limitations
 | `logs/`, `logs-extra/`, `logs-pilot/` | Inspect eval logs |
 | `modal_serving/`, `modal_profiling/`, `modal_calibration/` | Modal apps: model serving, GPU measurement, the real-Modal check |
 | `probe/` | The free-form probe |
+| `website/` | An interactive demo site (static; replays precomputed grader results for the 6 pilot tasks). See [`website/README.md`](website/README.md) |
 | `docs/` | Write-up, thesis, explainer, submission answers, video script; `docs/process/` holds the build plan and planning notes |
 
 ## Documents
