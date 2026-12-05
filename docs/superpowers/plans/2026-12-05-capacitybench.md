@@ -258,7 +258,7 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
     - `TIMEOUT_CHECK`
     - `IDLE_EXPIRE`, scheduled at `idle_since + scaledown_window_s · 1000` each time a container becomes idle. When it fires, shut the container down if it has stayed idle since then and live > max(`min_containers`, `desired`); otherwise ignore it. Without this event, scale-down waits for the next tick, and `test_scaledown_boundary_inclusive` cannot pass.
   - Batch latency comes from `schema.interp_latency`: linear interpolation between table sizes.
-  - **Dispatch (A5):** when several warm containers are free, a new batch goes to the one that became idle most recently (LIFO).
+  - **Dispatch (A5):** when several warm containers are free, a new batch goes to the one that became idle most recently (LIFO). On the one calibration trace, real Modal did not route this way (thesis A6, A9).
   - **Run end (A5):** the later of the horizon and the last completion or timeout drop.
   - **Autoscaler target:** `desired = clamp(ceil(outstanding/b) + (buffer_containers if outstanding > 0 else 0), min_containers, max_containers)`.
   - **p95:** report it with `np.percentile(lat, 95, method="inverted_cdf")`, where dropped requests count as `inf`. Put this in one helper, `p95(lat)`, which the grader and the tool also use.
@@ -410,7 +410,7 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
     - **Append each accepted task to `data/tasks.jsonl` as soon as it is accepted,** so the pilot can start on the first 6.
   - **Reserve:** after the 24 slots, generate 8 reserve tasks (`reserve=True`): 3 `burst`, 3 `diurnal` and 2 `steady`, alternating profiles. For each, start at tightness 0.6, with at most 15 attempts per tightness, and move looser only when needed. Write them to `data/reserve.jsonl`.
   - **Calibration task** (for Task 9): `--calibration` writes one task to `data/calibration_task.json`, together with its oracle, the failing config and the buffer > min config. It is not scored. It uses:
-    - the profile `calib-slow`: one CPU "GPU" with a price per second set to Modal's CPU and memory rate for the function's size, batch latencies of about 200–1,500 ms, and cold start measured in Task 9;
+    - the profile `calib-slow`: one CPU "GPU" with a price per second set to Modal's CPU and memory rate for the function's size, batch latencies of about 200–1,500 ms (500–1,500 ms as run, so the p95 target is at least 1 s; thesis A8), and cold start measured in Task 9;
     - a burst scenario at about 3–6 rps;
     - a p95 target of at least 1 s.
 - [ ] **Run the tests** → expect PASS.
@@ -558,7 +558,7 @@ Already confirmed in Modal's docs (2026-12-05):
 - [ ] **Calibration (owner: P1):** `modal_calibration/calibrate.py`. Expected cost is under $2; the cap is $10.
   1. **Deploy:**
      - A **dedicated calibration task**, made by the generator (`generate --calibration`) before the freeze:
-       - a slow sleep profile `calib-slow`, with batch latencies of about 200–1,500 ms;
+       - a slow sleep profile `calib-slow`, with batch latencies of about 200–1,500 ms (500–1,500 ms as run; thesis A8);
        - a burst scenario at about 3–6 rps;
        - a p95 target of at least 1 s.
 

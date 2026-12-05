@@ -251,7 +251,7 @@ The simulator jumps from one event to the next in time order. It updates who is 
 - `min_containers` stay warm even with no traffic;
 - buffer containers are kept only while there is traffic.
 
-For the parts Modal doesn't document, such as exactly when the autoscaler reacts, we write down our own simple rules. One example: when several containers are free, the next batch goes to the one that became free most recently, so the others can stay idle and shut down. The task description states all of these rules, so experts can check the reasoning. We check the simulator against real Modal deployments (5.4) and report how far off it is.
+For the parts Modal doesn't document, such as exactly when the autoscaler reacts, we write down our own simple rules. One example: when several containers are free, the next batch goes to the one that became free most recently, so the others can stay idle and shut down. (On real Modal this turned out not to hold; see 5.4.) The task description states all of these rules, so experts can check the reasoning. We check the simulator against real Modal deployments (5.4) and report how far off it is.
 
 ### 4.4 Traffic, and "random but repeatable"
 
@@ -400,6 +400,11 @@ The team has $280 of Modal credit. These checks are expected to cost about $2–
      - one with more spare containers than always-on ones, which tests the buffer rule.
    - **The test, written down in advance:** the simulator's pass/fail verdict must match reality on all 4, and the cost order must match.
    - **Reporting:** we report the errors honestly, whatever they are. If the verdicts disagree, we narrow our claims.
+   - **Result (one trace, one run):**
+     - 11 of the 12 per-target checks matched. The one that didn't is the config closest to the latency limit: on real Modal it missed the limit, while the simulator said it met it.
+     - The test written in advance passed, but that is weak evidence, because three of the four configs fail on idle spend, not latency.
+     - Real latency was 10–36% higher than simulated on all 4 configs, partly because each call has about 75–105 ms of overhead the simulator leaves out. So we don't claim the simulator's latency predicts Modal's.
+     - Modal didn't send work to the most recently free container; it spread it across all of them.
 3. **Stretch:** a full end-to-end run of one oracle config on a real GPU with the real model.
 
 Afterwards, every app is torn down, because a forgotten app with always-on containers bills every second.

@@ -101,7 +101,7 @@ Per-item latency falls as batches grow. No GPU dominates on every task: cheap GP
 
 - **Clock and order.** Time is in milliseconds. Events are processed in (time, sequence-number) order, so the simulator is deterministic.
 - **Queue and batching.** There is one global FIFO queue. A ready, free container opens a batch and immediately takes up to `max_batch_size` queued requests. If the batch is full, it executes. Otherwise new arrivals join the **oldest open batch** until the batch is full or `wait_ms` has passed since it opened. This follows Modal's documented `@modal.batched` rule: the timer starts when the first input is added to the batch, not when a request arrived. With `wait_ms = 0` it executes immediately. Execution takes `latency_ms[gpu][batch_size]`.
-- **Which free container takes a batch.** When several warm containers are free, a new batch goes to the one that became idle most recently (LIFO), so the others stay idle and can scale down. This is our assumption about Modal's routing; the A6 calibration checks it, and A9 lists it as a limitation.
+- **Which free container takes a batch.** When several warm containers are free, a new batch goes to the one that became idle most recently (LIFO), so the others stay idle and can scale down. This is our assumption about Modal's routing. On the one A6 calibration trace it did not hold: Modal spread a burst across all live containers. A9 lists it as a limitation.
   - **Why it matters:** in the simulator review, FIFO dispatch (longest-idle first) instead of LIFO changed cost on 360 random configs by a median of 0, a 90th percentile of +37% and a maximum of +300%, with 0 pass/fail flips.
 - **Autoscaler.**
   - When it runs: on every arrival, on every batch completion, every 1000 ms, and at the moment a container's idle time reaches `scaledown_window_s`.
@@ -113,7 +113,7 @@ Per-item latency falls as batches grow. No GPU dominates on every task: cheap GP
     - Modal's docs say containers may shut down before the full window when a Function is substantially over-provisioned; ours always wait the full window.
     - Our "active" is a guess at Modal's.
 
-    The calibration in A6 measures how far off it is, and includes a config with buffer > min for this reason.
+    The calibration in A6 measured how far off it is on one trace, with a config with buffer > min for this reason. Modal's scale-down timing differed in both directions, and Modal kept buffer containers up through gaps between requests.
 - **Start state and warm-up.** `min_containers` containers are warm at the start of a 60 s warm-up, t = −60 s. During the warm-up, traffic follows the scenario's process and the autoscaler runs as usual. Only requests arriving at t ≥ 0 are measured, and billing and idle spend count only from t = 0.
   - **Why:** without a warm-up, every config with `min_containers = 0` pays a cold start at t = 0 that real steady traffic never sees.
   - **Size of the effect:** in the pre-event prototype, that start-up artifact alone used 2–6% of the 5% p95 allowance on steady traffic, and with a 20 s cold start it pushed p95 from about 33 ms to about 4.5 s.
@@ -259,7 +259,7 @@ Together with naive and over-provision, these form a ladder that gives the score
 - **The frozen task set and grader are git-tagged with a sha256** before scored runs.
 - **Calibration against real Modal.** Required; it runs after the full run is launched. It is paid from the team's $280 of Modal credits and expected to cost under $2.
   - **Setup:**
-    - Use a **dedicated calibration task**, made by the generator: a slow, sleep-based profile with batch latencies of about 200–1,500 ms, and a burst scenario at about 3–6 rps. Its p95 target comes out at 1 s or more. The simulator computes its oracle and the other configs, like any task.
+    - Use a **dedicated calibration task**, made by the generator: a slow, sleep-based profile with batch latencies of about 200–1,500 ms (500–1,500 ms as run; A8), and a burst scenario at about 3–6 rps. Its p95 target comes out at 1 s or more. The simulator computes its oracle and the other configs, like any task.
     - Network and routing overhead, which the simulator does not model, stays small next to a target of 1 s or more. The oracle sits just inside its target by construction, so with targets of tens of milliseconds that overhead could flip its verdict for reasons unrelated to queueing.
     - We do not stretch the latency of an existing task instead. Stretching service times without stretching the traffic changes utilization, so the stretched task has a different oracle.
     - Deploy CPU functions whose batch work is a timed sleep following the calibration profile.
@@ -276,6 +276,26 @@ Together with naive and over-provision, these form a ladder that gives the score
   - **Routing question:** does Modal send a new batch to the most recently idle container, as A5 assumes? The burst replay shows it. After a burst, LIFO lets the extra containers go idle and shut down after the scaledown window; FIFO keeps giving them work, so they stay up and cost more.
   - **Scope:** this checks queueing, autoscaling and billing dynamics. GPU speed is not checked: both latency tables are synthetic, and only `embed-small`'s cold starts are measured (A5, A9).
   - **Stretch:** an end-to-end check on a real GPU running the real `embed-small` model, using one task's oracle config, with the same verdict and relative errors reported.
+  - **Outcome (run 15:33–15:44; one trace, one run; details in `results/calibration.md`).**
+    - **Per target, 11 of 12 verdicts matched, but the one config that tests the p95 boundary disagreed on p95.** That is the failing config. Its real p95 of 1,841 ms fails the 1,465.7 ms target; the simulator's 1,185 ms passes it. Its simulated p95 also depends on the cold start: 1,640 ms with the first guess of 3,000 ms, against the measured 2,384 ms used here.
+    - **The criterion committed in advance held, but it is weak evidence.**
+      - Overall verdicts, real / simulated: oracle pass / pass; over-provision, failing and buffer configs fail / fail. The cost order is the same in both: oracle < buffer < failing < over-provision.
+      - Three of the four matches are fails on idle spend: real idle was 731–1,023 container-seconds against a budget of 451, so they do not test p95. The failing config fails overall on both sides only because of idle spend.
+    - **The oracle's real p95 margin is 6%** (1,377 ms against 1,465.7 ms), against 15% in the simulator. It passes only after subtracting the 178.6 ms median no-op round trip, as committed in advance.
+    - **Relative error, (simulated − real) ÷ real:**
+
+      | Config | p95 | Cost |
+      |---|---|---|
+      | Oracle | −10% | 0% |
+      | Over-provision | −22% | 0% |
+      | Failing | −36% | −9.3% |
+      | Buffer > min | −16% | −6.8% |
+
+      - **The simulator is optimistic on p95 for all 4 configs.** One measured cause: each batched call adds about 75–105 ms beyond the no-op round trip.
+      - **The two 0% cost errors test nothing.** The oracle and over-provision configs keep a constant container count, so cost is count × duration on both sides. Only the failing and buffer configs test the billing model.
+    - **Routing:** Modal did not route LIFO. After the burst it spread requests across all live containers. Its scale-down timing also differed from the simulator's, earlier for some containers and later for others: some stayed up 97–133 s after their last batch (109 s on the oracle).
+    - **Buffer:** Modal kept the buffer containers up through gaps between requests, with 3 container starts in the whole run. The simulator's "at least one request outstanding" rule stopped and restarted them, with 9 cold starts. The cost error is −6.8%, and the verdict is unchanged.
+    - **Method:** the median no-op round trip, 178.6 ms, is subtracted from every latency, and the measured cold start, 2,384 ms, is in the calibration profile. Batch latencies are 500–1,500 ms, not the planned 200–1,500 ms (A8). Container and replay clocks are on different hosts, and the skew between them was not measured. Spend: about $0.01.
 - **Free-form probe.** This is the evidence for A2; it runs after the full run is launched.
   - Each model gets a free-form request with no grid: write a Modal app serving this endpoint at the stated traffic, with p95 under the target, at minimum cost.
   - We extract the knobs it sets; off-grid values are allowed, and the simulator accepts them.
@@ -314,7 +334,7 @@ Update this table at each gate, and keep the history.
 | Compute fits the clock | A throwaway pre-event prototype of the A5 simulator (not in the repo):<ul><li>17–32 ms per 7,491-request trace.</li><li>One oracle search took 13–62 s on one core.</li><li>The bound pruned about 58% of the 5,184 configs.</li><li>Tasks with no passing config cost the full grid (23–81 s); the 1-seed screen rejects them before the oracle.</li></ul>About 35 oracle searches fit in minutes on 10 cores.<br>The real code at G1: the oracle took 12–46 s per full-grid task on one core (`embed-small`, first traffic ranges: steady 45 s with 2,592 configs evaluated, burst 12 s, diurnal 27 s, infeasible tasks 12–46 s; pruning skips about half the grid, and 42–50% of the grid is evaluated on feasible tasks; a fail-fast simulation of a ~7k-request trace takes about 23 ms), and the simulator ran 220–420 simulations per second on one core of a heavily loaded machine (load average 26 on 14 cores). | Supported at the first traffic ranges. The widest traces at the new ranges have about 5× more requests. | Generation wall time at the new ranges (A5 fallback) |
 | Separates models | Settings interact; difficulty is tunable; 8 reserve tasks allow a swap at G2 without regenerating.<br>G2 pilot (1 epoch, 6 tasks at tightness 0.8): Opus passed 6 of 6 (mean efficiency 0.981), Qwen3-30B 0 of 6. The swap rule fired and replaced the six tightness-1.5 tasks with tighter reserves. | Partly supported (pilot only) | Full run; H5 |
 | Cheap and fast | `test_runtime_budget` (under 0.25 s per 7,500-request trace) passed at G1, at 18–30 ms per trace; no sandbox | Supported | — |
-| Realistic | Modal's real setting names, batching rule and buffer semantics; list prices recorded 2026-12-05 (not re-fetched at build time); simplified autoscaler | Partial: simulation | G1 GPU measurement; G3 calibration (required) |
+| Realistic | Modal's real setting names, batching rule and buffer semantics; list prices recorded 2026-12-05 (not re-fetched at build time); simplified autoscaler.<br>Calibration on real Modal (A6; one trace, one run): 11 of 12 per-target verdicts matched, but the one p95-boundary config disagreed on p95; simulated p95 was 10–36% optimistic on all 4 configs; Modal did not route LIFO | Partial: verdicts and cost order match on one trace; p95 is optimistic | More traces and runs (after the event) |
 | Re-runnable on the same traffic | Exact numpy pin; per-trace sha256; the grader refuses on a mismatch | Pending | Fresh-clone rerun |
 | Modal spend stays in budget ($280 of credits) | Expected $12–42: GPU measurement under $1, calibration under $2, open-weight model serving about $10–30, GPU spot check $1–9 | Pending | Every gate: check spend and `modal app list` |
 | Not a handicap we imposed | Argument only | Pending | G3 `loadtest+python` ablation (stretch) |
@@ -462,6 +482,10 @@ Update this table at each gate, and keep the history.
   - **Workstream C** (loss attribution and the search-pattern statistic) is taken by the implementation session, on branch `task-10-analysis`.
   - **Ruling: context-length failures count as invalid.** Two Qwen3-30B `loadtest` samples (`steady-rerank-large-t0.8-a0` in epoch 1, `burst-embed-small-t1.0-a0` in epoch 2) failed with HTTP 400, because the conversation passed 32,768 tokens. That is the `--max-model-len` of our vLLM serving config; Qwen3 itself supports more. They score 0 as invalid, like an answer with no submission, with cause `context_length`. Until the report fix lands, `report.py` drops errored samples.
   - **Sonnet 5.5 (post-freeze addition, `logs-extra/`) finished at 15:43:** `oneshot` mean score 0.734 (57 of 72 passed, 70 valid); `loadtest` 0.828 (63 of 72 passed). On point estimates, the order is the same in both modes: Opus > Sonnet > Haiku > gpt-oss-20b > Qwen3-30B. The CIs come from the extended report after the `report.py` fixes.
+- Calibration on real Modal, 2026-12-05 (run 15:33–15:44):
+  - **Outcome in A6.** One trace, one run. 11 of 12 per-target verdicts matched, but the one config that tests the p95 boundary disagreed on p95. The criterion committed in advance held (4 of 4 overall verdicts, same cost order), but three of the four matches are fails on idle spend.
+  - **The gate rule did not fire on the committed criterion.** Because the p95-boundary config disagreed on p95, A9 narrows the p95 claim anyway: simulated p95 is not presented as a prediction of real Modal p95.
+  - **Ruling (recorded after the run): calibration batch latencies are 500–1,500 ms,** not the planned 200–1,500 ms, so that the p95 target comes out at 1 s or more, as A6 requires. The change is not in a commit message; A9 discloses it.
 
 **Decision rules at the gates.** The clock is wall time on 2026-12-05. Submission is due at 18:00, and we submit by 17:45.
 
@@ -478,7 +502,7 @@ Update this table at each gate, and keep the history.
 | G2 (15:45) | No open-weight model is serving on Modal | Run the API models only; A9 says so |
 | Any gate | Modal spend over $120, or an app left deployed | Stop all non-required Modal work, and run the teardown script |
 | G3 (full run launched, 15:50–16:20) | The full run launches after about 16:10 | Cut the Modal calibration (Task 9); A9 states it as a limitation. Did not fire: the full run launched at 15:26, so the calibration runs. |
-| G3 (full run launched, 15:50–16:20) | Calibration verdicts disagree with the simulator | Narrow the realism claim in A9 to simulator-internal results |
+| G3 (full run launched, 15:50–16:20) | Calibration verdicts disagree with the simulator | Narrow the realism claim in A9 to simulator-internal results. Did not fire on the committed criterion (4 of 4 overall verdicts matched). The p95-boundary config disagreed on p95, so A9 narrows the p95 claim anyway. |
 | G3 | Docker is unavailable | Skip the `loadtest+python` ablation; keep it as a stated limitation |
 
 ## A9. Results, limitations, and how this maps to the judging criteria
@@ -486,7 +510,7 @@ Update this table at each gate, and keep the history.
 **Results.** Filled in after the runs:
 - **Per model × mode:** pass rate, mean score (bootstrap 95% CI clustered by task), median overspend on passing answers, overclaim rate, violations by target, and scores by scenario.
 - **The baseline ladder,** and the H6 comparison.
-- **Calibration:** the verdicts and relative errors.
+- **Calibration** (A6 outcome; one trace, one run): 11 of 12 per-target verdicts matched, but the one config that tests the p95 boundary disagreed on p95. The criterion committed in advance held (4 of 4 overall verdicts, same cost order), but three of those matches are fails on idle spend. Simulated p95 was 10–36% lower than real on every config. The cost error was −9.3% and −6.8% on the two configs that test billing.
 - **The free-form probe results** (`results/probe.md`, `results/probe.csv`). This is a probe, not a benchmark result: the 6 pilot tasks × the 4 frozen models, one sample each, scored on the held-out traces with off-grid values allowed.
 
   | Model | Scored (`ok`) | Passed | Median cost ÷ oracle cost (scored) |
@@ -515,6 +539,7 @@ Update this table at each gate, and keep the history.
   - that acceptance checks 2 and 3 used the naive and over-provision configs' held-out results, so those two baselines' held-out scores are filtered by construction;
   - which traffic-range set the generator used (A5), and that the ranges were widened before the freeze because at the first ranges every scenario had the same oracle;
   - the number of epochs the full run used (A8 epoch rule);
+  - the calibration's scope and one deviation (A6): one trace and one run; container and replay clocks on different hosts, with the skew not measured; batch latencies of 500–1,500 ms instead of the planned 200–1,500 ms, a change not recorded in a commit message;
   - the 2 Qwen3-30B `loadtest` samples that hit the 32,768-token context limit of our vLLM serving config, not of the model, and score 0 as invalid (A8);
   - the models added after the freeze (A8): Sonnet 5.5 and gpt-oss-120b were added after the frozen models' results were seen. No task, grader or prompt changed. They appear only in a separate extended table labelled "post-freeze addition"; the pre-registered tests use the 4 frozen models only;
   - slot substitutions (0) and the G2 reserve swap (A8): all six tightness-1.5 tasks were replaced by tightness-0.6 reserves. The scored set therefore has no tightness-1.5 tasks (0.6 ×12, 0.8 ×6, 1.0 ×6), and A5's four tightness levels describe generation, not the scored set. The swap rule was registered in advance, but what triggered it, Opus's pilot efficiency of 0.981 among passing answers, bears on H1, so the scored set depends on pilot evidence about H1;
@@ -538,7 +563,8 @@ Update this table at each gate, and keep the history.
 
 **Limitations:**
 - Both latency tables are synthetic. `embed-small` was measured on real GPUs, but only its cold starts are used; its real batch latencies were 3–5× faster than the table. The calibration checks queueing, autoscaling and billing dynamics, not GPU speed.
-- The autoscaler is a documented simplification of Modal's: the buffer applies while any request is outstanding, the full scaledown window is always waited out, and a new batch goes to the most recently idle container (LIFO), which is our assumption about Modal's routing.
+- The autoscaler is a documented simplification of Modal's: the buffer applies while any request is outstanding, the full scaledown window is always waited out, and a new batch goes to the most recently idle container (LIFO). On the one calibration trace (A6), real Modal differed in all three: it spread a burst across all live containers, its scale-down timing differed in both directions, and it kept buffer containers up through gaps between requests. The cost error was −9.3% and −6.8% on the two configs that test billing.
+- **Simulated p95 is optimistic.** On the calibration trace, real p95 was higher than simulated on all 4 configs (the simulator was 10–36% low), partly from about 75–105 ms of per-call overhead that the simulator does not model. A config that meets the p95 target narrowly in the simulator may miss it on real Modal; the calibration oracle's real margin was 6%. Scores are defined by the simulator's documented semantics, and we do not present simulated p95 as a prediction of real p95.
 - There is one endpoint per task.
 - 24 tasks give wide confidence intervals.
 - Agents get no code execution in the main modes.
@@ -557,8 +583,8 @@ Update this table at each gate, and keep the history.
 
 | Objection | Our answer | Evidence |
 |---|---|---|
-| "It's only a simulation." | Systems researchers search configs by simulation; Vidur estimates the deployment-based alternative at about 42K GPU-hours. | Cold starts measured on real Modal GPUs (A5); A6 calibration against a real Modal deployment: verdicts and relative errors |
-| "Your autoscaler isn't Modal's." | It follows Modal's documented semantics for each knob (`min_containers` warm when idle, buffer only while active, batching timer from the first input); Modal's internals are not published. | The calibration includes a buffer > min config |
+| "It's only a simulation." | Systems researchers search configs by simulation; Vidur estimates the deployment-based alternative at about 42K GPU-hours. | Cold starts measured on real Modal GPUs (A5); A6 calibration on real Modal (one trace): 11 of 12 per-target verdicts matched; simulated p95 was 10–36% optimistic, which A9 discloses |
+| "Your autoscaler isn't Modal's." | It follows Modal's documented semantics for each knob (`min_containers` warm when idle, buffer only while active, batching timer from the first input); Modal's internals are not published. We measured where it differs on one trace (A6). | Calibration: Modal did not route LIFO, its scale-down timing differed, and it kept buffer containers up through gaps; the cost error was −9.3% and −6.8% on the two configs that test billing |
 | "Your p95 or early stopping is subtly off." | p95 is nearest-rank, so "at most 5% over target" and "p95 ≤ target" are the same statement, and fail-fast is exact. | Boundary unit tests (6 of 110; 2 of 21 dropped) |
 | "Is the oracle really optimal?" | Exhaustive branch-and-bound over the published grid, with a bound proven valid for every config that can pass | Pruned search equals exhaustive search; bound-validity test |
 | "Pass or fail is decided by noise." | Chance-constrained: pass on 4 of 5 held-out traces. The oracle is chosen on one set of seeds, checked for robustness on a second, and graded on a third, the held-out traces. | The oracle's held-out pass rate, reported for every task and never used to select tasks |
@@ -576,5 +602,6 @@ Update this table at each gate, and keep the history.
 
 **What we do not claim:**
 - that the simulator equals Modal;
+- that simulated p95 predicts real Modal p95 (the calibration found it 10–36% optimistic);
 - results outside this settings space;
 - anything the runs did not test.
