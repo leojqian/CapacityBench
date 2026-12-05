@@ -38,7 +38,7 @@ Both costs are means over the same 5 held-out traces. In code the numerator is `
 | warm-up | The first 60 s of every trace (t < 0). It is simulated but not measured or billed. |
 | P1, P2, P3 | The three people. See section 3. Priorities are words, never "P" labels: **must** (before G2), **required-late** (after the full run is launched), **stretch**. |
 | `oneshot`, `loadtest` | The two agent modes. `loadtest` adds 8 budgeted `load_test` calls on the dev trace. |
-| dev / oracle / held-out seeds | Traffic for the agent's load tests (1 seed), for choosing the oracle (5), and for grading (5). They are disjoint. |
+| dev / oracle / validation / held-out seeds | Traffic for the agent's load tests (1 seed), for choosing the oracle (5), for checking the oracle's robustness when accepting a task (5), and for grading (5). They are disjoint, and come from `schema.derive_seed`. |
 | oracle | The cheapest config on the grid that meets every target on at least 4 of 5 oracle traces |
 | pass | Meeting every target on at least 4 of 5 held-out traces |
 | naive, over-provision, heuristic, random | Non-LLM baselines (thesis A5) |
@@ -82,7 +82,7 @@ Task 10 (stretch) belongs to whoever is free. An agent works on the tasks its hu
 Each of these holds up the benchmark's validity. A "simplification" here quietly invalidates every result.
 
 1. **No LLM anywhere** in grading, task generation or the oracle.
-2. **Never show the agent** the held-out seeds, the oracle seeds, the oracle config or any trace. `render()` describes traffic only by its parameters.
+2. **Never show the agent** any seed (held-out, oracle, validation or dev), the oracle config or any trace. `render()` describes traffic only by its parameters.
 3. **p95 is nearest-rank,** computed in one place: `sim.p95(lat)`, with dropped requests as `inf`. Never use NumPy's default interpolation. With it, fail-fast becomes inexact and drops can produce NaN (thesis A6).
 4. **Buffer containers count only while at least one request is outstanding.** With no traffic, the count falls to `min_containers` after `scaledown_window_s`.
 5. **Fail-fast only in the oracle and acceptance,** never in `grade` or `load_test`.
@@ -99,9 +99,10 @@ Each of these holds up the benchmark's validity. A "simplification" here quietly
 10. **After the `frozen-v1` tag,** the following files are frozen. Changing any of them needs the team's agreement, a new tag, and a disclosure in A9.
     - `data/tasks.jsonl`, `data/profiles.json`, `pyproject.toml`, `models.txt`
     - `capacitybench/{schema,traffic,sim,grade,prompts,inspect_task}.py`
-11. **Choose reserve swaps at G2 by baseline difficulty,** never by pilot-model scores. The H5 model pair is named in `models.txt` before the freeze.
+11. **Choose reserve swaps at G2 by baseline difficulty,** never by pilot-model scores, and never swap out a pilot task. The H5 model pair is named in `models.txt` before the freeze.
 12. **60 s warm-up.** Only requests arriving at t ≥ 0 are measured, and billing and idle spend count from t = 0. Unit tests pass `warmup_s=0`.
 13. **The oracle's mean cost uses full simulations only.** A trace that fail-fast cut short is re-simulated without fail-fast before its cost enters a mean.
+14. **Held-out traces grade; they never decide whether a task's oracle is good enough.** The oracle's ≥ 4-of-5 acceptance check runs on the validation seeds. The oracle's held-out passes are recorded and reported, never used to reject.
 
 ## 7. Modal, money and secrets
 
