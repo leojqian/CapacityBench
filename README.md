@@ -13,4 +13,16 @@ Entry for the **Systems track (Modal)** of the Frontier AI Evals Hackathon at Co
 | [`reports/AI frontier evals hackathon ideas.md`](reports/AI%20frontier%20evals%20hackathon%20ideas.md) | Background research on the 2026 evals landscape, the hackathon's tracks and sponsors, and project ideas we ranked |
 | [`research_notes/`](research_notes/) | Source notes behind the report |
 
-Status: planning complete; implementation not started.
+Status: implementation complete; task set and grader frozen at tag `frozen-v1`; full run in progress.
+
+## Frozen task set (`frozen-v1`)
+
+Scored runs use the task set and grader exactly as tagged `frozen-v1`. Check your copy before re-running:
+
+```bash
+shasum -a 256 data/tasks.jsonl   # ad88c3795b426be11faccf349192d7992cb4980ff0d9d655f11483dec503e9e5
+```
+
+Frozen at the tag: `data/tasks.jsonl`, `data/profiles.json`, `pyproject.toml`, `models.txt`, and `capacitybench/{schema,traffic,sim,grade,prompts,inspect_task}.py`. Changing any of them needs a new tag and a disclosure in thesis A9.
+
+G2 pilot (before the freeze, 1 epoch): the first 6 tasks (all at tightness 0.8) were seen by `claude-opus-5-5` and `qwen3-30b-a3b`. All 6 stayed in the set. The G2 rule then swapped the 6 loosest tasks (tightness 1.5) for reserve tasks chosen by baseline difficulty; see the commit `data: G2 reserve swap`.
