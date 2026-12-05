@@ -106,8 +106,10 @@ def test_run_writes_one_raw_line_per_task_and_model(tasks, tmp_path):
         (t.task_id, m) for t in _two_tasks(tasks) for m, _ in MODELS
     }
     line = lines[0]
-    assert set(line) == {"task_id", "model", "max_tokens", "prompt", "completion",
+    # "reply" is the field A2's probe/freeform.py load_raw() reads (branch task-9-probe-score).
+    assert set(line) == {"task_id", "model", "max_tokens", "prompt", "reply",
                          "stop_reason", "input_tokens", "output_tokens"}
+    assert line["reply"] == f"code from {line['model']}"
     assert line["prompt"] == ask.build_prompt(tasks[line["task_id"]])
     assert not err.exists()
 
