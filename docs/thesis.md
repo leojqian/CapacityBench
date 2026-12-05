@@ -460,6 +460,7 @@ Update this table at each gate, and keep the history.
     - A separate "extended" table includes the extra models, labelled "post-freeze addition".
     - gpt-oss-120b must be serving by about 16:15, or it is dropped.
   - **Workstream C** (loss attribution and the search-pattern statistic) is taken by the implementation session, on branch `task-10-analysis`.
+  - **Ruling: context-length failures count as invalid.** Two Qwen3-30B `loadtest` samples (`steady-rerank-large-t0.8-a0` in epoch 1, `burst-embed-small-t1.0-a0` in epoch 2) failed with HTTP 400, because the conversation passed 32,768 tokens. That is the `--max-model-len` of our vLLM serving config; Qwen3 itself supports more. They score 0 as invalid, like an answer with no submission, with cause `context_length`. Until the report fix lands, `report.py` drops errored samples.
 
 **Decision rules at the gates.** The clock is wall time on 2026-12-05. Submission is due at 18:00, and we submit by 17:45.
 
@@ -493,6 +494,7 @@ Update this table at each gate, and keep the history.
   - that acceptance checks 2 and 3 used the naive and over-provision configs' held-out results, so those two baselines' held-out scores are filtered by construction;
   - which traffic-range set the generator used (A5), and that the ranges were widened before the freeze because at the first ranges every scenario had the same oracle;
   - the number of epochs the full run used (A8 epoch rule);
+  - the 2 Qwen3-30B `loadtest` samples that hit the 32,768-token context limit of our vLLM serving config, not of the model, and score 0 as invalid (A8);
   - the models added after the freeze (A8): Sonnet 5.5 and gpt-oss-120b were added after the frozen models' results were seen. No task, grader or prompt changed. They appear only in a separate extended table labelled "post-freeze addition"; the pre-registered tests use the 4 frozen models only;
   - slot substitutions (0) and the G2 reserve swap (A8): all six tightness-1.5 tasks were replaced by tightness-0.6 reserves. The scored set therefore has no tightness-1.5 tasks (0.6 ×12, 0.8 ×6, 1.0 ×6), and A5's four tightness levels describe generation, not the scored set;
   - GPU coverage and the number of distinct oracle configs. After the swap: L4 14, A100-40GB 10, T4 0, with 15 distinct configs. No scored oracle uses the T4, the cheapest GPU per second;
