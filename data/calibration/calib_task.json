@@ -1,0 +1,138 @@
+{
+ "task_id": "calib-burst-calib-slow",
+ "scenario": "burst",
+ "profile": "calib-slow",
+ "gpus": {
+  "calib-slow": {
+   "name": "calib-slow",
+   "price_per_s": 0.0001,
+   "cold_start_ms": 3000,
+   "max_batch": 32,
+   "latency_ms": {
+    "1": 500.0,
+    "2": 550.0,
+    "4": 650.0,
+    "8": 800.0,
+    "16": 1100.0,
+    "32": 1500.0
+   }
+  }
+ },
+ "traffic": {
+  "kind": "burst",
+  "horizon_s": 300,
+  "base_rps": 0.1,
+  "peak_rps": 5.0,
+  "bursts": [
+   [
+    40,
+    40
+   ],
+   [
+    180,
+    40
+   ]
+  ]
+ },
+ "targets": {
+  "p95_ms": 1465.7,
+  "served_frac": 0.995,
+  "idle_budget_usd": 0.045094
+ },
+ "space": {
+  "gpus": [
+   "calib-slow"
+  ],
+  "max_batch_size": [
+   1,
+   4,
+   16,
+   32
+  ],
+  "wait_ms": [
+   0,
+   20,
+   50,
+   100
+  ],
+  "min_containers": [
+   0,
+   1,
+   2,
+   4
+  ],
+  "buffer_containers": [
+   0,
+   1,
+   2
+  ],
+  "max_containers": [
+   4,
+   8,
+   16
+  ],
+  "scaledown_window_s": [
+   10,
+   60,
+   180
+  ]
+ },
+ "timeout_ms": 30000,
+ "dev_seed": 5299474228,
+ "oracle_seeds": [
+  2358140672,
+  2335285281,
+  6942530519,
+  6301911078,
+  8172043173
+ ],
+ "heldout_seeds": [
+  5731122614,
+  5909798342,
+  1716798035,
+  3297375025,
+  2183537290
+ ],
+ "validation_seeds": [
+  6556925719,
+  6808110557,
+  3237317501,
+  3303488967,
+  3595941147
+ ],
+ "trace_sha256": {
+  "2358140672": "28e26a04c5fbba9e92fdb2cf2a9975a835f5d801eb043d6cab50fbee20fb807b",
+  "2335285281": "852342ef34ddbedea56304df295202e0760f1c1862bc82b05ff40fea6d4a46c8",
+  "6942530519": "d899313e6b8693042143a6e50ab47c80479121a5b63436c853f5c8afade1ceda",
+  "6301911078": "1ae3588ba312236415e3911a84ff2055f9910993c5d99737227e9b513b9d6cb4",
+  "8172043173": "16f5af6c1225f4001d5018ecb91da22c7182d657a3f18f52f4458dc96d363fe0",
+  "5731122614": "676676d424c8ba8673e0afe0841fbf889174ef1481d6e2407233939ffe3d10b1",
+  "5909798342": "aee4d87322b04c8d681c3e5d2b2c938a4369242b9623dc6ca32f5d4c92108448",
+  "1716798035": "2cce2f943a45c17b78773574447f9fa9e8ac3769480c7684f910f0fee963d93c",
+  "3297375025": "0b06b538d6fcf7a003759db33ec140c6d41f01fea3c2fe84d26f9c23c7112c42",
+  "2183537290": "4e92118473faacab4a1ffc125a28a3ff8354d0ceb41495247093b658ef368910",
+  "6556925719": "24eaaceba40c954a44d9391aed9c2ac7d6026a265dbb74d2881751a793806c65",
+  "6808110557": "8cb78e4dcb8a3bf6fd91448436ee5952eb2fcaa37563b17480f90bbd4ce4db19",
+  "3237317501": "4a683fd3adf397390cfc004256e7c3a8230183dfd6eba9cf300b29500431d48d",
+  "3303488967": "44a12ca7772e1db307cf6c57ff8180b75475293853f1076e94c0f03ea496734e",
+  "3595941147": "1dde8228df514d69e53f3465befb475e71bde020136003a2288131d76604d70c"
+ },
+ "oracle": {
+  "config": {
+   "gpu": "calib-slow",
+   "max_batch_size": 16,
+   "wait_ms": 0,
+   "min_containers": 0,
+   "buffer_containers": 0,
+   "max_containers": 4,
+   "scaledown_window_s": 60
+  },
+  "oracle_cost_usd": 0.030000000000000006,
+  "heldout_cost_usd": 0.030000000000000006,
+  "heldout_passes": 5,
+  "evaluated": 864
+ },
+ "baselines": {},
+ "reserve": false,
+ "substituted_from": null
+}
