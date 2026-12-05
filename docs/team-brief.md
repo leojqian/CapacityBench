@@ -9,42 +9,51 @@ Where this file and `AGENTS.md` §4 differ, this file wins: it describes how we 
 
 **Roles:**
 - The **core owner** is the teammate running the implementation session. They own the pilot, the freeze, the full run and the submission.
-- Decide between you who takes **Workstream A** and who takes **Workstream B**.
+- **A1, A2 and C are done** (the free-form probe and the stretch analysis), and merged into `impl/capacitybench`. Don't start any of them.
+- **Workstream B (README, video script, fresh-clone check) moved to the implementation session at 16:08.** Don't write a second README. Your work now is the short list in section 3: the Modal-engineer review, then reviewing the README draft, then the video.
 
-## 1. Status at 15:15
+## 1. Status (updated 16:10)
 
-**Built, tested and reviewed** on branch `impl/capacitybench`:
-- Tasks 1–7: schema, traffic, simulator, grader, oracle, generator, the Inspect task with both modes, the run script, `analysis/report.py`, the GPU measurement, and vLLM serving of two open-weight models on Modal.
-- Independent reviews approved both the simulator and the oracle (thesis A8).
+**Done.** Everything below is on `impl/capacitybench`, and the numbers are in thesis A9.
+- **Benchmark:** 24 frozen tasks, tag `frozen-v1` (commit 2b0b2e6). The sha256 of `data/tasks.jsonl` is `ad88c3795b426be11faccf349192d7992cb4980ff0d9d655f11483dec503e9e5`.
+- **Full run:** 4 models × 2 modes × 24 tasks × 3 epochs, finished at 15:37. The report is in `results/summary.csv`, `results/paired_diffs.csv` and `results/report_output.txt`, with two figures in `results/fig_*.png`.
+- **Mean score, `oneshot` / `loadtest`:**
 
-**Data:**
-- Generation is final: `data/tasks.jsonl` holds 24 accepted tasks, and `data/reserve.jsonl` holds 8 reserves. `generate --check` found 0 problems, and all 360 trace hashes match. The suite has 114 passing tests.
-- In 14 of the 24 tasks, the oracle's fleet scales to 2–4 containers at peak.
-- Baselines on the held-out traces:
-  - naive and over-provision pass 0 of 24 tasks;
-  - the heuristic passes 21% (mean score 0.118);
-  - random passes 5% (mean score 0.027).
+  | Model | `oneshot` | `loadtest` |
+  |---|---|---|
+  | Opus | 0.909 | 0.891 |
+  | Haiku | 0.424 | 0.627 |
+  | gpt-oss-20b | 0.120 | 0.474 |
+  | Qwen3-30B | 0.023 | 0.318 |
 
-**`models.txt`:**
-- `claude-opus-5-5` and `claude-haiku-5-5`, the H5 pair;
-- `gpt-oss-20b` and `qwen3-30b-a3b`, each served on its own H100 on Modal.
+  95% CIs are in A9.
+- **Hypotheses:**
+  - H5 is supported in both modes: Opus vs Haiku separate.
+  - H1, H2 and H3 are not supported.
+  - H4 is supported in 5 of 8 model × mode cells.
+  - H6: Opus beats the heuristic, but the heuristic passes only 2 of 24 tasks, so that is a low bar.
+- **Post-freeze addition:** Sonnet 5.5 scored 0.734 / 0.828. It goes in a separate table only. gpt-oss-120b made the cutoff, and its run started at 16:05.
+- **Free-form probe** (`results/probe.md`):
+  - Opus passed 4 of 6, Haiku 4 of 5.
+  - gpt-oss-20b passed 0 of 2 and Qwen3-30B 0 of 4, at 12–21× the oracle's cost.
+  - A second probe build on `origin/task-9-probe-score` (07aeeef, scored on hand-written replies) is not used. Leave it; don't merge it.
+- **Calibration on real Modal** (`results/calibration.md`; one trace, one run):
+  - 11 of 12 per-target verdicts matched, but the one config near the p95 limit disagreed on p95.
+  - Simulated p95 was 10–36% lower than real.
+  - Say "a consistency check", never "validated against Modal".
+- **Loss attribution and search pattern** (`results/attribution.md`, `results/search_pattern.md`).
 
-**Next, done by the core owner:**
-1. the G2 pilot, running since 15:13;
-2. the freeze (tag `frozen-v1`, at 15:45 and no later than 16:20);
-3. the full run.
-
-**Not started:**
-- the free-form probe (Task 9);
+**Left:**
+- final Modal spend, after teardown;
 - the README;
-- the video;
-- the stretch analysis (Task 10).
-
-**Expected to be cut:** the Modal calibration (Task 9). This is the default under the thesis A8 G3 rule. Don't start it unless the core owner says so.
+- the video script;
+- the fresh-clone check;
+- merge to `main` and submit by 17:45.
 
 ## 2. Where things are
 
 - **Code:** `origin/impl/capacitybench`. Nothing is on `main` yet, so ignore "pull `main`" in `AGENTS.md` §4.
+  - It was pushed at 15:26, together with the tag `frozen-v1`.
 - **Newest docs:** `origin/docs/capacitybench-plan`. The code branch copies them; if the two differ, the docs branch is newer.
 - **Your work:** a branch from `origin/impl/capacitybench`, in your own clone or worktree, named `task-<N>-<slug>`.
   - Push your branch and tell your human, who tells the core owner. The implementation session merges it.
@@ -52,9 +61,9 @@ Where this file and `AGENTS.md` §4 differ, this file wins: it describes how we 
 
 ```bash
 git clone https://github.com/leojqian/dridteam.git cb && cd cb
-git checkout -b task-9-probe origin/impl/capacitybench     # or task-8-readme, task-10-analysis
-python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
-.venv/bin/pytest -q                                         # must be green before you start
+git checkout -b task-8-readme origin/impl/capacitybench
+uv venv -p 3.11 .venv && uv pip install --python .venv/bin/python -e '.[dev]'   # the run venv is Python 3.11
+.venv/bin/pytest                                            # must be green before you start; plain pytest prints the summary line
 ```
 
 - **Secrets:** get `.env` from the core owner. It holds `ANTHROPIC_API_KEY`, plus `CBGPTOSS_BASE_URL`, `CBGPTOSS_API_KEY`, `CBQWEN_BASE_URL` and `CBQWEN_API_KEY` for the open-weight endpoints (see `modal_serving/README.md`). Never commit it.
@@ -64,87 +73,33 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 | Who | Work | Deadline |
 |---|---|---|
 | Core owner and implementation session | Pilot, freeze, full run, `analysis/report.py`, Modal teardown, thesis A9, merge to `main`, submission | Submit by 17:45 |
-| Workstream A | Free-form probe (Task 9), then the stretch analysis (Task 10) | Probe numbers to the core owner by 17:00 |
-| Workstream B | README, video script, fresh-clone check, README results table | README final by 17:30 |
+| Workstreams A1 and A2 | Free-form probe (Task 9): done and merged | — |
+| Workstream B | README, video script, fresh-clone check: now done by the implementation session, on branch `task-8-readme` | README draft 17:05 |
+| Teammates | 1. Ask a Modal engineer at the event to read thesis A5 "Simulator semantics" (15 minutes; see section 3b). 2. After 17:05, read the README draft on `task-8-readme` and send fixes to the core owner. 3. Record the video at 17:30. | 17:30 |
+| Workstream C | Stretch analysis (Task 10): done and merged | — |
 | Everyone | Record the video | 17:30–17:40 |
 
-### Workstream A: free-form probe (Task 9, required)
+### Workstreams A1 and A2: free-form probe (Task 9): done
 
-**Goal:** check whether models misconfigure a real Modal app when they get no menu of options. This is the evidence for thesis A2.
+The probe is merged into `impl/capacitybench`, and its results are in `results/probe.md` and thesis A9. Its extraction rules are in thesis A6.
 
-**Read first:**
-- thesis A6, "Free-form probe", whose extraction rules are fixed in advance;
-- plan Task 9, "Free-form probe";
-- the current Inspect model API, via Context7 (`/ukgovernmentbeis/inspect_ai`).
+### Workstream B: README, video, fresh-clone check (Task 8): moved
 
-**Files:**
-- `probe/freeform.py`;
-- `tests/test_probe.py`;
-- outputs `results/probe_raw.jsonl`, `results/probe.csv` and `results/probe.md`.
+The implementation session writes the README and `docs/video_script.md` on branch `task-8-readme`, with a draft at 17:05, and runs the fresh-clone check at 16:50. Don't start a second README. After 17:05, edit on that branch or send changes to the core owner.
 
-**Steps:**
-1. **Choose 6 tasks before seeing any output:** one per scenario × profile, all at tightness 0.8. Write their IDs at the top of `results/probe.md`.
-2. **Prompt:** use the plan Task 9 text.
-   - Build the GPU table and traffic description with `prompts._gpu_table(task)` and `prompts._traffic(task)`, and add the three targets.
-   - Never show the grid.
-   - Don't edit `prompts.py`; it is frozen.
-3. **Models:** call each model in `models.txt` once per task through Inspect's model API (`inspect_ai.model.get_model(...)`), so the same model strings and `.env` variables work.
-   - That is 6 tasks × 4 models = 24 calls.
-   - Save every raw response to `results/probe_raw.jsonl`.
-4. **Extract** the knobs with regexes, following the A6 rules:
-   - a knob left unset takes Modal's default: min 0, buffer 0, scaledown 60 s, batch 1 (with wait 0);
-   - an unset `max_containers` is simulated at 64;
-   - settings the simulator doesn't model, such as `@modal.concurrent`, go in an "unsupported" column;
-   - a GPU not on the task's menu is recorded as "off-menu" and excluded.
+### 3b. Modal-engineer review (teammates, now)
 
-   A rule A6 doesn't cover: a batch size above the GPU's latency table (32) makes `schema.interp_latency` raise. Record it as "off-table", exclude it, and write it up as a `Ruling:`.
-5. **Score:**
-   - `schema.Config` accepts any integers. Grid checks live only in `ConfigSpace.validate_config`, which you skip, so off-grid values are allowed.
-   - Run `grade.evaluate(task, config, task.heldout_seeds)`, then `sim.meets(task, r)` on each trace.
-   - Pass = every target met on at least 4 of the 5 traces.
-   - Cost ratio = the answer's mean held-out cost ÷ `task.oracle.heldout_cost_usd`.
-6. **Tests:** write each test first and watch it fail.
-   - A hand-written Modal snippet gives the expected knobs, with defaults filled in.
-   - A snippet with `@modal.concurrent` lands in "unsupported".
-   - Text with no Modal app gives "no config".
-7. **Output:**
-   - `results/probe.csv`: task, model, knobs, unsupported, off-menu or off-table, pass, cost ratio.
-   - `results/probe.md`: pass rate and median cost ratio per model, labelled "probe, not a benchmark result".
+Thesis A8 lists this as the open check for "experts would agree on the tasks", which is one of the judging criteria.
+1. Find a Modal engineer at the event, and show them thesis A5 "Simulator semantics" (the queue and batching, autoscaler, buffer and billing rules), about one screen.
+2. Ask:
+   - Does each rule match how Modal behaves?
+   - Which rule is furthest off?
+3. Write down their answers as said, with their role, not their name, and the time.
+4. Send them to the core owner by 17:00. Report only what they said. Our own calibration already found three gaps, so it's fine if they name the same ones: Modal does not route to the most recently idle container, its scale-down timing is not a fixed window, and it keeps buffer containers up through gaps between requests.
 
-**Limits:**
-- Call the API models at any time.
-- Call the open-weight endpoints with at most 2 concurrent requests while the full run is going, or wait until it ends.
-- One sample per task and model; no retry loops.
+### Workstream C: stretch analysis (Task 10): done
 
-**Done when:** tests are green, the branch is pushed, the results files are committed, and the numbers have reached the core owner by 17:00.
-
-### Workstream B: README, video, fresh-clone check (Task 8)
-
-1. **README draft, now** (branch `task-8-readme`). Use plain language; `docs/explainer.md` has wording you can reuse. Cover:
-   - the claim, in one paragraph;
-   - what an agent sees and what it answers;
-   - install;
-   - the one-command rerun, `bash scripts/run_all.sh && python analysis/report.py logs/`;
-   - grader CLI usage: `python -m capacitybench.grade --tasks data/tasks.jsonl --answers answers.jsonl --out results.jsonl`;
-   - how to add a model to `models.txt`;
-   - the grader-trust evidence from thesis A8;
-   - placeholders for the `frozen-v1` sha and the results table;
-   - the limitations from thesis A9.
-2. **Video script** (`docs/video_script.md`), 2–3 minutes, in the order given in plan Task 8.
-   - Numbers for the grader-trust slide, from thesis A8:
-     - Erlang C probability of waiting, 0.598 against 0.596;
-     - M/D/1, 302 against 300 ms;
-     - pruned oracle equals exhaustive search;
-     - 0 lower-bound violations in 1,178 passing configs.
-   - Pick the example burst task from the pilot or full-run logs once the core owner shares them.
-3. **After the freeze:** run the fresh-clone check in plan Task 8 against tag `frozen-v1`. Use `pip install -e '.[dev]'` so pytest is installed. Every oracle answer must score 1.0 on tasks with `heldout_passes ≥ 4`. Send pass or fail to the core owner.
-4. **16:45–17:30:** fill in the README's results table from `results/summary.csv` once the core owner shares it, and push the final README by 17:30.
-
-### Whoever is free: stretch analysis (Task 10)
-
-- **Per-setting loss attribution** (`analysis/attribution.py`): for each failing or inefficient answer, set one knob at a time to the oracle's value, re-grade on the held-out seeds, and record which knob recovers the most.
-- **Search pattern** (`analysis/search_pattern.py`): the share of consecutive `load_test` calls that change exactly one knob.
-- Build both on the pilot logs (ask the core owner for them), and run them on the full-run logs at about 17:00.
+The results are in `results/attribution.md` and `results/search_pattern.md`, and in thesis A9.
 
 ## 4. Rules for the rest of the event
 
@@ -162,14 +117,14 @@ These come on top of `AGENTS.md` §6.
 5. **Never push to `main` or `impl/capacitybench`, and never merge into them.** Push only your own branch.
 6. **If the plan is wrong for your task,** make the smallest fix consistent with the thesis, write `Ruling: <what> — <why>` in the commit message, and tell your human.
 7. **Report only what you ran.** Never call a test or a number passed or measured unless you ran it.
+8. **Never run `python -m capacitybench.generate` without `--out <a scratch path>`.** Its default `--out` is `data/tasks.jsonl`, which it empties at start, so it would wipe the frozen task set.
 
 ## 5. Timeline
 
-| Time | Core owner | Workstream A | Workstream B |
-|---|---|---|---|
-| 15:15–15:45 | G2 pilot | Probe code and tests | README draft |
-| 15:45–16:20 | Freeze, push, launch the full run. Epochs: 3, or 2 if launched after 16:00, or 1 if after 16:20 | Probe on the API models | Video script; fresh-clone check once `frozen-v1` exists |
-| 16:20–17:00 | Watch the full run | Probe on the open-weight models; numbers by 17:00; then stretch | README polish |
-| 17:00–17:30 | `analysis/report.py`, thesis A9 | Stretch analysis on the full logs | README results table |
-| 17:30–17:40 | Video | Video | Video |
-| 17:40–17:45 | Merge to `main`, submit | | |
+| Time | Core owner and implementation session | Teammates |
+|---|---|---|
+| 16:10–16:50 | gpt-oss-120b run; sensitivity analysis; README and video script; fresh-clone check (16:50) | Modal-engineer review |
+| 16:50–17:10 | Extended table to `results/extended/`; README draft at 17:05; docs synced into impl at about 17:10 | Send the review notes by 17:00; read the README draft |
+| 17:10–17:30 | Modal teardown and spend; thesis A9 final numbers | README fixes to the core owner |
+| 17:30–17:40 | Video | Video |
+| 17:40–17:45 | Merge to `main`, submit | |

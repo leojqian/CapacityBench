@@ -8,7 +8,7 @@
 
 **Architecture:** The core is pure Python with no framework dependency (`schema` → `traffic` → `sim` → `grade` / `oracle` → `generate`), so the hosted platform can run `grade.py` directly on JSONL. A thin Inspect AI layer, `inspect_task.py`, handles model calls, the tool loop and logs. `analysis/report.py` turns Inspect logs into tables and figures.
 
-**Tech Stack:** Python ≥ 3.11 (the repo venv is 3.14; if `inspect-ai` will not install, recreate the venv with 3.12), numpy (**pinned to an exact version** in `pyproject.toml`), pydantic v2, inspect-ai, pytest, matplotlib; `modal` for GPU measurement and calibration (Task 1b, Task 9).
+**Tech Stack:** Python ≥ 3.11 (the run venv is Python 3.11.12), numpy (**pinned to an exact version** in `pyproject.toml`), pydantic v2, inspect-ai, pytest, matplotlib; `modal` for GPU measurement and calibration (Task 1b, Task 9).
 
 **Spec:** `docs/thesis.md` (sections A1–A10 are referenced below)
 
@@ -171,7 +171,7 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
 - [ ] **Implement `schema.py`** exactly as in Shared interfaces.
 - [ ] **Implement `traffic.py`** using `np.random.default_rng(seed)`. Generate steady traffic as cumulative exponential gaps, and diurnal and burst traffic by thinning at `peak_rps`.
 - [ ] **Write `profiles.json`** with 2 profiles (`embed-small`, `rerank-large`) × 3 GPUs (T4, L4, A100-40GB).
-  - **Prices:** Modal list prices fetched 2026-12-05: T4 0.000150, L4 0.000206, A100-40GB 0.000608 $/s. Re-check modal.com/pricing at build time, and record `fetched_at` and the URL.
+  - **Prices:** Modal list prices fetched 2026-12-05: T4 0.000150, L4 0.000206, A100-40GB 0.000608 $/s. Record `fetched_at` and the URL. They were not re-fetched at build time (`data/profiles.json` `_meta.note`; thesis A9).
   - **`rerank-large`:** synthetic. Latency follows `t0·(1+k·(b−1)^0.8)`, so per-item latency strictly decreases. Cold starts are 6–20 s. Label it `"synthetic"`.
   - **`embed-small`:** start with the same synthetic formula, and replace it with Task 1b's measured table when that lands. Label it `"measured"` or `"synthetic"` accordingly.
 - [ ] **Pin numpy** to the exact installed version in `pyproject.toml`.
@@ -258,7 +258,7 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
     - `TIMEOUT_CHECK`
     - `IDLE_EXPIRE`, scheduled at `idle_since + scaledown_window_s · 1000` each time a container becomes idle. When it fires, shut the container down if it has stayed idle since then and live > max(`min_containers`, `desired`); otherwise ignore it. Without this event, scale-down waits for the next tick, and `test_scaledown_boundary_inclusive` cannot pass.
   - Batch latency comes from `schema.interp_latency`: linear interpolation between table sizes.
-  - **Dispatch (A5):** when several warm containers are free, a new batch goes to the one that became idle most recently (LIFO).
+  - **Dispatch (A5):** when several warm containers are free, a new batch goes to the one that became idle most recently (LIFO). On the one calibration trace, real Modal did not route this way (thesis A6, A9).
   - **Run end (A5):** the later of the horizon and the last completion or timeout drop.
   - **Autoscaler target:** `desired = clamp(ceil(outstanding/b) + (buffer_containers if outstanding > 0 else 0), min_containers, max_containers)`.
   - **p95:** report it with `np.percentile(lat, 95, method="inverted_cdf")`, where dropped requests count as `inf`. Put this in one helper, `p95(lat)`, which the grader and the tool also use.
@@ -409,8 +409,8 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
     - The prototype found no feasible config at all at tightness 0.6 with a 0.5× idle budget, so expect substitutions.
     - **Append each accepted task to `data/tasks.jsonl` as soon as it is accepted,** so the pilot can start on the first 6.
   - **Reserve:** after the 24 slots, generate 8 reserve tasks (`reserve=True`): 3 `burst`, 3 `diurnal` and 2 `steady`, alternating profiles. For each, start at tightness 0.6, with at most 15 attempts per tightness, and move looser only when needed. Write them to `data/reserve.jsonl`.
-  - **Calibration task** (for Task 9): `--calibration` writes one task to `data/calibration_task.json`, together with its oracle, the failing config and the buffer > min config. It is not scored. It uses:
-    - the profile `calib-slow`: one CPU "GPU" with a price per second set to Modal's CPU and memory rate for the function's size, batch latencies of about 200–1,500 ms, and cold start measured in Task 9;
+  - **Calibration task** (for Task 9; as run, built in its own module `modal_calibration/calib_task.py` into `data/calibration/`, not by `generate --calibration`; thesis A8): `--calibration` writes one task to `data/calibration_task.json`, together with its oracle, the failing config and the buffer > min config. It is not scored. It uses:
+    - the profile `calib-slow`: one CPU "GPU" with a price per second set to Modal's CPU and memory rate for the function's size, batch latencies of about 200–1,500 ms (500–1,500 ms as run, so the p95 target is at least 1 s; thesis A8), and cold start measured in Task 9;
     - a burst scenario at about 3–6 rps;
     - a p95 target of at least 1 s.
 - [ ] **Run the tests** → expect PASS.
@@ -513,6 +513,7 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
   - Run the models in parallel, one background job per model, each running `oneshot` then `loadtest` with `inspect eval ... --epochs 3 --log-dir logs/`. If the full run launches after 16:00, use `--epochs 2`; after 16:20, `--epochs 1` in both modes (A8).
 - [ ] **Run the tests** → expect PASS.
 - [ ] **Launch the full run.** Expect about 24 tasks × ~5 models × 2 modes × 3 epochs ≈ 720 samples (480 with 2 epochs, 240 with 1). Then run `python analysis/report.py logs/` → `results/summary.csv` exists, with one row per model × mode.
+- [ ] **Models added after the freeze** (thesis A8): they run on the frozen task set from `models_extra.txt` into `logs-extra/`, and appear only in a separate extended table labelled "post-freeze addition". The pre-registered report reads `logs/` only.
 - [ ] **Commit:** `feat: run script and analysis`.
 
 ### Task 8: Write-up, README and video (P2 leads; all contribute)
@@ -556,8 +557,8 @@ Already confirmed in Modal's docs (2026-12-05):
 
 - [ ] **Calibration (owner: P1):** `modal_calibration/calibrate.py`. Expected cost is under $2; the cap is $10.
   1. **Deploy:**
-     - A **dedicated calibration task**, made by the generator (`generate --calibration`) before the freeze:
-       - a slow sleep profile `calib-slow`, with batch latencies of about 200–1,500 ms;
+     - A **dedicated calibration task**, made by the generator (`generate --calibration`) before the freeze (as run: its own module, `modal_calibration/calib_task.py`; thesis A8):
+       - a slow sleep profile `calib-slow`, with batch latencies of about 200–1,500 ms (500–1,500 ms as run; thesis A8);
        - a burst scenario at about 3–6 rps;
        - a p95 target of at least 1 s.
 
