@@ -12,6 +12,18 @@ Where this file and `AGENTS.md` §4 differ, this file wins: it describes how we 
 - **A1, A2 and C are done** (the free-form probe and the stretch analysis), and merged into `impl/capacitybench`. Don't start any of them.
 - **Workstream B (README, video script, fresh-clone check) moved to the implementation session at 16:08.** Don't write a second README. Your work now is the short list in section 3: the Modal-engineer review, then reviewing the README draft, then the video.
 
+## 0. Now (16:40)
+
+- **The repo `leojqian/dridteam` is public,** and `main` is at 6da2d8b. Never commit `.env`, keys or tokens: anything pushed is visible to everyone.
+- **Video:** the script is `docs/video_script.md` on `main` (1:46; the limit is 2:00). Record at 17:30.
+- **Modal:** every CapacityBench app is already stopped. Don't run `scripts/modal_teardown.sh` or anything else on Modal.
+- **Dashboard (optional):** all result files are pushed on `origin/impl/capacitybench` and `main`. Get them with `git fetch origin && git checkout origin/main -- results/`. Build on your own branch, and send it to the core owner to merge before 17:30.
+  - Main table: `results/summary.csv`; model pairs: `results/paired_diffs.csv`.
+  - Sonnet 5.5 and gpt-oss-120b: `results/extended/summary.csv`. Label them "added after the freeze" and keep them in a separate table.
+  - Slowdown test: `results/sensitivity/sensitivity_shifted.csv` and `paired_shifted.csv`. Label it "post hoc". The Opus–Haiku gap there is "no longer detectable", not "Haiku wins".
+  - Probe, loss attribution, search pattern, calibration: `results/probe.csv`, `attribution_summary.csv`, `search_pattern.csv`, `calibration_numbers.json`. Call the calibration "a consistency check", never "validated".
+- **Rerun:** `bash scripts/reproduce.sh` reproduces the results from a fresh clone (the core owner ran it in 47 s).
+
 ## 1. Status (updated 16:10)
 
 **Done.** Everything below is on `impl/capacitybench`, and the numbers are in thesis A9.
