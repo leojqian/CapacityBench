@@ -35,5 +35,5 @@ export default function Demo() {
     </section>
   );
 
-  return <><Playground data={data} /><Leaderboard results={data.results} /></>;
+  return <><Leaderboard results={data.results} /><Playground data={data} /></>;
 }
