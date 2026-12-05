@@ -338,7 +338,7 @@ Update this table at each gate, and keep the history.
 | Cheap and fast | `test_runtime_budget` (under 0.25 s per 7,500-request trace) passed at G1, at 18–30 ms per trace; no sandbox | Supported | — |
 | Realistic | Modal's real setting names, batching rule and buffer semantics; list prices recorded 2026-12-05 (not re-fetched at build time); simplified autoscaler.<br>Calibration on real Modal (A6; one trace, one run): 11 of 12 per-target verdicts matched, but the one p95-boundary config disagreed on p95; simulated p95 was 10–36% optimistic on all 4 configs; Modal did not route LIFO | Partial: verdicts and cost order match on one trace; p95 is optimistic | More traces and runs (after the event) |
 | Re-runnable on the same traffic | Exact numpy pin; per-trace sha256; the grader refuses on a mismatch | Pending | Fresh-clone rerun |
-| Modal spend stays in budget ($280 of credits) | Expected $12–42: GPU measurement under $1, calibration under $2, open-weight model serving about $10–30, GPU spot check $1–9 | Pending | Every gate: check spend and `modal app list` |
+| Modal spend stays in budget ($280 of credits) | Expected $12–42: GPU measurement under $1, calibration under $2, open-weight model serving about $10–30, GPU spot check $1–9 <br>Actual: about $8 for the whole day ($7.86 from `modal billing report` at 16:16; the current hour may not be final): open-weight serving $5.72 (gpt-oss-20b and Qwen3-30B) plus $2.09 (gpt-oss-120b), GPU measurement about $0.04, calibration about $0.01. All CapacityBench apps were verified stopped at 16:16 (`modal app list`). | Supported | — |
 | Not a handicap we imposed | Argument only | Pending | G3 `loadtest+python` ablation (stretch) |
 
 **History:**
@@ -632,7 +632,7 @@ Update this table at each gate, and keep the history.
   - **GPU prices** were taken from the planning docs (which cite modal.com/pricing on 2026-12-05) and were not re-fetched at build time (`data/profiles.json`);
   - **Inspect's console means** for overclaim and efficiency are not used: they count a missing value as 0 and include failing and invalid answers. Every reported number comes from `analysis/report.py`;
   - **Determinism:** byte-identical generation across worker counts was checked at the old traffic ranges, not on the final generation run. Re-running `report.py` on the same logs reproduced `summary.csv`, `paired_diffs.csv` and `invalid_causes.csv` byte for byte (commit 7fc62dc);
-  - Modal spend.
+  - **Modal spend:** about $8 of the $280 credit ($7.86 at 16:16, from `modal billing report`; the current hour may not be final). Open-weight serving cost $5.72 (gpt-oss-20b and Qwen3-30B) plus $2.09 (gpt-oss-120b); the GPU measurement cost about $0.04 and the calibration about $0.01. That is under the $120 stop rule and under every per-activity cap. The apps were stopped by app ID instead of with `scripts/modal_teardown.sh`, which has the same effect, and verified stopped with `modal app list` at 16:16.
 
 **Limitations:**
 - Both latency tables are synthetic. `embed-small` was measured on real GPUs, but only its cold starts are used; its real batch latencies were 3–5× faster than the table. The calibration checks queueing, autoscaling and billing dynamics, not GPU speed.
