@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 >
-> **New to this repo?** Read [`AGENTS.md`](../../../AGENTS.md) first. It covers the reading order, the shorthand used here (A1–A10, H1–H6, G1–G3, P1–P3), how to claim a task, and the rules you must not break.
+> **New to this repo?** Read [`AGENTS.md`](../../AGENTS.md) first. It covers the reading order, the shorthand used here (A1–A10, H1–H6, G1–G3, P1–P3), how to claim a task, and the rules you must not break.
 
 **Goal:** Ship CapacityBench as specified in `docs/thesis.md`: 24 validated tasks, a deterministic grader CLI, an Inspect task with `oneshot` and `loadtest` modes, results for 4–5 models, and a write-up.
 

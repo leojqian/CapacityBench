@@ -2,7 +2,7 @@
 
 This guide builds up the whole project from zero. No background in cloud computing, queueing, or AI evaluation is assumed. Each idea is explained before anything builds on it, and the guide ends with a glossary.
 
-> **Exact numbers can change.** Specific settings (how many load tests, how many traffic samples, and so on) follow the plan as of 5 Dec 2026, about 13:30. The *ideas* won't change. If a number here disagrees with the spec (`docs/thesis.md`) or the plan (`docs/superpowers/plans/2026-12-05-capacitybench.md`), trust them. Agents should start with `AGENTS.md`.
+> **Exact numbers can change.** Specific settings (how many load tests, how many traffic samples, and so on) follow the plan as of 5 Dec 2026, about 13:30. The *ideas* won't change. If a number here disagrees with the spec (`docs/thesis.md`) or the plan (`docs/process/plan.md`), trust them. Agents should start with `AGENTS.md`.
 
 ---
 
