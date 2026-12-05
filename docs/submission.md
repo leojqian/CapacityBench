@@ -81,6 +81,8 @@ Mean score with a 95% bootstrap CI over the 24 tasks, 3 runs each, under our sta
 | Qwen3-30B-A3B | 0.023 [0.000, 0.059] | 0.318 [0.213, 0.436] |
 | Heuristic baseline | 0.058 | (no mode) |
 
+![Mean score by model and mode, with 95% bootstrap CIs](https://raw.githubusercontent.com/leojqian/CapacityBench/main/results/fig_score_by_model.png)
+
 - **Opus beats Haiku,** our pre-registered comparison: +0.485 [0.336, 0.634] in `oneshot`, +0.264 [0.150, 0.370] in `loadtest`. The other pre-registered pairs also separate after Holm correction, except two `loadtest` pairs (Holm p 0.062). Post-freeze, Opus vs Sonnet in `loadtest` doesn't (Holm p 0.108).
 - **Load tests help weaker models, not Opus:** +0.20 to +0.35 for Haiku, gpt-oss-20b and Qwen3-30B; −0.018 for Opus.
 - **Open-weight models overclaim.** In `oneshot`, 85% (gpt-oss-20b) and 94% (Qwen3-30B) of the answers they said would pass failed. Opus: 6%.
@@ -91,6 +93,8 @@ Mean score with a 95% bootstrap CI over the 24 tasks, 3 runs each, under our sta
 Hypotheses: H1 (agents overspend) not supported. H2 (burst is hardest) not supported. H3 (load tests help stronger models more) not supported. H4 (agents overclaim) supported in 5 of 8 cells. H5 (Opus beats Haiku) supported in both modes. H6 (Opus beats the heuristic) yes, but the heuristic passes only 2 of 24 tasks.
 
 **Caveat.** Our latency scale is synthetic. When we made every batch 45 or 90 ms slower and raised the targets to match, Opus's lead over Haiku was no longer detectable on the 15 or 8 tasks left. That's inconclusive, not a reversal.
+
+More: [limitations and disclosures](https://github.com/leojqian/CapacityBench/blob/main/docs/limitations.md), [step-by-step reproduction](https://github.com/leojqian/CapacityBench/blob/main/docs/reproduce.md), [the spec and every number's source](https://github.com/leojqian/CapacityBench/blob/main/docs/thesis.md), [the repo](https://github.com/leojqian/CapacityBench).
 ```
 
 ### Models evaluated
