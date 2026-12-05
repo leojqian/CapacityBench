@@ -1,0 +1,21 @@
+Monitor from another shell: inspect ctl task list   (inspect ctl --help)
+╭──────────────────────────────────────────────────────────────────────────────╮
+│capacitybench (24 x 3 samples): openai-api/cbgptoss120/gpt-oss-120b           │
+╰──────────────────────────────────────────────────────────────────────────────╯
+max_connections: 16, max_tokens: 8192, epochs: 3, fail_on_error: False,         
+message_limit: 6, max_samples: 32, mode: oneshot, dataset: (samples)            
+                                                                                
+total time:                          0:09:22                                    
+openai-api/cbgptoss120/gpt-oss-120b  523,048 tokens [I: 193,355, O: 329,693, R: 
+                                   324,889]                                     
+                                                                                
+score          passed         efficiency         valid                          
+mean    0.047  mean    0.069  mean        0.461  mean    0.667                  
+stderr  0.023  stderr  0.035  stderr      0.036  stderr  0.049                  
+overclaim                                                                       
+mean       0.597                                                                
+stderr     0.060                                                                
+                                                                                
+Log:                                                                            
+logs-extra/2026-12-05T21-05-20-00-00_capacitybench_kaCqCqEATnvpaMJDHGeAak.eval  
+                                                                                
