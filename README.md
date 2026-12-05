@@ -37,6 +37,14 @@ Source: `results/summary.csv`, `results/paired_diffs.csv`, `results/report_outpu
 - **Post-freeze, exploratory: under the stated service model, gpt-oss-120b scored below gpt-oss-20b in both modes, significant after Holm correction in `oneshot` only** (`oneshot` +0.073 for 20b, p = 0.005, Holm 0.010; `loadtest` +0.116, p = 0.013, Holm 0.065). A third of its `oneshot` answers (24 of 72) were invalid, mostly off-grid values such as `max_containers` 1 or 2 and `max_batch_size` 8. This is an observation on 24 tasks with our serving setup (vLLM on one H100), not a general claim about the model. Its `loadtest` lead over Qwen3-30B is not significant (0.358 vs 0.318, p = 0.63).
 - Holm values in the extended table are over the 6-model family and differ from the pre-registered ones (for example Haiku vs gpt-oss-20b `loadtest`: 0.062 pre-registered, 0.108 extended). Opus vs Sonnet in `loadtest` is +0.063 [0.005, 0.133], Holm p = 0.108, so it is not separated after correction (`oneshot`: +0.175, Holm 0.007).
 
+## Reproduce in one command
+
+```bash
+bash scripts/reproduce.sh
+```
+
+It creates a Python 3.11 venv from the lock file, runs the tests, verifies the frozen task set, regenerates every results table from the committed logs and compares them byte for byte with `results/`, and re-grades the oracle answers. It needs no API keys. `bash scripts/reproduce.sh --live` also runs a 2-task Haiku eval if `ANTHROPIC_API_KEY` is set. The individual commands are under [Step by step](#step-by-step).
+
 ## How CapacityBench meets the judging criteria
 
 | Criterion | Where it is answered |
@@ -45,7 +53,7 @@ Source: `results/summary.csv`, `results/paired_diffs.csv`, `results/report_outpu
 | 2. Expert-quality tasks | [The tasks](#the-tasks) |
 | 3. Trustworthy grader, code checks wherever possible | [Why you can trust the grader](#why-you-can-trust-the-grader) |
 | 4. Results that separate models | Supported under the stated service model: [Headline result](#headline-result) and [Key findings](#key-findings); see the latency sensitivity in [Limitations](#limitations) |
-| 5. Clean, standard format others can re-run | [Quickstart](#quickstart) and [Repo map](#repo-map) |
+| 5. Clean, standard format others can re-run | [Reproduce in one command](#reproduce-in-one-command), [Step by step](#step-by-step) and [Repo map](#repo-map) |
 
 ## Key findings
 
@@ -134,7 +142,7 @@ Details and every number's source: [thesis A6](docs/thesis.md#a6-why-the-grader-
 - **Scope of the real-Modal check.** One trace, one run, on CPU containers that sleep. Three deviations from the plan, including a cold-start filter chosen after seeing the data, on which the one p95 disagreement depends (A6).
 - **Modal spend:** $7.86 of our $280 credit, from `modal billing report --for today` at 16:16: $5.72 serving gpt-oss-20b and Qwen3-30B, $2.09 serving gpt-oss-120b, about $0.04 for the GPU measurement and about $0.01 for the real-Modal check. All apps were verified stopped at 16:16 (`modal app list`).
 
-## Quickstart
+## Step by step
 
 Verified from a fresh clone on Python 3.11, on one machine: clone to green tests took about 78 s, and 194 tests pass.
 
@@ -194,7 +202,7 @@ G2 pilot (before the freeze, 1 epoch): the first 6 tasks (all at tightness 0.8) 
 | `modal_serving/` | vLLM apps serving the open-weight models on Modal |
 | `modal_profiling/`, `modal_calibration/` | GPU cold-start measurement and the one-trace real-Modal consistency check |
 | `probe/` | The free-form probe: models write a Modal app with no grid |
-| `docs/` | Thesis (spec and write-up), build plan, explainer, video script |
+| `docs/` | Thesis (spec and write-up), build plan, explainer, video script, submission-form answers |
 
 ## Documents
 
@@ -202,7 +210,8 @@ G2 pilot (before the freeze, 1 epoch): the first 6 tasks (all at tightness 0.8) 
 |---|---|
 | [`docs/thesis.md`](docs/thesis.md) | **The spec and the write-up:** claim (A1), prior work (A3), construct (A4), design (A5), grader validity and the real-Modal check (A6), hypotheses (A7), gates and measured numbers (A8), results, disclosures and limitations (A9), objections (A10) |
 | [`docs/explainer.md`](docs/explainer.md) | A plain-language walkthrough of the whole project, from zero background |
-| [`docs/video_script.md`](docs/video_script.md) | The 2–3 minute video script |
+| [`docs/video_script.md`](docs/video_script.md) | The video script (under 2 minutes) |
+| [`docs/submission.md`](docs/submission.md) | The submission-form answers, including the short write-up |
 | [`docs/superpowers/plans/2026-12-05-capacitybench.md`](docs/superpowers/plans/2026-12-05-capacitybench.md) | The implementation plan: tasks, interfaces, tests, timeline and gates |
 | [`results/calibration.md`](results/calibration.md), [`results/probe.md`](results/probe.md) | The one-trace real-Modal consistency check and the free-form probe |
 | [`results/attribution.md`](results/attribution.md), [`results/search_pattern.md`](results/search_pattern.md) | Where agents lose money, and how they search with load tests |
