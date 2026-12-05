@@ -10,9 +10,9 @@ Where this file and `AGENTS.md` §4 differ, this file wins: it describes how we 
 **Roles:**
 - The **core owner** is the teammate running the implementation session. They own the pilot, the freeze, the full run and the submission.
 - **A1, A2 and C are done** (the free-form probe and the stretch analysis), and merged into `impl/capacitybench`. Don't start any of them.
-- **Your work is Workstream B.** If two of you are free, one can take the README and fresh-clone check, and the other the video script.
+- **Workstream B (README, video script, fresh-clone check) moved to the implementation session at 16:08.** Don't write a second README. Your work now is the short list in section 3: the Modal-engineer review, then reviewing the README draft, then the video.
 
-## 1. Status (updated 16:00)
+## 1. Status (updated 16:10)
 
 **Done.** Everything below is on `impl/capacitybench`, and the numbers are in thesis A9.
 - **Benchmark:** 24 frozen tasks, tag `frozen-v1` (commit 2b0b2e6). The sha256 of `data/tasks.jsonl` is `ad88c3795b426be11faccf349192d7992cb4980ff0d9d655f11483dec503e9e5`.
@@ -32,7 +32,7 @@ Where this file and `AGENTS.md` §4 differ, this file wins: it describes how we 
   - H1, H2 and H3 are not supported.
   - H4 is supported in 5 of 8 model × mode cells.
   - H6: Opus beats the heuristic, but the heuristic passes only 2 of 24 tasks, so that is a low bar.
-- **Post-freeze addition:** Sonnet 5.5 scored 0.734 / 0.828. It goes in a separate table only. gpt-oss-120b is in if it is serving by about 16:15, otherwise dropped.
+- **Post-freeze addition:** Sonnet 5.5 scored 0.734 / 0.828. It goes in a separate table only. gpt-oss-120b made the cutoff, and its run started at 16:05.
 - **Free-form probe** (`results/probe.md`):
   - Opus passed 4 of 6, Haiku 4 of 5.
   - gpt-oss-20b passed 0 of 2 and Qwen3-30B 0 of 4, at 12–21× the oracle's cost.
@@ -74,7 +74,8 @@ uv venv -p 3.11 .venv && uv pip install --python .venv/bin/python -e '.[dev]'   
 |---|---|---|
 | Core owner and implementation session | Pilot, freeze, full run, `analysis/report.py`, Modal teardown, thesis A9, merge to `main`, submission | Submit by 17:45 |
 | Workstreams A1 and A2 | Free-form probe (Task 9): done and merged | — |
-| Workstream B | README, video script, fresh-clone check, README results table | README final by 17:30 |
+| Workstream B | README, video script, fresh-clone check: now done by the implementation session, on branch `task-8-readme` | README draft 17:05 |
+| Teammates | 1. Ask a Modal engineer at the event to read thesis A5 "Simulator semantics" (15 minutes; see section 3b). 2. After 17:05, read the README draft on `task-8-readme` and send fixes to the core owner. 3. Record the video at 17:30. | 17:30 |
 | Workstream C | Stretch analysis (Task 10): done and merged | — |
 | Everyone | Record the video | 17:30–17:40 |
 
@@ -82,28 +83,19 @@ uv venv -p 3.11 .venv && uv pip install --python .venv/bin/python -e '.[dev]'   
 
 The probe is merged into `impl/capacitybench`, and its results are in `results/probe.md` and thesis A9. Its extraction rules are in thesis A6.
 
-### Workstream B: README, video, fresh-clone check (Task 8)
+### Workstream B: README, video, fresh-clone check (Task 8): moved
 
-1. **README draft, now** (branch `task-8-readme`). Use plain language; `docs/explainer.md` has wording you can reuse. Cover:
-   - the claim, in one paragraph;
-   - what an agent sees and what it answers;
-   - install;
-   - the one-command rerun, `bash scripts/run_all.sh && python analysis/report.py logs/`;
-   - grader CLI usage: `python -m capacitybench.grade --tasks data/tasks.jsonl --answers answers.jsonl --out results.jsonl`;
-   - how to add a model to `models.txt`;
-   - the grader-trust evidence from thesis A8;
-   - the "Frozen task set" section the core owner already added to `README.md` (sha, frozen files, pilot note). Keep it when you rewrite the README;
-   - a placeholder for the results table;
-   - the limitations from thesis A9.
-2. **Video script** (`docs/video_script.md`), 2–3 minutes, in the order given in plan Task 8.
-   - Numbers for the grader-trust slide, from thesis A8:
-     - Erlang C probability of waiting, 0.598 against 0.596;
-     - M/D/1, 302 against 300 ms;
-     - pruned oracle equals exhaustive search;
-     - 0 lower-bound violations in 1,178 passing configs.
-   - Pick the example burst task from the pilot or full-run logs once the core owner shares them.
-3. **After the freeze:** run the fresh-clone check in plan Task 8 against tag `frozen-v1`. Use `pip install -e '.[dev]'` so pytest is installed. Every oracle answer must score 1.0 on tasks with `heldout_passes ≥ 4`. Send pass or fail to the core owner.
-4. **Now, done by 17:30:** fill in the README's results table from `results/summary.csv` (on `origin/impl/capacitybench`) or from thesis A9. Copy numbers exactly. Use the A9 wording for the hypothesis verdicts and the calibration ("one trace, one run", "a consistency check"). In `loadtest`, two Holm-adjusted pairs are 0.062, not ≤ 0.0025: Haiku vs gpt-oss-20b and gpt-oss-20b vs Qwen3-30B. and push the final README by 17:30. Keep the pre-registered table (the 4 frozen models) separate from any extended table with the post-freeze models, and label the extended one "post-freeze addition".
+The implementation session writes the README and `docs/video_script.md` on branch `task-8-readme`, with a draft at 17:05, and runs the fresh-clone check at 16:50. Don't start a second README. After 17:05, edit on that branch or send changes to the core owner.
+
+### 3b. Modal-engineer review (teammates, now)
+
+Thesis A8 lists this as the open check for "experts would agree on the tasks", which is one of the judging criteria.
+1. Find a Modal engineer at the event, and show them thesis A5 "Simulator semantics" (the queue and batching, autoscaler, buffer and billing rules), about one screen.
+2. Ask:
+   - Does each rule match how Modal behaves?
+   - Which rule is furthest off?
+3. Write down their answers as said, with their role, not their name, and the time.
+4. Send them to the core owner by 17:00. Report only what they said. Our own calibration already found three gaps, so it's fine if they name the same ones: Modal does not route to the most recently idle container, its scale-down timing is not a fixed window, and it keeps buffer containers up through gaps between requests.
 
 ### Workstream C: stretch analysis (Task 10): done
 
@@ -129,10 +121,10 @@ These come on top of `AGENTS.md` §6.
 
 ## 5. Timeline
 
-| Time | Core owner and implementation session | B |
+| Time | Core owner and implementation session | Teammates |
 |---|---|---|
-| 16:00–16:20 | gpt-oss-120b in or dropped (16:15); extended table to `results/extended/` | README with results; video script |
-| 16:20–17:00 | Modal teardown and spend; review the README | Fresh-clone check against `frozen-v1`; push the README branch |
-| 17:00–17:30 | Thesis A9 final numbers (spend, 120b) | README final by 17:30 |
+| 16:10–16:50 | gpt-oss-120b run; sensitivity analysis; README and video script; fresh-clone check (16:50) | Modal-engineer review |
+| 16:50–17:10 | Extended table to `results/extended/`; README draft at 17:05; docs synced into impl at about 17:10 | Send the review notes by 17:00; read the README draft |
+| 17:10–17:30 | Modal teardown and spend; thesis A9 final numbers | README fixes to the core owner |
 | 17:30–17:40 | Video | Video |
 | 17:40–17:45 | Merge to `main`, submit | |
