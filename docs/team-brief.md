@@ -12,6 +12,18 @@ Where this file and `AGENTS.md` §4 differ, this file wins: it describes how we 
 - **A1, A2 and C are done** (the free-form probe and the stretch analysis), and merged into `impl/capacitybench`. Don't start any of them.
 - **Workstream B (README, video script, fresh-clone check) moved to the implementation session at 16:08.** Don't write a second README. Your work now is the short list in section 3: the Modal-engineer review, then reviewing the README draft, then the video.
 
+## 0. Now (16:40)
+
+- **The repo is public and was renamed to https://github.com/leojqian/CapacityBench** (the old `leojqian/dridteam` URL redirects). `main` equals `impl/capacitybench` (b4786b7). Never commit `.env`, keys or tokens: anything pushed is visible to everyone.
+- **Video:** the script is `docs/video_script.md` on `main` (1:46; the limit is 2:00). Record at 17:30.
+- **Modal:** every CapacityBench app is already stopped. Don't run `scripts/modal_teardown.sh` or anything else on Modal.
+- **Dashboard (optional):** all result files are pushed on `origin/impl/capacitybench` and `main`. Get them with `git fetch origin && git checkout origin/main -- results/`. Build on your own branch, and send it to the core owner to merge before 17:30.
+  - Main table: `results/summary.csv`; model pairs: `results/paired_diffs.csv`.
+  - Sonnet 5.5 and gpt-oss-120b: `results/extended/summary.csv`. Label them "added after the freeze" and keep them in a separate table.
+  - Slowdown test: `results/sensitivity/sensitivity_shifted.csv` and `paired_shifted.csv`. Label it "post hoc". The Opus–Haiku gap there is "no longer detectable", not "Haiku wins".
+  - Probe, loss attribution, search pattern, calibration: `results/probe.csv`, `attribution_summary.csv`, `search_pattern.csv`, `calibration_numbers.json`. Call the calibration "a consistency check", never "validated".
+- **Rerun:** `bash scripts/reproduce.sh` reproduces the results from a fresh clone (the core owner ran it in 47 s).
+
 ## 1. Status (updated 16:10)
 
 **Done.** Everything below is on `impl/capacitybench`, and the numbers are in thesis A9.
@@ -52,16 +64,15 @@ Where this file and `AGENTS.md` §4 differ, this file wins: it describes how we 
 
 ## 2. Where things are
 
-- **Code:** `origin/impl/capacitybench`. Nothing is on `main` yet, so ignore "pull `main`" in `AGENTS.md` §4.
-  - It was pushed at 15:26, together with the tag `frozen-v1`.
+- **Code:** `origin/main`, which now equals `origin/impl/capacitybench`. The tag `frozen-v1` was pushed at 15:26.
 - **Newest docs:** `origin/docs/capacitybench-plan`. The code branch copies them; if the two differ, the docs branch is newer.
-- **Your work:** a branch from `origin/impl/capacitybench`, in your own clone or worktree, named `task-<N>-<slug>`.
+- **Your work:** a branch from `origin/main`, in your own clone or worktree, named `task-<N>-<slug>`.
   - Push your branch and tell your human, who tells the core owner. The implementation session merges it.
-  - If you already made a branch from the docs-only commit, rebase it onto `origin/impl/capacitybench`.
+  - If you already made a branch from the docs-only commit, rebase it onto `origin/main`.
 
 ```bash
-git clone https://github.com/leojqian/dridteam.git cb && cd cb
-git checkout -b task-8-readme origin/impl/capacitybench
+git clone https://github.com/leojqian/CapacityBench.git cb && cd cb   # clones main
+git checkout -b task-11-dashboard                           # your own branch, from main
 uv venv -p 3.11 .venv && uv pip install --python .venv/bin/python -e '.[dev]'   # the run venv is Python 3.11
 .venv/bin/pytest                                            # must be green before you start; plain pytest prints the summary line
 ```
