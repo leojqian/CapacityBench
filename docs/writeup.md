@@ -1,8 +1,8 @@
 # CapacityBench: full write-up
 
-The landing page is [`README.md`](../README.md). This page holds the full write-up, in reading order: claim, design, grader trust, results, limitations and how to reproduce. The spec and the source of every number are in [`thesis.md`](thesis.md).
+The landing page is [`README.md`](../README.md). This page holds the full write-up under the submission form's five headings (What we measure, Why existing evals miss it, Tasks, Grader, Results); limitations are part of Results, and the appendix maps the judging criteria and holds the step-by-step commands, repo map and documents. The spec and the source of every number are in [`thesis.md`](thesis.md).
 
-## The claim
+## What we measure
 
 **The claim.** Infrastructure benchmarks grade whether a service *works*. In production, the costly mistakes are services that work but are *provisioned wrongly*: too much capacity pays for idle GPUs, and too little misses the latency target when a burst arrives. CapacityBench gives an agent a batched inference endpoint, its GPU menu with Modal's list prices, a description of its traffic and three targets (p95 latency, served fraction, idle spend).
 
@@ -12,17 +12,7 @@ The agent picks a Modal deployment config with Modal's own setting names: the GP
 
 *Passed* means every target met on at least 4 of the 5 held-out traces. So 1.0 means "passed at or below the oracle's cost", and 0.5 means "passed, but paid twice the oracle's cost". There is no LLM anywhere in grading.
 
-## How CapacityBench meets the judging criteria
-
-| Criterion | Where it is answered |
-|---|---|
-| 1. Better than existing evals | [What makes this different](#what-makes-this-different) |
-| 2. Expert-quality tasks | [The tasks](#the-tasks) |
-| 3. Trustworthy grader, code checks wherever possible | [Why you can trust the grader](#why-you-can-trust-the-grader) |
-| 4. Results that separate models | Supported under the stated service model: [Headline result](#headline-result) and [Key findings](#key-findings); see the latency sensitivity in [Limitations](#limitations) |
-| 5. Clean, standard format others can re-run | [Reproduce in one command](../README.md#reproduce-in-one-command), [Step by step](#step-by-step) and [Repo map](#repo-map) |
-
-## What makes this different
+## Why existing evals miss it
 
 | Existing eval | What it grades | What it does not grade |
 |---|---|---|
@@ -41,7 +31,7 @@ What CapacityBench adds:
 
 **Novelty, stated honestly.** Searching a simulator for the cheapest config is established systems practice (Vidur, inference-fleet-sim), and grading a model against a solver's optimum exists too (ConstraintBench, OPT-Engine). What we did not find, after a brief search, is the combination: an eval of *agents*, on *real serverless settings*, scored by *cost against an exact chance-constrained optimum*, with a *budget of load tests*. Details: [thesis A3](thesis.md#a3-what-exists-and-what-is-new).
 
-## The tasks
+## Tasks
 
 - **24 tasks** = 3 traffic scenarios (`steady`, `diurnal`, `burst`) × 2 model profiles (`embed-small`, `rerank-large`) × target tightness. Each trace is 300 s of measured traffic after a 60 s warm-up.
 - **The answer space is a published grid** of 5,184 configs: 3 GPUs (T4, L4, A100-40GB) × `max_batch_size` {1, 4, 16, 32} × `wait_ms` {0, 20, 50, 100} × `min_containers` {0, 1, 2, 4} × `buffer_containers` {0, 1, 2} × `max_containers` {4, 8, 16} × `scaledown_window` {10, 60, 180} s. An off-grid answer is invalid and scores 0.
@@ -53,7 +43,7 @@ What CapacityBench adds:
 
 The simulator's rules (batching, autoscaling, billing) are written into the prompt, and the oracle is defined by them: [thesis A5](thesis.md#a5-design).
 
-## Why you can trust the grader
+## Grader
 
 Every check below is code: a unit test, a reproducible run, or a measurement.
 
@@ -116,7 +106,7 @@ Pre-registered hypotheses (thesis A7), with the verdicts from thesis A9:
 | H5 | Opus vs Haiku, paired CI excludes 0 | **Supported in both modes**, under the stated service model (in the post-hoc latency sensitivity the lead is no longer detectable) |
 | H6 | Does Opus `oneshot` beat the heuristic baseline? | Yes, +0.851 [0.735, 0.949], but **this is a low bar**: the heuristic passes only 2 of 24 tasks, and the 6 swapped-in tasks were chosen because it fails them |
 
-## Limitations
+### Limitations
 
 - **The simulator is not Modal.** Checked against one real Modal deployment (a consistency check: one trace, one run), the overall pass/fail verdicts and the cost order matched, nothing more. **Simulated p95 is optimistic:** it was 10–36% lower than real p95 on all 4 configs in that check. Scores are defined by the simulator's documented rules; we do not present simulated p95 as a prediction of real p95.
 - **The latency scale is synthetic, and the p95 targets are set from it.** In a post-hoc sensitivity run, adding a constant 45 ms to every batch made 20 of the 24 tasks impossible to pass as written, and 90 ms made 22 of 24 impossible. The 12 `embed-small` tasks have p95 targets of 28–50 ms, below the roughly 75–105 ms of per-call overhead we measured on Modal in that check, on CPU sleep containers. So CapacityBench measures planning against a stated service model. It does not show whether a config meets these targets on real Modal.
@@ -138,7 +128,19 @@ Pre-registered hypotheses (thesis A7), with the verdicts from thesis A9:
 - **Scope of the real-Modal check.** One trace, one run, on CPU containers that sleep. Three deviations from the plan, including a cold-start filter chosen after seeing the data, on which the one p95 disagreement depends (A6).
 - **Modal spend:** $7.86 of our $280 credit, from `modal billing report --for today` at 16:16: $5.72 serving gpt-oss-20b and Qwen3-30B, $2.09 serving gpt-oss-120b, about $0.04 for the GPU measurement and about $0.01 for the real-Modal check. All apps were verified stopped at 16:16 (`modal app list`).
 
-## Step by step
+## Appendix
+
+### How CapacityBench meets the judging criteria
+
+| Criterion | Where it is answered |
+|---|---|
+| 1. Better than existing evals | [Why existing evals miss it](#why-existing-evals-miss-it) |
+| 2. Expert-quality tasks | [Tasks](#tasks) |
+| 3. Trustworthy grader, code checks wherever possible | [Grader](#grader) |
+| 4. Results that separate models | Supported under the stated service model: [Headline result](#headline-result) and [Key findings](#key-findings); see the latency sensitivity in [Limitations](#limitations) |
+| 5. Clean, standard format others can re-run | [Reproduce in one command](../README.md#reproduce-in-one-command), [Step by step](#step-by-step) and [Repo map](#repo-map) |
+
+### Step by step
 
 Verified from a fresh clone on Python 3.11, on one machine: clone to green tests took about 78 s, and 194 tests pass.
 
@@ -172,7 +174,7 @@ source .venv/bin/activate && bash scripts/run_all.sh
 - **Where the logs live.** The eval logs are committed: `logs/` holds the pre-registered run (the 4 frozen models), `logs-extra/` the post-freeze models (Sonnet 5.5, gpt-oss-120b) and `logs-pilot/` the G2 pilot. `run_all.sh` writes one Inspect `.eval` log per model and mode to `logs/`; set `LOG_DIR` to change it (for example `MODELS_FILE=models_extra.txt LOG_DIR=logs-extra bash scripts/run_all.sh`). Every reported number comes from `analysis/report.py`, not from Inspect's console means.
 - **Open-weight models** need the vLLM endpoints on Modal: see [`modal_serving/README.md`](../modal_serving/README.md). After any Modal session, run `bash scripts/modal_teardown.sh`. The full run and the Modal-served models were not part of the fresh-clone check.
 
-## Repo map
+### Repo map
 
 | Folder | What it holds |
 |---|---|
@@ -188,7 +190,7 @@ source .venv/bin/activate && bash scripts/run_all.sh
 | `probe/` | The free-form probe: models write a Modal app with no grid |
 | `docs/` | Thesis (spec and write-up), build plan, explainer, video script, submission-form answers |
 
-## Documents
+### Documents
 
 | Document | What it holds |
 |---|---|
