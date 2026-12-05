@@ -5,13 +5,13 @@ It checks the simulator's queueing, autoscaling and billing dynamics against a r
 
 ## Summary for the write-up
 
-- **Per-target verdicts matched on 11 of 12** (4 configs × p95, served fraction, idle). The one config near the p95 boundary, the oracle with batch size 1, disagreed on p95: real 1,841 ms fails the 1,465.7 ms target, simulated 1,185 ms passes. The simulator's p95 was lower than the real p95 on all 4 configs, by 10–36%.
+- **Per-target verdicts matched on 11 of 12** (4 configs × p95, served fraction, idle). The one config near the p95 boundary, the `fail` config (the oracle's settings with max_batch_size 1), disagreed on p95: real 1,841 ms fails the 1,465.7 ms target, simulated 1,185 ms passes. The simulator's p95 was lower than the real p95 on all 4 configs, by 10–36%.
 - **The pre-committed A6 criterion held:** overall verdicts 4 of 4 (oracle pass, three fails) and the same cost order on both sides (oracle < buffer < fail < over). It discriminates little: the three fails are all driven by idle spend far over budget, and the oracle's real p95 margin was 6%, which depends on subtracting the 178.6 ms no-op round trip.
 - **Scope: one trace, one run,** with CPU sleep containers. A consistency check, not an error-rate estimate.
 - **Other observations from this trace:**
   - Only the two configs whose container count changes test billing; there the simulated cost was 9.3% and 6.8% below the measured cost.
-  - Modal spread post-burst work across containers rather than dispatching LIFO, as A5 assumes.
-  - Modal kept buffer containers up through the gaps between requests.
+  - Modal spread post-burst work across containers rather than dispatching LIFO, as A5 assumes (this trace).
+  - Modal kept buffer containers up through the gaps between requests (this trace).
 
 ## Criterion (committed in A6 before running)
 
