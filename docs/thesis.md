@@ -385,16 +385,18 @@ Update this table at each gate, and keep the history.
   - **The stop rule is `LB > best · (1 + 1e-9)`** (A6). It gives exactly the exhaustive-search answer; `LB ≥ best` would prune ties at the `min_containers` floor.
   - Results are the same across worker counts, `n_min` counts only measured arrivals (t ≥ 0), and re-simulation cannot miss an aborted seed.
   - Measured: 42–50% of the grid is evaluated on feasible tasks; a fail-fast simulation of a ~7k-request trace takes about 23 ms.
-- Generation status, 2026-12-05 (15:06), at the widened A5 ranges:
-  - 23 tasks accepted so far. Generation is much faster than feared.
-  - 16 distinct oracle configs across the 23 tasks:
-    - GPU: L4 16, A100-40GB 6, T4 1;
-    - `max_batch_size`: 16 in 12 tasks, 32 in 7, 4 in 3, 1 in 1;
-    - `min_containers`: 1 in 14, 0 in 5, 2 in 4;
-    - `buffer_containers` 1 in 4 tasks;
-    - `max_containers` 4 in 22 of 23. Ties go to the smallest value, because a cap that is never reached costs nothing.
-  - The oracle passed 5 of 5 held-out traces on 22 tasks and 4 of 5 on 1.
+- Generation, final, 2026-12-05 (finished 15:08), at the widened A5 ranges:
+  - **24 accepted tasks, one per slot, with 0 substitutions, plus 8 reserves.** One reserve moved from tightness 0.6 to 0.8. The run took 607 s on 14 workers. Neither the 16:05 trigger nor the fallback ranges were used. The full suite passes (114 tests).
+  - **`generate --check`:** 0 problems, and all 360 trace hashes match.
+  - **Oracle held-out passes:** all 24 tasks pass at least 4 of 5 traces (mean 4.96); 23 pass 5 of 5 and 1 passes 4 of 5. Three reserves pass exactly 4 of 5.
+  - **Baselines on the held-out traces:** naive and over-provision pass 0 of 24 tasks. The heuristic passes 21% (mean score 0.118), and random passes 5% (mean score 0.027).
+  - **16 distinct oracle configs.** GPU: L4 16, A100-40GB 7, T4 1.
+  - **Knob concentration:** of the 24 oracles, 23 use `max_containers` 4, 22 use `wait_ms` 0, 22 use `scaledown_window_s` 10, and 20 use `buffer_containers` 0. Ties on `max_containers` go to the smallest grid value, and the cap binds in only 3 tasks (scaling check below).
+  - **Acceptance screen:** 141 of 199 attempts were rejected; 31 of those had only 1 or 2 passing configs out of 300.
+  - **Determinism:** output was byte-identical across worker counts in a dry run at the old ranges, before the final oracle commit. That check has not been repeated on the final run (plan Verification 2).
+  - **Real API smoke:** `claude-haiku-5-5` in `loadtest` mode on the tiny task scored 1.0 in 24 s.
   - The Claude API models will be in the run, alongside the open-weight models.
+  - **G2 pilot launched at 15:13:** Opus in `oneshot` on the first 6 tasks plus `loadtest` on 1, and Qwen in `oneshot` on the first 6, at 1 epoch each.
 - Scaling check, 2026-12-05 (about 15:10), on all 24 accepted tasks. Each oracle config was simulated on its 5 held-out traces, and the peak number of live containers at t ≥ 0 was recorded.
   - **Autoscaling is part of the optimum in 14 of 24 tasks,** where the oracle's fleet peaks at 2–4 containers. Such peaks occur in every scenario, both profiles and every tightness except 1.5. All 6 tasks at tightness 1.5 run a single container.
   - **The `max_containers` cap binds in 3 of 24:** `burst-embed-small-t0.8-a4`, `burst-embed-small-t0.6-a11` and `steady-rerank-large-t0.6-a2`. There the oracle caps the fleet on purpose and accepts queueing, because a higher cap would cost more.
@@ -434,7 +436,8 @@ Update this table at each gate, and keep the history.
   - which traffic-range set the generator used (A5), and that the ranges were widened before the freeze because at the first ranges every scenario had the same oracle;
   - the number of epochs the full run used (A8 epoch rule);
   - any slot substitutions or reserve swaps;
-  - GPU coverage and the number of distinct oracle configs;
+  - GPU coverage and the number of distinct oracle configs (L4 16, A100-40GB 7, T4 1; 16 distinct);
+  - knob concentration in the oracles: 23 of 24 use `max_containers` 4, 22 use `wait_ms` 0, 22 use `scaledown_window_s` 10, and 20 use `buffer_containers` 0. A fixed guess at those values is therefore often right, and most of the variation between oracles is in the GPU, batch size and `min_containers`;
   - how much the oracle scales: autoscaling matters in 14 of 24 tasks, where the oracle's fleet peaks at 2–4 containers. The `max_containers` cap binds in 3 of 24. In the rest, any cap at or above the peak costs the same, and ties break to the smallest grid value;
   - Modal spend.
 

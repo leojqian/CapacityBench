@@ -16,6 +16,8 @@ Both costs are means over the same 5 held-out traces. In code the numerator is `
 
 ## 1. Read in this order
 
+**At the event (2026-12-05, from 15:15):** read [`docs/team-brief.md`](docs/team-brief.md) first. It gives the current status, who does what, and the extra rules for the rest of the event.
+
 | # | File | Role |
 |---|---|---|
 | 1 | `AGENTS.md` (this file) | How to work here |
