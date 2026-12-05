@@ -1,0 +1,25 @@
+task_id,model,status,detail,gpu,max_batch_size,wait_ms,min_containers,buffer_containers,max_containers,scaledown_window_s,unsupported,passes,passed,violations,mean_cost_usd,oracle_heldout_cost_usd,cost_ratio
+steady-embed-small-t0.8-a4,anthropic/claude-opus-5-5,ok,,A100-40GB,32,2,1,0,1,600,modal.concurrent,5,True,"{""p95"": 0, ""served"": 0, ""idle"": 0}",0.1824066992400805,0.18240417832278208,1.0000138205019293
+steady-embed-small-t0.8-a4,anthropic/claude-haiku-5-5,ok,,A100-40GB,32,5,1,0,1,300,modal.concurrent,5,True,"{""p95"": 0, ""served"": 0, ""idle"": 0}",0.18240752441066493,0.18240417832278208,1.0000183443598367
+steady-embed-small-t0.8-a4,openai-api/cbgptoss/gpt-oss-20b,unparsed,a knob is set to a value that is not a literal,,1,0,0,0,64,60,,,,,,0.18240417832278208,
+steady-embed-small-t0.8-a4,openai-api/cbqwen/qwen3-30b-a3b,no config,no @app.function or @app.cls decorator found,,,,,,,,,,,,,0.18240417832278208,
+steady-rerank-large-t0.8-a0,anthropic/claude-opus-5-5,ok,,A100-40GB,16,2,1,0,1,1200,,5,True,"{""p95"": 0, ""served"": 0, ""idle"": 0}",0.18244990043361412,0.18243759232020113,1.0000674647875827
+steady-rerank-large-t0.8-a0,anthropic/claude-haiku-5-5,unparsed,a knob is set to a value that is not a literal,,1,0,0,0,64,60,,,,,,0.18243759232020113,
+steady-rerank-large-t0.8-a0,openai-api/cbgptoss/gpt-oss-20b,no config,no @app.function or @app.cls decorator found,,,,,,,,,,,,,0.18243759232020113,
+steady-rerank-large-t0.8-a0,openai-api/cbqwen/qwen3-30b-a3b,ok,,A100-40GB,1,0,0,0,64,300,,0,False,"{""p95"": 0, ""served"": 0, ""idle"": 5}",10.53921498786477,0.18243759232020113,57.768877860255415
+diurnal-embed-small-t0.8-a0,anthropic/claude-opus-5-5,ok,,L4,1,0,2,0,2,1200,,5,True,"{""p95"": 0, ""served"": 0, ""idle"": 0}",0.1236,0.12343746443963304,1.001316744159521
+diurnal-embed-small-t0.8-a0,anthropic/claude-haiku-5-5,ok,,L4,1,0,1,0,2,900,,5,True,"{""p95"": 0, ""served"": 0, ""idle"": 0}",0.1236,0.12343746443963304,1.001316744159521
+diurnal-embed-small-t0.8-a0,openai-api/cbgptoss/gpt-oss-20b,ok,,L4,1,0,0,0,64,60,,0,False,"{""p95"": 0, ""served"": 0, ""idle"": 5}",0.3946551867739686,0.12343746443963304,3.1972074974609863
+diurnal-embed-small-t0.8-a0,openai-api/cbqwen/qwen3-30b-a3b,unparsed,a knob is set to a value that is not a literal,,1,0,0,0,64,60,,,,,,0.12343746443963304,
+diurnal-rerank-large-t0.8-a0,anthropic/claude-opus-5-5,ok,,L4,8,25,1,1,4,30,,0,False,"{""p95"": 0, ""served"": 0, ""idle"": 5}",0.247299523956855,0.2863108518208855,0.8637448506896421
+diurnal-rerank-large-t0.8-a0,anthropic/claude-haiku-5-5,ok,,L4,8,20,1,0,4,3,,0,False,"{""p95"": 5, ""served"": 0, ""idle"": 5}",0.24729540395685498,0.2863108518208855,0.8637304607355981
+diurnal-rerank-large-t0.8-a0,openai-api/cbgptoss/gpt-oss-20b,off-menu,no gpu set (CPU only),,1,0,0,0,64,60,,,,,,0.2863108518208855,
+diurnal-rerank-large-t0.8-a0,openai-api/cbqwen/qwen3-30b-a3b,ok,,L4,1,0,0,0,64,600,,0,False,"{""p95"": 0, ""served"": 0, ""idle"": 5}",3.9564627833096795,0.2863108518208855,13.818766414710753
+burst-embed-small-t0.8-a4,anthropic/claude-opus-5-5,ok,,A100-40GB,1,0,1,0,1,300,modal.concurrent,0,False,"{""p95"": 5, ""served"": 0, ""idle"": 0}",0.1824,0.16150028387868529,1.1294097794714344
+burst-embed-small-t0.8-a4,anthropic/claude-haiku-5-5,ok,,L4,4,3,2,0,2,600,,5,True,"{""p95"": 0, ""served"": 0, ""idle"": 0}",0.1236,0.16150028387868529,0.7653237321418273
+burst-embed-small-t0.8-a4,openai-api/cbgptoss/gpt-oss-20b,off-menu,no gpu set (CPU only),,1,0,0,0,64,60,,,,,,0.16150028387868529,
+burst-embed-small-t0.8-a4,openai-api/cbqwen/qwen3-30b-a3b,ok,,L4,1,0,0,0,64,60,,0,False,"{""p95"": 5, ""served"": 0, ""idle"": 5}",2.0840351609192744,0.16150028387868529,12.904219799915312
+burst-rerank-large-t0.8-a1,anthropic/claude-opus-5-5,ok,,L4,32,15,1,0,1,600,modal.concurrent,5,True,"{""p95"": 0, ""served"": 0, ""idle"": 0}",0.0618,0.10155702616981344,0.608525104867331
+burst-rerank-large-t0.8-a1,anthropic/claude-haiku-5-5,ok,,L4,32,10,1,0,2,30,modal.concurrent,5,True,"{""p95"": 0, ""served"": 0, ""idle"": 0}",0.0903643066086838,0.10155702616981344,0.8897888212833813
+burst-rerank-large-t0.8-a1,openai-api/cbgptoss/gpt-oss-20b,ok,,L4,1,0,0,0,64,60,,0,False,"{""p95"": 5, ""served"": 0, ""idle"": 5}",2.1580552386532754,0.10155702616981344,21.249689165226172
+burst-rerank-large-t0.8-a1,openai-api/cbqwen/qwen3-30b-a3b,ok,,L4,1,0,0,0,64,300,,0,False,"{""p95"": 5, ""served"": 0, ""idle"": 5}",2.9120309309712793,0.10155702616981344,28.673849961912772
