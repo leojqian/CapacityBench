@@ -20,7 +20,7 @@ Mean score, with a 95% bootstrap CI over the 24 tasks (4 models × 2 modes × 24
 
 ![Mean score by model and mode, with 95% bootstrap CIs, next to the non-LLM baselines](results/fig_score_by_model.png)
 
-Sources: `results/summary.csv` (pre-registered) and `results/extended/summary.csv` (post-freeze). Key findings, hypotheses, Holm notes and the full results: [`docs/writeup.md`](docs/writeup.md#results).
+Sources: `results/summary.csv` (pre-registered) and `results/extended/summary.csv` (post-freeze). Key findings and hypotheses: [`docs/writeup.md`](docs/writeup.md#results).
 
 ## Reproduce in one command
 
@@ -28,7 +28,7 @@ Sources: `results/summary.csv` (pre-registered) and `results/extended/summary.cs
 bash scripts/reproduce.sh
 ```
 
-It creates a Python 3.11 venv from the lock file, runs the tests, verifies the frozen task set, regenerates the three results CSVs (summary, paired differences, invalid causes) for the main and post-freeze sets from the committed logs and compares them byte for byte with `results/` and `results/extended/`, and re-grades the oracle answers. It needs no API keys. `bash scripts/reproduce.sh --live` also runs a 2-task Haiku eval if `ANTHROPIC_API_KEY` is set. The individual commands are under [Step by step](docs/writeup.md#step-by-step).
+It creates a Python 3.11 venv from the lock file, runs the tests, verifies the frozen task set, regenerates the three results CSVs (summary, paired differences, invalid causes) for the main and post-freeze sets from the committed logs and compares them byte for byte with `results/` and `results/extended/`, and re-grades the oracle answers. It needs no API keys. `bash scripts/reproduce.sh --live` also runs a 2-task Haiku eval if `ANTHROPIC_API_KEY` is set. The individual commands are under [`docs/reproduce.md`](docs/reproduce.md).
 
 ## Limitations in brief
 
@@ -37,7 +37,7 @@ It creates a Python 3.11 venv from the lock file, runs the tests, verifies the f
 - **Checked against one real Modal deployment (a consistency check: one trace, one run, on CPU containers that sleep).** 11 of 12 per-target verdicts matched; the one config at the p95 boundary disagreed on p95. Simulated p95 was 10–36% lower than real p95 on all 4 configs in that check.
 - **Opus is near saturation.** It passes 68 of 72 `oneshot` samples, which leaves little room to rank stronger models.
 
-All limitations and disclosures: [`docs/writeup.md`](docs/writeup.md#limitations).
+All limitations and disclosures: [`docs/limitations.md`](docs/limitations.md).
 
 ## Repo map
 
@@ -59,7 +59,9 @@ All limitations and disclosures: [`docs/writeup.md`](docs/writeup.md#limitations
 
 | Document | What it holds |
 |---|---|
-| [`docs/writeup.md`](docs/writeup.md) | The full write-up: claim, design, grader trust, results, limitations, disclosures and step-by-step commands |
+| [`docs/writeup.md`](docs/writeup.md) | The write-up: what we measure, why existing evals miss it, tasks, grader, results |
+| [`docs/limitations.md`](docs/limitations.md) | All limitations and disclosures |
+| [`docs/reproduce.md`](docs/reproduce.md) | Step-by-step commands to reproduce and re-run |
 | [`docs/thesis.md`](docs/thesis.md) | The spec and the source of every number (A1–A10) |
 | [`docs/explainer.md`](docs/explainer.md) | A plain-language walkthrough of the whole project, from zero background |
 | [`docs/submission.md`](docs/submission.md) | The submission-form answers |
