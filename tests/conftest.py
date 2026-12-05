@@ -70,6 +70,8 @@ def tiny_task_with_oracle(tiny_task) -> TaskSpec:
     """
     import hashlib
 
+    import numpy as np
+
     from capacitybench.grade import evaluate
     from capacitybench.schema import Config, OracleResult
     from capacitybench.sim import meets
@@ -83,8 +85,8 @@ def tiny_task_with_oracle(tiny_task) -> TaskSpec:
     orc = evaluate(task, cfg, task.oracle_seeds)
     oracle = OracleResult(
         config=cfg,
-        oracle_cost_usd=sum(r.cost_usd for r in orc) / len(orc),
-        heldout_cost_usd=sum(r.cost_usd for r in held) / len(held),
+        oracle_cost_usd=float(np.mean([r.cost_usd for r in orc])),
+        heldout_cost_usd=float(np.mean([r.cost_usd for r in held])),
         heldout_passes=sum(all(meets(task, r).values()) for r in held),
         evaluated=1,
     )

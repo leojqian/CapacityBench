@@ -7,6 +7,7 @@ import json
 import math
 import sys
 
+import numpy as np
 from pydantic import ValidationError
 
 from capacitybench.schema import Answer, Config, GradeResult, SimResult, TaskSpec
@@ -105,8 +106,8 @@ def grade(task: TaskSpec, raw_answer: str) -> GradeResult:
     passes = sum(all(m.values()) for m in ok)
     passed = passes >= PASS_MIN
     violations = {k: sum(not m[k] for m in ok) for k in TARGETS}
-    mean_cost = sum(r.cost_usd for r in results) / n
-    mean_p95 = sum(r.p95_ms for r in results) / n
+    mean_cost = float(np.mean([r.cost_usd for r in results]))
+    mean_p95 = float(np.mean([r.p95_ms for r in results]))
     efficiency = 1.0 if mean_cost <= 0 else min(1.0, task.oracle.heldout_cost_usd / mean_cost)
     return GradeResult(
         valid=True, error=None, passes=passes, passed=passed, mean_cost_usd=mean_cost,
