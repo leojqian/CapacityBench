@@ -30,7 +30,7 @@ export default function Demo() {
     <section id="challenge" className="play-section">
       <div className="wrap" role="status">
         {error ? 'The experiment data could not load. Please refresh the page to retry.' : 'Loading the experiment…'}
-        <noscript>Enable JavaScript to use the challenge and view model results.</noscript>
+        <noscript>Enable JavaScript to change deployment settings and view model results.</noscript>
       </div>
     </section>
   );
