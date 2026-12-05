@@ -1,0 +1,7 @@
+task,model,gpu,max_batch_size,wait_ms,min_containers,buffer_containers,max_containers,scaledown_window_s,unsupported,off-menu,off-table,status,pass,cost_ratio
+burst-embed-small-t0.8-a4,hand-model,L4,16,20,1,1,8,60,,,,ok,False,0.967806
+burst-rerank-large-t0.8-a1,hand-model,A100-40GB,32,20,2,0,8,60,,,,ok,False,3.592071
+diurnal-embed-small-t0.8-a0,hand-model,T4,32,100,1,0,64,60,modal.concurrent,,,ok,False,0.364566
+diurnal-rerank-large-t0.8-a0,hand-model,,,,,,,,,H100,,off-menu,False,
+steady-embed-small-t0.8-a4,hand-model,L4,16,0,1,0,4,180,,,,ok,False,0.677667
+steady-rerank-large-t0.8-a0,hand-model,,,,,,,,,,,no config,False,
