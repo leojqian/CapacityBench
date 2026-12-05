@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "capacitybench"
+version = "0.1.0"
+description = "CapacityBench: can AI agents pick a Modal deployment config that meets latency, served-fraction and idle-spend targets at the lowest cost?"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy==2.4.6",          # pinned exactly: traces are hashed (trace_sha256); never upgrade
+    "pydantic>=2.7,<3",
+    "inspect-ai>=0.3.295",
+    "matplotlib>=3.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+modal = ["modal>=1.0"]
+
+[tool.setuptools]
+packages = ["capacitybench"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
