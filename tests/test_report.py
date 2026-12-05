@@ -151,3 +151,33 @@ def test_sample_adapter_and_read_logs(tmp_path):
     write_eval_log(EvalLog(eval=spec, status="success", samples=[s]), str(tmp_path / "a.eval"))
     recs = report.read_logs(tmp_path)
     assert len(recs) == 1 and recs[0]["mode"] == "oneshot" and recs[0]["model"] == "m/a"
+
+    # an errored sample with no score is counted as skipped, not silently lost
+    bad = EvalSample(id="t1", epoch=1, input="x", target="", metadata=dict(scenario="burst"))
+    write_eval_log(EvalLog(eval=spec, status="success", samples=[s, bad]), str(tmp_path / "a.eval"))
+    skipped = {}
+    recs = report.read_logs(tmp_path, skipped)
+    assert len(recs) == 1 and skipped == {("m/a", "oneshot"): 1}
+
+
+def test_invalid_causes_by_error():
+    recs = make_records()
+    recs = [dict(r, error="off-grid gpu" if not r["valid"] else None) for r in recs]
+    rows = report.invalid_causes(recs)
+    assert rows and all(r["cause"] == "off-grid gpu" for r in rows)
+    assert sum(r["count"] for r in rows) == sum(not r["valid"] for r in recs)
+
+
+def test_coverage_warnings():
+    recs = make_records()
+    assert report.coverage_warnings(recs) == []
+    short = [r for r in recs if not (r["model"] == "m/b" and r["task_id"] == "t3")]
+    msgs = report.coverage_warnings(short)
+    assert len(msgs) == 1 and "m/b" in msgs[0]
+    assert report.coverage_warnings(recs, skipped={("m/a", "oneshot"): 2})
+    assert report.coverage_warnings(recs, expected_tasks=["t0", "t1", "t2", "t3", "t9"])
+
+
+def test_h5_missing_warns(capsys):
+    report.paired_diffs(make_records(), h5=("m/a", "m/zzz"))
+    assert "H5 SKIPPED" in capsys.readouterr().err
