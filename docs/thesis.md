@@ -452,6 +452,14 @@ Update this table at each gate, and keep the history.
     - Its profile and task live in `data/calibration/`, so no frozen file changes.
     - If Modal produces no measurements by 16:35, it stops and A9 reports the gap.
     - The pass criterion in A6 has been unchanged since the first commit (ce7fc79) and is identical at `frozen-v1`.
+- Full run and post-freeze models, 2026-12-05 (15:37–15:40):
+  - **The full run finished at 15:37** (exit 0), 11 minutes after launch, with 72 samples per model and mode. The final tables come from `analysis/report.py` after a fix for two known bugs: the random baseline's pass rate, and H1 pooled across models instead of computed per model × mode.
+  - **Ruling: two models added after the freeze.** Sonnet 5.5 and gpt-oss-120b (served on a new Modal app, `capacitybench-vllm-big`) were added; Fable 5.2 was declined.
+    - They run on the frozen task set, grader and prompt, from a new `models_extra.txt` into `logs-extra/`.
+    - The pre-registered report stays on `logs/` with the 4 frozen models; H5 and the Holm correction are unchanged.
+    - A separate "extended" table includes the extra models, labelled "post-freeze addition".
+    - gpt-oss-120b must be serving by about 16:15, or it is dropped.
+  - **Workstream C** (loss attribution and the search-pattern statistic) is taken by the implementation session, on branch `task-10-analysis`.
 
 **Decision rules at the gates.** The clock is wall time on 2026-12-05. Submission is due at 18:00, and we submit by 17:45.
 
@@ -485,6 +493,7 @@ Update this table at each gate, and keep the history.
   - that acceptance checks 2 and 3 used the naive and over-provision configs' held-out results, so those two baselines' held-out scores are filtered by construction;
   - which traffic-range set the generator used (A5), and that the ranges were widened before the freeze because at the first ranges every scenario had the same oracle;
   - the number of epochs the full run used (A8 epoch rule);
+  - the models added after the freeze (A8): Sonnet 5.5 and gpt-oss-120b were added after the frozen models' results were seen. No task, grader or prompt changed. They appear only in a separate extended table labelled "post-freeze addition"; the pre-registered tests use the 4 frozen models only;
   - slot substitutions (0) and the G2 reserve swap (A8): all six tightness-1.5 tasks were replaced by tightness-0.6 reserves. The scored set therefore has no tightness-1.5 tasks (0.6 ×12, 0.8 ×6, 1.0 ×6), and A5's four tightness levels describe generation, not the scored set;
   - GPU coverage and the number of distinct oracle configs. After the swap: L4 14, A100-40GB 10, T4 0, with 15 distinct configs. No scored oracle uses the T4, the cheapest GPU per second;
   - knob concentration in the frozen set's oracles (A8 table): 23 of 24 use `max_containers` 4, 23 use `scaledown_window_s` 10, 22 use `wait_ms` 0, and 18 use `buffer_containers` 0. A fixed guess at those values is therefore often right. Most of the variation between oracles is in the GPU, batch size and `min_containers`, plus `buffer_containers` in 6 tasks;

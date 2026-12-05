@@ -513,6 +513,7 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
   - Run the models in parallel, one background job per model, each running `oneshot` then `loadtest` with `inspect eval ... --epochs 3 --log-dir logs/`. If the full run launches after 16:00, use `--epochs 2`; after 16:20, `--epochs 1` in both modes (A8).
 - [ ] **Run the tests** → expect PASS.
 - [ ] **Launch the full run.** Expect about 24 tasks × ~5 models × 2 modes × 3 epochs ≈ 720 samples (480 with 2 epochs, 240 with 1). Then run `python analysis/report.py logs/` → `results/summary.csv` exists, with one row per model × mode.
+- [ ] **Models added after the freeze** (thesis A8): they run on the frozen task set from `models_extra.txt` into `logs-extra/`, and appear only in a separate extended table labelled "post-freeze addition". The pre-registered report reads `logs/` only.
 - [ ] **Commit:** `feat: run script and analysis`.
 
 ### Task 8: Write-up, README and video (P2 leads; all contribute)

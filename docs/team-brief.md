@@ -9,10 +9,14 @@ Where this file and `AGENTS.md` §4 differ, this file wins: it describes how we 
 
 **Roles:**
 - The **core owner** is the teammate running the implementation session. They own the pilot, the freeze, the full run and the submission.
-- **A1 and A2 (the free-form probe) are taken:** the core owner's Claude sessions are building them, on branches `task-9-probe-ask` and `task-9-probe-score`. Don't start them.
-- Decide between you who takes **B** and **C**. One person can run both with two agents in separate worktrees, since they touch different files.
+- **A1, A2 and C are taken.**
+  - A1 and A2 (the free-form probe): the core owner's Claude sessions, on branches `task-9-probe-ask` and `task-9-probe-score`.
+  - C (the stretch analysis): the implementation session, on branch `task-10-analysis`.
 
-## 1. Status (updated 15:30)
+  Don't start any of them.
+- **Your work is Workstream B.** If two of you are free, one can take the README and fresh-clone check, and the other the video script.
+
+## 1. Status (updated 15:40)
 
 **Built, tested and reviewed** on branch `impl/capacitybench`:
 - Tasks 1–7: schema, traffic, simulator, grader, oracle, generator, the Inspect task with both modes, the run script, `analysis/report.py`, the GPU measurement, and vLLM serving of two open-weight models on Modal.
@@ -36,7 +40,8 @@ Where this file and `AGENTS.md` §4 differ, this file wins: it describes how we 
 **Next, done by the core owner:**
 1. the G2 pilot: done. It also found and fixed a bug in the Inspect task's default path;
 2. the freeze: done. Tag `frozen-v1` (commit 2b0b2e6) is pushed;
-3. the full run: launched at 15:26, with 4 models × 2 modes × 24 tasks × 3 epochs. Its logs go to `logs/` on the core owner's machine.
+3. the full run: launched at 15:26 and finished at 15:37, with 4 models × 2 modes × 24 tasks × 3 epochs. Its logs are in `logs/` on the core owner's machine;
+4. models added after the freeze: Sonnet 5.5 and gpt-oss-120b, running now into `logs-extra/`. They appear only in a separate table labelled "post-freeze addition".
 
 **Not started:**
 - the free-form probe (Task 9);
@@ -72,7 +77,7 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 | Workstream A1 | Free-form probe, part 1 (Task 9): prompt and model calls → `results/probe_raw.jsonl` | Raw responses committed by 16:30 |
 | Workstream A2 | Free-form probe, part 2 (Task 9): extract the settings and score them → `results/probe.csv`, `results/probe.md` | Numbers to the core owner by 17:00 |
 | Workstream B | README, video script, fresh-clone check, README results table | README final by 17:30 |
-| Workstream C (whoever is free first) | Stretch analysis (Task 10) | Run on the full-run logs at about 17:00 |
+| Workstream C | Stretch analysis (Task 10): taken by the implementation session | — |
 | Everyone | Record the video | 17:30–17:40 |
 
 ### Workstreams A1 and A2: free-form probe (Task 9, required; taken by the core owner)
@@ -185,9 +190,9 @@ Start now on the hand-written responses, and switch to A1's real file when it la
      - 0 lower-bound violations in 1,178 passing configs.
    - Pick the example burst task from the pilot or full-run logs once the core owner shares them.
 3. **After the freeze:** run the fresh-clone check in plan Task 8 against tag `frozen-v1`. Use `pip install -e '.[dev]'` so pytest is installed. Every oracle answer must score 1.0 on tasks with `heldout_passes ≥ 4`. Send pass or fail to the core owner.
-4. **16:45–17:30:** fill in the README's results table from `results/summary.csv` once the core owner shares it, and push the final README by 17:30.
+4. **16:45–17:30:** fill in the README's results table from `results/summary.csv` once the core owner shares it, and push the final README by 17:30. Keep the pre-registered table (the 4 frozen models) separate from any extended table with the post-freeze models, and label the extended one "post-freeze addition".
 
-### Workstream C: stretch analysis (Task 10, whoever is free first)
+### Workstream C: stretch analysis (Task 10; taken by the implementation session)
 
 - **Per-setting loss attribution** (`analysis/attribution.py`): for each failing or inefficient answer, set one knob at a time to the oracle's value, re-grade on the held-out seeds, and record which knob recovers the most.
 - **Search pattern** (`analysis/search_pattern.py`): the share of consecutive `load_test` calls that change exactly one knob.
@@ -216,8 +221,8 @@ These come on top of `AGENTS.md` §6.
 | Time | Core owner | A1 | A2 | B |
 |---|---|---|---|---|
 | 15:15–15:45 | G2 pilot, swap, freeze; full run launched 15:26; calibration starts | Prompt, task list, tests | Extraction and scoring on hand-written responses | README draft |
-| 15:45–16:20 | Watch the full run; calibration | Call the API models | Scoring test on a real task | Video script; fresh-clone check once `frozen-v1` exists |
-| 16:20–17:00 | Watch the full run; calibration results by about 16:50 | Open-weight calls; raw file by 16:30; then C | Score A1's file; numbers by 17:00 | README polish |
-| 17:00–17:30 | `analysis/report.py`, thesis A9 | C on the full logs | C, or help B | README results table |
+| 15:45–16:20 | Full run done at 15:37; report fixes; post-freeze models; calibration; C | Call the API models | Scoring test on a real task | Video script; fresh-clone check once `frozen-v1` exists |
+| 16:20–17:00 | Post-freeze models; calibration results by about 16:50; C | Open-weight calls; raw file by 16:30 | Score A1's file; numbers by 17:00 | README polish |
+| 17:00–17:30 | `analysis/report.py`, thesis A9 | — | — | README results table |
 | 17:30–17:40 | Video | Video | Video | Video |
 | 17:40–17:45 | Merge to `main`, submit | | | |
