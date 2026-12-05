@@ -53,7 +53,7 @@ Footer: `score = passed × min(1, oracle cost ÷ agent cost)`
 
 ## Beat 5. Limits (2:10–2:25), P1
 
-**On screen:** "What we don't claim." Four lines: "The simulator is not Modal" · "Synthetic latency scale: we measure planning against a stated model, not performance on real Modal" · "Simulated p95 is 10–36% optimistic" · "Opus passes 68 of 72: harder tiers next".
+**On screen:** "What we don't claim." Five lines: "The simulator is not Modal" · "Synthetic latency scale: we measure planning against a stated model, not performance on real Modal" · "+45 ms per batch makes 20 of 24 targets infeasible (+90 ms: 22 of 24); embed-small targets 28–50 ms vs 75–105 ms measured per-call overhead" · "Simulated p95 is 10–36% optimistic" · "Opus passes 68 of 72: harder tiers next".
 
 **P1:** What we don't claim: the simulator is not Modal. Its latency scale is synthetic, so we measure planning against a stated model, not real Modal latency. And Opus passes 68 of 72, so harder tiers come next.
 

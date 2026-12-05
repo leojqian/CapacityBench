@@ -115,7 +115,7 @@ Details and every number's source: [thesis A6](docs/thesis.md#a6-why-the-grader-
 ## Limitations
 
 - **The simulator is not Modal.** Checked against one real Modal deployment (a consistency check: one trace, one run), the overall pass/fail verdicts and the cost order matched, nothing more. **Simulated p95 is optimistic:** it was 10–36% lower than real p95 on all 4 configs in that check. Scores are defined by the simulator's documented rules; we do not present simulated p95 as a prediction of real p95.
-- **The latency scale is synthetic, and the p95 targets are set from it.** In a post-hoc sensitivity run, adding a constant 45 ms to every batch made 20 of the 24 tasks impossible to pass as written, and 90 ms made 22 of 24 impossible. The 12 `embed-small` tasks have p95 targets of 28–50 ms, below the roughly 75–105 ms of per-call overhead we measured on Modal in that check. So CapacityBench measures planning against a stated service model. It does not show whether a config meets these targets on real Modal.
+- **The latency scale is synthetic, and the p95 targets are set from it.** In a post-hoc sensitivity run, adding a constant 45 ms to every batch made 20 of the 24 tasks impossible to pass as written, and 90 ms made 22 of 24 impossible. The 12 `embed-small` tasks have p95 targets of 28–50 ms, below the roughly 75–105 ms of per-call overhead we measured on Modal in that check, on CPU sleep containers. So CapacityBench measures planning against a stated service model. It does not show whether a config meets these targets on real Modal.
 
 <!-- FILL: sensitivity -->
 
