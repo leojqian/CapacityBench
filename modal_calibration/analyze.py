@@ -51,7 +51,10 @@ def analyze(calib_dir: Path = CALIB_DIR) -> dict:
     assert hashlib.sha256(arr.tobytes()).hexdigest() == task.trace_sha256[seed], "trace hash mismatch"
 
     rtt = float(run["rtt_median_ms"])
-    cold_ms = int(round(statistics.median(run["cold_ms"]) - rtt))
+    # A "cold" no-op call that took under 3x the warm round trip found a warm container (Modal did
+    # not scale it down within the gap); only clearly cold calls enter the cold-start estimate.
+    cold_calls = [x for x in run["cold_ms"] if x > 3 * rtt]
+    cold_ms = int(round(statistics.median(cold_calls) - rtt))
     task_m = with_cold_start(task, cold_ms)
     horizon = task.traffic.horizon_s
     burst_end = max(s + d for s, d in task.traffic.bursts)
