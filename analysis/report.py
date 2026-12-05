@@ -16,6 +16,7 @@ import argparse
 import csv
 import json
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -61,13 +62,16 @@ def sample_to_record(model: str, mode: str, sample) -> dict | None:
         efficiency=float(meta.get("efficiency", val.get("efficiency", 0.0)) or 0.0),
         mean_cost_usd=_f(meta.get("mean_cost_usd")),
         oracle_cost_usd=_f(meta.get("oracle_cost_usd")),
+        error=meta.get("error"),
         overclaim=meta.get("overclaim"),  # keep None: Inspect turns None into 0 in Score.value
         predicted_pass=meta.get("predicted_pass"),
         **{f"viol_{k}": int(viol.get(k, 0) or 0) for k in VIOLS},
     )
 
 
-def read_logs(log_dir) -> list[dict]:
+def read_logs(log_dir, skipped: dict | None = None) -> list[dict]:
+    """Flat records from all capacitybench logs. If `skipped` is given, it is filled with
+    (model, mode) -> number of samples with no capacity_scorer score (errored/unscored)."""
     from inspect_ai.log import list_eval_logs, read_eval_log
 
     infos = list_eval_logs(str(log_dir), formats=["eval", "json"])
@@ -75,13 +79,50 @@ def read_logs(log_dir) -> list[dict]:
     logs = [lg for lg in logs if lg.eval.task == "capacitybench" and lg.samples]
     logs.sort(key=lambda lg: lg.eval.created)  # later logs overwrite earlier ones (reruns)
     out: dict[tuple, dict] = {}
+    bad: dict[tuple, set] = {}
     for lg in logs:
         mode = str((lg.eval.task_args or {}).get("mode", "unknown"))
         for s in lg.samples:
             r = sample_to_record(lg.eval.model, mode, s)
             if r is not None:
                 out[(r["model"], r["mode"], r["task_id"], r["epoch"])] = r
+                bad.get((r["model"], r["mode"]), set()).discard((str(s.id), s.epoch))
+            else:
+                bad.setdefault((lg.eval.model, mode), set()).add((str(s.id), s.epoch))
+    # a sample unscored in an earlier log but scored in a rerun is not missing
+    if skipped is not None:
+        for k, v in bad.items():
+            v = {(t, e) for (t, e) in v if (k[0], k[1], t, e) not in out}
+            if v:
+                skipped[k] = len(v)
     return list(out.values())
+
+
+def coverage_warnings(records, skipped=None, expected_tasks=None) -> list[str]:
+    """Warn when a (model, mode) has fewer records than tasks x epochs, or had unscored samples."""
+    skipped = skipped or {}
+    llm = [r for r in records if not r["model"].startswith("baseline:")]
+    tasks = set(expected_tasks or ()) | {r["task_id"] for r in llm}
+    epochs = max([r["epoch"] for r in llm] or [1])
+    msgs = []
+    for model, mode in sorted({(r["model"], r["mode"]) for r in llm} | set(skipped)):
+        have = sum(1 for r in llm if r["model"] == model and r["mode"] == mode)
+        want = len(tasks) * epochs
+        if have < want or skipped.get((model, mode)):
+            msgs.append(f"WARNING: {model} / {mode}: {have} scored records, expected {want} "
+                        f"({len(tasks)} tasks x {epochs} epochs); {skipped.get((model, mode), 0)} "
+                        f"unscored/errored samples dropped. Its n and means are over fewer tasks.")
+    return msgs
+
+
+def invalid_causes(records) -> list[dict]:
+    """Invalid answers (valid == False) counted by grader error text, per (model, mode)."""
+    acc: dict[tuple, int] = {}
+    for r in records:
+        if not r["valid"]:
+            cause = str(r.get("error") or "unknown")[:120]
+            acc[(r["model"], r["mode"], cause)] = acc.get((r["model"], r["mode"], cause), 0) + 1
+    return [dict(model=m, mode=d, cause=c, count=n) for (m, d, c), n in sorted(acc.items())]
 
 
 # ---------------------------------------------------------------- statistics
@@ -179,7 +220,7 @@ def baseline_records(tasks) -> list[dict]:
                 score=float(score), passed=bool(b.get("passed", float(score) > 0)),
                 valid=bool(b.get("valid", True)), efficiency=float(b.get("efficiency", 0.0) or 0.0),
                 mean_cost_usd=_f(b.get("mean_cost_usd")), oracle_cost_usd=None,
-                overclaim=None, predicted_pass=None,
+                error=None, overclaim=None, predicted_pass=None,
                 **{f"viol_{k}": int((b.get("violations") or {}).get(k, 0) or 0) for k in VIOLS},
             ))
     return out
@@ -223,7 +264,13 @@ def paired_diffs(records, h5=DEFAULT_H5) -> list[dict]:
     for mode in modes:
         tm = {m: task_means(llm, m, mode, "score") for m in models}
         if ma and mb:
-            add("H5", mode, ma, mb, _paired(tm[ma], tm[mb]))
+            if add("H5", mode, ma, mb, _paired(tm[ma], tm[mb])) is None:
+                print(f"WARNING: H5 pair {h5} has no shared tasks in mode {mode}; H5 not reported.",
+                      file=sys.stderr)
+        else:
+            print(f"WARNING: H5 SKIPPED in mode {mode}: pair {h5} not both present in the logs "
+                  f"(found models: {models}). Check for failed runs or fix the '# H5:' line.",
+                  file=sys.stderr)
         others = []
         for i, x in enumerate(models):
             for y in models[i + 1:]:
@@ -310,11 +357,11 @@ def fig_score_by_model(rows, path):
                 ys.append(r["mean_score"])
                 lo.append(r["mean_score"] - r["score_ci_lo"])
                 hi.append(r["score_ci_hi"] - r["mean_score"])
-        ax.bar(xs, ys, w * 0.92, yerr=[lo, hi], capsize=3, color=C_MODE[mode], label=mode,
+        ax.bar(xs, ys, w * 0.92, yerr=np.clip([lo, hi], 0, None), capsize=3, color=C_MODE[mode], label=mode,
                error_kw=dict(lw=1, ecolor="#333333"))
     for k, r in enumerate(base):
-        ax.bar(len(models) + k, r["mean_score"], 0.5, yerr=[[r["mean_score"] - r["score_ci_lo"]],
-               [r["score_ci_hi"] - r["mean_score"]]], capsize=3, color=C_MODE["n/a"], label="baseline" if k == 0 else None,
+        ax.bar(len(models) + k, r["mean_score"], 0.5, yerr=[[max(0.0, r["mean_score"] - r["score_ci_lo"])],
+               [max(0.0, r["score_ci_hi"] - r["mean_score"])]], capsize=3, color=C_MODE["n/a"], label="baseline" if k == 0 else None,
                error_kw=dict(lw=1, ecolor="#333333"))
     ax.set_xticks(x, labels, rotation=20, ha="right")
     ax.set_ylabel("mean score (95% bootstrap CI over tasks)")
@@ -351,7 +398,7 @@ def fig_score_by_scenario(records, path):
                     mean, l, h = bootstrap_ci(v)
                     xs.append(i + (j - (len(models) - 1) / 2) * w)
                     ys.append(mean); lo.append(mean - l); hi.append(h - mean)
-            ax.bar(xs, ys, w * 0.92, yerr=[lo, hi], capsize=2, color=cmap[j % len(cmap)],
+            ax.bar(xs, ys, w * 0.92, yerr=np.clip([lo, hi], 0, None), capsize=2, color=cmap[j % len(cmap)],
                    label=_short(m), error_kw=dict(lw=1, ecolor="#333333"))
         ax.set_xticks(range(len(scen)), scen)
         ax.set_xlabel("scenario")
@@ -373,6 +420,7 @@ def write_outputs(records, baselines, out_dir, h5=DEFAULT_H5):
     _write_csv(out / "summary.csv", SUMMARY_COLUMNS, rows)
     diffs = paired_diffs(list(records) + list(baselines), h5=h5)
     _write_csv(out / "paired_diffs.csv", DIFF_COLUMNS, diffs)
+    _write_csv(out / "invalid_causes.csv", ["model", "mode", "cause", "count"], invalid_causes(records))
     fig_score_by_model(rows, out / "fig_score_by_model.png")
     fig_score_by_scenario(records, out / "fig_score_by_scenario.png")
     return rows, diffs
@@ -385,12 +433,15 @@ def main(argv=None):
     ap.add_argument("--models", default="models.txt")
     ap.add_argument("--out", default="results")
     a = ap.parse_args(argv)
-    records = read_logs(a.log_dir)
+    skipped: dict = {}
+    records = read_logs(a.log_dir, skipped)
     if not records:
         raise SystemExit(f"no capacitybench samples with a {SCORER} score found in {a.log_dir}")
     tp = Path(a.tasks)
     tasks = [json.loads(l) for l in tp.read_text().splitlines() if l.strip()] if tp.exists() else []
     base = baseline_records(tasks)
+    for m in coverage_warnings(records, skipped, [str(t["task_id"]) for t in tasks if not t.get("reserve")]):
+        print(m, file=sys.stderr)
     task_ids = {r["task_id"] for r in records}
     base = [b for b in base if b["task_id"] in task_ids]
     rows, diffs = write_outputs(records, base, a.out, h5=read_h5_pair(a.models))

@@ -13,6 +13,10 @@ EPOCHS="${EPOCHS:-3}"
 MAX_SAMPLES="${MAX_SAMPLES:-64}"
 MAX_CONNECTIONS="${MAX_CONNECTIONS:-16}"
 mkdir -p "$LOG_DIR"
+if [ ! -r "$MODELS_FILE" ]; then
+  echo "[run_all] cannot read MODELS_FILE=$MODELS_FILE" >&2
+  exit 1
+fi
 
 run_model() {
   local model="$1"; shift
@@ -28,6 +32,7 @@ run_model() {
 
 pids=(); names=()
 while IFS= read -r line || [ -n "$line" ]; do
+  line="${line#"${line%%[![:space:]]*}"}"  # trim leading whitespace
   case "$line" in ''|'#'*) continue ;; esac
   # shellcheck disable=SC2086
   set -- $line
@@ -39,6 +44,10 @@ while IFS= read -r line || [ -n "$line" ]; do
   pids+=("$!"); names+=("$model")
 done < "$MODELS_FILE"
 
+if [ "${#pids[@]}" -eq 0 ]; then
+  echo "[run_all] no models launched (empty/commented $MODELS_FILE, or MODELS_FILTER='${MODELS_FILTER:-}' matched nothing)" >&2
+  exit 1
+fi
 fail=0
 for i in "${!pids[@]}"; do
   if ! wait "${pids[$i]}"; then echo "[run_all] FAILED: ${names[$i]}" >&2; fail=1; fi
