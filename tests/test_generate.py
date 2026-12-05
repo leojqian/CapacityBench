@@ -176,20 +176,28 @@ def test_trace_hashes_stored(fakes):
 # ---------------------------------------------------------------- sample_task
 
 def test_sample_task_draws_in_range(fakes):
-    for i in range(30):
+    """Ruling R21 ranges: steady log-U[4, 120]; diurnal base log-U[2, 40], peak x U[3, 5];
+    burst base U[0, 0.2], peak log-U[20, 150]; burst windows as in the brief."""
+    steady, peaks = [], []
+    for i in range(60):
         rng = np.random.default_rng([7, 0, i])
         t = gen.sample_task(rng, "burst", "rerank-large", 0.6, task_id=f"b-{i}")
         tr = t.traffic
-        assert tr.kind == "burst" and 0 <= tr.base_rps <= 0.2 and 20 <= tr.peak_rps <= 40
+        assert tr.kind == "burst" and 0 <= tr.base_rps <= 0.2 and 20 <= tr.peak_rps <= 150
+        peaks.append(tr.peak_rps)
         (s1, d1), (s2, d2) = tr.bursts
         assert 30 <= s1 <= 90 and 170 <= s2 <= 230 and 30 <= d1 <= 45 and 30 <= d2 <= 45
         assert s2 - (s1 + d1) >= 35
         rng = np.random.default_rng([7, 1, i])
         d = gen.sample_task(rng, "diurnal", "embed-small", 1.0, task_id=f"d-{i}").traffic
-        assert 2 <= d.base_rps <= 6 and 3 * d.base_rps - 0.02 <= d.peak_rps <= 5 * d.base_rps + 0.02
+        assert 2 <= d.base_rps <= 40 and 3 * d.base_rps - 0.02 <= d.peak_rps <= 5 * d.base_rps + 0.02
         rng = np.random.default_rng([7, 2, i])
         s = gen.sample_task(rng, "steady", "embed-small", 1.5, task_id=f"s-{i}").traffic
-        assert 5 <= s.base_rps <= 25
+        assert 4 <= s.base_rps <= 120
+        steady.append(s.base_rps)
+    # log-uniform: the median sits near the geometric mean (sqrt(4*120) = 21.9; sqrt(20*150) = 54.8)
+    assert 12 < np.median(steady) < 40 and 35 < np.median(peaks) < 85
+    assert max(steady) > 60 and max(peaks) > 100  # the widened ranges are actually used
 
 
 def test_sample_task_targets_scale_with_reference(fakes):
@@ -413,6 +421,16 @@ def test_run_writes_appends_then_sorted(fakes, tmp_path):
     tasks = gen.read_jsonl(out)
     assert [t.task_id for t in tasks] == [gen.make_task_id(s.scenario, s.profile, s.tightness, 0)
                                           for s in slots]
+
+
+def test_committed_task_file_checks_clean():
+    """data/tasks.jsonl: hashes match, seeds distinct, oracle and all four baselines present."""
+    path = gen.REPO / "data" / "tasks.jsonl"
+    if not path.exists():
+        pytest.skip("data/tasks.jsonl not generated yet")
+    lines: list[str] = []
+    assert gen.check(path, echo=lines.append) == 0, "\n".join(lines)
+    assert all(t.oracle is not None and not t.reserve for t in gen.read_jsonl(path))
 
 
 # ---------------------------------------------------------------- real simulator (skipped until Task 2 lands)

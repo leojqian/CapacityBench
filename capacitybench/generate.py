@@ -63,6 +63,12 @@ N_RANDOM = 20
 RESERVE_SCENARIOS = ("burst", "burst", "burst", "diurnal", "diurnal", "diurnal", "steady", "steady")
 RESERVE_INDEX0 = 100  # reserve rng streams never collide with main slots
 SEED_ROLES = ("oracle_seeds", "heldout_seeds", "validation_seeds")  # hashed roles
+# Ruling R21: log-uniform rate ranges (rps). Burst base stays U[0, 0.2]; diurnal peak = base x U[3, 5].
+RATES: dict[str, tuple[float, float]] = {
+    "steady_base": (4.0, 120.0),
+    "diurnal_base": (2.0, 40.0),
+    "burst_peak": (20.0, 150.0),
+}
 
 
 # ---------------------------------------------------------------- hooks (lazy: Tasks 2-4)
@@ -255,16 +261,21 @@ def random_configs(task: TaskSpec, rng: np.random.Generator, k: int = 20) -> lis
 
 # ---------------------------------------------------------------- sampling
 
+def _log_uniform(rng: np.random.Generator, lo: float, hi: float) -> float:
+    return float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
+
+
 def _draw_traffic(rng: np.random.Generator, scenario: str) -> TrafficSpec:
-    """A5 traffic draws. Rates are rounded so the rendered prompt shows the exact values."""
+    """Traffic draws (Ruling R21: log-uniform rate ranges, widened from the brief's so that
+    containers and GPU choice matter). Rates are rounded so the rendered prompt shows the exact values."""
     if scenario == "steady":
-        return TrafficSpec(kind="steady", base_rps=round(float(rng.uniform(5, 25)), 2))
+        return TrafficSpec(kind="steady", base_rps=round(_log_uniform(rng, *RATES["steady_base"]), 2))
     if scenario == "diurnal":
-        base = round(float(rng.uniform(2, 6)), 2)
+        base = round(_log_uniform(rng, *RATES["diurnal_base"]), 2)
         return TrafficSpec(kind="diurnal", base_rps=base, peak_rps=round(base * float(rng.uniform(3, 5)), 2))
     if scenario == "burst":
         base = round(float(rng.uniform(0, 0.2)), 3)
-        peak = round(float(rng.uniform(20, 40)), 2)
+        peak = round(_log_uniform(rng, *RATES["burst_peak"]), 2)
         s1, d1 = int(rng.integers(30, 91)), int(rng.integers(30, 46))
         s2, d2 = int(rng.integers(170, 231)), int(rng.integers(30, 46))
         assert s2 - (s1 + d1) >= 35  # always true for these ranges: 170 - (90 + 45) = 35
