@@ -200,10 +200,10 @@ That gap is what the benchmark measures.
 Each task is a written description containing:
 
 - **The model being served.** How long batches of different sizes take on each of three GPU types (T4, L4, A100), and how long a cold start takes. There are two model profiles:
-  - `embed-small`, whose numbers we measure on real Modal GPUs at the start of the event (if that runs late, it stays synthetic, and we say so);
+  - `embed-small`, whose cold starts were measured on real Modal GPUs at the start of the event. Its batch times were measured too, but they came out 3–5× faster than the invented table, and the team kept the invented table, so its speeds are synthetic;
   - `rerank-large`, which is synthetic and labelled that way.
 - **Prices.** Cost per second for each GPU type, taken from Modal's real price list on the day, with the date recorded.
-- **Traffic shape.** One of three: "steady at 5–25 per second", "a daily cycle", or "almost nothing, then two sudden bursts of 20–40 per second". This is a description, not the exact traffic.
+- **Traffic shape.** One of three: "steady at 4–120 per second", "a daily cycle", or "almost nothing, then two sudden bursts of 20–150 per second". This is a description, not the exact traffic. The rates are spread so that some tasks need one container and others need many. With the first, lower rates, one container handled every task's traffic and every scenario had the same best config, so scaling was never tested. With the wider rates, the best config grows to 2–4 containers at peak in 14 of the 24 tasks.
 - **Targets.**
   - a p95 limit;
   - at least 99.5% of requests served (almost none dropped);
@@ -251,23 +251,24 @@ The simulator jumps from one event to the next in time order. It updates who is 
 - `min_containers` stay warm even with no traffic;
 - buffer containers are kept only while there is traffic.
 
-For the parts Modal doesn't document, such as exactly when the autoscaler reacts, we write down our own simple rules. The task description states all of these rules, so experts can check the reasoning. We check the simulator against real Modal deployments (5.4) and report how far off it is.
+For the parts Modal doesn't document, such as exactly when the autoscaler reacts, we write down our own simple rules. One example: when several containers are free, the next batch goes to the one that became free most recently, so the others can stay idle and shut down. The task description states all of these rules, so experts can check the reasoning. We check the simulator against real Modal deployments (5.4) and report how far off it is.
 
 ### 4.4 Traffic, and "random but repeatable"
 
 Real traffic is random. We generate it with a random-number recipe started from a **seed**, which is just a number. The same seed always produces exactly the same traffic, like a recorded shuffle of a deck of cards. This makes every result exactly repeatable.
 
-Each task has three separate groups of seeds:
+Each task has four separate groups of seeds:
 
 | Seed group | How many | Who uses it | Analogy |
 |---|---|---|---|
 | **Practice traffic** ("dev") | 1 | The agent's load tests | Practice exam |
 | **Answer-key traffic** ("oracle") | 5 | Finding the best possible answer (the oracle, 4.5) | The examiner preparing a model answer |
+| **Check traffic** ("validation") | 5 | Deciding whether to keep a task: the best answer must hold up here too | A second examiner checking the model answer |
 | **Exam traffic** ("held-out") | 5 | Grading the agent's final answer | The real exam |
 
 Each traffic sample is 5 minutes (300 s) long, preceded by a 1-minute warm-up that is simulated but not scored or billed. Without the warm-up, every setup with no always-on containers would pay a cold start at the very first second. Real steady traffic never sees that, and it would unfairly sink those setups.
 
-**Why the separation matters.** If the model answer were tuned on the exam traffic, it would have an unfair advantage. It could squeak through by luck on those exact traffic samples. Keeping the three groups apart makes the comparison fair, and it also rewards *robust* choices over ones that are lucky on one sample.
+**Why the separation matters.** If the model answer were tuned on the exam traffic, it would have an unfair advantage. It could squeak through by luck on those exact traffic samples. For the same reason, the exam traffic is never used to decide which tasks to keep: if we only kept tasks where the best answer passed the exam, the exam traffic would be quietly picked to suit it. We still report how often the best answer passes the exam. Keeping the groups apart makes the comparison fair, and it also rewards *robust* choices over ones that are lucky on one sample.
 
 **Fingerprints.** NumPy only promises the same "random" traffic from a seed on the same version, so we pin NumPy's exact version and store a fingerprint (a sha256 hash) of every answer-key and exam traffic sample. If a rerun produces different traffic, the grader refuses to score instead of quietly giving different numbers.
 
@@ -331,7 +332,7 @@ Tasks are **generated by a program**, not hand-written. There are **24 slots**: 
 - the idle budget is 0.5–1.5× that config's idle spend.
 
 **Keeping only good tests.** It keeps a task only if:
-- the oracle exists, and also passes on the exam traffic;
+- the oracle exists, and also passes on the check traffic (at least 4 of 5 samples);
 - the naive baseline fails, or passes at efficiency ≤ 0.5;
 - the over-provision baseline fails, or passes at efficiency ≤ 0.4;
 - between 1% and 40% of the whole menu passes (estimated from 300 random configs), so the task is neither impossible nor trivial.
@@ -389,7 +390,7 @@ We set the simulator up to match that idealized case (4 servers, 80% busy) and c
 
 The team has $280 of Modal credit. These checks are expected to cost about $2–12; serving the open-weight models we test costs roughly $10–30 more. Each activity has its own spending cap, and if total spend ever passes $120, all optional Modal work stops.
 
-1. **Real GPU speeds.** At the start, we measure how long the `embed-small` model takes per batch size, and how long a cold start takes, on real T4, L4 and A100 GPUs. Those numbers go into the task file.
+1. **Real GPU speeds.** At the start, we measured how long a real embedding model (`BAAI/bge-small-en-v1.5`) takes per batch size, and how long a cold start takes, on real T4, L4 and A100 GPUs. The cold starts (13–18 s) went into the task file. The batch times (3–26 ms) were 3–5× faster than the invented table and were not used, and the write-up says so. At those speeds one container handles about 2,500 requests per second, so testing scaling would need traces of over 700,000 requests, too many to simulate in time. The 20–100 ms batch waits on the menu would also be pointless for batches that take a few milliseconds. The invented table stands for a heavier model.
 2. **Real autoscaling and billing.**
    - **Setup:** we deploy small apps on real Modal that pretend to be the model by sleeping for the right amount of time. We use a special slow calibration task, whose latency target is at least 1 second, so network overhead can't decide the verdict. We don't just stretch an existing task's times: slowing the work without slowing the traffic makes the servers busier, which changes the right answer. We subtract the measured round trip of an empty call.
    - **Configurations:** we replay one burst of traffic against 4 of them:
@@ -410,7 +411,7 @@ At the G2 checkpoint (15:45), before the main run:
 - we name in advance, in `models.txt`, which two models H5 compares;
 - we tag the code in git (`frozen-v1`) and record a fingerprint (sha256) of the task file.
 
-Afterwards nobody can quietly change tasks or claims to fit the results. Scientists call this **pre-registration**. The 6 tasks used in the pilot are disclosed, because the team saw them before the freeze. If the G2 swap replaces any of them, that is disclosed too.
+Afterwards nobody can quietly change tasks or claims to fit the results. Scientists call this **pre-registration**. The 6 tasks used in the pilot are disclosed, because the team saw them before the freeze. The G2 swap never replaces a pilot task.
 
 ### 5.6 The free-form probe: do agents get this wrong in real life?
 
@@ -448,7 +449,7 @@ The pitch leads with the finding, not the tool. For example: *"Frontier agents m
 
 - **The clock, more than compute.** A throwaway prototype suggests the oracle runs in minutes on a laptop. The real risk is the moment when the simulator, oracle and generator first run together, so the plan runs a tiny end-to-end "walking skeleton" at G1 (14:45). If the speed check at G1 says it won't fit, the menu shrinks, or the oracle runs on Modal.
 - **Models might find it too easy.** We run a small pilot first. If it's too easy, reserve tasks replace the loosest ones, chosen by baseline difficulty, never by the pilot scores.
-- **The measured GPU profile might run late.** If so, it stays synthetic, and the write-up says so.
+- **The GPU speeds are invented.** Only the cold starts are measured; the write-up says so.
 - **A forgotten Modal app keeps billing.** There is a teardown script, and spend is checked at every gate.
 - **"It's only a simulation."** Answered by Part 5 and the honest limits above.
 
@@ -497,7 +498,7 @@ Possibly. The topic isn't the moat; the measurement quality is. What we have tha
 - baselines;
 - a limited experiment budget;
 - pre-registered predictions;
-- GPU speeds measured on real Modal hardware;
+- cold starts measured on real Modal hardware;
 - a real-Modal check of the simulator;
 - a free-form probe without the menu.
 
@@ -534,7 +535,7 @@ Possibly. The topic isn't the moat; the measurement quality is. What we have tha
 | **Fail-fast** | Stopping a simulation once failure is certain. Used by the oracle and task generation, never by the grader. |
 | **Free-form probe** | Asking models to write a Modal app with no menu, then simulating the settings they chose. |
 | **`frozen-v1`** | The git tag at the G2 checkpoint; tasks and grader can't change after it. |
-| **G1, G2, G3** | Checkpoints at 14:45, 15:45 (slipping to 16:00 at the latest) and when the full run is launched, with submission due at 18:00, each with written rules for what to do if something is off. |
+| **G1, G2, G3** | Checkpoints at 14:45, 15:45 (slipping to 16:20 at the latest) and when the full run is launched, with submission due at 18:00, each with written rules for what to do if something is off. |
 | **GPU** | A chip specialized for the maths AI models do. |
 | **Held-out (exam) traffic** | Traffic used only for grading, never shown to the agent or used to build the answer key. |
 | **Idle spend / idle budget** | Money paid for containers that exist but aren't working; the limit on it. |

@@ -26,19 +26,20 @@
   - Only requests arriving at t ≥ 0 count toward p95, drops and n. Billing and idle spend count only from t = 0.
   - Unit tests pass `warmup_s=0`.
   - See thesis A5 for why: without it, the t = 0 cold start distorts steady tasks.
-- **Pass and seed rules:** a pass is ≥ 4 of 5 held-out traces. Seeds per task: 1 dev, 5 oracle, 5 held-out, all disjoint, derived from `task_id`:
-  - seed = `int(hashlib.sha256(f"{task_id}:{role}:{i}".encode()).hexdigest()[:8], 16)`, with `role` one of `dev`, `oracle`, `heldout`;
+- **Pass and seed rules:** a pass is ≥ 4 of 5 held-out traces. Seeds per task: 1 dev, 5 oracle, 5 validation, 5 held-out, all disjoint, derived from `task_id`:
+  - seed = `schema.derive_seed(task_id, role, i)`, a 10-digit number from sha256 of `f"{task_id}:{role}:{i}"`, with `role` one of `dev`, `oracle`, `validation`, `heldout`;
   - never Python's `hash()`, which is salted per process and would break reproducibility;
-  - the generator asserts that a task's 11 seeds are distinct.
+  - the generator asserts that a task's 16 seeds are distinct.
+- **What each seed set is for:** dev for `load_test`; oracle for choosing the oracle; validation only for accepting a task (the oracle's ≥ 4-of-5 robustness check); held-out only for grading and for recording the oracle's held-out cost and passes. Held-out results never accept or reject a task's oracle. If they did, "the oracle passes held-out" would be true by construction, and the held-out set would be tilted toward the oracle.
 - **Score and agent limits:**
   - `score = pass × min(1, oracle_heldout_cost / agent_heldout_cost)`
   - Both costs are means over the 5 held-out traces. The numerator is `OracleResult.heldout_cost_usd`, never `oracle_cost_usd`, which is the oracle-seed mean the search uses.
-  - `load_test` budget 8; message limit 30 (`loadtest`) or 6 (`oneshot`); 3 epochs.
+  - `load_test` budget 8; message limit 30 (`loadtest`) or 6 (`oneshot`); 3 epochs, fewer if the full run launches late (thesis A8).
 - **Determinism:** same inputs give byte-identical `SimResult`. Events are ordered by `(time_ms, seq)`.
 - **Grading process:** no LLM anywhere in grading. Tasks and grader are frozen (git tag `frozen-v1` plus the sha256 of `data/tasks.jsonl` in the README) before scored runs.
   - **Frozen at the tag:** `data/tasks.jsonl`, `data/profiles.json`, `pyproject.toml`, `models.txt`, and `capacitybench/{schema,traffic,sim,grade,prompts,inspect_task}.py`.
   - After the tag, any change to these needs the team's agreement, a new tag, and a disclosure in A9.
-- **Never shown to the agent:** held-out seeds, oracle seeds, the oracle config.
+- **Never shown to the agent:** held-out, oracle and validation seeds; the oracle config.
 - **Priorities.** P1, P2 and P3 are the three people; priorities use words, never "P" labels:
   - **must:** required before the G2 freeze.
   - **required-late:** required, but runs after the full run is launched.
@@ -54,7 +55,7 @@
 - **Profiles:** per-item latency `latency(b)/b` must be non-increasing in `b` for every GPU, including at the interpolated sizes the simulator uses. The oracle's bound depends on it.
 - **Oracle bound (A6):** `LB = price · max(min_containers · horizon_s, 0.8 · 0.995 · n_min · latency(b)/b / 1000)`.
   - `b = max_batch_size`.
-  - `n_min` is the smallest arrival count over the oracle seeds.
+  - `n_min` is the smallest **measured** arrival count (t ≥ 0) over the oracle seeds. Warm-up arrivals are not billed, so counting them would raise the bound above the true cost and invalidate it.
 
 ## Review Focus
 
@@ -93,6 +94,7 @@ class SimResult(BaseModel, frozen=True):
     # mean_latency_ms covers served requests only. No measured requests: p95_ms = 0, mean_latency_ms = 0, served_frac = 1.0
     n_requests: int; n_dropped: int; billed_s: float; busy_s: float; cold_start_s: float
     aborted: bool = False                 # True only when fail_fast stopped the run (failure certain)
+    abort_reason: Literal["drops", "p95", "idle"] | None = None   # set iff aborted; for debugging
 class OracleResult(BaseModel, frozen=True):
     config: Config; oracle_cost_usd: float; heldout_cost_usd: float; heldout_passes: int; evaluated: int
     # oracle_cost_usd: mean over the oracle seeds (the search uses it). heldout_cost_usd: mean over the held-out seeds (the score uses it)
@@ -100,6 +102,7 @@ class TaskSpec(BaseModel, frozen=True):
     task_id: str; scenario: str; profile: str; gpus: dict[str, GpuOption]
     traffic: TrafficSpec; targets: Targets; space: ConfigSpace; timeout_ms: int = 30000
     dev_seed: int; oracle_seeds: list[int]; heldout_seeds: list[int]
+    validation_seeds: list[int] = []     # acceptance only: the oracle's ≥ 4-of-5 robustness check (Task 5)
     trace_sha256: dict[int, str] = {}    # seed → sha256 of arrivals(spec, seed).tobytes(), oracle + held-out seeds
     oracle: OracleResult | None = None; baselines: dict[str, dict] = {}   # keys "naive", "over", "heuristic", "random" (Task 5)
     reserve: bool = False; substituted_from: str | None = None   # G2 reserve pool; slot substitution note
@@ -112,7 +115,10 @@ class GradeResult(BaseModel, frozen=True):
     overclaim: bool | None; p95_rel_error: float | None; cost_rel_error: float | None
 
 def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation over gpu.latency_ms; exact at table sizes
+def derive_seed(task_id: str, role: str, i: int) -> int: ... # 10-digit, sha256-based; roles dev, oracle, validation, heldout
 ```
+
+All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSON round trip. `Config` and `Answer` forbid extra keys. The code in `schema.py` is the contract; if this block and the code disagree, the code wins and this block gets fixed.
 
 ### File map
 
@@ -210,7 +216,7 @@ def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation
 - [ ] **Write the failing tests.** For hand-traced cases, use the `hand_gpu` fixture from `tests/conftest.py` (Task 1). A test that needs a different value, such as a 20 s cold start, overrides it with `model_copy(update=...)`.
   - `test_md1_matches_pollaczek_khinchine`: λ = 8 rps, latency(1) = 100 ms, min = max = 1, batch 1, wait 0, 20,000 s horizon → `abs(mean_latency_ms − 300)/300 < 0.05`.
   - `test_erlang_c_multi_container`:
-    - Setup: `service="exp"`, mean service 1000 ms, min = max = 4, batch 1, wait 0, Poisson λ = 3.2 rps, 20,000 s horizon.
+    - Setup: `service="exp"`, mean service 1000 ms, min = max = 4, batch 1, wait 0, Poisson λ = 3.2 rps, 60,000 s horizon. At 20,000 s the test fails on about 10% of seeds by chance.
     - Assert the fraction of requests that wait is within ±0.02 of 0.596.
     - Assert the p95 of the queue waits is within 10% of 3,099 ms (`ln(0.596/0.05)/0.8` s).
     - The test reads per-request waits through a test helper `simulate_detailed(...) -> tuple[SimResult, np.ndarray]`.
@@ -224,7 +230,7 @@ def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation
     - 21 latencies with 2 `inf` → p95 is `inf`, not NaN.
   - `test_buffer_only_while_active`:
     - Zero arrivals, `min_containers=0`, `buffer_containers=2` → `cost_usd == 0`.
-    - One burst then silence, `min_containers=0`, `buffer_containers=2`, `scaledown_window_s=10` → no container is live 10 s after the last completion.
+    - One burst then silence, `min_containers=0`, `buffer_containers=2`, `scaledown_window_s=10` → no container is live at max(last completion, last `CONTAINER_READY`) + 10 s. A container that finishes starting after the last completion starts its idle window then.
     - Zero arrivals with `min_containers=1` → cost is 300 s × price. This shows buffer and min differ when idle.
   - `test_batch_closes_at_max_batch`: arrivals [0, 1, 2, 3] ms, batch 4, wait 100, one warm container → all four complete at 133 ms.
   - `test_batch_closes_at_wait`: arrivals [0, 10] ms, batch 8, wait 50 → both complete at 50 + latency(2) = 160 ms.
@@ -237,7 +243,7 @@ def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation
     - completed + `n_dropped == n_requests`;
     - `billed_s ≥ busy_s + cold_start_s − 1e-6`;
     - `cost_usd == billed_s · price` (within 1e-9).
-  - `test_timeout_drops_and_fast`: 40 rps burst, `max_containers=4`, batch 1, slowest GPU → `n_dropped > 0` and wall time < 2 s.
+  - `test_timeout_drops_and_fast`: 40 rps burst, `max_containers=4`, batch 1, on a GPU with latency(1) ≥ 250 ms → `n_dropped > 0` and wall time < 2 s. With `hand_gpu`'s 100 ms, queues never reach the 30 s timeout.
   - `test_scaledown_boundary_inclusive`: a container idle exactly `scaledown_window_s` is shut down at that instant.
   - `test_deterministic`: two runs give equal `SimResult`.
   - `test_runtime_budget`: a 7,500-request trace simulates in < 0.25 s.
@@ -252,6 +258,8 @@ def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation
     - `TIMEOUT_CHECK`
     - `IDLE_EXPIRE`, scheduled at `idle_since + scaledown_window_s · 1000` each time a container becomes idle. When it fires, shut the container down if it has stayed idle since then and live > max(`min_containers`, `desired`); otherwise ignore it. Without this event, scale-down waits for the next tick, and `test_scaledown_boundary_inclusive` cannot pass.
   - Batch latency comes from `schema.interp_latency`: linear interpolation between table sizes.
+  - **Dispatch (A5):** when several warm containers are free, a new batch goes to the one that became idle most recently (LIFO).
+  - **Run end (A5):** the later of the horizon and the last completion or timeout drop.
   - **Autoscaler target:** `desired = clamp(ceil(outstanding/b) + (buffer_containers if outstanding > 0 else 0), min_containers, max_containers)`.
   - **p95:** report it with `np.percentile(lat, 95, method="inverted_cdf")`, where dropped requests count as `inf`. Put this in one helper, `p95(lat)`, which the grader and the tool also use.
   - **No measured requests** (n = 0): `p95_ms = 0`, `mean_latency_ms = 0`, `served_frac = 1.0`. `mean_latency_ms` always covers served requests only.
@@ -302,7 +310,7 @@ def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation
   - `test_trace_hash_mismatch_refuses`: a task whose stored `trace_sha256` does not match the regenerated trace raises `TraceMismatchError`. It never silently grades.
 - [ ] **Run `pytest tests/test_grade.py -v`** → expect FAIL.
 - [ ] **Implement `parse_answer`, `evaluate`, `grade` and the CLI.**
-  - Parse by taking the last `{...}` block that `json.loads` accepts.
+  - Parse by taking the last outermost JSON object that contains `"config"`. Taking the last `{...}` block would pick the inner config object.
   - Use held-out seeds only. `grade` requires a `trace_sha256` entry for every held-out seed, and raises `TraceMismatchError` if one is missing or does not match the regenerated trace.
   - Fill `violations` with the per-target failure counts over the 5 traces.
 - [ ] **Run the tests** → expect PASS.
@@ -338,7 +346,7 @@ def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation
   2. Evaluate the oracle seeds one at a time with `fail_fast=True`, abandoning a config once it has 2 failures.
      - If a config ends with exactly 1 failure and that run was aborted, re-simulate that one trace with `fail_fast=False`. An aborted run has no full cost.
      - Only then compute its mean cost.
-  3. Stop when the next config's LB ≥ the best passing mean cost.
+  3. Stop when the next config's `LB > best · (1 + 1e-9)`, where `best` is the best passing mean cost so far. **Do not change this to `LB ≥ best`:** at the `min_containers` floor a config's LB can equal its cost, so `≥` prunes a config that ties the best, and the grid-order tie-break no longer matches exhaustive search (thesis A6). The tie-break test fails if this is changed back.
   4. Parallelize with `ProcessPoolExecutor(workers)` over chunks of the sorted list.
   5. Finally, evaluate the winner on the held-out seeds **with `fail_fast=False`** to fill `heldout_cost_usd` and `heldout_passes`. An aborted run would leave the held-out cost partial, and then the oracle's own answer would not score 1.0.
 - [ ] **Run the tests** → expect PASS. Record the wall time per task in the thesis A8 table.
@@ -360,7 +368,7 @@ def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation
 
 **Steps:**
 - [ ] **Write the failing tests.**
-  - `test_seeds_disjoint_and_stable`: seed sets are disjoint and the same for the same `task_id`.
+  - `test_seeds_disjoint_and_stable`: the dev, oracle, validation and held-out seeds are disjoint, and the same for the same `task_id`.
   - `test_accept_rejects_trivial`: a hand-made task with very loose targets, where naive passes at efficiency > 0.5, gives `accept → False`.
   - `test_jsonl_roundtrip`: `TaskSpec` → JSON → `TaskSpec` is equal.
   - `test_heuristic_valid_and_deterministic`: for the fixture task, `heuristic_config` passes `validate_config`, and two calls return the same config.
@@ -375,16 +383,18 @@ def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation
     - "fastest" = lowest `interp_latency(gpu, 32)`.
 
     With the current profiles these are T4, L4 and A100-40GB.
-  - **Traffic draws** in `sample_task`, uniform unless stated:
-    - `steady`: `base_rps` 5–25.
-    - `diurnal`: `base_rps` 2–6; `peak_rps` = `base_rps` × 3–5.
-    - `burst`: `base_rps` 0–0.2; `peak_rps` 20–40; two bursts lasting 30–45 s each, starting at whole seconds in [30, 90] and [170, 230]. They never overlap, and the gap between them is at least 35 s, so the warm pool matters.
+  - **Traffic draws** in `sample_task`, uniform unless stated. Log-uniform means `exp(U[ln lo, ln hi])`.
+    - `steady`: `base_rps` log-uniform 4–120.
+    - `diurnal`: `base_rps` log-uniform 2–40; `peak_rps` = `base_rps` × U[3, 5].
+    - `burst`: `base_rps` U[0, 0.2]; `peak_rps` log-uniform 20–150; two bursts lasting 30–45 s each, starting at whole seconds in [30, 90] and [170, 230]. They never overlap, and the gap between them is at least 35 s, so the warm pool matters.
+    - **Why** (thesis A5): at the first ranges (steady 5–25, diurnal base 2–6, burst peak 20–40) one L4 container served all the traffic, and every scenario had the same oracle.
+    - **Fallback:** if generation's projected finish passes 16:05, the upper bounds drop to steady 80, diurnal base 25 and burst peak 100. Record which set was used; A9 reports it.
   - **Targets:** set `p95_ms` as `tightness ∈ {0.6, 0.8, 1.0, 1.5}` × the dev-trace p95 of a mid reference config (mid GPU, batch 16, wait 20, min 1, buffer 1, max 8, scaledown 60). Set `idle_budget_usd` to U[0.5, 1.5] × that reference's dev-trace idle spend, drawn independently of tightness.
   - **Hashes first:** right after sampling, store `trace_sha256` for every oracle and held-out seed, so every later `evaluate` and `grade` call checks its traces.
   - **Acceptance** (A5 criteria 1–4), cheapest step first. A task is rejected at the first step it fails:
     1. **Screen** (criterion 4): 300 random valid configs on one oracle seed, with `fail_fast=True`. Reject unless 1–40% pass. This keeps infeasible tasks, the most expensive ones for the oracle, away from `solve`.
     2. **Oracle:** `solve(task)`. Reject if it returns `None`.
-    3. **Oracle held-out check** (criterion 1): reject unless `heldout_passes ≥ 4`. `solve` already ran these traces without fail-fast (Task 4).
+    3. **Oracle robustness check** (criterion 1): evaluate the oracle on the 5 validation seeds, without fail-fast. Reject unless it passes ≥ 4. The held-out passes that `solve` recorded (Task 4) are kept for A9 but never used to reject.
     4. **Baselines** (criteria 2 and 3): with `oracle` set, `grade` the naive, over-provision and heuristic configs and 20 random configs on the held-out seeds, without fail-fast, like any answer. Reject unless naive fails or has efficiency ≤ 0.5, **and** over-provision fails or has efficiency ≤ 0.4.
 
     Criteria 2 and 3 need the oracle's held-out cost, so they are decided only in step 4, never on a one-seed screen. That way the verdict always matches the stored baselines (Verification 2). Grading 23 configs is about 115 simulations, which is cheap next to the oracle.
@@ -411,8 +421,8 @@ def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation
     - the substitutions;
     - the trace-hash check.
 
-    Every oracle must have `heldout_passes ≥ 4`.
-- [ ] **Write `tests/fixtures/oracle_answers.jsonl`.** It has one line per accepted task: `{"task_id": ..., "answer": ...}`. The `answer` is a string holding a full `Answer` JSON object, `{"config": {...the oracle config...}}`, because the grader reads it with `parse_answer`; a bare config would be invalid. Task 8's fresh-clone check grades the file and expects every score to be 1.0.
+    It also prints the oracle's held-out pass rate across tasks, for A9. Every accepted oracle passed ≥ 4 of 5 validation traces; its held-out passes are reported, not required.
+- [ ] **Write `tests/fixtures/oracle_answers.jsonl`.** It has one line per accepted task: `{"task_id": ..., "answer": ...}`. The `answer` is a string holding a full `Answer` JSON object, `{"config": {...the oracle config...}}`, because the grader reads it with `parse_answer`; a bare config would be invalid. Task 8's fresh-clone check grades the file and expects a score of 1.0 on every task whose oracle has `heldout_passes ≥ 4`.
 - [ ] **Commit:** `feat: task generator and 24 accepted tasks`.
 
 ### Task 6: Prompts and Inspect task (P3)
@@ -435,7 +445,7 @@ def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation
   - `test_loadtest_budget_enforced`: the mock makes 10 valid `load_test` calls → calls 9 and 10 return text containing `"budget exhausted"`. The store counter counts calls used, and it is 8.
   - `test_invalid_loadtest_free`: an invalid config returns its reason, and the calls-used counter does not change (`calls_remaining` stays 8 on a fresh sample).
   - `test_no_submit_invalid`: the mock answers in plain text with a valid config JSON and never calls `submit()` → `valid=False`, with error `"no submission"`.
-  - `test_prompt_hides_secrets`: `render(...)` contains no seed (dev, oracle or held-out, as `str(seed)`), no trace hash, no oracle cost, and not `task.oracle.config.model_dump_json()`. The grid lists every allowed value, so the test cannot ban the oracle's individual values.
+  - `test_prompt_hides_secrets`: `render(...)` contains no seed (dev, oracle, validation or held-out, as `str(seed)`), no trace hash, no oracle cost, and not `task.oracle.config.model_dump_json()`. The grid lists every allowed value, so the test cannot ban the oracle's individual values.
 - [ ] **Run `pytest tests/test_inspect_task.py -v`** → expect FAIL.
 - [ ] **Implement `render`.** It must contain:
   - the endpoint description;
@@ -455,12 +465,12 @@ def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation
 - [ ] **Run the tests** → expect PASS.
 - [ ] **Smoke test with one real cheap model on 2 tasks:** `inspect eval capacitybench/inspect_task.py -T mode=oneshot --model anthropic/claude-haiku-5-5 --limit 2` → the log contains scores, and `inspect view` opens.
 - [ ] **Commit:** `feat: inspect task with oneshot/loadtest modes`.
-- [ ] **Gate G2 (15:45; may slip to 16:00 at the latest).** P3 runs the pilot and owns `models.txt`; P1 tags the freeze.
+- [ ] **Gate G2 (15:45; may slip to 16:20 at the latest).** P3 runs the pilot and owns `models.txt`; P1 tags the freeze.
   - Pilot one API model and one open-weight model (if one is serving) in `oneshot` on the first 6 accepted tasks.
   - Run `loadtest` on 1 task, so the tool loop is exercised before the freeze.
   - Record the pilot task IDs for the A9 disclosure. From the pilot's token use, estimate the full run's API cost.
   - Then apply the A8 rules.
-  - If the frontier model's efficiency is above 0.9, swap reserve tasks in for the loosest-tightness tasks of the same scenario. Pick them by baseline difficulty (heuristic fails), never by pilot scores. Do not regenerate. A pilot task can be swapped out like any other; A9 lists which pilot tasks stayed in the set.
+  - If a frontier model's mean efficiency among its passing answers is above 0.9, swap reserve tasks in for the loosest-tightness tasks of the same scenario. Pick them by baseline difficulty (heuristic fails), never by pilot scores. Do not regenerate. Pilot tasks are never swapped out.
   - Commit `models.txt` before tagging. It has one line per model with its generation settings, and a first line naming the H5 pair: `# H5: anthropic/claude-opus-5-5 vs anthropic/claude-haiku-5-5`.
 
   Then P1 freezes:
@@ -500,9 +510,9 @@ def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation
     - **Open-weight models on Modal:** 1–2 models we serve ourselves with vLLM, starting from Modal's vLLM example, behind an OpenAI-compatible endpoint with tool calling enabled. Inspect reaches them through its OpenAI-compatible provider; check the model-string form and the base-URL and key variables with Context7 `/ukgovernmentbeis/inspect_ai`.
       - The serving cap is $60. An H100 costs about $4.29/h at list price.
       - Run teardown after the runs.
-  - For each model and each mode, run `inspect eval ... --epochs 3 --log-dir logs/`. If the full run launches after 16:00, use `--epochs 2` (A8).
+  - Run the models in parallel, one background job per model, each running `oneshot` then `loadtest` with `inspect eval ... --epochs 3 --log-dir logs/`. If the full run launches after 16:00, use `--epochs 2`; after 16:20, `--epochs 1` in both modes (A8).
 - [ ] **Run the tests** → expect PASS.
-- [ ] **Launch the full run.** Expect about 24 tasks × ~5 models × 2 modes × 3 epochs ≈ 720 samples. Then run `python analysis/report.py logs/` → `results/summary.csv` exists, with one row per model × mode.
+- [ ] **Launch the full run.** Expect about 24 tasks × ~5 models × 2 modes × 3 epochs ≈ 720 samples (480 with 2 epochs, 240 with 1). Then run `python analysis/report.py logs/` → `results/summary.csv` exists, with one row per model × mode.
 - [ ] **Commit:** `feat: run script and analysis`.
 
 ### Task 8: Write-up, README and video (P2 leads; all contribute)
@@ -525,7 +535,7 @@ def interp_latency(gpu: GpuOption, b: int) -> float: ...  # linear interpolation
   ```bash
   git clone . /tmp/cb && cd /tmp/cb && pip install -e . && pytest -q && python -m capacitybench.grade --tasks data/tasks.jsonl --answers tests/fixtures/oracle_answers.jsonl --out /tmp/r.jsonl
   ```
-  Every oracle answer should score 1.0.
+  Every oracle answer should score 1.0 on tasks whose oracle has `heldout_passes ≥ 4`.
 - [ ] **Record the 2–3 minute video.** Running order: the claim → one burst task where an agent over-provisions (efficiency 0.3) or misses p95 → the results chart → the grader-trust slide (M/D/1 check, oracle vs. exhaustive search, frozen hash) → the rerun command.
 - [ ] **Final commit and submit (P3)** by 17:45, 15 minutes before the deadline.
 
@@ -566,7 +576,7 @@ Already confirmed in Modal's docs (2026-12-05):
      - Then run `scripts/modal_teardown.sh`.
   4. **Measured cold start:** put it into `calib-slow`, then simulate the same 4 configs.
   5. **Criterion, committed in A6 before running:** the pass/fail verdicts match on all 4 configs, and the cost order matches.
-  6. **Report:** the relative errors of p95 and cost for each config, the round-trip median that was subtracted, and the spend, in `results/calibration.md` and A6. Do not report rank correlation; 4 configs is too few.
+  6. **Report:** the relative errors of p95 and cost for each config, the round-trip median that was subtracted, and the spend, in `results/calibration.md` and A6. Do not report rank correlation; 4 configs is too few. Also record whether, after a burst, the extra containers shut down after the scaledown window (consistent with A5's LIFO dispatch) or keep getting work.
 - [ ] **Free-form probe (owner: P2):** `probe/freeform.py`, on 6 tasks × every model.
   1. **Prompt:** "Write a Modal app that serves this endpoint (the GPU table and traffic description from `render`) with p95 under `p95_ms`, served fraction ≥ 0.995 and idle spend under the budget, at minimum cost." Show no grid.
   2. **Extract:** regex the knobs out of the returned code, using the rules fixed in A6:
@@ -602,7 +612,7 @@ The schedule, not compute, is the main risk: the pre-event prototype put a whole
 1. Task 10;
 2. the free-form probe, down to 3 tasks;
 3. calibration, down to 2 configs (oracle and failing);
-4. epochs, from 3 to 2;
+4. epochs, from 3 to 2, and to 1 if the full run launches after 16:20 (A8);
 5. the second open-weight model.
 
 Never cut the G1 validity tests or the freeze.
@@ -614,7 +624,7 @@ Never cut the G1 validity tests or the freeze.
 | **G1 14:45** | Simulator validated? Compute benchmark → shrink or fan out. Walking skeleton end to end with P2. | Walking skeleton | GPU profile in, or fall back to synthetic |
 | 14:45–15:20 | Task 4 (oracle) | Task 3 finished; Task 5 code, including baselines, slot caps, reserve tasks, hashes and the calibration task | Task 6 finished; serve 1–2 open-weight models on Modal with vLLM (timeboxed to 20 minutes); write `models.txt` |
 | 15:20–15:45 | Run generation with P2; tasks are appended as they are accepted | Run generation, then the 8 reserve tasks and the calibration task; check the output | Pilot on the first 6 accepted tasks, plus a `loadtest` run on 1 task; estimate API cost |
-| **G2 15:45 (slip limit 16:00)** | Freeze: check that `models.txt`, with its `# H5:` line, is committed; then tag plus sha | | Pilot result in; reserve swap if the A8 rule fires |
+| **G2 15:45 (slip limit 16:20)** | Freeze: check that `models.txt`, with its `# H5:` line, is committed; then tag plus sha | | Pilot result in; reserve swap if the A8 rule fires |
 | 15:45–16:45 | Task 9: calibration | Task 9: free-form probe | Task 7: launch the full run; write and test the analysis code while it runs |
 | 16:45–17:30 | Fresh-clone check; write up calibration in A6; teardown and spend check | Task 8: A9 results and README | `analysis/report.py` → tables and figures |
 | 17:30–17:45 | Video (all) | Video | Final commit and **submit** |
@@ -635,11 +645,11 @@ Never cut the G1 validity tests or the freeze.
    - the Review Focus tests.
 2. **Data check:** `python -m capacitybench.generate --check data/tasks.jsonl`.
    - 24 tasks, or the smaller N allowed by G2, with substitutions listed;
-   - every oracle has `heldout_passes ≥ 4`;
+   - every oracle passed ≥ 4 of 5 validation traces, and the oracle's held-out pass rate is printed and copied into A9;
    - GPU coverage and the number of distinct oracle configs are printed and copied into A9;
    - every naive baseline fails or has efficiency ≤ 0.5;
    - every trace hash matches.
-3. **Grader sanity:** oracle answers score 1.0; the naive and over-provision answers score as recorded in `baselines`.
+3. **Grader sanity:** oracle answers score 1.0 where `heldout_passes ≥ 4`; the naive and over-provision answers score as recorded in `baselines`.
 4. **Inspect smoke run:** one cheap model, 2 tasks, both modes. Logs open in `inspect view`.
 5. **Full run** produces `results/summary.csv`, including the baseline rows.
    - **H5:** the paired difference for the pair named in `models.txt` before the freeze has a 95% CI that excludes 0. Never use best vs. worst chosen after the runs. Other pairs are Holm-adjusted.
