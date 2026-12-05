@@ -62,6 +62,6 @@ Footer: `score = passed × min(1, oracle cost ÷ agent cost)`
 
 ## Beat 6. Reproduce it (1:38–1:46), P3
 
-**On screen:** a terminal showing `bash scripts/reproduce.sh`, then the repo URL, https://github.com/leojqian/dridteam.
+**On screen:** a terminal showing `bash scripts/reproduce.sh`, then the repo URL, https://github.com/leojqian/CapacityBench.
 
 **P3:** To reproduce our tables, run one command: scripts, reproduce dot s h. It needs no API keys.

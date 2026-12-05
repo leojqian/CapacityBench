@@ -12,7 +12,7 @@ Systems
 
 ### GitHub repository
 
-https://github.com/leojqian/dridteam
+https://github.com/leojqian/CapacityBench
 
 ### Write-up
 

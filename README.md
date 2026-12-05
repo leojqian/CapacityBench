@@ -147,7 +147,7 @@ Details and every number's source: [thesis A6](docs/thesis.md#a6-why-the-grader-
 Verified from a fresh clone on Python 3.11, on one machine: clone to green tests took about 78 s, and 194 tests pass.
 
 ```bash
-git clone --branch impl/capacitybench https://github.com/leojqian/dridteam.git && cd dridteam
+git clone https://github.com/leojqian/CapacityBench.git && cd CapacityBench
 uv venv -p 3.11 .venv
 uv pip install --python .venv/bin/python -r requirements-lock.txt
 uv pip install --python .venv/bin/python -e .
