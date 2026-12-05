@@ -405,6 +405,7 @@ The team has $280 of Modal credit. These checks are expected to cost about $2–
      - The test written in advance passed, but that is weak evidence, because three of the four configs fail on idle spend, not latency.
      - Real latency was 10–36% higher than simulated on all 4 configs, partly because each call has about 75–105 ms of overhead the simulator leaves out. So we don't claim the simulator's latency predicts Modal's.
      - Modal didn't send work to the most recently free container; it spread it across all of them.
+     - This is one trace, run once, so it is a consistency check, not a measure of how far off the simulator is in general.
 3. **Stretch:** a full end-to-end run of one oracle config on a real GPU with the real model.
 
 Afterwards, every app is torn down, because a forgotten app with always-on containers bills every second.

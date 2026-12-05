@@ -409,7 +409,7 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
     - The prototype found no feasible config at all at tightness 0.6 with a 0.5× idle budget, so expect substitutions.
     - **Append each accepted task to `data/tasks.jsonl` as soon as it is accepted,** so the pilot can start on the first 6.
   - **Reserve:** after the 24 slots, generate 8 reserve tasks (`reserve=True`): 3 `burst`, 3 `diurnal` and 2 `steady`, alternating profiles. For each, start at tightness 0.6, with at most 15 attempts per tightness, and move looser only when needed. Write them to `data/reserve.jsonl`.
-  - **Calibration task** (for Task 9): `--calibration` writes one task to `data/calibration_task.json`, together with its oracle, the failing config and the buffer > min config. It is not scored. It uses:
+  - **Calibration task** (for Task 9; as run, built in its own module `modal_calibration/calib_task.py` into `data/calibration/`, not by `generate --calibration`; thesis A8): `--calibration` writes one task to `data/calibration_task.json`, together with its oracle, the failing config and the buffer > min config. It is not scored. It uses:
     - the profile `calib-slow`: one CPU "GPU" with a price per second set to Modal's CPU and memory rate for the function's size, batch latencies of about 200–1,500 ms (500–1,500 ms as run, so the p95 target is at least 1 s; thesis A8), and cold start measured in Task 9;
     - a burst scenario at about 3–6 rps;
     - a p95 target of at least 1 s.
@@ -557,7 +557,7 @@ Already confirmed in Modal's docs (2026-12-05):
 
 - [ ] **Calibration (owner: P1):** `modal_calibration/calibrate.py`. Expected cost is under $2; the cap is $10.
   1. **Deploy:**
-     - A **dedicated calibration task**, made by the generator (`generate --calibration`) before the freeze:
+     - A **dedicated calibration task**, made by the generator (`generate --calibration`) before the freeze (as run: its own module, `modal_calibration/calib_task.py`; thesis A8):
        - a slow sleep profile `calib-slow`, with batch latencies of about 200–1,500 ms (500–1,500 ms as run; thesis A8);
        - a burst scenario at about 3–6 rps;
        - a p95 target of at least 1 s.
