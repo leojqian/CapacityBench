@@ -1,9 +1,15 @@
 """Pure-Python pieces of the A6 Modal calibration (Task 9): task construction, run parsing, cost."""
 import math
+import sys
+from pathlib import Path
 
 import pytest
 
-from modal_calibration.calib_task import (
+# modal_calibration is not a packaged module (pyproject packages only capacitybench), and tests/ has
+# no __init__.py, so pytest puts tests/ on sys.path, not the repo root.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from modal_calibration.calib_task import (  # noqa: E402
     GPU_NAME,
     build_task,
     busy_seconds,
