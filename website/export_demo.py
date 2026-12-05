@@ -74,7 +74,7 @@ def main():
                   provenance={'tasks_sha256': hashlib.sha256(task_file.read_bytes()).hexdigest(),
                               'freeze': 'frozen-v1', 'demo_configs_per_task': 144,
                               'results_source': 'results/summary.csv'})
-    dest = ROOT / 'website/dist/demo-data.json'
+    dest = ROOT / 'website/public/demo-data.json'
     dest.write_text(strict_json(output))
     print(f'Wrote {dest} ({dest.stat().st_size:,} bytes)', flush=True)
 

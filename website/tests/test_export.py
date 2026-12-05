@@ -41,7 +41,7 @@ def test_hash_mismatch_refuses_export(sample):
 
 
 def test_complete_artifact_contains_no_hidden_inputs():
-    artifact = Path('website/dist/demo-data.json')
+    artifact = Path('website/public/demo-data.json')
     if not artifact.exists():
         pytest.skip('Run python -m website.export_demo to validate generated data')
     data = json.loads(artifact.read_text())
