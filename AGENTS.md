@@ -119,15 +119,22 @@ Each of these holds up the benchmark's validity. A "simplification" here quietly
 
 These work once the relevant task has landed.
 
+Use Python 3.11 (the scored run used 3.11.12). The commands below assume the venv is activated (`source .venv/bin/activate`).
+
 ```bash
-.venv/bin/pip install -e .                       # use Python 3.11 (the run venv is 3.11.12); add '.[dev]' for pytest
-.venv/bin/pytest -q                              # whole suite; must be green before any merge
-python -m capacitybench.generate --n 24 --seed 0 --out data/tasks.jsonl
+uv venv -p 3.11 .venv
+uv pip install --python .venv/bin/python -r requirements-lock.txt   # the exact versions of the scored run
+uv pip install --python .venv/bin/python -e '.[dev]'                # with plain pip: .venv/bin/pip install -r requirements-lock.txt && .venv/bin/pip install -e '.[dev]'
+pytest                                           # whole suite; must be green before any merge (-q is already in addopts)
 python -m capacitybench.generate --check data/tasks.jsonl
 python -m capacitybench.grade --tasks data/tasks.jsonl --answers answers.jsonl --out results.jsonl
-inspect eval capacitybench/inspect_task.py -T mode=oneshot --model anthropic/claude-haiku-5-5 --limit 2
+inspect eval capacitybench/inspect_task.py -T mode=oneshot --model anthropic/claude-haiku-5-5 --limit 2   # 2 tasks × 3 epochs (the default) = 6 samples
 bash scripts/run_all.sh && python analysis/report.py logs/
+# Do not run after frozen-v1 (it refuses without --force): how data/tasks.jsonl was made
+# python -m capacitybench.generate --n 24 --seed 0 --out data/tasks.jsonl
 ```
+
+A fresh clone of `impl/capacitybench` (2aa4118) ran these steps green on 2026-12-05: install from the lock, 194 tests passed, the `data/tasks.jsonl` sha256 and 360 trace hashes matched, a live Haiku eval scored in both modes, and `report.py` reproduced the result CSVs byte for byte. `scripts/run_all.sh` end to end and the Modal-served models were not run from a clone.
 
 ## 9. Editing the docs
 
