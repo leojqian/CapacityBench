@@ -16,7 +16,7 @@ export default function Playground({ data }: { data: DemoData }) {
   const task = data.tasks.find(t => t.scenario === scenario && t.profile === profile);
 
   return <section id="challenge" className="play-section"><div className="wrap">
-    <div className="section-head"><div><div className="eyebrow">THE CAPACITY CHALLENGE</div><h2>Your turn at the controls.</h2></div><p>Choose a deployment. Test your intuition.<br />Then commit to unseen traffic.</p></div>
+    <div className="section-head"><div><div className="eyebrow">DEPLOYMENT SETTINGS</div><h2>What changes when you adjust a setting?</h2></div><p>Load tests show one development trace.<br />Evaluation uses five held-out traces.</p></div>
     {task ? <ExperimentConsole key={task.id} task={task} policies={data.policies} onScenario={setScenario} onProfile={setProfile} /> : <p role="alert">This workload is unavailable.</p>}
   </div></section>;
 }
@@ -48,7 +48,7 @@ function ExperimentConsole({ task, policies, onScenario, onProfile }: {
   }, [state.submission]);
 
   return <>
-    <div className="console-top"><div className="console-title"><span className="live-dot" /> EXPERIMENT CONSOLE <span className="badge">SIMULATOR</span></div><button className="text-button" onClick={() => dispatch({type: 'reset'})}>Restart challenge</button></div>
+    <div className="console-top"><div className="console-title"><span className="live-dot" /> SIMULATOR OUTPUT <span className="badge">PRECOMPUTED</span></div><button className="text-button" onClick={() => dispatch({type: 'reset'})}>Reset experiment</button></div>
     <div className="console">
       <aside className="controls">
         <div className="control-section"><div className="control-title">Workload <span>01</span></div>
@@ -71,7 +71,7 @@ function ExperimentConsole({ task, policies, onScenario, onProfile }: {
         <div className="targets"><div className="target"><span>p95 latency</span><strong>≤ {task.targets.p95_ms.toFixed(1)}</strong> <small>ms</small></div><div className="target"><span>Served fraction</span><strong>≥ {(task.targets.served_frac*100).toFixed(1)}</strong><small>%</small></div><div className="target"><span>Idle budget</span><strong>{money(task.targets.idle_budget_usd)}</strong></div></div>
         <div className="test-bar"><div><strong>{locked ? 'Deployment submitted' : `${remaining} test${remaining === 1 ? '' : 's'} remaining`}</strong><span>Experiment on one development trace.</span></div><button disabled={locked || remaining === 0} className="button primary" onClick={() => dispatch({type: 'test', key})}>Run load test <span aria-hidden="true">▶</span></button></div>
         <DevelopmentResult result={dev} hasHistory={state.tests.length > 0} />
-        <div className="submit-bar"><p>Ready? The final score uses <strong>five held-out traces.</strong></p><button disabled={locked} className="button secondary" onClick={() => dispatch({type: 'submit', key})}>Submit deployment</button></div>
+        <div className="submit-bar"><p>Evaluation uses <strong>five held-out traces</strong> and locks the settings until reset.</p><button disabled={locked} className="button secondary" onClick={() => dispatch({type: 'submit', key})}>Evaluate configuration</button></div>
         {state.submission !== null ? <section className="scorecard" aria-live="polite" tabIndex={-1} ref={scoreRef}><Scorecard result={task.records[state.submission]} referenceCost={task.reference_cost} /></section> : null}
         <details className="history"><summary>Experiment history <span>{state.tests.length} / 8</span></summary><div>{state.tests.length ? [...state.tests].reverse().map((k,i) => {
           const result = task.records[k].dev;

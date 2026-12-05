@@ -15,8 +15,8 @@ export default function Leaderboard({ results }: { results: ModelResult[] }) {
   const rows = results.filter(r => r.mode === mode && names[r.model]).sort((a,b) => b.mean_score-a.mean_score);
 
   return <section id="results" className="results wrap">
-    <div className="section-head"><div><div className="eyebrow">THE BENCHMARK RESULTS</div><h2>Tools help. Judgment still matters.</h2></div><div className="segmented" role="group" aria-label="Evaluation mode">{(['oneshot','loadtest'] as const).map(m => <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>{m === 'oneshot' ? 'One shot' : '8 load tests'}</button>)}</div></div>
-    <p className="results-intro">Four frozen models. The same 24 tasks. Three runs per task and mode. The score rewards meeting every target at a cost close to the oracle, under the stated service model.</p>
+    <div className="section-head"><div><div className="eyebrow">MODEL RESULTS</div><h2>How load testing changes model scores</h2></div><div className="segmented" role="group" aria-label="Evaluation mode">{(['oneshot','loadtest'] as const).map(m => <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>{m === 'oneshot' ? 'One shot' : '8 load tests'}</button>)}</div></div>
+    <p className="results-intro">Compare four models on the same 24 tasks, with three runs per task and mode. One-shot answers use the task description alone; load-test answers can use up to eight development tests. Scores combine target compliance and cost efficiency under the stated service model.</p>
     <div className="leaderboard-head"><span>MODEL</span><span>MEAN SCORE · 95% CI</span><span>PASS RATE</span></div>
     <div aria-live="polite">{rows.map(r => <div className="leaderboard-row" key={r.model}>
       <div className="model-name">{names[r.model][0]}<small>{names[r.model][1]}</small></div>
@@ -29,6 +29,6 @@ export default function Leaderboard({ results }: { results: ModelResult[] }) {
       With every batch 45 or 90 ms slower and latency targets raised by the same amount, Opus’s lead over Haiku was no longer detectable. This is inconclusive, not a reversal; the feasible task subsets were small and the answers were chosen for the original model.{' '}
       <a className="text-accent underline underline-offset-4" href="https://github.com/leojqian/CapacityBench/blob/main/results/sensitivity/sensitivity.md">Read the sensitivity analysis</a>.
     </aside>
-    <div className="finding"><span className="finding-icon" aria-hidden="true">↳</span><p><strong>The biggest gains came from weaker models.</strong> Load tests raised mean score from 0.120 to 0.474 for gpt-oss-20b. Opus was already near the ceiling: 0.909 in one shot, 0.891 with load tests.</p></div>
+    <div className="finding"><p><strong>The effect varies by model.</strong> With load tests, gpt-oss-20b’s mean score increased from 0.120 to 0.474. Opus scored 0.909 in one-shot mode and 0.891 with load tests.</p></div>
   </section>;
 }

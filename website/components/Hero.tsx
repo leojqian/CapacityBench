@@ -3,12 +3,12 @@ export default function Hero() {
 <section className="hero wrap">
       <div className="eyebrow">
 <span className="live-dot">
-</span> FRONTIER AI EVALS · CORNELL 2026</div>
-      <h1>A working deployment<br />is only <em>half the job.</em>
+</span> CAPACITYBENCH · INTERACTIVE DEMO</div>
+      <h1>How do deployment settings<br /><em>affect latency and cost?</em>
 </h1>
       <div className="hero-bottom">
-<p>Can an AI agent meet the latency target without overspending on GPUs? We give it the controls. Unseen traffic delivers the verdict.</p>
-<a className="button primary" href="#challenge">Take the capacity challenge <span aria-hidden="true">＋</span>
+<p>Adjust the GPU, batching, and scaling settings to see their effects on simulated latency, served requests, and spending. Below, compare how AI agents configure the same workloads.</p>
+<a className="button primary" href="#challenge">Explore deployment settings
 </a>
 </div>
       <div className="facts">
@@ -25,10 +25,10 @@ export default function Hero() {
 <span>load tests per agent</span>
 </div>
 <div>
-<strong>0</strong>
-<span>LLM judges</span>
+<strong>5</strong>
+<span>held-out traces per task</span>
 </div>
-<div className="fact-end">SYSTEMS TRACK<span>Built around Modal’s settings</span>
+<div className="fact-end">SERVICE MODEL<span>Modal-style deployment settings</span>
 </div>
 </div>
     </section>

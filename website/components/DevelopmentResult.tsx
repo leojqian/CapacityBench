@@ -2,7 +2,7 @@ import type { Metrics } from '@/lib/types';
 import { money, latency, percent } from '@/lib/format';
 
 export default function DevelopmentResult({ result, hasHistory }: { result: Metrics | null; hasHistory: boolean }) {
-  if (!result) return <div className="experiment-output" aria-live="polite"><span className="empty-icon" aria-hidden="true">⌁</span><span>{hasHistory ? 'Settings changed. Run a load test for this configuration.' : 'Your first experiment starts here. Configure, then run a load test.'}</span></div>;
+  if (!result) return <div className="experiment-output" aria-live="polite"><span className="empty-icon" aria-hidden="true">⌁</span><span>{hasHistory ? 'Settings changed. Run a load test for this configuration.' : 'Run a load test to see latency, served fraction, idle spend, and total cost.'}</span></div>;
   const ok = Object.values(result.targets_met).every(Boolean);
   const labels = {p95: 'latency', served: 'served fraction', idle: 'idle spend'};
   const failed = Object.entries(result.targets_met).filter(([,v]) => !v).map(([k]) => labels[k as keyof typeof labels]);

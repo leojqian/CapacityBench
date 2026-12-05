@@ -4,8 +4,8 @@ import Footer from '@/components/Footer';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'CapacityBench — Every millisecond. Every dollar.',
-  description: 'Can you buy the cheapest GPU capacity that meets the target? Explore CapacityBench, an evaluation of AI agents on serverless capacity planning.',
+  title: 'CapacityBench — Deployment settings, latency and cost',
+  description: 'An interactive demonstration of how GPU, batching and scaling settings affect simulated latency and cost, with results from the CapacityBench AI agent evaluation.',
 };
 
 export const viewport: Viewport = { themeColor: '#0c1110' };
@@ -14,7 +14,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en">
       <body className="min-h-screen antialiased">
-        <a className="skip" href="#challenge">Skip to the challenge</a>
+        <a className="skip" href="#challenge">Skip to the simulator</a>
         <Navbar />
         {children}
         <Footer />
