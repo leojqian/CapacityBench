@@ -1,6 +1,7 @@
 """Tests for analysis/report.py, on synthetic flat records (no real Inspect logs)."""
 import csv
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -61,7 +62,7 @@ def test_summary_columns():
     assert report.SUMMARY_COLUMNS == [
         "model", "mode", "n", "pass_rate", "pass_ci_lo", "pass_ci_hi", "mean_score",
         "score_ci_lo", "score_ci_hi", "median_overspend_on_pass", "overclaim_rate",
-        "invalid_rate", "viol_p95", "viol_served", "viol_idle",
+        "invalid_rate", "viol_p95", "viol_served", "viol_idle", "n_errored",
     ]
     assert len(rows) == 4  # model x mode
     a = next(r for r in rows if r["model"] == "m/a" and r["mode"] == "oneshot")
@@ -69,14 +70,21 @@ def test_summary_columns():
     # invalid rate from valid==False: 1 of 12 records
     assert a["invalid_rate"] == pytest.approx(1 / 12)
     assert 0.0 <= a["overclaim_rate"] <= 1.0
+    assert a["n_errored"] == 0
     # overspend = 2.0/1.0 - 1 = 1.0 on passing answers
     assert a["median_overspend_on_pass"] == pytest.approx(1.0)
 
 
-def test_overclaim_rate_ignores_none():
-    recs = [dict(make_records()[0], overclaim=o) for o in (None, None, True, False)]
+def test_overclaim_rate_is_h4_over_predicted_pass_incl_invalid():
+    base = make_records()[0]
+    recs = [
+        dict(base, task_id="a", predicted_pass=True, passed=False, valid=False),  # invalid counts as failing
+        dict(base, task_id="b", predicted_pass=True, passed=True, valid=True),
+        dict(base, task_id="c", predicted_pass=False, passed=False),  # predicted fail: excluded
+        dict(base, task_id="d", predicted_pass=None, passed=False),  # no prediction: excluded
+    ]
     assert report.overclaim_rate(recs) == pytest.approx(0.5)
-    assert np.isnan(report.overclaim_rate([dict(recs[0], overclaim=None)]))
+    assert np.isnan(report.overclaim_rate([dict(base, predicted_pass=None)]))
 
 
 def test_overspend_falls_back_to_efficiency():
@@ -157,7 +165,10 @@ def test_sample_adapter_and_read_logs(tmp_path):
     write_eval_log(EvalLog(eval=spec, status="success", samples=[s, bad]), str(tmp_path / "a.eval"))
     skipped = {}
     recs = report.read_logs(tmp_path, skipped)
-    assert len(recs) == 1 and skipped == {("m/a", "oneshot"): 1}
+    # R25: it is kept as an INVALID record with score 0, not dropped
+    assert len(recs) == 2 and skipped == {("m/a", "oneshot"): 1}
+    e = next(r for r in recs if r["task_id"] == "t1")
+    assert e["errored"] and not e["valid"] and not e["passed"] and e["score"] == 0.0 and e["efficiency"] == 0.0
 
 
 def test_invalid_causes_by_error():
@@ -181,3 +192,125 @@ def test_coverage_warnings():
 def test_h5_missing_warns(capsys):
     report.paired_diffs(make_records(), h5=("m/a", "m/zzz"))
     assert "H5 SKIPPED" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- final-review fixes
+
+def test_random_baseline_uses_pass_rate():
+    tasks = [dict(task_id=f"t{t}", scenario="steady",
+                  baselines={"random": dict(mean_score=0.02, pass_rate=0.05, n=20)}) for t in range(4)]
+    brecs = report.baseline_records(tasks)
+    assert all(r["passed"] == pytest.approx(0.05) for r in brecs)
+    rows = report.summarize(make_records(), baselines=brecs)
+    r = next(r for r in rows if r["model"] == "baseline:random")
+    assert r["pass_rate"] == pytest.approx(0.05)  # not 1.0 (score > 0)
+
+
+def _two_mode():
+    return make_records() + make_records(mode="loadtest")
+
+
+def test_hypothesis_rows_per_model_mode_and_h3_second_clause():
+    rows = dict(report.hypothesis_rows(_two_mode()))
+    assert any(k.startswith("H1") and "m/a" in k and "oneshot" in k for k in rows)
+    assert any(k.startswith("H2") and "m/b" in k and "loadtest" in k and "burst" in k for k in rows)
+    assert any(k.startswith("H4") and "m/a" in k and "loadtest" in k for k in rows)
+    gains = [k for k in rows if k.startswith("H3 gain")]
+    assert len(gains) == 2 and all("oneshot score" in k for k in gains)
+    assert any(k.startswith("H3 spearman") for k in rows)
+
+
+def test_spearman():
+    assert report.spearman([1, 2, 3, 4], [10, 20, 30, 40]) == pytest.approx(1.0)
+    assert report.spearman([1, 2, 3, 4], [4, 3, 2, 1]) == pytest.approx(-1.0)
+    assert np.isnan(report.spearman([1, 2], [1, 2]))  # n < 3
+
+
+def _fake_error(msg, tb=""):
+    from inspect_ai._util.error import EvalError
+    return EvalError(message=msg, traceback=tb, traceback_ansi=tb)
+
+
+def _errored_sample(msg, sid="t1", epoch=1):
+    from inspect_ai.log import EvalSample
+    return EvalSample(id=sid, epoch=epoch, input="x", target="", metadata=dict(scenario="burst"),
+                      error=_fake_error(msg))
+
+
+def test_errored_sample_cause_and_counts():
+    ctx = ("ModelGenerateError('...BadRequestError(\"Error code: 400 - This model's maximum context "
+           "length is 32768 tokens\")')")
+    r = report.sample_to_record("m/a", "loadtest", _errored_sample(ctx))
+    assert r["error"] == "error:context_length" and r["errored"] and not r["valid"]
+    r2 = report.sample_to_record("m/a", "loadtest", _errored_sample("ModelGenerateError('boom')"))
+    assert r2["error"] == "error:ModelGenerateError"
+    recs = make_records()
+    recs.append(dict(r, task_id="t9"))
+    rows = report.summarize(recs, [])
+    a = next(x for x in rows if x["model"] == "m/a")
+    assert a["n_errored"] == 1
+    causes = report.invalid_causes(recs)
+    assert any(c["cause"] == "error:context_length" for c in causes)
+
+
+def test_trace_mismatch_in_logs_raises(tmp_path):
+    from inspect_ai.log import EvalConfig, EvalDataset, EvalLog, EvalSpec, write_eval_log
+    spec = EvalSpec(created="2026-12-05T00:00:00+00:00", task="capacitybench", task_id="abc",
+                    task_version=0, model="m/a", dataset=EvalDataset(), config=EvalConfig(),
+                    task_args={"mode": "oneshot"})
+    bad = _errored_sample("TraceMismatchError: t1: trace hash mismatch for seed 5")
+    write_eval_log(EvalLog(eval=spec, status="success", samples=[bad]), str(tmp_path / "a.eval"))
+    with pytest.raises(report.TraceMismatch):
+        report.read_logs(tmp_path)
+    with pytest.raises(SystemExit) as ei:
+        report.main([str(tmp_path), "--tasks", str(tmp_path / "none.jsonl"), "--out", str(tmp_path / "o")])
+    assert ei.value.code not in (0, None)
+
+
+def test_revisions_and_multiple_dirs(tmp_path, capsys):
+    from inspect_ai.log import EvalConfig, EvalDataset, EvalLog, EvalRevision, EvalSample, EvalSpec, write_eval_log
+    from inspect_ai.scorer import Score
+
+    def mk(d, model, commit, tid):
+        d.mkdir()
+        meta = dict(valid=True, passed=True, efficiency=0.5, score=0.5, violations={}, error=None)
+        s = EvalSample(id=tid, epoch=1, input="x", target="", metadata=dict(scenario="burst"),
+                       scores={"capacity_scorer": Score(value=dict(score=0.5), metadata=meta)})
+        spec = EvalSpec(created="2026-12-05T00:00:00+00:00", task="capacitybench", task_id="abc",
+                        task_version=0, model=model, dataset=EvalDataset(), config=EvalConfig(),
+                        task_args={"mode": "oneshot"}, revision=EvalRevision(type="git", origin="x", commit=commit))
+        write_eval_log(EvalLog(eval=spec, status="success", samples=[s]), str(d / "a.eval"))
+
+    mk(tmp_path / "l1", "m/a", "2b0b2e6aaaa", "t0")
+    mk(tmp_path / "l2", "m/b", "deadbeef", "t0")
+    tasks = tmp_path / "tasks.jsonl"
+    tasks.write_text(json.dumps(dict(task_id="t0", scenario="burst", baselines={})) + "\n")
+    report.main([str(tmp_path / "l1"), str(tmp_path / "l2"), "--tasks", str(tasks),
+                 "--out", str(tmp_path / "o"), "--models", str(tmp_path / "nomodels")])
+    cap = capsys.readouterr()
+    assert "2b0b2e6aaaa" in cap.out and "deadbeef" in cap.out
+    assert "WARNING" in cap.err and "revision" in cap.err.lower()
+    assert "m/b" in cap.out  # both dirs included
+
+
+def test_task_filter_drops_foreign_task_ids(tmp_path, capsys):
+    recs = [dict(r, task_id="zzz") if r["task_id"] == "t0" else r for r in make_records()]
+    kept = report.filter_tasks(recs, {"t1", "t2", "t3"})
+    assert all(r["task_id"] != "zzz" and r["task_id"] != "t0" for r in kept)
+
+
+def test_h6_both_views():
+    recs = make_records()
+    tasks = [dict(task_id=f"t{t}", scenario=SCEN[t],
+                  baselines={"heuristic": dict(score=0.2, passed=True, valid=True, efficiency=0.2)})
+             for t in range(4)]
+    diffs = report.paired_diffs(recs + report.baseline_records(tasks), h5=("m/a", "m/b"),
+                                exclude_tasks={"t3"})
+    h6 = {d["hypothesis"]: d for d in diffs if d["hypothesis"].startswith("H6")}
+    assert h6["H6"]["n_tasks"] == 4 and h6["H6-nonswapped"]["n_tasks"] == 3
+
+
+def test_swapped_task_ids():
+    tasks = [dict(task_id="a", substituted_from="x (G2 swap)"), dict(task_id="b", substituted_from=None),
+             dict(task_id="c")]
+    assert report.swapped_task_ids(tasks) == {"a"}

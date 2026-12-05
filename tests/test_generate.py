@@ -451,3 +451,19 @@ def test_real_accept_rejects_trivial():
     t = t.model_copy(update={"trace_sha256": gen.trace_hashes(t.traffic, gen.task_seeds(t.task_id))})
     ok, info = gen.accept(t)
     assert ok is False and info["step"] in ("screen", "baselines")
+
+
+def test_main_refuses_to_overwrite_existing_output(tmp_path, capsys):
+    out = tmp_path / "tasks.jsonl"
+    out.write_text('{"frozen": true}\n')
+    res = tmp_path / "reserve.jsonl"
+    rc = gen.main(["--out", str(out), "--reserve-out", str(res)])
+    assert rc != 0
+    assert out.read_text() == '{"frozen": true}\n'  # untouched
+    err = capsys.readouterr().err
+    assert str(out) in err and "sha256" in err and "--force" in err
+    # a non-empty reserve file is protected too
+    res.write_text("x\n")
+    out.write_text("")
+    assert gen.main(["--out", str(out), "--reserve-out", str(res)]) != 0
+    assert res.read_text() == "x\n"
