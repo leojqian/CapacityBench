@@ -8,7 +8,7 @@
 
 **Architecture:** The core is pure Python with no framework dependency (`schema` → `traffic` → `sim` → `grade` / `oracle` → `generate`), so the hosted platform can run `grade.py` directly on JSONL. A thin Inspect AI layer, `inspect_task.py`, handles model calls, the tool loop and logs. `analysis/report.py` turns Inspect logs into tables and figures.
 
-**Tech Stack:** Python ≥ 3.11 (the repo venv is 3.14; if `inspect-ai` will not install, recreate the venv with 3.12), numpy (**pinned to an exact version** in `pyproject.toml`), pydantic v2, inspect-ai, pytest, matplotlib; `modal` for GPU measurement and calibration (Task 1b, Task 9).
+**Tech Stack:** Python ≥ 3.11 (the run venv is Python 3.11.12), numpy (**pinned to an exact version** in `pyproject.toml`), pydantic v2, inspect-ai, pytest, matplotlib; `modal` for GPU measurement and calibration (Task 1b, Task 9).
 
 **Spec:** `docs/thesis.md` (sections A1–A10 are referenced below)
 
@@ -171,7 +171,7 @@ All models use `ser_json_inf_nan="constants"`, so an infinite p95 survives a JSO
 - [ ] **Implement `schema.py`** exactly as in Shared interfaces.
 - [ ] **Implement `traffic.py`** using `np.random.default_rng(seed)`. Generate steady traffic as cumulative exponential gaps, and diurnal and burst traffic by thinning at `peak_rps`.
 - [ ] **Write `profiles.json`** with 2 profiles (`embed-small`, `rerank-large`) × 3 GPUs (T4, L4, A100-40GB).
-  - **Prices:** Modal list prices fetched 2026-12-05: T4 0.000150, L4 0.000206, A100-40GB 0.000608 $/s. Re-check modal.com/pricing at build time, and record `fetched_at` and the URL.
+  - **Prices:** Modal list prices fetched 2026-12-05: T4 0.000150, L4 0.000206, A100-40GB 0.000608 $/s. Record `fetched_at` and the URL. They were not re-fetched at build time (`data/profiles.json` `_meta.note`; thesis A9).
   - **`rerank-large`:** synthetic. Latency follows `t0·(1+k·(b−1)^0.8)`, so per-item latency strictly decreases. Cold starts are 6–20 s. Label it `"synthetic"`.
   - **`embed-small`:** start with the same synthetic formula, and replace it with Task 1b's measured table when that lands. Label it `"measured"` or `"synthetic"` accordingly.
 - [ ] **Pin numpy** to the exact installed version in `pyproject.toml`.

@@ -120,7 +120,7 @@ Each of these holds up the benchmark's validity. A "simplification" here quietly
 These work once the relevant task has landed.
 
 ```bash
-.venv/bin/pip install -e .                       # after Task 1 adds pyproject.toml (the venv is Python 3.14)
+.venv/bin/pip install -e .                       # use Python 3.11 (the run venv is 3.11.12); add '.[dev]' for pytest
 .venv/bin/pytest -q                              # whole suite; must be green before any merge
 python -m capacitybench.generate --n 24 --seed 0 --out data/tasks.jsonl
 python -m capacitybench.generate --check data/tasks.jsonl

@@ -63,8 +63,8 @@ Where this file and `AGENTS.md` §4 differ, this file wins: it describes how we 
 ```bash
 git clone https://github.com/leojqian/dridteam.git cb && cd cb
 git checkout -b task-9-probe-ask origin/impl/capacitybench  # or task-9-probe-score, task-8-readme, task-10-analysis
-python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
-.venv/bin/pytest -q                                         # must be green before you start
+uv venv -p 3.11 .venv && uv pip install --python .venv/bin/python -e '.[dev]'   # the run venv is Python 3.11
+.venv/bin/pytest                                            # must be green before you start; plain pytest prints the summary line
 ```
 
 - **Secrets:** get `.env` from the core owner. It holds `ANTHROPIC_API_KEY`, plus `CBGPTOSS_BASE_URL`, `CBGPTOSS_API_KEY`, `CBQWEN_BASE_URL` and `CBQWEN_API_KEY` for the open-weight endpoints (see `modal_serving/README.md`). Never commit it.

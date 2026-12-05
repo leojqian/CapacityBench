@@ -89,7 +89,7 @@ If the results turn out unremarkable, the exact oracle still makes them reportab
 Per-item latency falls as batches grow. No GPU dominates on every task: cheap GPUs win at low load or with loose targets, and big GPUs win at high load or with tight targets.
 
 **Where the numbers come from.**
-- **Prices:** Modal's list prices, fetched from modal.com/pricing on 2026-12-05: T4 $0.000150/s, L4 $0.000206/s, A100-40GB $0.000608/s. Re-fetch at build time and record the date in `data/profiles.json`.
+- **Prices:** Modal's list prices as recorded in planning on 2026-12-05 (source: modal.com/pricing): T4 $0.000150/s, L4 $0.000206/s, A100-40GB $0.000608/s. They were not re-fetched at build time; `data/profiles.json` says so, and A9 discloses it.
 - **`embed-small`:** measured on real Modal GPUs (T4, L4, A100-40GB) at build time: batch latency for each table size, and cold start including model load. If measured per-item latency is not non-increasing in batch size, we replace it with its running minimum and say so.
 - **`rerank-large`:** synthetic, from a documented formula, and labelled as such.
 - **Fallback:** if the measurement is not done by G1, `embed-small` also stays synthetic, and A9 says so.
@@ -314,7 +314,7 @@ Update this table at each gate, and keep the history.
 | Compute fits the clock | A throwaway pre-event prototype of the A5 simulator (not in the repo):<ul><li>17–32 ms per 7,491-request trace.</li><li>One oracle search took 13–62 s on one core.</li><li>The bound pruned about 58% of the 5,184 configs.</li><li>Tasks with no passing config cost the full grid (23–81 s); the 1-seed screen rejects them before the oracle.</li></ul>About 35 oracle searches fit in minutes on 10 cores.<br>The real code at G1: the oracle took 12–46 s per full-grid task on one core (`embed-small`, first traffic ranges: steady 45 s with 2,592 configs evaluated, burst 12 s, diurnal 27 s, infeasible tasks 12–46 s; pruning skips about half the grid, and 42–50% of the grid is evaluated on feasible tasks; a fail-fast simulation of a ~7k-request trace takes about 23 ms), and the simulator ran 220–420 simulations per second on one core of a heavily loaded machine (load average 26 on 14 cores). | Supported at the first traffic ranges. The widest traces at the new ranges have about 5× more requests. | Generation wall time at the new ranges (A5 fallback) |
 | Separates models | Settings interact; difficulty is tunable; 8 reserve tasks allow a swap at G2 without regenerating.<br>G2 pilot (1 epoch, 6 tasks at tightness 0.8): Opus passed 6 of 6 (mean efficiency 0.981), Qwen3-30B 0 of 6. The swap rule fired and replaced the six tightness-1.5 tasks with tighter reserves. | Partly supported (pilot only) | Full run; H5 |
 | Cheap and fast | `test_runtime_budget` (under 0.25 s per 7,500-request trace) passed at G1, at 18–30 ms per trace; no sandbox | Supported | — |
-| Realistic | Modal's real setting names, batching rule and buffer semantics; list prices fetched 2026-12-05; simplified autoscaler | Partial: simulation | G1 GPU measurement; G3 calibration (required) |
+| Realistic | Modal's real setting names, batching rule and buffer semantics; list prices recorded 2026-12-05 (not re-fetched at build time); simplified autoscaler | Partial: simulation | G1 GPU measurement; G3 calibration (required) |
 | Re-runnable on the same traffic | Exact numpy pin; per-trace sha256; the grader refuses on a mismatch | Pending | Fresh-clone rerun |
 | Modal spend stays in budget ($280 of credits) | Expected $12–42: GPU measurement under $1, calibration under $2, open-weight model serving about $10–30, GPU spot check $1–9 | Pending | Every gate: check spend and `modal app list` |
 | Not a handicap we imposed | Argument only | Pending | G3 `loadtest+python` ablation (stretch) |
@@ -488,18 +488,31 @@ Update this table at each gate, and keep the history.
 - **Calibration:** the verdicts and relative errors.
 - **The free-form probe results.**
 - **Disclosures:**
-  - the IDs of the 6 pilot tasks, which were seen before the freeze and are never swapped out: `steady-embed-small-t0.8-a4`, `steady-rerank-large-t0.8-a0`, `diurnal-embed-small-t0.8-a0`, `diurnal-rerank-large-t0.8-a0`, `burst-embed-small-t0.8-a4` and `burst-rerank-large-t0.8-a1`. They are also the free-form probe's 6 tasks;
-  - the oracle's held-out pass rate across tasks;
+  - the IDs of the 6 pilot tasks, which were seen before the freeze and are never swapped out: `steady-embed-small-t0.8-a4`, `steady-rerank-large-t0.8-a0`, `diurnal-embed-small-t0.8-a0`, `diurnal-rerank-large-t0.8-a0`, `burst-embed-small-t0.8-a4` and `burst-rerank-large-t0.8-a1`. They are also the free-form probe's 6 tasks. `gpt-oss-20b`'s 2 pre-freeze check samples also ran on two of them, `steady-embed-small-t0.8-a4` and `steady-rerank-large-t0.8-a0`;
+  - the oracle's held-out pass rate across tasks: all 24 pass at least 4 of 5 (mean 4.83). Exactly 4 of 5 on `burst-rerank-large-t1.0-a0`, `steady-embed-small-t0.6-r6-a0`, `diurnal-rerank-large-t0.6-r3-a2` and `burst-embed-small-t0.6-r0-a10`;
   - the GPU measurement (A5 outcome): `BAAI/bge-small-en-v1.5` ran at 3–26 ms per batch, 3–5× faster than the synthetic `embed-small` table, and the synthetic table was kept, for the reasons in A5. Only the measured cold starts are used (T4 18.2 s, L4 13.1 s, A100 15.2 s; median of 3; `data/measured/embed_small.json`). Modal served the A100-40GB request on an A100-SXM4-80GB, so that cold start comes from the larger card;
   - that acceptance checks 2 and 3 used the naive and over-provision configs' held-out results, so those two baselines' held-out scores are filtered by construction;
   - which traffic-range set the generator used (A5), and that the ranges were widened before the freeze because at the first ranges every scenario had the same oracle;
   - the number of epochs the full run used (A8 epoch rule);
   - the 2 Qwen3-30B `loadtest` samples that hit the 32,768-token context limit of our vLLM serving config, not of the model, and score 0 as invalid (A8);
   - the models added after the freeze (A8): Sonnet 5.5 and gpt-oss-120b were added after the frozen models' results were seen. No task, grader or prompt changed. They appear only in a separate extended table labelled "post-freeze addition"; the pre-registered tests use the 4 frozen models only;
-  - slot substitutions (0) and the G2 reserve swap (A8): all six tightness-1.5 tasks were replaced by tightness-0.6 reserves. The scored set therefore has no tightness-1.5 tasks (0.6 ×12, 0.8 ×6, 1.0 ×6), and A5's four tightness levels describe generation, not the scored set;
+  - slot substitutions (0) and the G2 reserve swap (A8): all six tightness-1.5 tasks were replaced by tightness-0.6 reserves. The scored set therefore has no tightness-1.5 tasks (0.6 ×12, 0.8 ×6, 1.0 ×6), and A5's four tightness levels describe generation, not the scored set. The swap rule was registered in advance, but what triggered it, Opus's pilot efficiency of 0.981 among passing answers, bears on H1, so the scored set depends on pilot evidence about H1;
   - GPU coverage and the number of distinct oracle configs. After the swap: L4 14, A100-40GB 10, T4 0, with 15 distinct configs. No scored oracle uses the T4, the cheapest GPU per second;
   - knob concentration in the frozen set's oracles (A8 table): 23 of 24 use `max_containers` 4, 23 use `scaledown_window_s` 10, 22 use `wait_ms` 0, and 18 use `buffer_containers` 0. A fixed guess at those values is therefore often right. Most of the variation between oracles is in the GPU, batch size and `min_containers`, plus `buffer_containers` in 6 tasks;
   - how much the oracle scales: on the frozen set, the oracle's fleet peaks at 2–4 containers in 18 of 24 tasks, and the `max_containers` cap binds in 3. In the rest, any cap at or above the peak costs the same, and ties go to the smallest grid value;
+  - **H6 is biased toward the models by construction.** The 6 swapped-in reserves were chosen because the heuristic fails them, so the heuristic scores 0 on all six. H6 is reported on all 24 tasks and on the 18 tasks that were not swapped (heuristic mean score 0.078 there); Opus `oneshot` beats the heuristic on both;
+  - **The cost landscape is flat near the optimum, and Opus is near the ceiling.**
+    - Of Opus `oneshot`'s 68 passing answers, 42 have efficiency exactly 1.0, and 22 of those use a config different from the oracle's.
+    - In every model × mode, 1–6 passing answers cost less than the oracle on the held-out traces; their score is capped at 1.0. This is consistent with the oracle, which is the cheapest on the oracle seeds (next item).
+    - H1's median efficiency of 1.000 therefore mostly reflects costs at the `min_containers` floor.
+    - Opus's pass rate of 0.94 leaves little room for a `loadtest` gain for the top model (H3: −0.018).
+  - **Oracle tie-break:** cost ties are broken by grid order using the oracle-seed cost; held-out cost plays no part. On `steady-embed-small-t1.0-a1`, the oracle (min 1, buffer 1; held-out cost $0.1360) tied on the oracle seeds with min 2, buffer 0, which costs $0.1236 on held-out. "The cheapest config on the grid that passes" in the prompt means cheapest on the oracle seeds;
+  - **The `oneshot` instructions contradict each other.** The prompt says "There are no tools" (`prompts.py`), while the submit tool and Inspect's `react` default system prompt say tools exist. `gpt-oss-20b` answered in plain text first in 55 of 72 `oneshot` samples; `react` then prompted it to submit, which gave it a second turn. 1 sample never submitted;
+  - **H5 is reported in both modes,** because its registration (A7) names no mode: `oneshot` +0.485 [0.336, 0.634], `loadtest` +0.264 [0.150, 0.370]. Both 95% CIs exclude 0, so the conclusion does not depend on which mode is taken as primary;
+  - **Generation settings:** `models.txt` sets no temperature or reasoning effort, so provider defaults applied. Opus used about 115k reasoning tokens in `loadtest`;
+  - **GPU prices** were taken from the planning docs (which cite modal.com/pricing on 2026-12-05) and were not re-fetched at build time (`data/profiles.json`);
+  - **Inspect's console means** for overclaim and efficiency are not used: they count a missing value as 0 and include failing and invalid answers. Every reported number comes from `analysis/report.py`;
+  - **Determinism:** byte-identical generation across worker counts was checked at the old traffic ranges, not on the final generation run;
   - Modal spend.
 
 **Limitations:**
