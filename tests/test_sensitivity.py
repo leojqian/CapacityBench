@@ -95,3 +95,20 @@ def test_regrade_errored_or_missing_answer_scores_zero(tiny_task_with_oracle):
                 dict(answer="no json here", errored=False)):
         out = sensitivity.regrade(tiny_task_with_oracle, rec)
         assert out["score"] == 0.0 and out["passed"] is False and out["valid"] is False
+
+
+@pytest.mark.parametrize("delta", [45.0, 90.0])
+def test_shift_target_adds_delta_to_p95_target_only(delta):
+    for task in TASKS:
+        base = sensitivity.perturb(task, delta)
+        s = sensitivity.perturb(task, delta, shift_target=True)
+        assert s.targets.p95_ms == task.targets.p95_ms + delta
+        assert s.targets.served_frac == task.targets.served_frac
+        assert s.targets.idle_budget_usd == task.targets.idle_budget_usd
+        assert s.model_copy(update={"targets": base.targets}) == base  # latency shift identical, rest untouched
+
+
+def test_default_perturb_keeps_targets():
+    for task in TASKS:
+        assert sensitivity.perturb(task, 90.0).targets == task.targets
+        assert sensitivity.perturb(task, 0.0, shift_target=True) == sensitivity.perturb(task, 0.0)

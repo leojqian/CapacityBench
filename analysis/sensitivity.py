@@ -39,11 +39,17 @@ TOL = 1e-9
 
 # ---------------------------------------------------------------- perturbation
 
-def perturb(task: TaskSpec, overhead_ms: float) -> TaskSpec:
-    """Copy of `task` with `overhead_ms` added to every latency entry of every GPU; oracle cleared."""
+def perturb(task: TaskSpec, overhead_ms: float, shift_target: bool = False) -> TaskSpec:
+    """Copy of `task` with `overhead_ms` added to every latency entry of every GPU; oracle cleared.
+
+    shift_target=True also adds `overhead_ms` to the p95 target (idle budget and served fraction unchanged).
+    """
     gpus = {name: g.model_copy(update={"latency_ms": {b: v + overhead_ms for b, v in g.latency_ms.items()}})
             for name, g in task.gpus.items()}
-    return task.model_copy(update={"gpus": gpus, "oracle": None})
+    upd = {"gpus": gpus, "oracle": None}
+    if shift_target:
+        upd["targets"] = task.targets.model_copy(update={"p95_ms": task.targets.p95_ms + overhead_ms})
+    return task.model_copy(update=upd)
 
 
 def with_oracle(task: TaskSpec, oracle: OracleResult | None) -> TaskSpec:
@@ -63,16 +69,16 @@ def per_item_non_increasing(task: TaskSpec) -> bool:
 # ---------------------------------------------------------------- oracle re-solve
 
 def _solve_one(args) -> dict:
-    task, delta = args
-    p = perturb(task, delta)
+    task, delta, shift = args
+    p = perturb(task, delta, shift_target=shift)
     exhaustive = not per_item_non_increasing(p)  # pruned bound unsafe: fall back (never triggered so far)
     t0 = time.time()
     res = solve(p, workers=1, exhaustive=exhaustive)
     return dict(task_id=task.task_id, delta=delta, oracle=res, exhaustive=exhaustive, wall_s=time.time() - t0)
 
 
-def solve_all(tasks: list[TaskSpec], delta: float, workers: int) -> dict[str, dict]:
-    items = [(t, delta) for t in tasks]
+def solve_all(tasks: list[TaskSpec], delta: float, workers: int, shift: bool = False) -> dict[str, dict]:
+    items = [(t, delta, shift) for t in tasks]
     if workers > 1:
         with Pool(workers) as pool:
             out = pool.map(_solve_one, items, chunksize=1)
@@ -253,10 +259,18 @@ def _short(m: str) -> str:
     return m.split("/")[-1]
 
 
-def write_md(path: Path, summary, paired, orows, deltas, wall, notes):
+SHIFTED_INTRO = (
+    "Same as above, except that each overhead is also added to the task's p95 target (idle budget, served "
+    "fraction, seeds, traffic, grid and prices unchanged). This asks whether the ranking survives a slower world "
+    "whose targets were set with the overhead in mind. 0 ms is identical to the first section (same tasks, the "
+    "24 frozen oracles and 720 logged scores reproduced there) and is not re-solved; \"still pass\" uses the "
+    "logged 0 ms passes.")
+
+
+def write_md(path: Path, summary, paired, orows, deltas, wall, notes, shifted: bool = False):
     pre = [r for r in summary if r["block"] == "pre-registered"]
     ext = [r for r in summary if r["block"] != "pre-registered"]
-    L = ["# Latency-overhead sensitivity", "",
+    L_abs = ["# Latency-overhead sensitivity", "",
          "**Post-hoc sensitivity analysis, not pre-registered.** It was designed after the full run and after the "
          "Modal calibration, and it does not replace the pre-registered results in thesis A9.", "",
          "## What we did", "",
@@ -268,8 +282,10 @@ def write_md(path: Path, summary, paired, orows, deltas, wall, notes):
          f"logged answer with the grader's own `grade.grade` on the same 5 held-out traces (no fail-fast). "
          f"Score = pass x min(1, new oracle held-out cost / answer held-out cost). Answers that were invalid, missing "
          f"or errored score 0, as in the logged run. 0 ms is the control: it reproduced the frozen oracle for all "
-         f"24 tasks and every logged score and pass exactly.", "",
-         "## Oracles", ""]
+         f"24 tasks and every logged score and pass exactly.", ""]
+    L = ["## Targets shifted by \u0394", "", SHIFTED_INTRO, ""] if shifted else L_abs
+    h = "###" if shifted else "##"
+    L += [f"{h} Oracles", ""]
     for d in deltas:
         rs = [r for r in orows if r["delta_ms"] == d]
         inf = [r["task_id"] for r in rs if r["infeasible"]]
@@ -281,7 +297,7 @@ def write_md(path: Path, summary, paired, orows, deltas, wall, notes):
                  + (f" Exhaustive search used for {', '.join(ex)}." if ex else "")
                  + f" Re-solve wall time {wall[d]:.0f} s.")
     L += ["", "Infeasible tasks are excluded from every score at that overhead (all models alike).", "",
-          "## Scores (pre-registered models and modes)", "",
+          f"{h} Scores (pre-registered models and modes)", "",
           "Mean over tasks of the per-task mean over 3 epochs; 95% bootstrap CI over tasks (2000 resamples, seed 0), "
           "as in `analysis/report.py`. \"Still pass\" = share of the answers that passed at 0 ms (on tasks still "
           "feasible) that still pass.", "",
@@ -300,7 +316,7 @@ def write_md(path: Path, summary, paired, orows, deltas, wall, notes):
         return out
 
     L += tab(pre)
-    L += ["", "## Does the conclusion survive?", ""]
+    L += ["", f"{h} Does the conclusion survive?", ""]
     for mode in sorted({r["mode"] for r in pre}):
         for d in deltas:
             ok, got = order_holds(summary, mode, d)
@@ -313,10 +329,14 @@ def write_md(path: Path, summary, paired, orows, deltas, wall, notes):
         L.append(f"| {r['mode']} | {r['delta_ms']:g} | {r['n_tasks']} | {r['diff']:+.3f} | "
                  f"[{r['ci_lo']:+.3f}, {r['ci_hi']:+.3f}] | {'yes' if r['ci_excludes_0'] else 'no'} |")
     if ext:
-        L += ["", "## Post-freeze addition (not pre-registered, not part of the numbers above)", "",
+        L += ["", f"{h} Post-freeze addition (not pre-registered, not part of the numbers above)", "",
               "| model | mode | overhead ms | tasks | pass rate [95% CI] | mean score [95% CI] | still pass |",
               "|---|---|---|---|---|---|---|"]
         L += tab(ext)
+    if shifted:
+        L += [""] + [f"- {n}" for n in notes]
+        path.write_text("\n".join(L) + "\n")
+        return
     L += ["", "## Caveats", "",
           "- A constant per-batch overhead is one simple model of the calibration gap; real overhead may vary with "
           "batch size, GPU and load. The calibration's overhead was measured on CPU sleep containers.",
@@ -337,10 +357,12 @@ def main(argv=None) -> int:
     ap.add_argument("--deltas", type=float, nargs="+", default=[0.0, 90.0, 45.0])
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--out", default="results/sensitivity")
+    ap.add_argument("--shift-target", action="store_true", help="also add each overhead to the p95 target")
     a = ap.parse_args(argv)
+    sfx = "_shifted" if a.shift_target else ""
     if a.workers > 8:
         ap.error("at most 8 workers (shared machine)")
-    if a.deltas[0] != 0.0:
+    if a.deltas[0] != 0.0 and not a.shift_target:
         ap.error("the first delta must be 0 (the reproduction check)")
     from _logs import load_samples
 
@@ -366,13 +388,14 @@ def main(argv=None) -> int:
     solved: dict[float, dict] = {}
     wall: dict[float, float] = {}
     summary, paired = [], []
-    base_pass: dict = {}
+    # 0 ms with shifted targets is the identical task; the absolute run verified its passes equal the logged ones
+    base_pass: dict = {(r["model"], r["mode"], r["task_id"], r["epoch"]): r["logged_passed"] for r in records}
     for d in a.deltas:
         t0 = time.time()
-        solved[d] = solve_all(tasks, d, a.workers)
+        solved[d] = solve_all(tasks, d, a.workers, a.shift_target)
         wall[d] = time.time() - t0
         print(f"delta={d:g}: oracles re-solved in {wall[d]:.0f} s", file=sys.stderr)
-        feas = {tid: with_oracle(perturb(by_id[tid], d), o["oracle"])
+        feas = {tid: with_oracle(perturb(by_id[tid], d, shift_target=a.shift_target), o["oracle"])
                 for tid, o in solved[d].items() if o["oracle"] is not None}
         graded = regrade_all([r for r in records if r["task_id"] in feas], feas, a.workers)
         if d == 0.0:
@@ -393,9 +416,9 @@ def main(argv=None) -> int:
                     paired += paired_h5(g, d)
         # write after every delta so a time-out still leaves the finished deltas on disk
         orows = oracle_rows(tasks, solved)
-        write_csv(out / "sensitivity.csv", SUMMARY_COLS, summary)
-        write_csv(out / "paired.csv", PAIRED_COLS, paired)
-        write_csv(out / "oracles.csv", ORACLE_COLS, orows)
+        write_csv(out / f"sensitivity{sfx}.csv", SUMMARY_COLS, summary)
+        write_csv(out / f"paired{sfx}.csv", PAIRED_COLS, paired)
+        write_csv(out / f"oracles{sfx}.csv", ORACLE_COLS, orows)
         notes = [f"Pre-registered logs: `{a.logs}` (later log wins per sample, as in report.py)."]
         if a.extra_logs:
             notes.append(f"Post-freeze logs: only `{a.extra_model}` from `{a.extra_logs}`; skipped: "
@@ -403,7 +426,7 @@ def main(argv=None) -> int:
         done = [x for x in a.deltas if x in solved]
         if len(done) < len(a.deltas):
             notes.append(f"Partial: only overheads {done} ms finished.")
-        write_md(out / "sensitivity.md", summary, paired, orows, sorted(done), wall, notes)
+        write_md(out / f"sensitivity{sfx}.md", summary, paired, orows, sorted(done), wall, notes, shifted=a.shift_target)
     return 0
 
 
