@@ -510,9 +510,58 @@ Update this table at each gate, and keep the history.
 
 ## A9. Results, limitations, and how this maps to the judging criteria
 
-**Results.** Filled in after the runs:
-- **Per model × mode:** pass rate, mean score (bootstrap 95% CI clustered by task), median overspend on passing answers, overclaim rate, violations by target, and scores by scenario.
-- **The baseline ladder,** and the H6 comparison.
+**Results.** These come from `analysis/report.py` on `logs/` at `frozen-v1`: the 4 frozen models × 2 modes × 24 tasks × 3 epochs, so 72 samples per model and mode. The outputs are in commit 5e8b8d4: `results/summary.csv`, `results/paired_diffs.csv`, `results/fig_score_by_model.png` and `results/fig_score_by_scenario.png`. Every CI is a bootstrap 95% interval over the 24 tasks, with epochs averaged within each task first.
+
+- **Per model × mode:**
+
+  | Model | Mode | Pass rate [95% CI] | Mean score [95% CI] | Median overspend, passing | Overclaim (H4) | Invalid | p95 violated | Idle violated |
+  |---|---|---|---|---|---|---|---|---|
+  | Opus 5.5 | `oneshot` | 0.94 [0.86, 1.00] | 0.909 [0.823, 0.976] | 0% | 6% | 0% | 13% | 0% |
+  | Opus 5.5 | `loadtest` | 0.93 [0.82, 1.00] | 0.891 [0.784, 0.972] | 0% | 7% | 0% | 8% | 0% |
+  | Haiku 5.5 | `oneshot` | 0.50 [0.36, 0.64] | 0.424 [0.299, 0.548] | 22% | 35% | 8% | 9% | 39% |
+  | Haiku 5.5 | `loadtest` | 0.71 [0.58, 0.82] | 0.627 [0.506, 0.732] | 0.2% | 15% | 0% | 13% | 21% |
+  | gpt-oss-20b | `oneshot` | 0.15 [0.08, 0.24] | 0.120 [0.064, 0.183] | 36% | 85% | 31% | 56% | 40% |
+  | gpt-oss-20b | `loadtest` | 0.54 [0.42, 0.67] | 0.474 [0.366, 0.579] | 0.1% | 30% | 7% | 19% | 30% |
+  | Qwen3-30B-A3B | `oneshot` | 0.06 [0.00, 0.15] | 0.023 [0.000, 0.059] | 208% | 94% | 0% | 92% | 42% |
+  | Qwen3-30B-A3B | `loadtest` | 0.38 [0.25, 0.50] | 0.318 [0.213, 0.436] | 1.9% | 58% | 10% | 17% | 49% |
+
+  - **Overspend** is mean held-out cost ÷ the oracle's mean held-out cost − 1, over valid passing answers. Qwen `oneshot` has only 4 passing answers.
+  - **"Violated"** is the share of valid answers with at least one held-out trace over that target; failing needs 2 or more of the 5. No valid model answer violated the served-fraction target.
+  - **Invalid answers** are mostly off-grid values, such as `max_batch_size` 8 or 2, plus answers with no submission: gpt-oss-20b 1 in `oneshot` and 4 in `loadtest`, Qwen3-30B 3 in `loadtest` (`results/invalid_causes.csv`). Qwen `loadtest` also counts its 2 context-length errors as invalid, scoring 0 (R25).
+- **Baseline ladder,** on the same held-out traces:
+
+  | Baseline | Pass rate | Mean score |
+  |---|---|---|
+  | naive | 0.00 | 0.000 |
+  | over-provision | 0.00 | 0.000 |
+  | random | 0.03 | 0.020 |
+  | heuristic | 0.08 (2 of 24) | 0.058 |
+
+  naive and over-provision score 0 by construction (acceptance; see the disclosures). The order naive < random < heuristic < oracle holds. On point estimates, every model × mode beats the heuristic except Qwen `oneshot` (0.023).
+- **Hypotheses** (A7 thresholds; the pre-registered tests use the 4 frozen models only):
+  - **H1: not supported.** Median efficiency among passing answers was above 0.7 in 7 of the 8 model × mode cells: Opus 1.000 and 1.000, Haiku 0.931 and 0.982, gpt-oss-20b 0.737 and 0.999, Qwen3-30B 0.951 in `loadtest` (`oneshot`, then `loadtest`). The one exception, Qwen3-30B `oneshot` at 0.513, rests on only 4 passing answers. Agents that pass mostly pass at close to the oracle's cost; the disclosures explain that many of them sit at the `min_containers` floor.
+  - **H2: not supported.** Each scenario has 8 tasks. Burst had the strictly lowest pass rate in 1 of the 8 cells, gpt-oss-20b `oneshot` (0.125, against 0.167 for diurnal and 0.167 for steady), and tied for lowest in 1, Opus `oneshot` (0.917, the same as steady). For Haiku, burst had the highest pass rate in both modes, and for Qwen3-30B in `oneshot`. Pass rates by scenario (burst / diurnal / steady) are in `results/report_output.txt` (commit 7fc62dc).
+  - **H3: not supported.** `loadtest` minus `oneshot` mean score: Opus −0.018 [−0.152, 0.106], Haiku +0.203 [0.076, 0.325], gpt-oss-20b +0.354 [0.259, 0.455], Qwen3-30B +0.295 [0.194, 0.412]. Load tests raised the score of 3 of the 4 models, but not Opus, which was already at 0.909 in `oneshot`. The second clause is reversed: weaker models gained more (Spearman between `oneshot` score and gain −0.80; n = 4, descriptive).
+  - **H4: supported for 5 of the 8 model × mode cells.** Among answers predicted to pass, the share that failed was at or above 20% for Haiku `oneshot` (35%), gpt-oss-20b (85% and 30%) and Qwen3-30B (94% and 58%). It was below 20% for Opus (6% and 7%) and Haiku `loadtest` (15%). Load tests cut overclaiming for every model except Opus.
+  - **H5: supported in both modes.** Opus − Haiku: `oneshot` +0.485 [0.336, 0.634], `loadtest` +0.264 [0.150, 0.370]. For the other 5 pairs in each mode, every Holm-adjusted p is ≤ 0.003 except two `loadtest` pairs, Haiku vs gpt-oss-20b and gpt-oss-20b vs Qwen3-30B (0.062 each). The smallest p the bootstrap can give is 1/2001, about 0.0005.
+  - **H6: Opus `oneshot` beats the heuristic:** +0.851 [0.735, 0.949] on all 24 tasks, and +0.808 [0.653, 0.939] on the 18 tasks that were not swapped in. **This is a low bar on this task set.** The heuristic passes 2 of 24 tasks (mean score 0.058), and the 6 swapped-in reserves were chosen because it fails them (disclosures).
+- **Where agents lose money, and how they search** (Workstream C; descriptive, not pre-registered; Sonnet 5.5 is included and labelled post-freeze):
+  - **Loss attribution** (`results/attribution.md`): every answer scoring below 1 was re-graded with one knob at a time set to the oracle's value.
+    - For 35–78% of these answers, depending on model and mode, no single knob raised the score, so most losses come from several settings together.
+    - Where one knob did help, it was usually `max_batch_size` for the Claude models (44% of Haiku `oneshot` answers) and `wait_ms` for Qwen3-30B `oneshot` (39%).
+  - **Search pattern** (`results/search_pattern.md`):
+    - The share of consecutive load tests that changed exactly one knob was 28% for Opus, 37% for Haiku, 46% for gpt-oss-20b, 52% for Qwen3-30B and 27% for Sonnet; 40% pooled over 1,841 pairs.
+    - gpt-oss-20b and Qwen3-30B submitted a config they had never load-tested in 15% and 12% of samples; the Claude models did so in at most 1%.
+- **Extended table (post-freeze addition),** from `logs-extra/` on the same `frozen-v1` tasks, grader and prompt; it will be committed as `results/extended/`. These are not part of the pre-registered tests, and their pairwise p-values form a separate family from the pre-registered ones.
+
+  | Model | Mode | Pass rate | Mean score [95% CI] | H1 median efficiency, passing | H4 overclaim |
+  |---|---|---|---|---|---|
+  | Sonnet 5.5 | `oneshot` | 0.79 | 0.734 [0.616, 0.833] | 0.987 | 21% |
+  | Sonnet 5.5 | `loadtest` | 0.88 | 0.828 [0.717, 0.928] | 1.000 | 13% |
+
+  - Sonnet's `loadtest` gain is +0.094 [−0.001, 0.198]; the CI touches 0.
+  - Paired differences (raw p): Opus − Sonnet +0.175 [0.080, 0.289] in `oneshot` (p < 0.001) and +0.063 [0.005, 0.133] in `loadtest` (p = 0.027). Sonnet − Haiku +0.310 [0.148, 0.466] in `oneshot` (p < 0.001) and +0.201 [0.074, 0.322] in `loadtest` (p = 0.001).
+  - The order Opus > Sonnet > Haiku > gpt-oss-20b > Qwen3-30B holds in both modes. In `loadtest`, the Haiku–gpt-oss-20b and gpt-oss-20b–Qwen3-30B gaps are significant on raw p but not after the Holm correction (0.062 each).
 - **Calibration** (A6 outcome; one trace, one run; a consistency check, not an estimate of error rates): 11 of 12 per-target verdicts matched, but the one config that tests the p95 boundary disagreed on p95. The criterion committed in advance held (4 of 4 overall verdicts, same cost order), but three of those matches are fails on idle spend. Simulated p95 was 10–36% lower than real on every config. The cost error was −9.3% and −6.8% on the two configs that test billing.
 - **The free-form probe results** (`results/probe.md`, `results/probe.csv`). This is a probe, not a benchmark result: the 6 pilot tasks × the 4 frozen models, one sample each, scored on the held-out traces with off-grid values allowed.
 
@@ -561,7 +610,7 @@ Update this table at each gate, and keep the history.
   - **Generation settings:** `models.txt` sets no temperature or reasoning effort, so provider defaults applied. Opus used about 115k reasoning tokens in `loadtest`;
   - **GPU prices** were taken from the planning docs (which cite modal.com/pricing on 2026-12-05) and were not re-fetched at build time (`data/profiles.json`);
   - **Inspect's console means** for overclaim and efficiency are not used: they count a missing value as 0 and include failing and invalid answers. Every reported number comes from `analysis/report.py`;
-  - **Determinism:** byte-identical generation across worker counts was checked at the old traffic ranges, not on the final generation run;
+  - **Determinism:** byte-identical generation across worker counts was checked at the old traffic ranges, not on the final generation run. Re-running `report.py` on the same logs reproduced `summary.csv`, `paired_diffs.csv` and `invalid_causes.csv` byte for byte (commit 7fc62dc);
   - Modal spend.
 
 **Limitations:**
