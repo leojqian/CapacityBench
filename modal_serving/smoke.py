@@ -31,14 +31,14 @@ TOOLS = [{
 }]
 
 t = time.time()
-r = c.chat.completions.create(model=model, messages=[{"role": "user", "content": "Say hello in 5 words."}], max_tokens=200)
+r = c.chat.completions.create(model=model, messages=[{"role": "user", "content": "Say hello in 5 words."}], max_tokens=4096)
 print("plain:", repr(r.choices[0].message.content), f"{time.time()-t:.1f}s", r.usage.completion_tokens, "tok")
 
 t = time.time()
 r = c.chat.completions.create(
     model=model,
     messages=[{"role": "user", "content": "Call load_test with gpu H100, max_batch_size 8, min_containers 1."}],
-    tools=TOOLS, max_tokens=1000)
+    tools=TOOLS, max_tokens=4096)
 m = r.choices[0].message
 print("tool_calls:", json.dumps([tc.model_dump() for tc in (m.tool_calls or [])]), "finish:", r.choices[0].finish_reason, f"{time.time()-t:.1f}s")
 assert m.tool_calls, "no tool call returned"
