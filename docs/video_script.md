@@ -1,4 +1,4 @@
-# CapacityBench: video script (about 2:40)
+# CapacityBench: video script (about 2:45)
 
 Three speakers: **P1** (simulator, oracle, real-Modal check), **P2** (tasks, grader, write-up), **P3** (runs and analysis). The running order follows plan Task 8: claim → one burst task → results chart → grader trust → re-run, with a short limits beat added before the re-run so the video does not overclaim. Every beat is timed at or below 160 words per minute; read at a calm pace. Every number is from `results/` or the thesis (A6, A8, A9); don't change them while reading.
 
@@ -31,9 +31,9 @@ Footer: `score = passed × min(1, oracle cost ÷ agent cost)`
 
 ## Beat 3. Results (0:55–1:30), P3
 
-**On screen:** `results/fig_score_by_model.png`, full screen. Caption: "Pre-registered run at `frozen-v1`: 4 models × 2 modes × 24 tasks × 3 epochs."
+**On screen:** `results/fig_score_by_model.png`, full screen. Caption: "Pre-registered run at `frozen-v1`: 4 models × 2 modes × 24 tasks × 3 epochs, under the stated service model."
 
-**P3:** We froze the tasks, the grader and our hypotheses, then ran four models in two modes. Planning from the spec alone, Opus scores 0.91, Haiku 0.42, gpt-oss-20b 0.12, and Qwen3-30B 0.02. Our pre-registered comparison, Opus minus Haiku, is plus 0.49 in one-shot and plus 0.26 with load tests; both intervals exclude zero. Eight load tests lift the weaker models by 0.20 to 0.35, but not Opus. And weaker models overclaim: in one-shot, 85 percent of gpt-oss-20b's predicted passes failed. For Opus, 6 percent.
+**P3:** We froze the tasks, the grader and our hypotheses, then ran four models in two modes. Under the stated service model, planning from the spec alone, Opus scores 0.91, Haiku 0.42, gpt-oss-20b 0.12, and Qwen3-30B 0.02. Our pre-registered comparison, Opus minus Haiku, is plus 0.49 in one-shot and plus 0.26 with load tests; both intervals exclude zero. Eight load tests lift the weaker models by 0.20 to 0.35, but not Opus. And weaker models overclaim: in one-shot, 85 percent of gpt-oss-20b's predicted passes failed. For Opus, 6 percent.
 
 ---
 
@@ -51,15 +51,15 @@ Footer: `score = passed × min(1, oracle cost ÷ agent cost)`
 
 ---
 
-## Beat 5. Limits (2:10–2:25), P1
+## Beat 5. Limits (2:10–2:30), P1
 
-**On screen:** "What we don't claim." Four lines: "The simulator is not Modal" · "Synthetic latency scale: we measure planning against a stated model, not performance on real Modal" · "Simulated p95 is 10–36% optimistic" · "Opus passes 68 of 72: harder tiers next".
+**On screen:** "What we don't claim." Six lines: "The simulator is not Modal" · "Synthetic latency scale: we measure planning against a stated model, not performance on real Modal" · "+45 ms per batch makes 20 of 24 targets infeasible (+90 ms: 22 of 24); embed-small targets 28–50 ms vs 75–105 ms measured per-call overhead" · "Post hoc, with targets raised to match: Opus's lead over Haiku is no longer detectable (inconclusive, 15 or 8 tasks)" · "Simulated p95 is 10–36% optimistic" · "Opus passes 68 of 72: harder tiers next".
 
-**P1:** What we don't claim: the simulator is not Modal. Its latency scale is synthetic, so we measure planning against a stated model, not real Modal latency. And Opus passes 68 of 72, so harder tiers come next.
+**P1:** What we don't claim: the simulator is not Modal. Its latency scale is synthetic, so we measure planning against a stated model, and if the service is slower than our model, Opus's lead over Haiku is no longer detectable. And Opus passes 68 of 72, so harder tiers come next.
 
 ---
 
-## Beat 6. Re-run it (2:25–2:40), P3
+## Beat 6. Re-run it (2:30–2:45), P3
 
 **On screen:** a terminal showing:
 

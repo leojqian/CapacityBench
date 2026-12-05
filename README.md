@@ -12,7 +12,7 @@ The agent picks a Modal deployment config with Modal's own setting names: the GP
 
 ## Headline result
 
-**Claude Opus 5.5 lands close to the optimum (0.91). The open-weight models we served mostly fail when they plan from the spec alone (0.02–0.12), and recover partly when they can load-test.** Pre-registered run at tag `frozen-v1`: 4 models × 2 modes × 24 tasks × 3 epochs. Mean score, with a 95% bootstrap CI over the 24 tasks. Opus is near the ceiling on this 24-task set (68 of 72 `oneshot` samples pass), and scores are defined by our simulator, which is not Modal (see [Limitations](#limitations)).
+**Claude Opus 5.5 lands close to the optimum (0.91). The open-weight models we served mostly fail when they plan from the spec alone (0.02–0.12), and recover partly when they can load-test.** Pre-registered run at tag `frozen-v1`: 4 models × 2 modes × 24 tasks × 3 epochs. Mean score, with a 95% bootstrap CI over the 24 tasks. Opus is near the ceiling on this 24-task set (68 of 72 `oneshot` samples pass), and scores are defined by our simulator, which is not Modal (see [Limitations](#limitations)). These results, including the model ranking, hold under the stated service model; if every batch is 45 or 90 ms slower and the targets are raised to match, Opus's lead over Haiku is no longer detectable (see the [latency-sensitivity limitation](#limitations)).
 
 | Model | `oneshot` (plan from the spec) | `loadtest` (+ 8 load tests on one visible trace) |
 |---|---|---|
@@ -33,8 +33,8 @@ Source: `results/summary.csv`, `results/paired_diffs.csv`, `results/report_outpu
 | Sonnet 5.5 (post-freeze) | 0.734 [0.616, 0.833] | 0.828 [0.717, 0.928] |
 | gpt-oss-120b (post-freeze) | 0.047 [0.009, 0.093] | 0.358 [0.228, 0.493] |
 
-- Order by mean score, both modes: Opus > Sonnet > Haiku > gpt-oss-20b > gpt-oss-120b > Qwen3-30B.
-- **Post-freeze, exploratory: gpt-oss-120b scored below gpt-oss-20b in both modes, significant after Holm correction in `oneshot` only** (`oneshot` +0.073 for 20b, p = 0.005, Holm 0.010; `loadtest` +0.116, p = 0.013, Holm 0.065). A third of its `oneshot` answers (24 of 72) were invalid, mostly off-grid values such as `max_containers` 1 or 2 and `max_batch_size` 8. This is an observation on 24 tasks with our serving setup (vLLM on one H100), not a general claim about the model. Its `loadtest` lead over Qwen3-30B is not significant (0.358 vs 0.318, p = 0.63).
+- Order by mean score, both modes, under the stated service model: Opus > Sonnet > Haiku > gpt-oss-20b > gpt-oss-120b > Qwen3-30B.
+- **Post-freeze, exploratory: under the stated service model, gpt-oss-120b scored below gpt-oss-20b in both modes, significant after Holm correction in `oneshot` only** (`oneshot` +0.073 for 20b, p = 0.005, Holm 0.010; `loadtest` +0.116, p = 0.013, Holm 0.065). A third of its `oneshot` answers (24 of 72) were invalid, mostly off-grid values such as `max_containers` 1 or 2 and `max_batch_size` 8. This is an observation on 24 tasks with our serving setup (vLLM on one H100), not a general claim about the model. Its `loadtest` lead over Qwen3-30B is not significant (0.358 vs 0.318, p = 0.63).
 - Holm values in the extended table are over the 6-model family and differ from the pre-registered ones (for example Haiku vs gpt-oss-20b `loadtest`: 0.062 pre-registered, 0.108 extended). Opus vs Sonnet in `loadtest` is +0.063 [0.005, 0.133], Holm p = 0.108, so it is not separated after correction (`oneshot`: +0.175, Holm 0.007).
 
 ## How CapacityBench meets the judging criteria
@@ -44,12 +44,12 @@ Source: `results/summary.csv`, `results/paired_diffs.csv`, `results/report_outpu
 | 1. Better than existing evals | [What makes this different](#what-makes-this-different) |
 | 2. Expert-quality tasks | [The tasks](#the-tasks) |
 | 3. Trustworthy grader, code checks wherever possible | [Why you can trust the grader](#why-you-can-trust-the-grader) |
-| 4. Results that separate models | [Headline result](#headline-result) and [Key findings](#key-findings) |
+| 4. Results that separate models | Supported under the stated service model: [Headline result](#headline-result) and [Key findings](#key-findings); see the latency sensitivity in [Limitations](#limitations) |
 | 5. Clean, standard format others can re-run | [Quickstart](#quickstart) and [Repo map](#repo-map) |
 
 ## Key findings
 
-- **The benchmark separates models.** The pre-registered pair, Opus − Haiku, differs by +0.485 [0.336, 0.634] in `oneshot` and +0.264 [0.150, 0.370] in `loadtest` (paired bootstrap, p < 0.001 in both). The order Opus > Haiku > gpt-oss-20b > Qwen3-30B holds in both modes. Every other pair is separated after Holm correction (adjusted p ≤ 0.003), except two `loadtest` pairs, Haiku vs gpt-oss-20b and gpt-oss-20b vs Qwen3-30B (Holm p = 0.062 each).
+- **The benchmark separates models under the stated service model.** The pre-registered pair, Opus − Haiku, differs by +0.485 [0.336, 0.634] in `oneshot` and +0.264 [0.150, 0.370] in `loadtest` (paired bootstrap, p < 0.001 in both). The order Opus > Haiku > gpt-oss-20b > Qwen3-30B holds in both modes. Every other pair is separated after Holm correction (adjusted p ≤ 0.003), except two `loadtest` pairs, Haiku vs gpt-oss-20b and gpt-oss-20b vs Qwen3-30B (Holm p = 0.062 each). With slower batches and targets raised to match, the Opus–Haiku lead is no longer detectable (post-hoc sensitivity, inconclusive; [Limitations](#limitations)).
 - **Load tests help the weaker models, not the strongest.** `loadtest` minus `oneshot`: Haiku +0.203, gpt-oss-20b +0.354, Qwen3-30B +0.295, but Opus −0.018 [−0.152, 0.106]. Weaker models gained more (Spearman −0.80 between `oneshot` score and gain; 4 models, descriptive).
 - **Weaker models overclaim.** Among answers that predicted their own pass, the share that failed was 85% for gpt-oss-20b and 94% for Qwen3-30B in `oneshot`, against 6% for Opus. Load tests cut overclaiming for every model except Opus.
 - **Agents that pass mostly pass cheaply.** Median efficiency among passing answers was above 0.7 in 7 of 8 model × mode cells, so our prediction that agents over-provision (H1) was not supported; many passing costs sit at the `min_containers` floor, where the cost landscape is flat. Losses come mostly from failing, and usually from several settings together: for 35–78% of sub-1.0 answers, no single setting changed to the oracle's value raised the score (`results/attribution.md`).
@@ -63,7 +63,7 @@ Pre-registered hypotheses (thesis A7), with the verdicts from thesis A9:
 | H2 | `burst` traffic has the lowest pass rate | **Not supported** (strictly lowest in 1 of 8 cells) |
 | H3 | `loadtest` beats `oneshot` for every model, more for stronger models | **Not supported** (not for Opus; weaker models gained more) |
 | H4 | Agents overclaim (≥ 20% of predicted passes fail) | **Supported in 5 of 8 cells** |
-| H5 | Opus vs Haiku, paired CI excludes 0 | **Supported in both modes** |
+| H5 | Opus vs Haiku, paired CI excludes 0 | **Supported in both modes**, under the stated service model (in the post-hoc latency sensitivity the lead is no longer detectable) |
 | H6 | Does Opus `oneshot` beat the heuristic baseline? | Yes, +0.851 [0.735, 0.949], but **this is a low bar**: the heuristic passes only 2 of 24 tasks, and the 6 swapped-in tasks were chosen because it fails them |
 
 ## What makes this different
@@ -115,9 +115,9 @@ Details and every number's source: [thesis A6](docs/thesis.md#a6-why-the-grader-
 ## Limitations
 
 - **The simulator is not Modal.** Checked against one real Modal deployment (a consistency check: one trace, one run), the overall pass/fail verdicts and the cost order matched, nothing more. **Simulated p95 is optimistic:** it was 10–36% lower than real p95 on all 4 configs in that check. Scores are defined by the simulator's documented rules; we do not present simulated p95 as a prediction of real p95.
-- **The latency scale is synthetic, and the p95 targets are set from it.** In a post-hoc sensitivity run, adding a constant 45 ms to every batch made 20 of the 24 tasks impossible to pass as written, and 90 ms made 22 of 24 impossible. The 12 `embed-small` tasks have p95 targets of 28–50 ms, below the roughly 75–105 ms of per-call overhead we measured on Modal in that check. So CapacityBench measures planning against a stated service model. It does not show whether a config meets these targets on real Modal.
+- **The latency scale is synthetic, and the p95 targets are set from it.** In a post-hoc sensitivity run, adding a constant 45 ms to every batch made 20 of the 24 tasks impossible to pass as written, and 90 ms made 22 of 24 impossible. The 12 `embed-small` tasks have p95 targets of 28–50 ms, below the roughly 75–105 ms of per-call overhead we measured on Modal in that check, on CPU sleep containers. So CapacityBench measures planning against a stated service model. It does not show whether a config meets these targets on real Modal.
 
-<!-- FILL: sensitivity -->
+**Latency sensitivity (post hoc, not pre-registered; `results/sensitivity/`).** Re-grading every answer with each batch 45 or 90 ms slower makes 20 or 22 of the 24 tasks impossible as written, because the p95 targets are tied to the simulator's synthetic latency tables. Raising each target by the same amount leaves 15 or 8 tasks. On those, Opus's lead over Haiku is no longer detectable: no 95% CI excludes 0, and Haiku's point estimate is higher in 3 of 4 cells, while the same tasks favour Opus without the overhead. This is inconclusive rather than a reversal: the subsets are small, they are not a random sample of tasks, and the agents' answers were chosen for the original latencies. The Claude models stay ahead of the open-weight models on point estimates. So the pre-registered results hold for the service model the agents were given, but the ranking of the top two models depends on its latencies.
 
 - **The autoscaler is a documented simplification.** On that one real-Modal trace, Modal spread work across containers instead of dispatching LIFO, and kept buffer containers up through gaps between requests. Simulated cost was 9.3% and 6.8% below the measured cost on the two configs that test billing.
 - **Both latency tables are synthetic.** `embed-small` was measured on real Modal GPUs, but only its cold starts are used: its real batch latencies were 3–5× faster than the table.
@@ -206,6 +206,6 @@ G2 pilot (before the freeze, 1 epoch): the first 6 tasks (all at tightness 0.8) 
 | [`docs/superpowers/plans/2026-12-05-capacitybench.md`](docs/superpowers/plans/2026-12-05-capacitybench.md) | The implementation plan: tasks, interfaces, tests, timeline and gates |
 | [`results/calibration.md`](results/calibration.md), [`results/probe.md`](results/probe.md) | The one-trace real-Modal consistency check and the free-form probe |
 | [`results/attribution.md`](results/attribution.md), [`results/search_pattern.md`](results/search_pattern.md) | Where agents lose money, and how they search with load tests |
-| [`AGENTS.md`](AGENTS.md) | Instructions for coding agents working on this repo: reading order, shorthand, ownership and the rules that must not break. Its section 8 commands predate the freeze; use the Quickstart above |
+| [`AGENTS.md`](AGENTS.md) | Instructions for coding agents working on this repo: reading order, shorthand, ownership, commands and the rules that must not break |
 | [`reports/AI frontier evals hackathon ideas.md`](reports/AI%20frontier%20evals%20hackathon%20ideas.md) | Background research on the 2026 evals landscape, and why we chose this project |
 | [`research_notes/`](research_notes/) | Source notes behind the report |
