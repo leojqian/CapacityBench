@@ -140,12 +140,9 @@ def test_oracle_config_scores_one(tiny_task_with_oracle):
 
 def test_cheaper_passing_config_capped(tiny_task_with_oracle):
     t = tiny_task_with_oracle
-    for cfg in (dict(min_containers=0), dict(scaledown_window_s=10, min_containers=0)):
-        r = G.grade(t, ans(**cfg))
-        if r.passed and r.mean_cost_usd < t.oracle.heldout_cost_usd:
-            assert r.efficiency == 1.0 and r.score == 1.0
-            return
-    pytest.skip("no cheaper passing config among candidates")
+    r = G.grade(t, ans(wait_ms=0, max_containers=4, scaledown_window_s=10))
+    assert r.passed and r.mean_cost_usd < t.oracle.heldout_cost_usd
+    assert r.efficiency == 1.0 and r.score == 1.0
 
 
 def test_real_trace_mismatch(tiny_task_with_oracle):
