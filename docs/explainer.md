@@ -2,7 +2,7 @@
 
 This guide builds up the whole project from zero. No background in cloud computing, queueing, or AI evaluation is assumed. Each idea is explained before anything builds on it, and the guide ends with a glossary.
 
-> **Exact numbers can change.** Specific settings (how many load tests, how many traffic samples, and so on) follow the plan as of 5 Dec 2026, about 13:30. The *ideas* won't change. If a number here disagrees with the spec (`docs/thesis.md`) or the plan (`docs/superpowers/plans/2026-12-05-capacitybench.md`), trust them. Agents should start with `AGENTS.md`.
+> **Exact numbers can change.** Specific settings (how many load tests, how many traffic samples, and so on) follow the plan as of 5 Dec 2026, about 13:30. The *ideas* won't change. If a number here disagrees with the spec (`docs/thesis.md`) or the plan (`docs/process/plan.md`), trust them. Agents should start with `AGENTS.md`.
 
 ---
 
@@ -202,8 +202,8 @@ Each task is a written description containing:
 - **The model being served.** How long batches of different sizes take on each of three GPU types (T4, L4, A100), and how long a cold start takes. There are two model profiles:
   - `embed-small`, whose cold starts were measured on real Modal GPUs at the start of the event. Its batch times were measured too, but they came out 3–5× faster than the invented table, and the team kept the invented table, so its speeds are synthetic;
   - `rerank-large`, which is synthetic and labelled that way.
-- **Prices.** Cost per second for each GPU type, taken from Modal's real price list on the day, with the date recorded.
-- **Traffic shape.** One of three: "steady at 4–120 per second", "a daily cycle", or "almost nothing, then two sudden bursts of 20–150 per second". This is a description, not the exact traffic. The rates are spread so that some tasks need one container and others need many. With the first, lower rates, one container handled every task's traffic and every scenario had the same best config, so scaling was never tested. With the wider rates, the best config grows to 2–4 containers at peak in 14 of the 24 tasks.
+- **Prices.** Cost per second for each GPU type, taken from Modal's published price list as recorded on the day of the event. They were not re-checked during the build, and the write-up says so.
+- **Traffic shape.** One of three: "steady at 4–120 per second", "a daily cycle", or "almost nothing, then two sudden bursts of 20–150 per second". This is a description, not the exact traffic. The rates are spread so that some tasks need one container and others need many. With the first, lower rates, one container handled every task's traffic and every scenario had the same best config, so scaling was never tested. With the wider rates, the best config grows to 2–4 containers at peak in 18 of the 24 final tasks.
 - **Targets.**
   - a p95 limit;
   - at least 99.5% of requests served (almost none dropped);
@@ -251,7 +251,7 @@ The simulator jumps from one event to the next in time order. It updates who is 
 - `min_containers` stay warm even with no traffic;
 - buffer containers are kept only while there is traffic.
 
-For the parts Modal doesn't document, such as exactly when the autoscaler reacts, we write down our own simple rules. One example: when several containers are free, the next batch goes to the one that became free most recently, so the others can stay idle and shut down. The task description states all of these rules, so experts can check the reasoning. We check the simulator against real Modal deployments (5.4) and report how far off it is.
+For the parts Modal doesn't document, such as exactly when the autoscaler reacts, we write down our own simple rules. One example: when several containers are free, the next batch goes to the one that became free most recently, so the others can stay idle and shut down. (On real Modal this turned out not to hold; see 5.4.) The task description states all of these rules, so experts can check the reasoning. We check the simulator against real Modal deployments (5.4) and report how far off it is.
 
 ### 4.4 Traffic, and "random but repeatable"
 
@@ -400,6 +400,12 @@ The team has $280 of Modal credit. These checks are expected to cost about $2–
      - one with more spare containers than always-on ones, which tests the buffer rule.
    - **The test, written down in advance:** the simulator's pass/fail verdict must match reality on all 4, and the cost order must match.
    - **Reporting:** we report the errors honestly, whatever they are. If the verdicts disagree, we narrow our claims.
+   - **Result (one trace, one run):**
+     - 11 of the 12 per-target checks matched. The one that didn't is the config closest to the latency limit: on real Modal it missed the limit, while the simulator said it met it.
+     - The test written in advance passed, but that is weak evidence, because three of the four configs fail on idle spend, not latency.
+     - Real latency was 10–36% higher than simulated on all 4 configs, partly because each call has about 75–105 ms of overhead the simulator leaves out. So we don't claim the simulator's latency predicts Modal's.
+     - Modal didn't send work to the most recently free container; it spread it across all of them.
+     - This is one trace, run once, so it is a consistency check, not a measure of how far off the simulator is in general.
 3. **Stretch:** a full end-to-end run of one oracle config on a real GPU with the real model.
 
 Afterwards, every app is torn down, because a forgotten app with always-on containers bills every second.

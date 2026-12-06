@@ -1,0 +1,124 @@
+WARNING: LOG REVISION(S) ['2b0b2e6', '3b7b712'] are not exactly the expected frozen revision 2b0b2e6; results may not be comparable to the frozen run.
+WARNING: openai-api/cbqwen/qwen3-30b-a3b / loadtest: 72 scored records, expected 72 (24 tasks x 3 epochs); 2 unscored/errored samples (counted as invalid with score 0, ruling R25).
+log revisions found: ['2b0b2e6', '3b7b712']
+anthropic/claude-haiku-5-5               loadtest  n= 24 score=0.627 [0.506,0.732] pass=0.708 errored=0
+anthropic/claude-haiku-5-5               oneshot   n= 24 score=0.424 [0.299,0.548] pass=0.500 errored=0
+anthropic/claude-opus-5-5                loadtest  n= 24 score=0.891 [0.784,0.972] pass=0.931 errored=0
+anthropic/claude-opus-5-5                oneshot   n= 24 score=0.909 [0.823,0.976] pass=0.944 errored=0
+anthropic/claude-sonnet-5-5              loadtest  n= 24 score=0.828 [0.717,0.928] pass=0.875 errored=0
+anthropic/claude-sonnet-5-5              oneshot   n= 24 score=0.734 [0.616,0.833] pass=0.792 errored=0
+openai-api/cbgptoss/gpt-oss-20b          loadtest  n= 24 score=0.474 [0.366,0.579] pass=0.542 errored=0
+openai-api/cbgptoss/gpt-oss-20b          oneshot   n= 24 score=0.120 [0.064,0.183] pass=0.153 errored=0
+openai-api/cbgptoss120/gpt-oss-120b      loadtest  n= 24 score=0.358 [0.228,0.493] pass=0.431 errored=0
+openai-api/cbgptoss120/gpt-oss-120b      oneshot   n= 24 score=0.047 [0.009,0.093] pass=0.069 errored=0
+openai-api/cbqwen/qwen3-30b-a3b          loadtest  n= 24 score=0.318 [0.213,0.436] pass=0.375 errored=2
+openai-api/cbqwen/qwen3-30b-a3b          oneshot   n= 24 score=0.023 [0.000,0.059] pass=0.056 errored=0
+baseline:heuristic                       n/a       n= 24 score=0.058 [0.000,0.158] pass=0.083 errored=0
+baseline:naive                           n/a       n= 24 score=0.000 [0.000,0.000] pass=0.000 errored=0
+baseline:over                            n/a       n= 24 score=0.000 [0.000,0.000] pass=0.000 errored=0
+baseline:random                          n/a       n= 24 score=0.020 [0.007,0.034] pass=0.033 errored=0
+H5            loadtest          anthropic/claude-opus-5-5 - anthropic/claude-haiku-5-5: n=24 +0.264 [+0.150,+0.370] p=0.000 holm=
+pairs         loadtest          anthropic/claude-haiku-5-5 - anthropic/claude-sonnet-5-5: n=24 -0.201 [-0.322,-0.074] p=0.001 holm=0.0069965017491254375
+pairs         loadtest          anthropic/claude-haiku-5-5 - openai-api/cbgptoss/gpt-oss-20b: n=24 +0.153 [+0.008,+0.292] p=0.033 holm=0.108
+pairs         loadtest          anthropic/claude-haiku-5-5 - openai-api/cbgptoss120/gpt-oss-120b: n=24 +0.269 [+0.112,+0.419] p=0.000 holm=0.0069965017491254375
+pairs         loadtest          anthropic/claude-haiku-5-5 - openai-api/cbqwen/qwen3-30b-a3b: n=24 +0.309 [+0.137,+0.461] p=0.000 holm=0.0069965017491254375
+pairs         loadtest          anthropic/claude-opus-5-5 - anthropic/claude-sonnet-5-5: n=24 +0.063 [+0.005,+0.133] p=0.027 holm=0.108
+pairs         loadtest          anthropic/claude-opus-5-5 - openai-api/cbgptoss/gpt-oss-20b: n=24 +0.417 [+0.291,+0.538] p=0.000 holm=0.0069965017491254375
+pairs         loadtest          anthropic/claude-opus-5-5 - openai-api/cbgptoss120/gpt-oss-120b: n=24 +0.533 [+0.382,+0.683] p=0.000 holm=0.0069965017491254375
+pairs         loadtest          anthropic/claude-opus-5-5 - openai-api/cbqwen/qwen3-30b-a3b: n=24 +0.572 [+0.423,+0.700] p=0.000 holm=0.0069965017491254375
+pairs         loadtest          anthropic/claude-sonnet-5-5 - openai-api/cbgptoss/gpt-oss-20b: n=24 +0.354 [+0.242,+0.468] p=0.000 holm=0.0069965017491254375
+pairs         loadtest          anthropic/claude-sonnet-5-5 - openai-api/cbgptoss120/gpt-oss-120b: n=24 +0.470 [+0.326,+0.618] p=0.000 holm=0.0069965017491254375
+pairs         loadtest          anthropic/claude-sonnet-5-5 - openai-api/cbqwen/qwen3-30b-a3b: n=24 +0.509 [+0.370,+0.632] p=0.000 holm=0.0069965017491254375
+pairs         loadtest          openai-api/cbgptoss/gpt-oss-20b - openai-api/cbgptoss120/gpt-oss-120b: n=24 +0.116 [+0.029,+0.208] p=0.013 holm=0.065
+pairs         loadtest          openai-api/cbgptoss/gpt-oss-20b - openai-api/cbqwen/qwen3-30b-a3b: n=24 +0.155 [+0.019,+0.286] p=0.031 holm=0.108
+pairs         loadtest          openai-api/cbgptoss120/gpt-oss-120b - openai-api/cbqwen/qwen3-30b-a3b: n=24 +0.040 [-0.117,+0.185] p=0.630 holm=0.63
+H5            oneshot           anthropic/claude-opus-5-5 - anthropic/claude-haiku-5-5: n=24 +0.485 [+0.336,+0.634] p=0.000 holm=
+pairs         oneshot           anthropic/claude-haiku-5-5 - anthropic/claude-sonnet-5-5: n=24 -0.310 [-0.466,-0.148] p=0.000 holm=0.0069965017491254375
+pairs         oneshot           anthropic/claude-haiku-5-5 - openai-api/cbgptoss/gpt-oss-20b: n=24 +0.305 [+0.173,+0.435] p=0.000 holm=0.0069965017491254375
+pairs         oneshot           anthropic/claude-haiku-5-5 - openai-api/cbgptoss120/gpt-oss-120b: n=24 +0.377 [+0.270,+0.489] p=0.000 holm=0.0069965017491254375
+pairs         oneshot           anthropic/claude-haiku-5-5 - openai-api/cbqwen/qwen3-30b-a3b: n=24 +0.401 [+0.288,+0.514] p=0.000 holm=0.0069965017491254375
+pairs         oneshot           anthropic/claude-opus-5-5 - anthropic/claude-sonnet-5-5: n=24 +0.175 [+0.080,+0.289] p=0.000 holm=0.0069965017491254375
+pairs         oneshot           anthropic/claude-opus-5-5 - openai-api/cbgptoss/gpt-oss-20b: n=24 +0.789 [+0.679,+0.878] p=0.000 holm=0.0069965017491254375
+pairs         oneshot           anthropic/claude-opus-5-5 - openai-api/cbgptoss120/gpt-oss-120b: n=24 +0.862 [+0.767,+0.938] p=0.000 holm=0.0069965017491254375
+pairs         oneshot           anthropic/claude-opus-5-5 - openai-api/cbqwen/qwen3-30b-a3b: n=24 +0.886 [+0.798,+0.958] p=0.000 holm=0.0069965017491254375
+pairs         oneshot           anthropic/claude-sonnet-5-5 - openai-api/cbgptoss/gpt-oss-20b: n=24 +0.614 [+0.498,+0.722] p=0.000 holm=0.0069965017491254375
+pairs         oneshot           anthropic/claude-sonnet-5-5 - openai-api/cbgptoss120/gpt-oss-120b: n=24 +0.687 [+0.575,+0.789] p=0.000 holm=0.0069965017491254375
+pairs         oneshot           anthropic/claude-sonnet-5-5 - openai-api/cbqwen/qwen3-30b-a3b: n=24 +0.711 [+0.599,+0.811] p=0.000 holm=0.0069965017491254375
+pairs         oneshot           openai-api/cbgptoss/gpt-oss-20b - openai-api/cbgptoss120/gpt-oss-120b: n=24 +0.073 [+0.021,+0.133] p=0.005 holm=0.01
+pairs         oneshot           openai-api/cbgptoss/gpt-oss-20b - openai-api/cbqwen/qwen3-30b-a3b: n=24 +0.097 [+0.030,+0.170] p=0.003 holm=0.009000000000000001
+pairs         oneshot           openai-api/cbgptoss120/gpt-oss-120b - openai-api/cbqwen/qwen3-30b-a3b: n=24 +0.024 [-0.020,+0.074] p=0.320 holm=0.32
+H3            loadtest-oneshot  anthropic/claude-haiku-5-5 - anthropic/claude-haiku-5-5: n=24 +0.203 [+0.076,+0.325] p=0.003 holm=
+H3            loadtest-oneshot  anthropic/claude-opus-5-5 - anthropic/claude-opus-5-5: n=24 -0.018 [-0.152,+0.106] p=0.771 holm=
+H3            loadtest-oneshot  anthropic/claude-sonnet-5-5 - anthropic/claude-sonnet-5-5: n=24 +0.094 [-0.001,+0.198] p=0.059 holm=
+H3            loadtest-oneshot  openai-api/cbgptoss/gpt-oss-20b - openai-api/cbgptoss/gpt-oss-20b: n=24 +0.354 [+0.259,+0.455] p=0.000 holm=
+H3            loadtest-oneshot  openai-api/cbgptoss120/gpt-oss-120b - openai-api/cbgptoss120/gpt-oss-120b: n=24 +0.311 [+0.189,+0.440] p=0.000 holm=
+H3            loadtest-oneshot  openai-api/cbqwen/qwen3-30b-a3b - openai-api/cbqwen/qwen3-30b-a3b: n=24 +0.295 [+0.194,+0.412] p=0.000 holm=
+H6            oneshot           anthropic/claude-opus-5-5 - baseline:heuristic: n=24 +0.851 [+0.735,+0.949] p=0.000 holm=
+H6-nonswapped oneshot           anthropic/claude-opus-5-5 - baseline:heuristic: n=18 +0.808 [+0.653,+0.939] p=0.000 holm=
+H1 median efficiency among passing (< 0.7 predicted), anthropic/claude-haiku-5-5 / loadtest: 0.982
+H2 pass rate, scenario burst (burst lowest predicted), anthropic/claude-haiku-5-5 / loadtest: 0.833
+H2 pass rate, scenario diurnal (burst lowest predicted), anthropic/claude-haiku-5-5 / loadtest: 0.583
+H2 pass rate, scenario steady (burst lowest predicted), anthropic/claude-haiku-5-5 / loadtest: 0.708
+H4 share failing among predicted_pass (>= 0.2 predicted), anthropic/claude-haiku-5-5 / loadtest: 0.153
+H1 median efficiency among passing (< 0.7 predicted), anthropic/claude-haiku-5-5 / oneshot: 0.931
+H2 pass rate, scenario burst (burst lowest predicted), anthropic/claude-haiku-5-5 / oneshot: 0.708
+H2 pass rate, scenario diurnal (burst lowest predicted), anthropic/claude-haiku-5-5 / oneshot: 0.292
+H2 pass rate, scenario steady (burst lowest predicted), anthropic/claude-haiku-5-5 / oneshot: 0.500
+H4 share failing among predicted_pass (>= 0.2 predicted), anthropic/claude-haiku-5-5 / oneshot: 0.354
+H1 median efficiency among passing (< 0.7 predicted), anthropic/claude-opus-5-5 / loadtest: 1.000
+H2 pass rate, scenario burst (burst lowest predicted), anthropic/claude-opus-5-5 / loadtest: 0.917
+H2 pass rate, scenario diurnal (burst lowest predicted), anthropic/claude-opus-5-5 / loadtest: 0.875
+H2 pass rate, scenario steady (burst lowest predicted), anthropic/claude-opus-5-5 / loadtest: 1.000
+H4 share failing among predicted_pass (>= 0.2 predicted), anthropic/claude-opus-5-5 / loadtest: 0.069
+H1 median efficiency among passing (< 0.7 predicted), anthropic/claude-opus-5-5 / oneshot: 1.000
+H2 pass rate, scenario burst (burst lowest predicted), anthropic/claude-opus-5-5 / oneshot: 0.917
+H2 pass rate, scenario diurnal (burst lowest predicted), anthropic/claude-opus-5-5 / oneshot: 1.000
+H2 pass rate, scenario steady (burst lowest predicted), anthropic/claude-opus-5-5 / oneshot: 0.917
+H4 share failing among predicted_pass (>= 0.2 predicted), anthropic/claude-opus-5-5 / oneshot: 0.056
+H1 median efficiency among passing (< 0.7 predicted), anthropic/claude-sonnet-5-5 / loadtest: 1.000
+H2 pass rate, scenario burst (burst lowest predicted), anthropic/claude-sonnet-5-5 / loadtest: 0.792
+H2 pass rate, scenario diurnal (burst lowest predicted), anthropic/claude-sonnet-5-5 / loadtest: 0.875
+H2 pass rate, scenario steady (burst lowest predicted), anthropic/claude-sonnet-5-5 / loadtest: 0.958
+H4 share failing among predicted_pass (>= 0.2 predicted), anthropic/claude-sonnet-5-5 / loadtest: 0.125
+H1 median efficiency among passing (< 0.7 predicted), anthropic/claude-sonnet-5-5 / oneshot: 0.987
+H2 pass rate, scenario burst (burst lowest predicted), anthropic/claude-sonnet-5-5 / oneshot: 0.833
+H2 pass rate, scenario diurnal (burst lowest predicted), anthropic/claude-sonnet-5-5 / oneshot: 0.792
+H2 pass rate, scenario steady (burst lowest predicted), anthropic/claude-sonnet-5-5 / oneshot: 0.750
+H4 share failing among predicted_pass (>= 0.2 predicted), anthropic/claude-sonnet-5-5 / oneshot: 0.208
+H1 median efficiency among passing (< 0.7 predicted), openai-api/cbgptoss/gpt-oss-20b / loadtest: 0.999
+H2 pass rate, scenario burst (burst lowest predicted), openai-api/cbgptoss/gpt-oss-20b / loadtest: 0.583
+H2 pass rate, scenario diurnal (burst lowest predicted), openai-api/cbgptoss/gpt-oss-20b / loadtest: 0.458
+H2 pass rate, scenario steady (burst lowest predicted), openai-api/cbgptoss/gpt-oss-20b / loadtest: 0.583
+H4 share failing among predicted_pass (>= 0.2 predicted), openai-api/cbgptoss/gpt-oss-20b / loadtest: 0.304
+H1 median efficiency among passing (< 0.7 predicted), openai-api/cbgptoss/gpt-oss-20b / oneshot: 0.737
+H2 pass rate, scenario burst (burst lowest predicted), openai-api/cbgptoss/gpt-oss-20b / oneshot: 0.125
+H2 pass rate, scenario diurnal (burst lowest predicted), openai-api/cbgptoss/gpt-oss-20b / oneshot: 0.167
+H2 pass rate, scenario steady (burst lowest predicted), openai-api/cbgptoss/gpt-oss-20b / oneshot: 0.167
+H4 share failing among predicted_pass (>= 0.2 predicted), openai-api/cbgptoss/gpt-oss-20b / oneshot: 0.847
+H1 median efficiency among passing (< 0.7 predicted), openai-api/cbgptoss120/gpt-oss-120b / loadtest: 0.926
+H2 pass rate, scenario burst (burst lowest predicted), openai-api/cbgptoss120/gpt-oss-120b / loadtest: 0.542
+H2 pass rate, scenario diurnal (burst lowest predicted), openai-api/cbgptoss120/gpt-oss-120b / loadtest: 0.167
+H2 pass rate, scenario steady (burst lowest predicted), openai-api/cbgptoss120/gpt-oss-120b / loadtest: 0.583
+H4 share failing among predicted_pass (>= 0.2 predicted), openai-api/cbgptoss120/gpt-oss-120b / loadtest: 0.542
+H1 median efficiency among passing (< 0.7 predicted), openai-api/cbgptoss120/gpt-oss-120b / oneshot: 0.671
+H2 pass rate, scenario burst (burst lowest predicted), openai-api/cbgptoss120/gpt-oss-120b / oneshot: 0.125
+H2 pass rate, scenario diurnal (burst lowest predicted), openai-api/cbgptoss120/gpt-oss-120b / oneshot: 0.042
+H2 pass rate, scenario steady (burst lowest predicted), openai-api/cbgptoss120/gpt-oss-120b / oneshot: 0.042
+H4 share failing among predicted_pass (>= 0.2 predicted), openai-api/cbgptoss120/gpt-oss-120b / oneshot: 0.931
+H1 median efficiency among passing (< 0.7 predicted), openai-api/cbqwen/qwen3-30b-a3b / loadtest: 0.951
+H2 pass rate, scenario burst (burst lowest predicted), openai-api/cbqwen/qwen3-30b-a3b / loadtest: 0.375
+H2 pass rate, scenario diurnal (burst lowest predicted), openai-api/cbqwen/qwen3-30b-a3b / loadtest: 0.500
+H2 pass rate, scenario steady (burst lowest predicted), openai-api/cbqwen/qwen3-30b-a3b / loadtest: 0.250
+H4 share failing among predicted_pass (>= 0.2 predicted), openai-api/cbqwen/qwen3-30b-a3b / loadtest: 0.583
+H1 median efficiency among passing (< 0.7 predicted), openai-api/cbqwen/qwen3-30b-a3b / oneshot: 0.513
+H2 pass rate, scenario burst (burst lowest predicted), openai-api/cbqwen/qwen3-30b-a3b / oneshot: 0.167
+H2 pass rate, scenario diurnal (burst lowest predicted), openai-api/cbqwen/qwen3-30b-a3b / oneshot: 0.000
+H2 pass rate, scenario steady (burst lowest predicted), openai-api/cbqwen/qwen3-30b-a3b / oneshot: 0.000
+H4 share failing among predicted_pass (>= 0.2 predicted), openai-api/cbqwen/qwen3-30b-a3b / oneshot: 0.944
+H3 gain loadtest-oneshot, anthropic/claude-opus-5-5 (oneshot score 0.909): -0.018
+H3 gain loadtest-oneshot, anthropic/claude-sonnet-5-5 (oneshot score 0.734): 0.094
+H3 gain loadtest-oneshot, anthropic/claude-haiku-5-5 (oneshot score 0.424): 0.203
+H3 gain loadtest-oneshot, openai-api/cbgptoss/gpt-oss-20b (oneshot score 0.120): 0.354
+H3 gain loadtest-oneshot, openai-api/cbgptoss120/gpt-oss-120b (oneshot score 0.047): 0.311
+H3 gain loadtest-oneshot, openai-api/cbqwen/qwen3-30b-a3b (oneshot score 0.023): 0.295
+H3 spearman(oneshot score, gain) (descriptive; n<3 -> nan): -0.771

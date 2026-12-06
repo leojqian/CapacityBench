@@ -1,0 +1,6 @@
+extra log skipped: 2026-12-05T21-05-20-00-00_capacitybench_kaCqCqEATnvpaMJDHGeAak.eval: model openai-api/cbgptoss120/gpt-oss-120b (filtered out)
+extra log skipped: 2026-12-05T21-05-20-00-00_capacitybench_6EEwZwe4gustzszThwy36m.eval: model openai-api/cbgptoss120/gpt-oss-120b (filtered out)
+720 answers (576 pre-registered)
+delta=90: oracles re-solved in 163 s
+delta=45: oracles re-solved in 174 s
+EXIT 0

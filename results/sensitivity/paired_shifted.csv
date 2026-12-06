@@ -1,0 +1,5 @@
+hypothesis,mode,delta_ms,model_a,model_b,n_tasks,diff,ci_lo,ci_hi,ci_excludes_0,p_value
+H5,loadtest,90,anthropic/claude-opus-5-5,anthropic/claude-haiku-5-5,8,-0.142841,-0.38373,0.0731335,0,0.228
+H5,oneshot,90,anthropic/claude-opus-5-5,anthropic/claude-haiku-5-5,8,-0.143371,-0.351356,0.017543,0,0.12
+H5,loadtest,45,anthropic/claude-opus-5-5,anthropic/claude-haiku-5-5,15,-0.00942085,-0.174155,0.15578,0,0.92
+H5,oneshot,45,anthropic/claude-opus-5-5,anthropic/claude-haiku-5-5,15,0.149558,-0.0687527,0.394423,0,0.214

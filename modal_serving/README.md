@@ -62,3 +62,12 @@ CB_BASE_URL=<base>/v1 CB_API_KEY=$KEY python modal_serving/smoke.py <served-mode
 ```bash
 modal app stop capacitybench-vllm      # or scripts/modal_teardown.sh
 ```
+
+## gpt-oss-120b (separate app `capacitybench-vllm-big`, added after the freeze)
+
+`modal_serving/vllm_app_big.py`: `openai/gpt-oss-120b` @ `b5c939de8f754692c1647ca79fbf85e8c1e70f8a`, one H100, vLLM 0.34.0,
+`--max-model-len 32768 --gpu-memory-utilization 0.95 --max-num-batched-tokens 2048 --tool-call-parser openai --enable-auto-tool-choice`.
+Deploy: `modal run modal_serving/vllm_app_big.py::prefetch` (about 18 min, once), then `modal deploy modal_serving/vllm_app_big.py`.
+Stop: `modal app stop capacitybench-vllm-big`. Inspect: `openai-api/cbgptoss120/gpt-oss-120b` with
+`CBGPTOSS120_BASE_URL` (`https://<workspace>--capacitybench-vllm-big-gptoss120-serve.us-east.modal.run/v1`) and `CBGPTOSS120_API_KEY`.
+While the container is cold Modal answers 303; use a client that follows redirects.

@@ -16,15 +16,15 @@ Both costs are means over the same 5 held-out traces. In code the numerator is `
 
 ## 1. Read in this order
 
-**At the event (2026-12-05, from 15:15):** read [`docs/team-brief.md`](docs/team-brief.md) first. It gives the current status, who does what, and the extra rules for the rest of the event.
+**At the event (2026-12-05, from 15:15):** read [`docs/process/team-brief.md`](docs/process/team-brief.md) first. It gives the current status, who does what, and the extra rules for the rest of the event.
 
 | # | File | Role |
 |---|---|---|
 | 1 | `AGENTS.md` (this file) | How to work here |
 | 2 | [`docs/thesis.md`](docs/thesis.md) | **The spec.** It defines the simulator's behaviour, targets, grid, oracle, scoring and hypotheses. If the plan and the thesis disagree, the thesis wins: flag the conflict, don't pick silently. |
-| 3 | [`docs/superpowers/plans/2026-12-05-capacitybench.md`](docs/superpowers/plans/2026-12-05-capacitybench.md) | **The build plan.** Read *Global Constraints*, *Review Focus* and *Shared interfaces* in full, then your own task. |
+| 3 | [`docs/process/plan.md`](docs/process/plan.md) | **The build plan.** Read *Global Constraints*, *Review Focus* and *Shared interfaces* in full, then your own task. |
 | 4 | [`docs/explainer.md`](docs/explainer.md) | Optional: a plain-language walkthrough for orientation. It is not normative; if it disagrees with the thesis or plan, they win. |
-| 5 | [`reports/AI frontier evals hackathon ideas.md`](reports/AI%20frontier%20evals%20hackathon%20ideas.md) | Optional background: the 2026 evals landscape, and why we chose this project |
+| 5 | [`docs/process/reports/AI frontier evals hackathon ideas.md`](docs/process/reports/AI%20frontier%20evals%20hackathon%20ideas.md) | Optional background: the 2026 evals landscape, and why we chose this project |
 
 **Ignore:**
 - any other copy of the plan, for example under `~/.claude/plans/`. Those are stale drafts.
@@ -119,15 +119,22 @@ Each of these holds up the benchmark's validity. A "simplification" here quietly
 
 These work once the relevant task has landed.
 
+Use Python 3.11 (the scored run used 3.11.12). The commands below assume the venv is activated (`source .venv/bin/activate`).
+
 ```bash
-.venv/bin/pip install -e .                       # after Task 1 adds pyproject.toml (the venv is Python 3.14)
-.venv/bin/pytest -q                              # whole suite; must be green before any merge
-python -m capacitybench.generate --n 24 --seed 0 --out data/tasks.jsonl
+uv venv -p 3.11 .venv
+uv pip install --python .venv/bin/python -r requirements-lock.txt   # the exact versions of the scored run
+uv pip install --python .venv/bin/python -e '.[dev]'                # with plain pip: .venv/bin/pip install -r requirements-lock.txt && .venv/bin/pip install -e '.[dev]'
+pytest                                           # whole suite; must be green before any merge (-q is already in addopts)
 python -m capacitybench.generate --check data/tasks.jsonl
 python -m capacitybench.grade --tasks data/tasks.jsonl --answers answers.jsonl --out results.jsonl
-inspect eval capacitybench/inspect_task.py -T mode=oneshot --model anthropic/claude-haiku-5-5 --limit 2
+inspect eval capacitybench/inspect_task.py -T mode=oneshot --model anthropic/claude-haiku-5-5 --limit 2   # 2 tasks × 3 epochs (the default) = 6 samples
 bash scripts/run_all.sh && python analysis/report.py logs/
+# Do not run after frozen-v1 (it refuses without --force): how data/tasks.jsonl was made
+# python -m capacitybench.generate --n 24 --seed 0 --out data/tasks.jsonl
 ```
+
+A fresh clone of `impl/capacitybench` (2aa4118) ran these steps green on 2026-12-05: install from the lock, 194 tests passed, the `data/tasks.jsonl` sha256 and 360 trace hashes matched, a live Haiku eval scored in both modes, and `report.py` reproduced the result CSVs byte for byte. `scripts/run_all.sh` end to end and the Modal-served models were not run from a clone.
 
 ## 9. Editing the docs
 

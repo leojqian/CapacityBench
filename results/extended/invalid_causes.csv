@@ -1,0 +1,28 @@
+model,mode,cause,count
+anthropic/claude-haiku-5-5,oneshot,"max_batch_size=2 is not one of [1, 4, 16, 32]",1
+anthropic/claude-haiku-5-5,oneshot,"max_batch_size=8 is not one of [1, 4, 16, 32]",3
+anthropic/claude-haiku-5-5,oneshot,"max_containers=2 is not one of [4, 8, 16]",1
+anthropic/claude-haiku-5-5,oneshot,"min_containers=3 is not one of [0, 1, 2, 4]",1
+anthropic/claude-sonnet-5-5,oneshot,"min_containers=3 is not one of [0, 1, 2, 4]",2
+openai-api/cbgptoss/gpt-oss-20b,loadtest,"max_batch_size=8 is not one of [1, 4, 16, 32]",1
+openai-api/cbgptoss/gpt-oss-20b,loadtest,no submission,4
+openai-api/cbgptoss/gpt-oss-20b,oneshot,"max_batch_size=2 is not one of [1, 4, 16, 32]",7
+openai-api/cbgptoss/gpt-oss-20b,oneshot,"max_batch_size=8 is not one of [1, 4, 16, 32]",10
+openai-api/cbgptoss/gpt-oss-20b,oneshot,"max_containers=2 is not one of [4, 8, 16]",2
+openai-api/cbgptoss/gpt-oss-20b,oneshot,"min_containers=6 is not one of [0, 1, 2, 4]",2
+openai-api/cbgptoss/gpt-oss-20b,oneshot,no submission,1
+openai-api/cbgptoss120/gpt-oss-120b,loadtest,"max_batch_size=8 is not one of [1, 4, 16, 32]",1
+openai-api/cbgptoss120/gpt-oss-120b,loadtest,"max_containers=2 is not one of [4, 8, 16]",1
+openai-api/cbgptoss120/gpt-oss-120b,loadtest,"no JSON object with a ""config"" key found in the answer",2
+openai-api/cbgptoss120/gpt-oss-120b,loadtest,no submission,4
+openai-api/cbgptoss120/gpt-oss-120b,oneshot,invalid answer fields: config.scaledown_window_s: Field required; config.scaleddown_window_s: Extra inputs are not permi,2
+openai-api/cbgptoss120/gpt-oss-120b,oneshot,"max_batch_size=2 is not one of [1, 4, 16, 32]",2
+openai-api/cbgptoss120/gpt-oss-120b,oneshot,"max_batch_size=8 is not one of [1, 4, 16, 32]",5
+openai-api/cbgptoss120/gpt-oss-120b,oneshot,"max_containers=1 is not one of [4, 8, 16]",5
+openai-api/cbgptoss120/gpt-oss-120b,oneshot,"max_containers=12 is not one of [4, 8, 16]",1
+openai-api/cbgptoss120/gpt-oss-120b,oneshot,"max_containers=2 is not one of [4, 8, 16]",8
+openai-api/cbgptoss120/gpt-oss-120b,oneshot,"max_containers=3 is not one of [4, 8, 16]",1
+openai-api/cbqwen/qwen3-30b-a3b,loadtest,error:context_length,2
+openai-api/cbqwen/qwen3-30b-a3b,loadtest,"max_batch_size=8 is not one of [1, 4, 16, 32]",1
+openai-api/cbqwen/qwen3-30b-a3b,loadtest,"max_containers=2 is not one of [4, 8, 16]",1
+openai-api/cbqwen/qwen3-30b-a3b,loadtest,no submission,3
