@@ -2,7 +2,7 @@ export default function Navbar() {
   return (
 <header className="nav wrap">
 <a className="brand" href="#">
-<span className="logo" aria-hidden="true">▥</span> CapacityBench<span className="beta">EVAL / 01</span>
+<img src="/icon.svg" width={30} height={30} className="shrink-0" alt="" /> CapacityBench<span className="beta">EVAL / 01</span>
 </a>
 <nav aria-label="Main navigation">
 <a href="#challenge">Simulator</a>
