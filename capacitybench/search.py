@@ -371,7 +371,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     tasks = list(read_jsonl(a.tasks))
-    slots = load_slots(a.slots) if a.slots else None
+    from capacitybench import generate_v2 as g2
+
+    # --slots is a v2 path: the v2b cell map, (slot_index - 400) % 48 (slots.py defaults are 200/24 until Task 7)
+    slots = load_slots(a.slots, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS) if a.slots else None
     jobs = [(t, a.budget, a.reps, tasks, slots) for t in tasks]
     with ProcessPoolExecutor(max_workers=a.workers) as ex:
         rows = [r for rs in ex.map(_run, jobs) for r in rs]
