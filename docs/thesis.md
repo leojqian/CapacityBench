@@ -669,6 +669,8 @@ Update this table at each gate, and keep the history.
 - 24 tasks give wide confidence intervals.
 - Agents get no code execution in the main modes.
 
+**v2 follow-up.** The v2 study (96 tasks in 24 slot clusters, six models) is pre-registered in [`docs/v2/preregistration.md`](v2/preregistration.md), together with the v1 results it builds on. Its results will be reported against that document, not in this section.
+
 **Judging criteria map:**
 
 | Criterion | How CapacityBench meets it |
