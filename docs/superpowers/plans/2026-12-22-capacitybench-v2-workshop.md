@@ -654,8 +654,8 @@ git commit -m "feat: v2 analysis (headroom gain, ranking stability, dev-trace po
 - [ ] **Step 2: Write `models_v2.txt`.** Copy the 4 lines of `models.txt`, plus the Sonnet 5.5 and gpt-oss-120b lines from `models_extra.txt`, with identical flags. The header must contain `# frozen with data/v2/tasks.jsonl at tag frozen-v2` and the line `# H5: anthropic/claude-opus-5-5 vs anthropic/claude-haiku-5-5`, in the format `report.read_h5_pair` parses.
 
 - [ ] **Step 3: Rehearse the dry run.**
-  - `TASKS=data/v2/tasks.jsonl LIMIT=2 EPOCHS=1 MODELS_FILE=models_v2.txt MODELS_FILTER=haiku LOG_DIR=/tmp/v2-pilot bash scripts/run_all.sh`.
-  - Then `python analysis/v2_report.py /tmp/v2-pilot --tasks data/v2/tasks.jsonl --baselines results/v2/search_baselines.csv --out /tmp/v2-pilot-out`.
+  - `TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl LIMIT=2 EPOCHS=1 MODELS_FILE=models_v2.txt MODELS_FILTER=haiku LOG_DIR=/tmp/v2-pilot bash scripts/run_all.sh`.
+  - Then `python analysis/v2_report.py /tmp/v2-pilot --tasks data/v2/tasks.jsonl --baselines results/v2/search_baselines.csv --slots data/v2/generation_log.jsonl --epochs 1 --out /tmp/v2-pilot-out` (a 2-task pilot fails the 96-task coverage rule at the default `--epochs 3`, and every model is then excluded).
   - **This spends API credit** (2 tasks × 2 modes × Haiku, cents). Ask the user for the go-ahead first.
   - Expected: both commands exit 0, and `report_output.txt` lists V1–V8 with values or "n/a (pilot)".
 
@@ -681,11 +681,10 @@ After the user merges, ask for the go-ahead to create and push the tag: `git tag
   - Add Modal vLLM serving: 3 open-weight models × H100 hours, from the v1 run's duration × 4.
   - Present the estimate to the user and wait for an explicit go-ahead.
 - [ ] **Step 2: Deploy the open-weight servers** as in `modal_serving/README.md`, with `timeout=` set.
-- [ ] **Step 3: Run.** `TASKS=data/v2/tasks.jsonl MODELS_FILE=models_v2.txt EPOCHS=3 LOG_DIR=logs-v2 bash scripts/run_all.sh`. Expected: `[run_all] done (fail=0)`. Rerun any failed model alone with `MODELS_FILTER`, and record the rerun in the deviations table.
+- [ ] **Step 3: Run.** `TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl MODELS_FILE=models_v2.txt EPOCHS=3 LOG_DIR=logs-v2 bash scripts/run_all.sh` (the command in prereg section 1). Expected: `[run_all] done (fail=0)`. Rerun a failed (model, mode) alone with `MODELS_FILTER=<model> MODES=<mode>`, only as prereg section 7 allows, name the new log with `--allow-extra-log` in the analysis, and record the rerun in the deviations table.
 - [ ] **Step 4: Tear down.** `bash scripts/modal_teardown.sh && modal app list`. Expected: no `capacitybench-*` app with containers running.
 - [ ] **Step 5: Analyse.**
-  - `python analysis/v2_report.py logs-v2 --tasks data/v2/tasks.jsonl --baselines results/v2/search_baselines.csv --out results/v2`.
-  - `python analysis/sensitivity.py logs-v2 --tasks data/v2/tasks.jsonl --models-file models_v2.txt --deltas 0 45 --out results/v2/sensitivity`, for V2. The Δ = 0 control must reproduce every score exactly, as in v1; the CLI already stops otherwise.
+  - Run the commands of prereg section 8 exactly, in its order: `sensitivity.py ... --deltas 0 45 --shift-target` first (V2's input; the Δ = 0 control must reproduce every score exactly, and the CLI stops otherwise), then `v2_report.py ... --slots data/v2/generation_log.jsonl --sens-pertask results/v2/sensitivity/pertask_shifted.csv --prices data/v2/prices.json --out results/v2/report`, then `robust_regrade.py`, then the prompt-variant runs and `variant_compare.py`.
   - `sensitivity.py` hard-codes the v1 model order (`ORDER`) and `EXTRA_MODEL`. Before running, add `--models-file PATH`: its model strings, in file order, replace `ORDER`, and the H5 pair is read from the file's `# H5:` header, as `report.read_h5_pair` already does. Add one test, `test_models_file_sets_order_and_h5`, to `tests/test_sensitivity.py`. Without the flag, the CLI behaves as today.
 - [ ] **Step 6: Commit the results** (not the logs, which are gitignored).
 

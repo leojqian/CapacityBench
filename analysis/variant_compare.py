@@ -1,0 +1,135 @@
+"""Prompt-variant comparison (docs/v2/preregistration.md section 6.2). No LLM; reads Inspect logs only.
+
+The subset is the 24 tasks with replicate index 0, `(slot_index - 200) // 24 == 0` in their accepted
+generation-log row: one task per slot cluster. Per variant V in --variant-logs and per (model, mode) present and
+admitted in both the variant-0 logs and the variant-V logs:
+  - variant_diffs.csv: variant-V minus variant-0 mean score over the subset (epochs averaged within each task),
+    with a slot-cluster t interval (24 clusters of one task; `v2_report.paired_diff_dict`, `cluster_t_ci`);
+  - variant_tau.csv: per mode, Kendall tau-a between the variant-0 and variant-V orderings of those models by
+    mean score on the subset (`v2_report.kendall_tau`: a pair ordered the same way counts +1, the opposite way
+    -1, a tie in either ordering 0; divided by the number of pairs).
+Each log directory is checked as v2_report checks it (harness, task file, variant, one successful log per
+(model, mode) unless --allow-extra-log), and each (model, mode) must cover the subset x 3 epochs with at most
+2% infrastructure errors (v2_report.admission_rows); excluded ones are listed in variant_admission.csv.
+
+Usage:
+  python analysis/variant_compare.py logs-v2 --variant-logs 1=logs-v2-variant1 2=logs-v2-variant2 \\
+      --tasks data/v2/tasks.jsonl --slots data/v2/generation_log.jsonl --out results/v2/variants
+It also writes results/v2/variants/subset_tasks.jsonl (the 24 lines of --tasks, unchanged), the `--tasks` file
+of the per-variant v2_report runs.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE.parent))
+sys.path.insert(0, str(_HERE))
+
+import numpy as np  # noqa: E402
+
+import v2_report as V  # noqa: E402
+
+report = V.report
+
+
+def subset_ids(generation_log) -> list[str]:
+    """Accepted tasks with replicate index 0, sorted by cluster."""
+    rows = [json.loads(ln) for ln in Path(generation_log).read_text().splitlines() if ln.strip()]
+    keep = [(int(r["slot_index"]) - 200, r["task_id"]) for r in rows if r.get("accepted")]
+    return [t for k, t in sorted(keep) if k // 24 == 0]
+
+
+def write_subset(tasks_path, generation_log, out_path) -> int:
+    ids = set(subset_ids(generation_log))
+    lines = [ln for ln in Path(tasks_path).read_text().splitlines() if ln.strip() and json.loads(ln)["task_id"] in ids]
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    Path(out_path).write_text("".join(ln + "\n" for ln in lines))
+    return len(lines)
+
+
+def variant_rows(base: list[dict], variants: dict[int, list[dict]], task_ids, clusters: dict[str, str]):
+    """(diff rows, tau rows); see the module docstring."""
+    keep = set(task_ids)
+    diffs, taus = [], []
+    for v in sorted(variants):
+        var = variants[v]
+        for mode in sorted({r["mode"] for r in base} | {r["mode"] for r in var}):
+            models = sorted({r["model"] for r in base if r["mode"] == mode} & {r["model"] for r in var if r["mode"] == mode})
+            m0, mv = [], []
+            for m in models:
+                a = {t: x for t, x in report.task_means(var, m, mode, "score").items() if t in keep}
+                b = {t: x for t, x in report.task_means(base, m, mode, "score").items() if t in keep}
+                d = V.paired_diff_dict(a, b)
+                mean, lo, hi = V.cluster_t_ci(d, clusters)
+                diffs.append(dict(variant=v, model=m, mode=mode, n_tasks=len(d), n_clusters=len(V.cluster_means(d, clusters)),
+                                  variant_mean=V._mean(a), base_mean=V._mean(b), diff=mean, ci_lo=lo, ci_hi=hi))
+                m0.append(V._mean(b))
+                mv.append(V._mean(a))
+            taus.append(dict(variant=v, mode=mode, n_models=len(models),
+                             kendall_tau_a=V.kendall_tau(np.array(m0), np.array(mv)) if len(models) > 1 else float("nan")))
+    return diffs, taus
+
+
+def _load(d, variant: int, tasks_path, allow: set[str], ids: list[str], epochs: int):
+    from _logs import load_samples
+
+    refused = V.check_logs([d], variant, False, tasks_path, allow_extra=allow)
+    if refused:
+        raise SystemExit(f"refusing {d} (variant {variant}):\n  " + "\n  ".join(refused))
+    recs = [r for r in load_samples(d) if r["task_id"] in set(ids)]
+    adm = V.admission_rows(recs, ids, epochs)
+    return V.admit(recs, adm), [dict(variant=variant, **r) for r in adm]
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("base_logs", help="variant-0 log directory (logs-v2)")
+    ap.add_argument("--variant-logs", nargs="+", required=True, metavar="V=DIR")
+    ap.add_argument("--tasks", default="data/v2/tasks.jsonl")
+    ap.add_argument("--slots", default="data/v2/generation_log.jsonl")
+    ap.add_argument("--allow-extra-log", action="append", default=[], metavar="FILE")
+    ap.add_argument("--epochs", type=int, default=3)
+    ap.add_argument("--out", default="results/v2/variants")
+    a = ap.parse_args(argv)
+    spec = {}
+    for s in a.variant_logs:
+        k, sep, d = s.partition("=")
+        if not sep or not k.isdigit() or int(k) == 0:
+            ap.error(f"--variant-logs takes V=DIR with V >= 1, got {s!r}")
+        spec[int(k)] = d
+    from capacitybench import slots as S
+
+    ids = subset_ids(a.slots)
+    sl = S.load_slots(a.slots)
+    clusters = {t: S.cluster_of(t, sl) for t in ids}
+    if len(ids) != 24 or len(set(clusters.values())) != 24:
+        raise SystemExit(f"the variant subset must be 24 tasks in 24 clusters; found {len(ids)}")
+    allow = set(a.allow_extra_log)
+    base, adm = _load(a.base_logs, 0, a.tasks, allow, ids, a.epochs)
+    variants = {}
+    for v, d in sorted(spec.items()):
+        variants[v], av = _load(d, v, a.tasks, allow, ids, a.epochs)
+        adm += av
+    diffs, taus = variant_rows(base, variants, ids, clusters)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    write_subset(a.tasks, a.slots, out / "subset_tasks.jsonl")
+    V._write(out / "variant_diffs.csv", ["variant", "model", "mode", "n_tasks", "n_clusters", "variant_mean",
+                                         "base_mean", "diff", "ci_lo", "ci_hi"], diffs)
+    V._write(out / "variant_tau.csv", ["variant", "mode", "n_models", "kendall_tau_a"], taus)
+    V._write(out / "variant_admission.csv", ["variant", "model", "mode", "n_expected", "n_present", "n_infra_errors",
+                                             "n_model_errors", "infra_error_rate", "admitted", "reason"], adm)
+    with open(out / "variant_tau.csv", newline="") as f:
+        for r in csv.DictReader(f):
+            print(f"variant {r['variant']} {r['mode']}: Kendall tau-a vs variant 0 = {r['kendall_tau_a']} "
+                  f"(n_models={r['n_models']})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

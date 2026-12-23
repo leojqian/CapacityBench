@@ -1199,7 +1199,7 @@ def main(argv=None) -> int:
                          "each use is a Deviations row")
     ap.add_argument("--epochs", type=int, default=3, help="epochs every admitted (model, mode) must cover (default 3)")
     ap.add_argument("--reps", type=int, default=report.N_BOOT,
-                    help="bootstrap replicates (V1 CI, V2-V5 cluster-bootstrap CIs, max-T, rank intervals)")
+                    help="bootstrap replicates (V1 CI, max-T intervals and rank sets; the sign-flip test is exact)")
     a = ap.parse_args(argv)
     if a.workers > slack.MAX_WORKERS:
         ap.error(f"at most {slack.MAX_WORKERS} workers (shared machine)")
