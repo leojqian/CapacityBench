@@ -96,3 +96,45 @@ Low-rate-branch tasks (19) score 0.942; high-branch tasks (77) score 0.851.
 |---|---|---|
 | M1 reference family (completes lever b) | a member keeps its GPU and batch even when 16 containers cannot serve the peak | if `peak / (0.7 μ) > 16` at the member's batch, the member moves to batch 32; if still > 16, to the fastest GPU at batch 32 |
 | M2 max_containers (plan table: raise the upper `peak_mult`; slow the synthetic profiles instead of raising the cap) | `peak_mult` (3, 12); embed-large latency T4 21.0, L4 17.5, A100 12.6; rerank-xl T4 4.06, L4 4.64, A100 3.77 | `peak_mult` (3, 15); synthetic latency factors × 1.25 (embed-large T4 26.25, L4 21.875, A100 15.75; rerank-xl T4 5.075, L4 5.8, A100 4.7125). One L4 container is then ~26 rps, and 15× stays under the 400 rps cap. |
+
+**Result.** `dev2` (seed 1002, fingerprint `6af7582dfa3e`, head `0ed106b`). Wall 774 s, 196 attempts: 89 rejected at the screen, most with grid pass fraction 0; 3 at validation; 2 at baselines. 96/96 slots were filled, with 1 substitution.
+
+| R5 metric | value | threshold | verdict |
+|---|---|---|---|
+| template_probe mean | 0.830 (pass 0.896) | ≤ 0.60 | FAIL |
+| fixed template mean | 0.376 | ≤ 0.30 | FAIL |
+| wait_ms ≠ 0 | 0.260 | ≥ 0.25 | PASS |
+| buffer_containers ≠ 0 | 0.198 | ≥ 0.25 | FAIL |
+| max_containers ≠ 4 | 0.135 | ≥ 0.25 | FAIL |
+| scaledown_window_s ≠ 10 | 0.115 | ≥ 0.25 | FAIL |
+| GPU T4 / L4 / A100 | 0.135 / 0.604 / 0.260 | ≥ 0.15 each | FAIL (T4) |
+| distinct oracle configs | 51 | ≥ 40 | PASS |
+| generate --check | 0 | 0 | PASS |
+
+template_probe mean by stratum:
+- scenario: burst 0.765, diurnal 0.865, steady 0.861;
+- profile: embed-large 0.860, embed-small 0.860, rerank-large 0.891, rerank-xl 0.711;
+- tightness: 0.6 0.832, 0.8 0.936, 1.0 0.840, 1.5 0.709.
+
+**Reading.**
+- M1 worked as intended. Targets tightened (steady slow-profile targets are now 0.8–3.6 s instead of up to 25 s), and the screen rejects many more tight draws (grid pass fraction 0).
+- max_containers ≠ 4 moved the wrong way (0.146 → 0.135). The explanation: on the slow profiles, one A100 container at batch 32 is ~2.9 L4 containers (75 / 68 rps). Four A100 containers therefore cover peaks up to ~300 rps, and the oracle takes A100 with max 4 (11 of 48 slow-profile oracles).
+- The fast profiles score 0.86–0.89 for the template, and their oracles are mostly L4 or T4 at batch 32, wait 0, max 4, scaledown 10. Half the set sits near 0.9 whatever the slow profiles do, so the slow profiles alone cannot bring the mean to 0.60.
+- On embed-small, the two waiting reference members (wait 20 and 50) add 20–50 ms to latencies of 12–90 ms, which loosens the targets.
+
+**Decision.** Not frozen; continue.
+
+## Round 3
+
+**Hypothesis.**
+- If A100 is only ~2× an L4 container on the synthetic profiles, then four A100 containers cover ~8 L4 units, so peaks above ~200 rps need more than 4 containers on every GPU. A100 also costs ~1.5× L4 per unit of throughput, so L4 oracles with max > 4 become common. The template, capped at max 4, has to fall back to four A100 containers or fail.
+- If high-branch targets come only from wait-0 members, targets tighten on the fast profiles. Batch-32 template configs at high load then fail p95 more often.
+
+**Changes, old → new (2 mechanisms).**
+
+| Mechanism | Old | New |
+|---|---|---|
+| M-A GPU speed of the synthetic profiles (plan table "GPU share" lever, in the L4 direction) | A100 latency factor: embed-large 15.75, rerank-xl 4.7125 (A100 ≈ 2.9× L4 throughput) | embed-large 22.8, rerank-xl 6.38 (A100 ≈ 2.0× L4 throughput at batch 32) |
+| M-B reference draw | high branch: uniform over 4 members (two with wait > 0) | the family is the 3 plan members (mid,16,0,1,0); (cheapest,32,50,0,1) waiting; (fastest,4,0,2,1). High-branch tasks draw from the two wait-0 members; low-rate tasks use the waiting member. The (mid,32,20,1,1) member is dropped. |
+
+**Ruling on the step size.** The plan table's A100 step is ±0.1 on the latency factor. Round 2's measurement showed that a 0.1 step cannot move the four-A100 coverage (~300 rps) below the peak range, so this round sets the ratio directly to 2.0. Recorded as a deviation from the table's step size.
