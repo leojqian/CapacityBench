@@ -293,3 +293,12 @@ No round reached all_pass. Tuning stops here, without a sixth round, for two rea
 Best round by template_probe: `dev5` (0.735, 3 of 11 metrics passing: wait, distinct, check). Best by passing metrics: `dev1` (wait and distinct pass, 4 of 11 with check; template_probe 0.869). The table of every round is in `rounds.jsonl` and in the lane report.
 
 Not frozen: `V2B_SEED` is not set, and Tasks 7 (scored draw) and 8 (baselines and oracle verification) are not started, since both need a frozen generator.
+
+## Unblocked (owner rulings, 2026-12-23) and round 6 setup
+
+The owner chose a longer horizon plus a higher rate cap for the fast profiles. The structural block above stands as the reason for these changes.
+
+- **Ruling: v2b tasks use `TrafficSpec.horizon_s = 600` (was 300)** — the scaledown block is structural, since 12–27 s cold starts in a 300 s horizon keep a cold first burst above 5% of requests — *cost if wrong:* simulation and oracle time roughly double, and agents see a 600 s horizon. Unchanged: schema.py's default (300), sim, oracle, grade, traffic semantics, the 60 s warm-up and every v1 file.
+- **Ruling: per-profile rate cap = min(`peak_mult[1]` × unit_rps(profile), `rate_cap_rps` = 1200 rps)** — at 400 rps a fast profile's top peak was under one L4 container, so the template was right. At 1200, rerank-large's top peak needs ~8 L4 (~10 T4) containers at batch 32 and embed-small's ~2 L4 (~3.4 T4). The slow profiles' range is unchanged (scale 1, top ~390 rps) — *cost if wrong:* oracle solve time rises with rate × horizon. The round-5 worst case was 705 s at ≤ 400 rps × 300 s, so up to ~6× that is possible on fast-profile tasks. The probe measures it before any round.
+- **Ruling: burst durations scale with the horizon, (15, 45) → (30, 90)** — the time to serve a burst should grow with the horizon so that the cold part of the first burst can fall under 5% — *cost if wrong:* longer burst tasks cost more to simulate; gaps (5–98 s) and troughs (5–98 s) stay as in round 5, so the 60 and 180 s windows still bridge them.
+- Probe before round 6: `devx2` (tightness 1.0, the 4 profiles × 3 shapes, 12 attempts) through generate's real per-attempt path. The result goes below.

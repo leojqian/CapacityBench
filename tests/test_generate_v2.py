@@ -169,6 +169,33 @@ def test_peak_scale_only_where_the_cap_binds():
         assert s == min(1.0, g2.PARAMS.rate_cap_rps / (g2.PARAMS.peak_mult[1] * g2.unit_rps(gp)))
 
 
+def test_v2_traffic_uses_the_600s_horizon():
+    """Ruling (2026-12-23, owner): v2b traces are 600 s; TrafficSpec's default (300, v1) is unchanged."""
+    assert g2.HORIZON_S == 600 and TrafficSpec.model_fields["horizon_s"].default == 300
+    rng = np.random.default_rng(5)
+    for prof in g2.PROFILES_V2:
+        gp = g2.load_v2_profiles()[prof]
+        for sc in g2.SCENARIOS:
+            for low in (False, True):
+                tr, _ = g2.draw_traffic_v2(rng, sc, gp, g2.PARAMS, low=low)
+                assert tr.horizon_s == 600
+                assert all(s0 + d <= 600 for s0, d in tr.bursts)
+
+
+def test_rate_cap_binds_only_on_fast_profiles():
+    """Per-profile cap = min(peak_mult[1] x unit_rps, rate_cap_rps): the slow profiles keep their full peak
+    range (scale 1), the fast ones are scaled to the compute ceiling and still need several containers."""
+    P = g2.PARAMS
+    gps = g2.load_v2_profiles()
+    for prof in ("embed-large", "rerank-xl"):
+        assert g2.peak_scale(gps[prof], P) == 1.0
+    for prof in ("embed-small", "rerank-large"):
+        gp = gps[prof]
+        top = P.peak_mult[1] * g2.unit_rps(gp) * g2.peak_scale(gp, P)
+        assert g2.peak_scale(gp, P) < 1 and abs(top - P.rate_cap_rps) < 1e-6
+        assert top / (32000 / gp["T4"].latency_ms[32]) > 3  # the top peak needs > 3 T4 containers at batch 32
+
+
 def test_unit_and_batch1_rps_use_the_median_gpu():
     gp = g2.load_v2_profiles()["rerank-large"]  # batch-32 latencies: A100 96.8 < L4 213.0 < T4 348.5
     assert g2.unit_rps(gp) == 32000 / gp["L4"].latency_ms[32] and g2.batch1_rps(gp) == 1000 / gp["L4"].latency_ms[1]
@@ -184,7 +211,7 @@ def test_burst_gaps_in_range_and_inside_horizon():
         b = tr.bursts
         assert branch == "high" and tr.kind == "burst"
         assert 2 <= len(b) <= P.burst_n[1] and all(P.burst_dur_s[0] <= d <= P.burst_dur_s[1] for _, d in b)
-        assert b[-1][0] + b[-1][1] <= 300 and 5 <= b[0][0] <= 60 and 0.0 <= tr.base_rps <= 0.2
+        assert b[-1][0] + b[-1][1] <= g2.HORIZON_S and 5 <= b[0][0] <= 60 and 0.0 <= tr.base_rps <= 0.2
         assert all(P.gap_s[0] <= s2 - (s1 + d1) <= P.gap_s[1] for (s1, d1), (s2, _) in zip(b, b[1:]))
         n_seen.add(len(b))
     assert len(n_seen) >= 3 and max(n_seen) == P.burst_n[1]
@@ -364,7 +391,7 @@ def test_v2params_validation():
     with pytest.raises(ValueError):
         g2.V2Params(low_rate_mult=(0.0, 2.0))
     with pytest.raises(ValueError):
-        g2.V2Params(burst_dur_s=(15, 200))  # no room for 2 bursts inside 300 s
+        g2.V2Params(burst_dur_s=(15, 300))  # no room for 2 bursts inside the 600 s horizon
     with pytest.raises(ValueError):
         g2.V2Params(rate_cap_rps=0)
     g2.V2Params()  # the defaults are valid

@@ -68,7 +68,9 @@ def main_slots_v2b(replicates: int = REPLICATES, namespace: str = "v2b") -> list
 # ---------------------------------------------------------------- the v2 sampler
 
 BURST_FIRST_START_S = (5, 60)
-HORIZON_S = TrafficSpec.model_fields["horizon_s"].default
+# Ruling (2026-12-23, owner): v2b traces are 600 s (v1: TrafficSpec default 300, unchanged), so a long scaledown
+# window can pay: the cold part of the first burst can fall under 5% of measured requests.
+HORIZON_S = 600
 
 
 def _trough_cap_s(mult: float) -> float:
@@ -81,11 +83,11 @@ class V2Params:
     """Tunable sampler parameters (Task 6 tunes them on development namespaces only). Ranges are inclusive."""
 
     peak_mult: tuple[float, float] = (3.0, 15.0)  # peak = mult x one container's throughput, log-uniform (round 2: 12 -> 15)
-    rate_cap_rps: float = 400.0  # compute cap: top of the scaled peak range (round 1: 1200 -> 400)
+    rate_cap_rps: float = 1200.0  # per profile, the top peak is min(peak_mult[1] x unit_rps, this) (r1: 400; r6: 1200)
     low_rate_frac: float = 0.25  # steady and diurnal: share of low-rate, loose-latency tasks
     low_rate_mult: tuple[float, float] = (0.5, 2.0)  # low-rate top = mult x batch1_rps, log-uniform (round 1)
     burst_n: tuple[int, int] = (3, 6)  # round 4: (2, 4) -> (3, 5); round 5: -> (3, 6)
-    burst_dur_s: tuple[int, int] = (15, 45)
+    burst_dur_s: tuple[int, int] = (30, 90)  # round 6: (15, 45) x 2 with the 600 s horizon
     gap_s: tuple[float, float] = (5, 98)  # idle gap between bursts, log-uniform (round 4: 10-200 -> 5-140; round 5: -> 5-98)
     burst_base_rps: tuple[float, float] = (0.0, 0.2)
     trough_s: tuple[float, float] = (5, 98)  # diurnal: s per period below one container's rate (rounds 4-5: 10-200 -> 5-140 -> 5-98)
@@ -198,23 +200,24 @@ def draw_traffic_v2(rng: np.random.Generator, scenario: str, gpus: dict[str, Gpu
             # meet p95 (tuning probe, round 1). Capped like the high branch.
             top = round(min(gen._log_uniform(rng, *params.low_rate_mult) * batch1_rps(gpus), cap), 2)
             if scenario == "steady":
-                return TrafficSpec(kind="steady", base_rps=top), "low_rate"
+                return TrafficSpec(kind="steady", horizon_s=HORIZON_S, base_rps=top), "low_rate"
             base = round(top * float(rng.uniform(*LOW_RATE_DIURNAL_BASE_FRAC)), 2)
-            return TrafficSpec(kind="diurnal", base_rps=base, peak_rps=top), "low_rate"
+            return TrafficSpec(kind="diurnal", horizon_s=HORIZON_S, base_rps=base, peak_rps=top), "low_rate"
         mult = gen._log_uniform(rng, *params.peak_mult)
         top = round(min(mult * unit, cap), 2)
         if scenario == "steady":
-            return TrafficSpec(kind="steady", base_rps=top), "high"
+            return TrafficSpec(kind="steady", horizon_s=HORIZON_S, base_rps=top), "high"
         # Trough width w: the rate is below theta = unit (= peak / mult) for w seconds per period. w is drawn
         # up to the widest trough that keeps base >= 0, so the drawn width is the real one.
         w = float(rng.uniform(params.trough_s[0], min(params.trough_s[1], _trough_cap_s(mult))))
         q = (1 - math.cos(math.pi * w / HORIZON_S)) / 2
         base = round(max(0.0, (unit - q * top) / (1 - q)), 2)
-        return TrafficSpec(kind="diurnal", base_rps=base, peak_rps=top), "high"
+        return TrafficSpec(kind="diurnal", horizon_s=HORIZON_S, base_rps=base, peak_rps=top), "high"
     if scenario == "burst":
         base = round(float(rng.uniform(*params.burst_base_rps)), 3)
         peak = round(min(gen._log_uniform(rng, *params.peak_mult) * unit, cap), 2)
-        return TrafficSpec(kind="burst", base_rps=base, peak_rps=peak, bursts=_bursts(rng, params, HORIZON_S)), "high"
+        return TrafficSpec(kind="burst", horizon_s=HORIZON_S, base_rps=base, peak_rps=peak,
+                           bursts=_bursts(rng, params, HORIZON_S)), "high"
     raise ValueError(f"unknown scenario {scenario!r}")
 
 
