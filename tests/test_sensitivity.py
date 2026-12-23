@@ -195,3 +195,13 @@ def test_shift_target_zero_not_first_is_an_error(tmp_path, capsys):
     with pytest.raises(SystemExit) as e:
         sensitivity.main([str(tmp_path), "--shift-target", "--deltas", "45", "0", "--out", str(tmp_path / "o")])
     assert e.value.code == 2 and "0 must be the first delta" in capsys.readouterr().err
+
+
+def test_validate_oracles_counts_validation_passes_and_feasible_excludes_failures(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    o = sensitivity._solve_one((t, 0.0, False, True))
+    assert o["oracle"] is not None and isinstance(o["validation_passes"], int) and 0 <= o["validation_passes"] <= 5
+    assert sensitivity._solve_one((t, 0.0, False, False))["validation_passes"] is None  # not asked: not checked
+    solved = {"ok": dict(oracle=o["oracle"], validation_passes=4), "weak": dict(oracle=o["oracle"], validation_passes=3),
+              "unchecked": dict(oracle=o["oracle"], validation_passes=None), "none": dict(oracle=None, validation_passes=None)}
+    assert sensitivity.feasible_ids(solved) == ["ok", "unchecked"]

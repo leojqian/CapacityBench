@@ -86,15 +86,6 @@ def test_cluster_t_ci_one_cluster_is_nan_interval():
     assert m == 1.5 and math.isnan(lo) and math.isnan(hi)
 
 
-def test_cluster_bootstrap_ci_deterministic_and_brackets_mean():
-    rng = np.random.default_rng(2)
-    diffs = {f"t{i}": float(rng.normal(0.3, 0.2)) for i in range(48)}
-    clusters = {f"t{i}": f"s{i % 12}" for i in range(48)}
-    a = v2.cluster_bootstrap_ci(diffs, clusters, reps=500, seed=3)
-    b = v2.cluster_bootstrap_ci(diffs, clusters, reps=500, seed=3)
-    assert a == b and a[1] < a[0] < a[2]
-
-
 def test_tost_rejects_inside_margin_only():
     rng = np.random.default_rng(3)
     cl = {f"t{i}": f"s{i}" for i in range(40)}
@@ -266,7 +257,7 @@ def test_v1_skips_replicates_with_undefined_fixed_stratum():
     assert v["fixed_strata"] == ["m|oneshot"] and v["skipped"] > 100
 
 
-def test_v3_secondary_interval_is_cluster_bootstrap_not_task_bootstrap():
+def test_v3_line_reports_exact_cluster_sign_flip_not_a_bootstrap():
     # 6 clusters x 3 tasks; the within-cluster spread makes the task and cluster bootstraps differ
     rng = np.random.default_rng(3)
     clusters, recs, base = {}, [], []
@@ -285,11 +276,8 @@ def test_v3_secondary_interval_is_cluster_bootstrap_not_task_bootstrap():
     a = v2.report.task_means(recs, "anthropic/claude-opus-5-5", "loadtest", "score")
     b = v2.report.task_means(base, "baseline:plan_probe", "n/a", "score")
     d = v2.paired_diff_dict(a, b)
-    _, lo, hi = v2.cluster_bootstrap_ci(d, clusters, reps=500)
-    assert f"secondary slot-cluster bootstrap CI [{lo:+.3f}, {hi:+.3f}]" in line
-    _, tlo, thi = v2.report.bootstrap_ci(list(d.values()))
-    assert (round(tlo, 3), round(thi, 3)) != (round(lo, 3), round(hi, 3))
-    assert "task-bootstrap" not in line
+    assert f"exact slot-cluster sign-flip p={v2.sign_flip_p(d, clusters):.4f}" in line
+    assert "registered p: t" in line and "bootstrap" not in line
 
 
 def test_confirmatory_block_verdicts_and_holm():
@@ -376,22 +364,6 @@ def test_main_lists_skipped_incomplete_logs(tmp_path, monkeypatch):
     text = (out / "report_output.txt").read_text()
     assert "Incomplete logs skipped (model, mode, status): anthropic/claude-opus-5-5 loadtest error" in text
     assert "placeholder" not in text and "computed in code by the registered decision rule" in text
-
-
-def test_rank_interval_bounds_are_floor_and_ceil():
-    rng = np.random.default_rng(9)
-    cl = {f"t{i}": f"s{i}" for i in range(10)}
-    ts = {m: {t: float(rng.normal(mu, 0.3)) for t in cl} for m, mu in (("A", 0.5), ("B", 0.52), ("C", 0.4))}
-    models, labels, C = v2._score_matrix(ts, cl)
-    r = np.random.default_rng(0)
-    rb = np.array([v2._ranks(x) for x in C[r.integers(0, len(labels), size=(200, len(labels)))].mean(axis=1)])
-    hi_b = np.percentile(rb[:, models.index("B")], 97.5)
-    assert 1 < hi_b < 2  # fractional: int() truncation would give 1
-    ri = {x["model"]: x for x in v2.rank_intervals(ts, cl, reps=200, seed=0)}
-    for j, m in enumerate(models):
-        assert ri[m]["rank_lo"] == math.floor(np.percentile(rb[:, j], 2.5))
-        assert ri[m]["rank_hi"] == math.ceil(np.percentile(rb[:, j], 97.5))
-    assert ri["B"]["rank_hi"] == 2
 
 
 def test_clustered_paired_drops_stale_holm_when_cluster_p_is_nan():
@@ -727,3 +699,80 @@ def test_v2_with_too_few_feasible_clusters_enters_holm_as_not_testable():
     t2 = "\n".join(block)
     assert "WARNING" not in t2 and "V2: estimate=+0.000 raw p=1.0000 (one-sided) Holm p=1.0000" in t2
     assert "verdict=not testable (6 feasible clusters < 7)" in t2 and t2.count("verdict=confirmed") == 3
+
+
+# ---- pre-tag rank 7: exact sign-flip, floor/ceiling rule, max-T tilt, rank sets
+
+def _brute_sign_flip(cm, side):
+    import itertools
+    obs = sum(cm)
+    n = 0
+    for s in itertools.product((1, -1), repeat=len(cm)):
+        v = sum(a * b for a, b in zip(s, cm))
+        n += (abs(v) >= abs(obs) - 1e-12) if side == "two-sided" else (v >= obs - 1e-12)
+    return n / 2 ** len(cm)
+
+
+def test_sign_flip_p_is_exact():
+    rng = np.random.default_rng(12)
+    for g in (3, 9, 12):
+        cm = [float(x) for x in rng.normal(0.1, 0.3, size=g)]
+        diffs = {f"t{i}_{k}": cm[i] for i in range(g) for k in range(2)}
+        cl = {t: t.split("_")[0] for t in diffs}
+        for side in ("two-sided", "greater"):
+            assert v2.sign_flip_p(diffs, cl, side) == pytest.approx(_brute_sign_flip(cm, side), abs=1e-15), (g, side)
+    pos = {f"t{i}": 0.1 + i for i in range(24)}
+    own = {t: t for t in pos}
+    assert v2.sign_flip_p(pos, own, "greater") == 2.0 ** -24 and v2.sign_flip_p(pos, own) == 2.0 ** -23
+    assert v2.sign_flip_p({t: 0.0 for t in pos}, own) == 1.0
+    assert math.isnan(v2.sign_flip_p({}, {}))
+
+
+def test_floor_ceiling_rule_switches_registered_p_to_sign_flip():
+    cl = {f"t{i}": f"s{i}" for i in range(10)}
+    floor = {t: 0.0 for t in cl}
+    floor.update(t0=0.2, t1=0.4, t2=0.1)  # 7 of 10 cluster means exactly 0
+    mid = {t: 0.3 + 0.01 * i for i, t in enumerate(cl)}
+    assert v2.at_bound(floor, cl) and not v2.at_bound(mid, cl)
+    assert v2.at_bound({t: 1.0 for t in cl}, cl)
+    line, est, p = v2._paired_line("X", mid, floor, cl)
+    assert p == v2.sign_flip_p(v2.paired_diff_dict(mid, floor), cl) and "registered p: exact sign-flip" in line
+    line2, _e, p2 = v2._paired_line("Y", mid, {t: v - 0.1 for t, v in mid.items()}, cl)
+    assert "registered p: t" in line2 and "sign-flip p=" in line2 and "bootstrap" not in line2
+
+
+def test_maxt_degenerate_replicates_are_not_set_to_zero():
+    # one column is constant in all but one cluster: many bootstrap replicates have zero SE for it
+    G = 12
+    clusters = {f"t{i}": f"s{i}" for i in range(G)}
+    rng = np.random.default_rng(1)
+    dm = {"A": {t: float(rng.normal(0.2, 0.3)) for t in clusters}, "B": {t: (1.0 if t == "t0" else 0.0) for t in clusters}}
+    # a replicate with zero bootstrap SE is studentised by the full-sample SE instead of being set to t* = 0
+    t = v2._studentise(np.array([[0.1, 1.0, 0.5]]), np.array([0.1, 0.5, 0.5]), np.array([[0.0, 0.0, 0.2]]),
+                       np.array([0.1, 0.25, 0.1]))
+    assert t.tolist() == [[0.0, 2.0, 0.0]]
+    rows = {r["model"]: r for r in v2.maxt_intervals(dm, clusters, reps=500, seed=0)}
+    idx = np.random.default_rng(0).integers(0, G, size=(500, G))  # the old rule (t* = 0) on the same draws
+    _m, _l, C = v2._cluster_matrix(dm, clusters)
+    Cb = C[idx]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        old = np.abs(Cb.mean(axis=1) - C.mean(axis=0)) / (Cb.std(axis=1, ddof=1) / math.sqrt(G))
+    old = float(np.quantile(np.where(np.isfinite(old), old, 0.0).max(axis=1), 0.95))
+    se = C.std(axis=0, ddof=1) / math.sqrt(G)
+    new = v2._studentise(Cb.mean(axis=1), C.mean(axis=0), Cb.std(axis=1, ddof=1) / math.sqrt(G), se)
+    assert rows["A"]["crit"] == pytest.approx(float(np.quantile(new.max(axis=1), 0.95))) and rows["A"]["crit"] >= old
+    const = {"A": dm["A"], "C": {t: 0.25 for t in clusters}}  # zero full-sample SE: excluded from the max
+    rc = {r["model"]: r for r in v2.maxt_intervals(const, clusters, reps=500, seed=0)}
+    assert rc["C"]["ci_lo"] == rc["C"]["ci_hi"] == pytest.approx(0.25) and math.isfinite(rc["A"]["crit"])
+
+
+def test_rank_sets_from_simultaneous_pairwise_intervals():
+    rng = np.random.default_rng(5)
+    clusters = {f"t{i}": f"s{i % 24}" for i in range(96)}
+    ts = {m: {t: float(rng.normal(mu, 0.1)) for t in clusters} for m, mu in (("A", 0.0), ("B", 0.5), ("C", 0.52), ("D", 1.0))}
+    ri = {r["model"]: r for r in v2.rank_intervals(ts, clusters, reps=400, seed=0)}
+    assert (ri["D"]["rank"], ri["D"]["rank_lo"], ri["D"]["rank_hi"]) == (1, 1, 1)
+    assert (ri["A"]["rank"], ri["A"]["rank_lo"], ri["A"]["rank_hi"]) == (4, 4, 4)
+    assert ri["B"]["rank_lo"] == 2 and ri["B"]["rank_hi"] == 3 and ri["C"]["rank_lo"] == 2 and ri["C"]["rank_hi"] == 3
+    pw = {(r["model_a"], r["model_b"]): r for r in v2.pairwise_maxt(ts, clusters, reps=400, seed=0)}
+    assert pw[("B", "C")]["ci_lo"] < 0 < pw[("B", "C")]["ci_hi"] and pw[("A", "D")]["ci_hi"] < 0

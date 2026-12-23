@@ -82,16 +82,36 @@ def per_item_non_increasing(task: TaskSpec) -> bool:
 # ---------------------------------------------------------------- oracle re-solve
 
 def _solve_one(args) -> dict:
-    task, delta, shift = args
+    """args = (task, delta, shift[, validate]). validate: also run the re-solved oracle on the task's validation
+    seeds (full simulations), the acceptance check every frozen oracle passed (generate.accept step 3)."""
+    task, delta, shift, *rest = args
+    validate = bool(rest and rest[0])
     p = perturb(task, delta, shift_target=shift)
     exhaustive = not per_item_non_increasing(p)  # pruned bound unsafe: fall back (never triggered so far)
     t0 = time.time()
     res = solve(p, workers=1, exhaustive=exhaustive)
-    return dict(task_id=task.task_id, delta=delta, oracle=res, exhaustive=exhaustive, wall_s=time.time() - t0)
+    vp = None
+    if validate and res is not None:
+        from capacitybench.generate import _evaluate, _trace_ok
+
+        vp = sum(_trace_ok(p, r) for r in _evaluate(p, res.config, p.validation_seeds))
+    return dict(task_id=task.task_id, delta=delta, oracle=res, exhaustive=exhaustive, wall_s=time.time() - t0,
+                validation_passes=vp)
 
 
-def solve_all(tasks: list[TaskSpec], delta: float, workers: int, shift: bool = False) -> dict[str, dict]:
-    items = [(t, delta, shift) for t in tasks]
+MIN_VALIDATION_PASSES = 4  # of 5, as in task acceptance
+
+
+def feasible_ids(solved: dict[str, dict]) -> list[str]:
+    """Tasks whose re-solved oracle exists and, when it was validated, passes >= 4 of 5 validation seeds: a
+    perturbed task with a weak oracle is treated like an infeasible one (dropped), never graded against."""
+    return sorted(t for t, o in solved.items() if o["oracle"] is not None
+                  and (o.get("validation_passes") is None or o["validation_passes"] >= MIN_VALIDATION_PASSES))
+
+
+def solve_all(tasks: list[TaskSpec], delta: float, workers: int, shift: bool = False,
+              validate: bool = False) -> dict[str, dict]:
+    items = [(t, delta, shift, validate) for t in tasks]
     if workers > 1:
         with Pool(workers) as pool:
             out = pool.map(_solve_one, items, chunksize=1)
@@ -253,13 +273,18 @@ ORACLE_COLS = (["task_id", "delta_ms", "infeasible", "changed"] + KNOBS
                   "exhaustive", "wall_s"])
 
 
+VALIDATION_COLS = ["validation_passes", "validated"]  # appended to ORACLE_COLS only for a validated (v2) run
+
+
 def oracle_rows(tasks: list[TaskSpec], solved: dict[float, dict]) -> list[dict]:
     rows = []
     for delta, by in sorted(solved.items()):
+        ok = set(feasible_ids(by))
         for t in tasks:
             o = by[t.task_id]
             res = o["oracle"]
             row = dict(task_id=t.task_id, delta_ms=delta, infeasible=res is None,
+                       validation_passes=o.get("validation_passes"), validated=t.task_id in ok,
                        changed=None if res is None else res.config != t.oracle.config,
                        frozen_heldout_cost_usd=t.oracle.heldout_cost_usd, exhaustive=o["exhaustive"],
                        wall_s=o["wall_s"])
@@ -339,10 +364,13 @@ def write_md(path: Path, summary, paired, orows, deltas, wall, notes, shifted: b
         inf = [r["task_id"] for r in rs if r["infeasible"]]
         ch = [r["task_id"] for r in rs if r["changed"]]
         ex = [r["task_id"] for r in rs if r["exhaustive"]]
+        weak = [r["task_id"] for r in rs if not r["infeasible"] and r.get("validated") is False]
         L.append(f"- **{d:g} ms:** {len(inf)} of {len(rs)} tasks infeasible (no grid config passes on >= 4 of 5 "
                  f"oracle seeds){': ' + ', '.join(inf) if inf else ''}; {len(ch)} of {len(rs) - len(inf)} feasible "
                  f"oracles changed config{': ' + ', '.join(ch) if ch else ''}."
                  + (f" Exhaustive search used for {', '.join(ex)}." if ex else "")
+                 + (f" {len(weak)} feasible oracle(s) pass fewer than 4 of 5 validation seeds and are dropped like "
+                    f"infeasible tasks: {', '.join(weak)}." if weak else "")
                  + f" Re-solve wall time {wall[d]:.0f} s.")
     L += ["", "Infeasible tasks are excluded from every score at that overhead (all models alike).", "",
           f"{h} Scores (pre-registered models and modes)", "",
@@ -424,6 +452,8 @@ def main(argv=None) -> int:
 
     import v2_report  # refuses non-v2 logs when --tasks is a v2 task file; v1 usage is unchanged
     v2_report.require_v2_logs([a.logs] + ([a.extra_logs] if a.extra_logs else []), a.tasks, a.variant)
+    # v2 (prereg section 3): a re-solved oracle counts only if it passes >= 4 of 5 validation seeds; v1 unchanged
+    validate = v2_report.is_v2_tasks(a.tasks)
 
     order, h5 = load_models_file(a.models_file) if a.models_file else (ORDER, ORDER[:2])
 
@@ -453,11 +483,11 @@ def main(argv=None) -> int:
     base_pass: dict = {(r["model"], r["mode"], r["task_id"], r["epoch"]): r["logged_passed"] for r in records}
     for d in a.deltas:
         t0 = time.time()
-        solved[d] = solve_all(tasks, d, a.workers, a.shift_target)
+        solved[d] = solve_all(tasks, d, a.workers, a.shift_target, validate)
         wall[d] = time.time() - t0
         print(f"delta={d:g}: oracles re-solved in {wall[d]:.0f} s", file=sys.stderr)
-        feas = {tid: with_oracle(perturb(by_id[tid], d, shift_target=a.shift_target), o["oracle"])
-                for tid, o in solved[d].items() if o["oracle"] is not None}
+        feas = {tid: with_oracle(perturb(by_id[tid], d, shift_target=a.shift_target), solved[d][tid]["oracle"])
+                for tid in feasible_ids(solved[d])}
         graded = regrade_all([r for r in records if r["task_id"] in feas], feas, a.workers)
         if d == 0.0:
             bad_orc = [t.task_id for t in tasks if solved[d][t.task_id]["oracle"] is None
@@ -485,7 +515,7 @@ def main(argv=None) -> int:
         orows = oracle_rows(tasks, solved)
         write_csv(out / f"sensitivity{sfx}.csv", SUMMARY_COLS, summary)
         write_csv(out / f"paired{sfx}.csv", PAIRED_COLS, paired)
-        write_csv(out / f"oracles{sfx}.csv", ORACLE_COLS, orows)
+        write_csv(out / f"oracles{sfx}.csv", ORACLE_COLS + (VALIDATION_COLS if validate else []), orows)
         # per-task mean score (over epochs) on the tasks feasible at this delta; read by v2_report for V2
         write_csv(out / f"pertask{sfx}.csv", PERTASK_COLS, pertask)
         notes = [f"Pre-registered logs: `{repo_path(a.logs)}` (later log wins per sample, as in report.py)."]

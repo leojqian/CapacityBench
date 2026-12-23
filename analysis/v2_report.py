@@ -7,7 +7,7 @@ Usage:
       [--variant V] [--allow-v1-logs] [--prices prices.json] [--epochs 3] [--allow-extra-log FILE ...]
 
 Writes summary.csv, paired_diffs.csv, baselines.csv, headroom.csv, stability.csv, ranking.csv, metrics.csv,
-tokens.csv, maxt.csv, v1_strata.csv, dev_percentile.csv, slack.csv and report_output.txt (the V1-V8 lines;
+tokens.csv, maxt.csv, pairwise_maxt.csv, admission.csv, v1_strata.csv, dev_percentile.csv, slack.csv and report_output.txt (the V1-V8 lines;
 the V2-V5 verdicts are computed in code by the registered decision rule, `confirmatory_block`).
 
 Inference unit = slot cluster. Epochs, baseline reps and the replicate tasks of a slot are averaged
@@ -284,15 +284,54 @@ def cluster_t_ci(diffs_by_task: dict[str, float], clusters: dict[str, str], alph
     return m, lo, hi
 
 
-def cluster_bootstrap_ci(diffs_by_task: dict[str, float], clusters: dict[str, str], alpha: float = 0.05,
-                         reps: int = report.N_BOOT, seed: int = report.SEED) -> tuple[float, float, float]:
-    """Percentile bootstrap over cluster means (clusters resampled with replacement)."""
+SIGN_FLIP_EXACT_MAX = 40  # exact enumeration (meet in the middle, 2 x 2**20 sums) up to this many clusters
+SIGN_FLIP_MC_REPS = 200_000  # seeded Monte Carlo beyond it (never reached by the registered 24-cluster design)
+
+
+def _half_sums(x: np.ndarray) -> np.ndarray:
+    """All 2**len(x) signed sums of x (each element +x or -x)."""
+    s = np.zeros(1)
+    for v in x:
+        s = np.concatenate([s + v, s - v])
+    return s
+
+
+def sign_flip_p(diffs_by_task: dict[str, float], clusters: dict[str, str], side: str = "two-sided",
+                seed: int = report.SEED) -> float:
+    """Randomisation test of H0: the paired cluster-mean differences are symmetric about 0. Every cluster's sign
+    is flipped independently; p = share of the 2**G sign vectors whose sum is at least as extreme as the observed
+    one (side "greater": sum >= observed; "two-sided": |sum| >= |observed|). Exact for G <= SIGN_FLIP_EXACT_MAX,
+    so no seed enters; seeded Monte Carlo (with the observed vector counted) beyond it."""
     cm = np.array(list(cluster_means(diffs_by_task, clusters).values()), float)
-    if len(cm) == 0:
-        return (float("nan"),) * 3
-    rng = np.random.default_rng(seed)
-    b = cm[rng.integers(0, len(cm), size=(reps, len(cm)))].mean(axis=1)
-    return float(cm.mean()), float(np.percentile(b, 100 * alpha / 2)), float(np.percentile(b, 100 * (1 - alpha / 2)))
+    g = len(cm)
+    if g == 0:
+        return float("nan")
+    obs = float(cm.sum())
+    eps = 1e-12 * max(1.0, float(np.abs(cm).sum()))
+    if side == "two-sided" and abs(obs) <= eps:
+        return 1.0
+    if g > SIGN_FLIP_EXACT_MAX:
+        rng = np.random.default_rng(seed)
+        sums = (rng.choice((-1.0, 1.0), size=(SIGN_FLIP_MC_REPS, g)) * cm).sum(axis=1)
+        hit = (sums >= obs - eps) if side == "greater" else (np.abs(sums) >= abs(obs) - eps)
+        return float((1 + hit.sum()) / (1 + SIGN_FLIP_MC_REPS))
+    h = g // 2
+    a, b = _half_sums(cm[:h]), np.sort(_half_sums(cm[h:]))
+
+    def at_least(thr: float) -> int:  # number of (sa, sb) with sa + sb >= thr
+        return int((len(b) - np.searchsorted(b, thr - a - eps, side="left")).sum())
+
+    if side == "greater":
+        n = at_least(obs)
+    else:
+        n = at_least(abs(obs)) + int(np.searchsorted(b, -abs(obs) - a + eps, side="right").sum())
+    return n / 2.0 ** g
+
+
+def at_bound(vals: dict[str, float], clusters: dict[str, str]) -> bool:
+    """Floor/ceiling rule: at least half of the arm's cluster means are exactly 0 or exactly 1."""
+    cm = list(cluster_means(vals, clusters).values())
+    return bool(cm) and 2 * sum(v in (0.0, 1.0) for v in cm) >= len(cm)
 
 
 def paired_diff_dict(a: dict[str, float], b: dict[str, float]) -> dict[str, float]:
@@ -330,9 +369,11 @@ def interaction_v2(a0: dict, b0: dict, a45: dict, b45: dict, clusters: dict[str,
     m, lo, hi, p, g = _cluster_t(d, clusters, alpha)
     p1 = float("nan") if math.isnan(p) else (p / 2 if m > 0 else 1 - p / 2)
     tp, tr = tost(g45, clusters) if shared else (float("nan"), False)
+    sf1 = sign_flip_p(d, clusters, "greater") if shared else float("nan")
+    bound = any(at_bound({t: arm[t] for t in shared}, clusters) for arm in (a0, b0, a45, b45)) if shared else False
     return dict(n_tasks=len(shared), n_clusters=g, gap0=_mean(g0), gap45=_mean(g45), diff=m, ci_lo=lo, ci_hi=hi,
-                p_two_sided=p, p_one_sided=p1, tost_p=tp, tost_equivalent=tr,
-                boot=cluster_bootstrap_ci(d, clusters, alpha, reps=reps) if shared else (float("nan"),) * 3,
+                p_two_sided=p, p_one_sided=p1, tost_p=tp, tost_equivalent=tr, sign_flip_p_one_sided=sf1,
+                at_bound=bound, p_registered=sf1 if bound else p1,
                 gap45_ci=cluster_t_ci(g45, clusters, alpha) if shared else (float("nan"),) * 3)
 
 
@@ -344,11 +385,21 @@ def _cluster_matrix(diffs_by_model: dict[str, dict[str, float]], clusters: dict[
     return models, labels, np.array([[c[l] for c in cms] for l in labels], float).reshape(len(labels), len(models))
 
 
+def _studentise(mb: np.ndarray, mean: np.ndarray, sb: np.ndarray, se: np.ndarray) -> np.ndarray:
+    """|t*| per replicate (rows) and column. A replicate with zero bootstrap SE is studentised by the full-sample
+    SE instead (setting it to 0 would bias the critical value down); a column with zero full-sample SE is
+    excluded from the max (returned as 0: its interval is the point, whatever the critical value)."""
+    den = np.where(sb > 0, sb, se)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = np.abs(mb - mean) / den
+    return np.where((se > 0) & np.isfinite(t), t, 0.0)
+
+
 def maxt_intervals(diffs_by_model: dict[str, dict[str, float]], clusters: dict[str, str], alpha: float = 0.05,
                    reps: int = report.N_BOOT, seed: int = report.SEED) -> list[dict]:
-    """Simultaneous (max-T) intervals over clusters for several paired differences against a common
-    baseline: bootstrap the clusters jointly, studentise each model's mean, take the (1 - alpha) quantile
-    of max |t*| as the common critical value."""
+    """Simultaneous (max-T) intervals over clusters for several paired differences: bootstrap the clusters
+    jointly, studentise each column's mean (`_studentise`), take the (1 - alpha) quantile of max |t*| over the
+    columns with nonzero SE as the common critical value."""
     models, labels, C = _cluster_matrix(diffs_by_model, clusters)
     G = len(labels)
     if G < 2 or not models:
@@ -359,12 +410,8 @@ def maxt_intervals(diffs_by_model: dict[str, dict[str, float]], clusters: dict[s
     rng = np.random.default_rng(seed)
     idx = rng.integers(0, G, size=(reps, G))
     Cb = C[idx]  # reps x G x M
-    mb = Cb.mean(axis=1)
-    sb = Cb.std(axis=1, ddof=1) / math.sqrt(G)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        tstar = np.abs(mb - mean) / sb
-    tstar = np.where(np.isfinite(tstar), tstar, 0.0)
-    crit = float(np.quantile(tstar.max(axis=1), 1 - alpha))
+    tstar = _studentise(Cb.mean(axis=1), mean, Cb.std(axis=1, ddof=1) / math.sqrt(G), se)
+    crit = float(np.quantile(tstar.max(axis=1), 1 - alpha)) if (se > 0).any() else float("nan")
     tc = t_crit(G - 1, alpha)
     return [dict(model=m, n_clusters=G, diff=float(mean[j]), ci_lo=float(mean[j] - crit * se[j]),
                  ci_hi=float(mean[j] + crit * se[j]), crit=crit, single_lo=float(mean[j] - tc * se[j]),
@@ -385,20 +432,41 @@ def _ranks(means: np.ndarray) -> np.ndarray:
     return np.array([1 + int((means > x).sum()) for x in means])
 
 
+def pairwise_maxt(task_scores: dict[str, dict[str, float]], clusters: dict[str, str], alpha: float = 0.05,
+                  reps: int = report.N_BOOT, seed: int = report.SEED) -> list[dict]:
+    """Simultaneous (max-T) 95% intervals for every pairwise difference model_a - model_b (a < b by name) over
+    the tasks every model has, clusters bootstrapped jointly."""
+    models = sorted(task_scores)
+    tasks = sorted(set.intersection(*(set(task_scores[m]) for m in models))) if models else []
+    pairs = [(a, b) for i, a in enumerate(models) for b in models[i + 1:]]
+    diffs = {f"{i:06d}": {t: task_scores[a][t] - task_scores[b][t] for t in tasks} for i, (a, b) in enumerate(pairs)}
+    rows = {r["model"]: r for r in maxt_intervals(diffs, clusters, alpha, reps, seed)} if pairs and tasks else {}
+    return [dict(model_a=a, model_b=b, n_clusters=rows[k]["n_clusters"], diff=rows[k]["diff"], ci_lo=rows[k]["ci_lo"],
+                 ci_hi=rows[k]["ci_hi"], crit=rows[k]["crit"]) for k, (a, b) in zip(sorted(diffs), pairs) if k in rows]
+
+
 def rank_intervals(task_scores: dict[str, dict[str, float]], clusters: dict[str, str],
                    reps: int = report.N_BOOT, seed: int = report.SEED) -> list[dict]:
-    """Per model: point rank and 95% slot-bootstrap rank interval (clusters resampled)."""
+    """Per model: point rank and a simultaneous 95% rank set from the pairwise max-T intervals (Mogstad et al.):
+    rank_lo = 1 + #models significantly above it, rank_hi = M - #models significantly below it. Joint over all
+    models: with probability >= 95% every true rank lies in its set."""
     models, labels, C = _score_matrix(task_scores, clusters)
     G = len(labels)
     if G < 1:
         return []
-    rng = np.random.default_rng(seed)
-    mb = C[rng.integers(0, G, size=(reps, G))].mean(axis=1)  # reps x M
-    rb = np.array([_ranks(row) for row in mb])
+    above = {m: 0 for m in models}
+    below = {m: 0 for m in models}
+    for r in pairwise_maxt(task_scores, clusters, reps=reps, seed=seed):
+        if r["ci_lo"] > 0:  # a significantly above b
+            above[r["model_b"]] += 1
+            below[r["model_a"]] += 1
+        elif r["ci_hi"] < 0:
+            above[r["model_a"]] += 1
+            below[r["model_b"]] += 1
     pt = _ranks(C.mean(axis=0))
-    return [dict(model=m, mean_score=float(C[:, j].mean()), rank=int(pt[j]),
-                 rank_lo=int(math.floor(np.percentile(rb[:, j], 2.5))),
-                 rank_hi=int(math.ceil(np.percentile(rb[:, j], 97.5))), n_clusters=G) for j, m in enumerate(models)]
+    M = len(models)
+    return [dict(model=m, mean_score=float(C[:, j].mean()), rank=int(pt[j]), rank_lo=1 + above[m],
+                 rank_hi=M - below[m], n_clusters=G) for j, m in enumerate(models)]
 
 
 def kendall_tau(x: np.ndarray, y: np.ndarray) -> float:
@@ -612,14 +680,18 @@ def _fmt3(x) -> str:
 
 
 def _paired_line(label, a: dict, b: dict, clusters: dict[str, str], reps: int = report.N_BOOT):
-    """(report line, estimate, two-sided p); the secondary interval is the slot-cluster bootstrap."""
+    """(report line, estimate, registered two-sided p). The corroborating test is the exact cluster sign-flip;
+    under the floor/ceiling rule (either arm `at_bound` on the shared tasks) it is also the registered p."""
     d = paired_diff_dict(a, b)
     if not d:
         return f"{label}: n/a (no shared tasks)", float("nan"), float("nan")
     m, lo, hi, p, g = _cluster_t(d, clusters)
-    _, blo, bhi = cluster_bootstrap_ci(d, clusters, reps=reps)
-    return (f"{label}: diff={m:+.3f} slot-cluster t CI [{_fmt3(lo)}, {_fmt3(hi)}] p={p:.3f} (two-sided) "
-            f"n_tasks={len(d)} n_clusters={g}; secondary slot-cluster bootstrap CI [{_fmt3(blo)}, {_fmt3(bhi)}]"), m, p
+    sf = sign_flip_p(d, clusters)
+    bound = at_bound({t: a[t] for t in d}, clusters) or at_bound({t: b[t] for t in d}, clusters)
+    reg = sf if bound else p
+    which = "exact sign-flip (floor/ceiling rule)" if bound else "t"
+    return (f"{label}: diff={m:+.3f} slot-cluster t CI [{_fmt3(lo)}, {_fmt3(hi)}] t p={p:.3f} (two-sided) "
+            f"n_tasks={len(d)} n_clusters={g}; exact slot-cluster sign-flip p={sf:.4f}; registered p: {which}"), m, reg
 
 
 V2_MIN_CLUSTERS = 7  # fewer feasible clusters at +45 ms: V2 is not testable (prereg section 3); 2**-7 < 0.0125
@@ -709,10 +781,12 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
             L.append(f"V2 {mode} ({tag}) interaction gap(0)-gap(45) [{opus} - {haiku}]: diff={res['diff']:+.3f} "
                      f"slot-cluster t CI [{_fmt3(res['ci_lo'])}, {_fmt3(res['ci_hi'])}] one-sided p (predicted > 0)={res['p_one_sided']:.3f} "
                      f"gap0={res['gap0']:+.3f} gap45={res['gap45']:+.3f} n_tasks={res['n_tasks']} n_clusters={res['n_clusters']}; "
-                     f"secondary slot-cluster bootstrap CI [{_fmt3(res['boot'][1])}, {_fmt3(res['boot'][2])}]; "
-                     f"TOST gap45 within +-0.10: p={res['tost_p']:.3f} equivalent={res['tost_equivalent']}")
+                     f"exact slot-cluster sign-flip one-sided p={res['sign_flip_p_one_sided']:.4f}; registered p: "
+                     + ("exact sign-flip (floor/ceiling rule)" if res["at_bound"] else "t")
+                     + f"; TOST gap45 within +-0.10 (descriptive, low power): p={res['tost_p']:.3f} "
+                     f"equivalent={res['tost_equivalent']}")
             if mode == "oneshot":
-                confirm["V2"] = (res["diff"], res["p_one_sided"])
+                confirm["V2"] = (res["diff"], res["p_registered"])
     else:
         L.append("V2 interaction gap(0)-gap(45): n/a (no per-task sensitivity CSV or Opus/Haiku not both present)")
 
@@ -769,9 +843,10 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
             continue
         ri = rank_intervals(ts, clusters, reps=maxt_reps)
         tables.setdefault("ranking", []).extend(dict(mode=mode, **r) for r in ri)
+        tables.setdefault("pairwise_maxt", []).extend(dict(mode=mode, **r) for r in pairwise_maxt(ts, clusters, reps=maxt_reps))
         tau, tlo, thi = split_half_tau(ts, clusters)
         L.append(f"V7 {mode}: split-half Kendall tau over random halves of the clusters = {tau:.3f} [{tlo:.3f}, {thi:.3f}]; "
-                 "slot-bootstrap ranks " + ", ".join(f"{r['model'].split('/')[-1]} {r['rank']} [{r['rank_lo']}-{r['rank_hi']}]" for r in ri))
+                 "simultaneous 95% rank sets (pairwise max-T) " + ", ".join(f"{r['model'].split('/')[-1]} {r['rank']} [{r['rank_lo']}-{r['rank_hi']}]" for r in ri))
 
     # V8
     de = report.task_means(base_records, "baseline:dev_exhaustive", "n/a", "passed")
@@ -1206,7 +1281,7 @@ def main(argv=None) -> int:
     for r in rows:
         L.append(f"{r['model']} / {r['mode']}: n={r['n']} score={_fmt(r['mean_score'])} "
                  f"[{_fmt(r['score_ci_lo'])}, {_fmt(r['score_ci_hi'])}] pass={_fmt(r['pass_rate'])}")
-    metrics, ranking, maxt, strata = [], [], [], []
+    metrics, ranking, maxt, strata, pmaxt = [], [], [], [], []
     for name, keep in subsets:
         rec, bs, sr, se = _subset(records, base, srows, sens, keep)
         h = build_headlines(rec, bs, sr, clusters, se, v1_reps=a.reps, maxt_reps=a.reps, boot_reps=a.reps)
@@ -1215,12 +1290,14 @@ def main(argv=None) -> int:
         metrics += metric_rows(rec, clusters, name)
         ranking += [dict(subset=name, **r) for r in h.get("ranking", [])]
         maxt += [dict(subset=name, **r) for r in h.get("maxt", [])]
+        pmaxt += [dict(subset=name, **r) for r in h.get("pairwise_maxt", [])]
         strata += [dict(subset=name, **r) for r in h.get("v1_strata", [])]
     if not weak:
         L += ["", "Every task's oracle passes >= 4 of 5 held-out traces: the without-weak-oracle headlines equal the full ones."]
     _write(out / "metrics.csv", ["subset", "model", "mode", "metric", "n_tasks", "n_clusters", "value", "ci_lo", "ci_hi"], metrics)
     _write(out / "ranking.csv", ["subset", "mode", "model", "mean_score", "rank", "rank_lo", "rank_hi", "n_clusters"], ranking)
     _write(out / "maxt.csv", ["subset", "arm", "mode", "model", "n_clusters", "diff", "ci_lo", "ci_hi", "crit", "single_lo", "single_hi"], maxt)
+    _write(out / "pairwise_maxt.csv", ["subset", "mode", "model_a", "model_b", "n_clusters", "diff", "ci_lo", "ci_hi", "crit"], pmaxt)
     _write(out / "v1_strata.csv", ["subset", "stratum", "n", "rho", "used"], strata)
     (out / "report_output.txt").write_text("\n".join(L) + "\n")
     print("\n".join(L))
