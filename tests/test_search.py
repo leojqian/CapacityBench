@@ -65,9 +65,9 @@ def test_deterministic_given_seed(tiny_task_with_oracle, name):
     assert [c for c, _ in a] == [c for c, _ in b]
 
 def test_run_task_rows(tiny_task_with_oracle):
-    rows = search.run_task(tiny_task_with_oracle, budget=8, reps=2)
+    rows = search.run_task(tiny_task_with_oracle, budget=8, reps=2, others=[tiny_task_with_oracle])
     names = {r["baseline"] for r in rows}
-    assert names == {"random", "local", "tpe", "dev_exhaustive"}
+    assert names == {"random", "local", "tpe", "dev_exhaustive", "queueing", "constant"}
     assert sum(r["baseline"] == "random" for r in rows) == 2
     assert sum(r["baseline"] == "local" for r in rows) == 1
     for r in rows:

@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -123,14 +123,14 @@ def grade_config(task: TaskSpec, c: Config) -> GradeResult:
     return grade(task, json.dumps({"config": c.model_dump()}))
 
 
-def _row(task, baseline, rep, hist) -> dict:
-    c = choose(task, hist)
+def _row(task, baseline, rep, hist, probed: bool = True) -> dict:
+    c = choose(task, hist) if probed else hist[0][0]
     g = grade_config(task, c)
     return dict(task_id=task.task_id, baseline=baseline, rep=rep, config=json.dumps(c.model_dump()),
-                n_probes=len(hist), valid=g.valid, passed=g.passed, efficiency=g.efficiency, score=g.score)
+                n_probes=len(hist) if probed else 0, valid=g.valid, passed=g.passed, efficiency=g.efficiency, score=g.score)
 
 
-def run_task(task: TaskSpec, budget: int = 8, reps: int = 10) -> list[dict]:
+def run_task(task: TaskSpec, budget: int = 8, reps: int = 10, others: Sequence[TaskSpec] = ()) -> list[dict]:
     probe = dev_probe(task)
     rows = []
     for name in ("random", "tpe"):
@@ -139,12 +139,15 @@ def run_task(task: TaskSpec, budget: int = 8, reps: int = 10) -> list[dict]:
             rows.append(_row(task, name, rep, SEARCHERS[name](task, probe, budget, rng)))
     rows.append(_row(task, "local", 0, local_search(task, probe, budget)))
     rows.append(_row(task, "dev_exhaustive", 0, dev_exhaustive(task, probe)))
+    from capacitybench import analytic  # late import: analytic imports this module
+    for name, c in (("queueing", analytic.queueing_planner(task)), ("constant", analytic.constant_guess(task, others))):
+        rows.append(_row(task, name, 0, [(c, None)], probed=False))
     return rows
 
 
 def _run(args) -> list[dict]:
-    task, budget, reps = args
-    return run_task(task, budget, reps)
+    task, budget, reps, others = args
+    return run_task(task, budget, reps, others)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -155,7 +158,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
-    jobs = [(t, a.budget, a.reps) for t in read_jsonl(a.tasks)]
+    tasks = list(read_jsonl(a.tasks))
+    jobs = [(t, a.budget, a.reps, tasks) for t in tasks]
     with ProcessPoolExecutor(max_workers=a.workers) as ex:
         rows = [r for rs in ex.map(_run, jobs) for r in rs]
     rows.sort(key=lambda r: (r["task_id"], r["baseline"], r["rep"]))
