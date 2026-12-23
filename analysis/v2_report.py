@@ -779,14 +779,14 @@ FAMILY2 = (("W3", "two-sided"), ("W4", "two-sided"))
 GATE_LIMIT = shortcut_gate.GATE_LIMIT  # F2: Gamma <= 0.60 (shared with set_diagnostics)
 GATE_REPS, GATE_SEED = 2000, 0  # F3: cell bootstrap of Gamma
 SHORTCUT_FAMILY = shortcut_gate.SHORTCUT_FAMILY  # F1, defined once in capacitybench/shortcut_gate.py
-# Outside S and outside the gate, but reported (F1).
+# Outside S and outside the gate, but reported (F1): (member name, baselines-CSV name, role).
+_SEARCH = "comparator ladder (8-probe search)"
 OUTSIDE_GATE = (
-    ("plan_probe", "comparator ladder"), ("queueing_v2", "comparator ladder"), ("queueing", "comparator ladder"),
-    ("random", "comparator ladder (8-probe search)"), ("local", "comparator ladder (8-probe search)"),
-    ("tpe", "comparator ladder (8-probe search)"), ("tpe_warm", "comparator ladder (8-probe search)"),
-    ("local_rs", "comparator ladder (8-probe search)"), ("gpbo", "comparator ladder (8-probe search)"),
-    ("dev_exhaustive", "reference only (dev-trace search reference)"),
-    ("sibling", "diagnostic only (copies the same-cell replicate's oracle)"),
+    ("plan_probe", "plan_probe", "comparator ladder"), ("queueing_v2", "queueing_v2", "comparator ladder"),
+    ("queueing", "queueing", "comparator ladder"), ("random_search", "random", _SEARCH), ("local", "local", _SEARCH),
+    ("tpe", "tpe", _SEARCH), ("tpe_warm", "tpe_warm", _SEARCH), ("local_rs", "local_rs", _SEARCH),
+    ("gpbo", "gpbo", _SEARCH), ("dev_exhaustive", "dev_exhaustive", "reference only (dev-trace search reference)"),
+    ("sibling", "sibling", "diagnostic only (copies the same-cell replicate's oracle)"),
 )
 
 
@@ -797,6 +797,16 @@ def epoch_scores(records: list[dict], model: str, mode: str) -> dict[str, list[f
                     key=lambda r: (r["task_id"], r["epoch"])):
         acc.setdefault(r["task_id"], []).append(float(r["score"]))
     return acc
+
+
+def _g_interval(d: dict[str, float], D: float, clusters: dict[str, str], alpha: float = 0.05):
+    """(G, lo, hi): G = sum(d)/D, the ratio of sums, and the cell-cluster t interval's half-width x n/D centred on
+    it. On balanced cells this is exactly the registered interval x n/D; on unbalanced cells (a missing task) the
+    registered mean of cell means differs from the ratio of sums, and the interval follows G, not that mean."""
+    G = sum(d.values()) / D
+    _m, lo, hi, _p, _g = _cluster_t(d, clusters, alpha)
+    half = (hi - lo) / 2 * len(d) / D
+    return G, G - half, G + half
 
 
 def g_ratio(a_ep: dict[str, list[float]], ref: dict[str, float], clusters: dict[str, str],
@@ -825,8 +835,7 @@ def g_ratio(a_ep: dict[str, list[float]], ref: dict[str, float], clusters: dict[
     if D <= 0:
         return out
     G = sum(d.values()) / D
-    _m, lo, hi, _p, _g = _cluster_t(d, clusters, alpha)
-    f = len(ts) / D
+    _G, glo, ghi = _g_interval(d, D, clusters, alpha)
     nc: dict[str, float] = {}
     dc: dict[str, float] = {}
     for t in ts:
@@ -839,7 +848,7 @@ def g_ratio(a_ep: dict[str, list[float]], ref: dict[str, float], clusters: dict[
         crit = t_crit(C - 1, alpha)
         out.update(lin_lo=G - crit * se, lin_hi=G + crit * se)
     keep = [t for t in ts if t not in set(excl)]
-    out.update(G=G, ci_lo=lo * f, ci_hi=hi * f,
+    out.update(G=G, ci_lo=glo, ci_hi=ghi,
                G_headroom=sum(d[t] for t in keep) / D if keep else nan)
     return out
 
@@ -972,10 +981,36 @@ def taskfile_scores(tasks: dict) -> dict[str, dict[str, float]]:
     return shortcut_gate.task_baseline_scores(tasks)
 
 
-def resolve_family(base_records: list[dict], task_refs: dict, task_ids) -> tuple[dict, dict, dict]:
+def _constant_is_v2b(base_records: list[dict], ids, tasks, cells) -> str | None:
+    """None if every task's `constant` config equals constant_guess recomputed with the v2b cell map (base 400 /
+    48 cells) over the --tasks pool, as search.main builds it; else the reason. Without --slots constant_guess is
+    leave-one-task-out, and with a stale 200/24 map cells j and j + 24 merge; both change the configs."""
+    from capacitybench import analytic
+    from capacitybench import generate_v2 as g2
+
+    if tasks is None or cells is None:
+        return "cannot verify `constant`'s cell map (no task specs or cell map given)"
+    why = shortcut_gate.cell_map_problem(ids, cells, g2.N_CELLS)
+    if why:
+        return f"cannot verify `constant`'s cell map: {why}"
+    got = {}
+    for r in base_records:
+        if r["model"] == "baseline:constant" and r.get("config") and r["task_id"] not in got:
+            got[r["task_id"]] = Config(**json.loads(r["config"]))
+    others = list(tasks.values())
+    bad = [t for t in ids if t not in got or got[t] != analytic.constant_guess(tasks[t], others, cells)]
+    if bad:
+        return (f"`constant` rows do not match constant_guess under the v2b cell map (base 400 / 48 cells) on "
+                f"{len(bad)} of {len(ids)} tasks (e.g. {bad[0]}): the CSV was made with another --slots map "
+                "(e.g. 200/24) or without --slots")
+    return None
+
+
+def resolve_family(base_records: list[dict], task_refs: dict, task_ids, tasks: dict | None = None,
+                   cells: dict | None = None) -> tuple[dict, dict, dict]:
     """(member -> {task: score}, member -> source, member -> reason skipped) for SHORTCUT_FAMILY over `task_ids`.
-    A member must cover every task. `constant` counts as constant_loco only if the CSV has `sibling` rows, i.e. it
-    was made with --slots (leave-cell-out); without --slots it is leave-one-task-out."""
+    A member must cover every task. `constant` counts as constant_loco only if its configs are the leave-cell-out
+    guesses under the v2b cell map (`_constant_is_v2b`; `tasks` are the TaskSpecs, `cells` the v2b cell map)."""
     ids = sorted(task_ids)
     names = {r["model"][len("baseline:"):] for r in base_records if r["model"].startswith("baseline:")}
     scores, sources, missing = {}, {}, {}
@@ -988,10 +1023,14 @@ def resolve_family(base_records: list[dict], task_refs: dict, task_ids) -> tuple
                 if name not in names:
                     why.append(f"`{name}` not in the baselines CSV")
                     continue
-                if name == "constant" and "sibling" not in names:
-                    why.append("`constant` present but the CSV was made without --slots (leave-one-task-out)")
-                    continue
-                s, src = report.task_means(base_records, f"baseline:{name}", "n/a", "score"), f"baselines CSV: {name}"
+                src = f"baselines CSV: {name}"
+                if name == "constant":
+                    bad = _constant_is_v2b(base_records, ids, tasks, cells)
+                    if bad:
+                        why.append(bad)
+                        continue
+                    src += " (verified leave-cell-out, v2b cells)"
+                s = report.task_means(base_records, f"baseline:{name}", "n/a", "score")
             have = [t for t in ids if t in s]
             if len(have) == len(ids) and ids:
                 scores[member], sources[member] = {t: s[t] for t in ids}, src
@@ -1006,9 +1045,9 @@ def outside_gate_rows(base_records: list[dict], task_ids) -> list[dict]:
     """F1: the comparator ladder, the dev-trace search reference and the sibling diagnostic, reported only."""
     ids = set(task_ids)
     rows = []
-    for name, role in OUTSIDE_GATE:
+    for member, name, role in OUTSIDE_GATE:
         s = {t: v for t, v in report.task_means(base_records, f"baseline:{name}", "n/a", "score").items() if t in ids}
-        rows.append(dict(member=name, role=role, source=f"baselines CSV: {name}", in_gate=False,
+        rows.append(dict(member=member, role=role, source=f"baselines CSV: {name}", in_gate=False,
                          status="ok" if s else "absent", n_tasks=len(s), mean_score=_mean(s)))
     return rows
 
@@ -1024,9 +1063,6 @@ def gate_report(scores: dict, missing: dict, clusters: dict[str, str], task_ids,
                  n_tasks=len(scores[m]), mean_score=_mean(scores[m])) for m, _ in SHORTCUT_FAMILY if m in scores]
     rows += [dict(member=m, role="shortcut family S", source="", in_gate=True, status=f"skipped ({missing[m]})",
                   n_tasks=0, mean_score=float("nan")) for m, _ in SHORTCUT_FAMILY if m in missing]
-    rows += [dict(member=m, role="shortcut family S", source=sources.get(m, ""), in_gate=True, status="ok",
-                  n_tasks=len(scores[m]), mean_score=_mean(scores[m]))
-             for m in sorted(scores) if m not in dict(SHORTCUT_FAMILY)]  # members added later: extra disclosed rows
     out = dict(rows=rows, gamma=float("nan"), fstar=None, vbs=float("nan"), ci=(float("nan"), float("nan")))
     L = [f"Shortcut family (F1-F3; gate Gamma <= {GATE_LIMIT:.2f}; members' set-level means over {len(ids)} tasks):"]
     L += [f"  {r['member']}: {r['mean_score']:.3f} ({r['source']})" for r in rows if r["status"] == "ok"]
@@ -1071,18 +1107,18 @@ NW_COLS = ["subset", "model", "mode", "reference", "role", "n_tasks", "NW", "PoI
 
 
 def _g_effect(arm: str, a: dict, b: dict, clusters: dict[str, str]) -> str:
-    """N2: G against the V3/V4 comparator, printed on the V3/V4 line as that test's effect size: the registered
-    mean difference and t interval x n/D; its p-value is the registered one."""
+    """N2: G against the V3/V4 comparator, printed on the V3/V4 line as that test's effect size: the ratio of sums
+    with the registered t interval's half-width x n/D around it (on balanced cells, the registered mean difference
+    and interval x n/D); its p-value is the registered one. Same numbers as normalised.csv."""
     d = paired_diff_dict(a, b)
     D = sum(1 - b[t] for t in d)
     if not d or D <= 0:
         return "; effect size G: n/a (D = 0)"
-    m, lo, hi, _p, _g = _cluster_t(d, clusters)
-    f = len(d) / D
+    G, lo, hi = _g_interval(d, D, clusters)
     s_r = float(np.mean([b[t] for t in d]))
     flag = "; UNSTABLE DENOMINATOR (1 - S_R < 0.10): the raw diff leads" if 1 - s_r < G_UNSTABLE else ""
     lb = -s_r / (1 - s_r) if s_r < 1 else float("nan")
-    return (f"; effect size G_{arm}={m * f:+.3f} [{_fmt3(lo * f)}, {_fmt3(hi * f)}] (= diff x n/D, D={D:.2f}, "
+    return (f"; effect size G_{arm}={G:+.3f} [{_fmt3(lo)}, {_fmt3(hi)}] (ratio of sums; = diff x n/D on balanced cells; D={D:.2f}, "
             f"lower bound {_fmt3(lb)}; p as registered above){flag}")
 
 
@@ -1130,7 +1166,9 @@ def _n1w1_line(m, mode, llm, norm_rows, nw_rows, fstar) -> str | None:
             + (f"TNS (G vs {tk})={tns['G']:+.3f} [{_fmt3(tns['ci_lo'])}, {_fmt3(tns['ci_hi'])}] lower bound "
                f"{_fmt3(tns['lower_bound'])}" + (" UNSTABLE DENOMINATOR" if tns["unstable"] else "")
                if tns else f"TNS n/a (no {tk} rows)")
-            + (f"; NW vs F* ({fstar})={fs['NW']:+.3f} W/T/L={fs['W']:.3f}/{fs['T']:.3f}/{fs['L']:.3f}"
+            + (f"; NW vs F* ({fstar})={fs['NW']:+.3f} W/T/L={fs['W']:.3f}/{fs['T']:.3f}/{fs['L']:.3f}, by reference "
+               "status: " + "; ".join(f"{k} (n={fs['n_' + k]}) " + _wtl3([fs[x + '_' + k] for x in 'WTL'])
+                                      for k in ("fail", "partial", "optimal"))
                if fs else "; NW vs F*: n/a")
             + (f"; beats every member of S: {'yes' if all(r['NW'] > 0 and r['p_sign_flip'] < 0.05 for r in mem) else 'no'}"
                f" ({len(mem)} members; each unadjusted sign-flip p < 0.05 with NW > 0)" if mem else ""))
@@ -1860,7 +1898,7 @@ def main(argv=None) -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     # F1-F3: the shortcut-family table and Gamma, from baseline rows and the task file only (no model log)
-    fam_scores, fam_src, fam_missing = resolve_family(base, taskfile_scores(tasks), sorted(tasks))
+    fam_scores, fam_src, fam_missing = resolve_family(base, taskfile_scores(tasks), sorted(tasks), tasks=tasks, cells=sl)
     gate = gate_report(fam_scores, fam_missing, clusters, sorted(tasks), sources=fam_src)
     _write(out / "baseline_family.csv", ["member", "role", "source", "in_gate", "status", "n_tasks", "mean_score"],
            gate["rows"] + outside_gate_rows(base, tasks))

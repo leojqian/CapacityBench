@@ -33,7 +33,7 @@ def test_r5_verdict_boundaries_inclusive():
 
 def _family(tasks, **over):
     ids = [t.task_id for t in tasks]
-    return {m: {i: over.get(m, 0.1) for i in ids} for m in ("naive", "over_provision", "heuristic", "random",
+    return {m: {i: over.get(m, 0.1) for i in ids} for m in ("naive", "over_provision", "heuristic", "random_uniform",
             "fixed_template", "reference_rule", "template_probe", "template_probe_long", "constant_loco")}
 
 
@@ -112,3 +112,19 @@ def test_family_scores_computed_for_the_new_members(tiny_task_with_oracle):
     hist = search.template_probe_long_search(t, search.dev_probe(t), 8)
     assert fam["template_probe_long"] == {t.task_id: search.grade_config(t, search.choose(t, hist, 0.0)).score}
     assert fam["reference_rule"] == {t.task_id: search.grade_config(t, search.reference_rule_config(t)).score}
+
+
+def test_constant_loco_needs_a_verified_cell_map(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    assert "constant_loco" not in sd.family_scores([t], slots={})  # task absent from the map: leave-one-out, refused
+    assert "constant_loco" not in sd.family_scores([t], slots={t.task_id: 99})
+    assert "constant_loco" in sd.family_scores([t], slots={t.task_id: 3})
+    m = sd.set_metrics([t], 0, family_override={k: v for k, v in _family([t]).items() if k != "constant_loco"}, slots={})
+    assert "cannot verify the cell map" in m["family_missing"]["constant_loco"]
+
+
+def test_dev_namespaces_use_the_v2b_slot_map():
+    """Ruling: dev<N> draws use main_slots_v2b(namespace=...), whose slot indices are 400 + k*48 + j for any namespace."""
+    from capacitybench import generate_v2 as g2
+    a, b = g2.main_slots_v2b(namespace="dev1"), g2.main_slots_v2b(namespace="v2b")
+    assert [s.index for s in a] == [s.index for s in b] and min(s.index for s in a) == g2.V2B_SLOT_BASE == 400

@@ -16,7 +16,7 @@ SHORTCUT_FAMILY = (
     ("naive", (("task", "naive"),)),
     ("over_provision", (("task", "over"),)),
     ("heuristic", (("task", "heuristic"),)),
-    ("random", (("task", "random"),)),
+    ("random_uniform", (("task", "random"),)),  # A5's uniform random configs, not the 8-probe random search
     ("fixed_template", (("csv", "fixed_template"),)),
     ("reference_rule", (("csv", "reference_rule"),)),
     ("template_probe", (("csv", "template_probe"),)),
@@ -38,6 +38,18 @@ def task_baseline_scores(tasks: dict) -> dict[str, dict[str, float]]:
         if "random" in b and b["random"].get("mean_score") is not None:
             out["random"][tid] = float(b["random"]["mean_score"])
     return out
+
+
+def cell_map_problem(task_ids, cells: dict[str, int] | None, n_cells: int) -> str | None:
+    """Provenance of `constant_loco` (F1): None if `cells` maps every task to a cell index in range(n_cells), as the
+    generation log of the v2b design does (slot_index - 400) % 48, else the reason. A task absent from the map is its
+    own cluster, which makes constant_guess leave-one-task-out, not the registered leave-cell-out member."""
+    if cells is None:
+        return "no cell map given: constant_guess would be leave-one-task-out"
+    bad = [t for t in task_ids if t not in cells or not 0 <= cells[t] < n_cells]
+    if bad:
+        return f"cell map does not cover {len(bad)} of {len(list(task_ids))} tasks with a cell in 0..{n_cells - 1} (e.g. {bad[0]})"
+    return None
 
 
 def family_means(scores: dict[str, dict[str, float]], task_ids) -> dict[str, float]:

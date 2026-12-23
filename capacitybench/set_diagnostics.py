@@ -79,12 +79,12 @@ def family_scores(tasks: Sequence[TaskSpec], workers: int = 1, slots: dict[str, 
     ids = [t.task_id for t in tasks]
     gen_time = shortcut_gate.task_baseline_scores({t.task_id: t for t in tasks})
     out = {m: gen_time[key] for m, key in (("naive", "naive"), ("over_provision", "over"), ("heuristic", "heuristic"),
-                                          ("random", "random")) if all(i in gen_time[key] for i in ids)}
+                                          ("random_uniform", "random")) if all(i in gen_time[key] for i in ids)}
     out["fixed_template"] = ft if ft is not None else fixed_template_scores(tasks, workers)
     out["reference_rule"] = _scores(_reference_rule_score, tasks, workers)
     out["template_probe"] = tp if tp is not None else template_probe_scores(tasks, workers)
     out["template_probe_long"] = _scores(_template_probe_long_score, tasks, workers)
-    if slots is not None:
+    if slots is not None and shortcut_gate.cell_map_problem(ids, slots, g2.N_CELLS) is None:
         out["constant_loco"] = _constant_loco_scores(tasks, slots)
     return {m: out[m] for m in shortcut_gate.MEMBERS if m in out}
 
@@ -123,6 +123,8 @@ def set_metrics(tasks: Sequence[TaskSpec], check_rc: int, workers: int = 1, *,
     missing = {m: "not computed for every task" for m in shortcut_gate.MEMBERS if m not in fam}
     if "constant_loco" in missing and slots is None:
         missing["constant_loco"] = "needs --slots (the generation log: cells as clusters)"
+    elif "constant_loco" in missing:
+        missing["constant_loco"] = "cannot verify the cell map: " + str(shortcut_gate.cell_map_problem(ids, slots, g2.N_CELLS))
     gamma, fstar = shortcut_gate.gamma_of(fam, ids)
     oracles = [t.oracle.config for t in tasks if t.oracle is not None]
     n_o = len(oracles)
