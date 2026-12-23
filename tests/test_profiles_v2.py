@@ -23,7 +23,7 @@ def test_v2_profile_names_and_gpus():
     assert all(list(gp) == ["T4", "L4", "A100-40GB"] for gp in p.values())
 
 
-def test_measured_profiles_copied_exactly():
+def test_existing_profiles_copied_exactly():  # latency tables synthetic in both; embed-small cold starts measured
     v1 = load_profiles(ROOT / "data/profiles.json")
     p = g2.load_v2_profiles()
     assert p["embed-small"] == v1["embed-small"] and p["rerank-large"] == v1["rerank-large"]

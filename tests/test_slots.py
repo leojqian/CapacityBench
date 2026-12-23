@@ -43,3 +43,12 @@ def test_load_slots_v2b_cells(tmp_path):
                          for i in range(400, 496)))
     m = slots.load_slots(p, base=400, n_slots=48)
     assert Counter(m.values()) == {c: 2 for c in range(48)} and m["t447"] == 47 and m["t448"] == 0
+
+
+def test_load_slots_refuses_rows_above_the_design(tmp_path):
+    p = tmp_path / "log.jsonl"
+    p.write_text(json.dumps({"task_id": "a", "slot_index": 496, "accepted": True}) + "\n")
+    with pytest.raises(ValueError, match="496"):
+        slots.load_slots(p, base=400, n_slots=48, replicates=2)
+    p.write_text(json.dumps({"task_id": "a", "slot_index": 495, "accepted": True}) + "\n")
+    assert slots.load_slots(p, base=400, n_slots=48, replicates=2) == {"a": 47}
