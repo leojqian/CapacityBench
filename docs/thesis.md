@@ -414,7 +414,7 @@ Update this table at each gate, and keep the history.
   - **Oracle held-out passes:** all 24 tasks pass at least 4 of 5 traces (mean 4.96); 23 pass 5 of 5 and 1 passes 4 of 5. Three reserves pass exactly 4 of 5.
   - **Baselines on the held-out traces:** naive and over-provision pass 0 of 24 tasks. The heuristic passes 21% (mean score 0.118), and random passes 5% (mean score 0.027).
   - **16 distinct oracle configs.** GPU: L4 16, A100-40GB 7, T4 1.
-  - **Knob concentration:** of the 24 oracles, 23 use `max_containers` 4, 22 use `wait_ms` 0, 22 use `scaledown_window_s` 10, and 20 use `buffer_containers` 0. Ties on `max_containers` go to the smallest grid value, and the cap binds in only 3 tasks (scaling check below).
+  - **Knob concentration:** of the 24 oracles, 23 use `max_containers` 4, 22 use `wait_ms` 0, 22 use `scaledown_window_s` 10, and 20 use `buffer_containers` 0 (this describes the 24 tasks of the 15:08 generation, before the G2 reserve swaps; for the frozen set, `data/tasks.jsonl` at `frozen-v1`, the counts are 23, 22, 23 and 18, as in A9). Ties on `max_containers` go to the smallest grid value, and the cap binds in only 3 tasks (scaling check below).
   - **Acceptance screen:** 141 of 199 attempts were rejected; 31 of those had only 1 or 2 passing configs out of 300.
   - **Determinism:** output was byte-identical across worker counts in a dry run at the old ranges, before the final oracle commit. That check has not been repeated on the final run (plan Verification 2).
   - **Real API smoke:** `claude-haiku-5-5` in `loadtest` mode on the tiny task scored 1.0 in 24 s.

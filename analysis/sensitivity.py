@@ -10,6 +10,7 @@ exactly; the CLI stops otherwise.
 
 Usage:
   python analysis/sensitivity.py LOGS [--extra-logs DIR] [--extra-model M] [--tasks data/tasks.jsonl]
+                                 [--models-file models.txt]
                                  [--deltas 0 90 45] [--workers 8] [--out results/sensitivity]
 """
 from __future__ import annotations
@@ -35,6 +36,17 @@ EXTRA_MODEL = "anthropic/claude-sonnet-5-5"
 ORDER = ("anthropic/claude-opus-5-5", "anthropic/claude-haiku-5-5",
          "openai-api/cbgptoss/gpt-oss-20b", "openai-api/cbqwen/qwen3-30b-a3b")
 TOL = 1e-9
+
+
+def load_models_file(path) -> tuple[tuple[str, ...], tuple[str, str]]:
+    """(model order, H5 pair) from a models file: first token of each non-comment, non-blank line,
+    as scripts/run_all.sh parses it; the pair from the `# H5:` header via report.read_h5_pair."""
+    order = []
+    for line in Path(path).read_text().splitlines():
+        t = line.split()
+        if t and not t[0].startswith("#"):
+            order.append(t[0])
+    return tuple(order), _report().read_h5_pair(path)
 
 
 # ---------------------------------------------------------------- perturbation
@@ -202,11 +214,11 @@ def paired_h5(graded: list[dict], delta: float, h5=ORDER[:2]) -> list[dict]:
     return rows
 
 
-def order_holds(summary: list[dict], mode: str, delta: float) -> tuple[bool, list[str]]:
+def order_holds(summary: list[dict], mode: str, delta: float, order=ORDER) -> tuple[bool, list[str]]:
     m = {r["model"]: r["mean_score"] for r in summary
          if r["mode"] == mode and r["delta_ms"] == delta and r["block"] == "pre-registered"}
-    got = sorted([x for x in ORDER if x in m], key=lambda x: -m[x])
-    return got == [x for x in ORDER if x in m], got
+    got = sorted([x for x in order if x in m], key=lambda x: -m[x])
+    return got == [x for x in order if x in m], got
 
 
 # ---------------------------------------------------------------- output
@@ -267,7 +279,7 @@ SHIFTED_INTRO = (
     "logged 0 ms passes.")
 
 
-def write_md(path: Path, summary, paired, orows, deltas, wall, notes, shifted: bool = False):
+def write_md(path: Path, summary, paired, orows, deltas, wall, notes, shifted: bool = False, order=ORDER, h5=ORDER[:2]):
     pre = [r for r in summary if r["block"] == "pre-registered"]
     ext = [r for r in summary if r["block"] != "pre-registered"]
     L_abs = ["# Latency-overhead sensitivity", "",
@@ -306,7 +318,7 @@ def write_md(path: Path, summary, paired, orows, deltas, wall, notes, shifted: b
 
     def tab(rows):
         out = []
-        for r in sorted(rows, key=lambda r: (r["mode"], ORDER.index(r["model"]) if r["model"] in ORDER else 9,
+        for r in sorted(rows, key=lambda r: (r["mode"], order.index(r["model"]) if r["model"] in order else 9,
                                               r["model"], r["delta_ms"])):
             sp = "-" if r["share_base_pass_still_pass"] is None else (
                 f"{100 * r['share_base_pass_still_pass']:.0f}% ({r['n_base_pass_still_pass']}/{r['n_base_pass']})")
@@ -316,14 +328,17 @@ def write_md(path: Path, summary, paired, orows, deltas, wall, notes, shifted: b
         return out
 
     L += tab(pre)
+    pre_order = ("Opus > Haiku > gpt-oss-20b > Qwen3-30B" if order == ORDER
+                 else " > ".join(_short(m) for m in order))
+    h5_label = "Opus - Haiku" if h5 == ORDER[:2] else f"{_short(h5[0])} - {_short(h5[1])}"
     L += ["", f"{h} Does the conclusion survive?", ""]
     for mode in sorted({r["mode"] for r in pre}):
         for d in deltas:
-            ok, got = order_holds(summary, mode, d)
+            ok, got = order_holds(summary, mode, d, order)
             L.append(f"- {mode}, {d:g} ms: model order by mean score is {' > '.join(_short(m) for m in got)}; "
-                     f"the pre-registered order Opus > Haiku > gpt-oss-20b > Qwen3-30B "
+                     f"the pre-registered order {pre_order} "
                      f"{'holds' if ok else 'does NOT hold'}.")
-    L += ["", "H5 (Opus - Haiku, paired over tasks, same bootstrap as `report.py`):", "",
+    L += ["", f"H5 ({h5_label}, paired over tasks, same bootstrap as `report.py`):", "",
           "| mode | overhead ms | tasks | diff | 95% CI | CI excludes 0 |", "|---|---|---|---|---|---|"]
     for r in sorted(paired, key=lambda r: (r["mode"], r["delta_ms"])):
         L.append(f"| {r['mode']} | {r['delta_ms']:g} | {r['n_tasks']} | {r['diff']:+.3f} | "
@@ -357,6 +372,8 @@ def main(argv=None) -> int:
     ap.add_argument("--deltas", type=float, nargs="+", default=[0.0, 90.0, 45.0])
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--out", default="results/sensitivity")
+    ap.add_argument("--models-file", default=None,
+                    help="model order (file order) and `# H5:` pair; default: the v1 ORDER and Opus vs Haiku")
     ap.add_argument("--shift-target", action="store_true", help="also add each overhead to the p95 target")
     a = ap.parse_args(argv)
     sfx = "_shifted" if a.shift_target else ""
@@ -365,6 +382,8 @@ def main(argv=None) -> int:
     if a.deltas[0] != 0.0 and not a.shift_target:
         ap.error("the first delta must be 0 (the reproduction check)")
     from _logs import load_samples
+
+    order, h5 = load_models_file(a.models_file) if a.models_file else (ORDER, ORDER[:2])
 
     tasks = [TaskSpec.model_validate_json(ln) for ln in Path(a.tasks).read_text().splitlines() if ln.strip()]
     by_id = {t.task_id: t for t in tasks}
@@ -413,7 +432,7 @@ def main(argv=None) -> int:
             if g:
                 summary += summarize(g, base_pass, d, block)
                 if block == "pre-registered":
-                    paired += paired_h5(g, d)
+                    paired += paired_h5(g, d, h5)
         # write after every delta so a time-out still leaves the finished deltas on disk
         orows = oracle_rows(tasks, solved)
         write_csv(out / f"sensitivity{sfx}.csv", SUMMARY_COLS, summary)
@@ -426,7 +445,7 @@ def main(argv=None) -> int:
         done = [x for x in a.deltas if x in solved]
         if len(done) < len(a.deltas):
             notes.append(f"Partial: only overheads {done} ms finished.")
-        write_md(out / f"sensitivity{sfx}.md", summary, paired, orows, sorted(done), wall, notes, shifted=a.shift_target)
+        write_md(out / f"sensitivity{sfx}.md", summary, paired, orows, sorted(done), wall, notes, shifted=a.shift_target, order=order, h5=h5)
     return 0
 
 
