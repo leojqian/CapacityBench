@@ -128,9 +128,9 @@
     "derived_from": "embed-small",
     "scale": {
       "latency": {
-        "T4": 21.0,
-        "L4": 17.5,
-        "A100-40GB": 12.6
+        "T4": 26.25,
+        "L4": 21.875,
+        "A100-40GB": 15.75
       },
       "cold_start": 1.5
     },
@@ -141,14 +141,14 @@
         "cold_start_ms": 27236,
         "max_batch": 32,
         "latency_ms": {
-          "1": 840.0,
-          "2": 907.2,
-          "4": 1001.826,
-          "8": 1158.738,
-          "16": 1426.467,
-          "32": 1888.236
+          "1": 1050.0,
+          "2": 1134.0,
+          "4": 1252.283,
+          "8": 1448.422,
+          "16": 1783.084,
+          "32": 2360.295
         },
-        "provenance": "synthetic: scaled from embed-small (latency x21.0, cold start x1.5); not measured"
+        "provenance": "synthetic: scaled from embed-small (latency x26.25, cold start x1.5); not measured"
       },
       "L4": {
         "name": "L4",
@@ -156,14 +156,14 @@
         "cold_start_ms": 19604,
         "max_batch": 32,
         "latency_ms": {
-          "1": 437.5,
-          "2": 472.5,
-          "4": 521.78,
-          "8": 603.523,
-          "16": 742.945,
-          "32": 983.447
+          "1": 546.875,
+          "2": 590.625,
+          "4": 652.225,
+          "8": 754.403,
+          "16": 928.681,
+          "32": 1229.309
         },
-        "provenance": "synthetic: scaled from embed-small (latency x17.5, cold start x1.5); not measured"
+        "provenance": "synthetic: scaled from embed-small (latency x21.875, cold start x1.5); not measured"
       },
       "A100-40GB": {
         "name": "A100-40GB",
@@ -171,14 +171,14 @@
         "cold_start_ms": 22752,
         "max_batch": 32,
         "latency_ms": {
-          "1": 151.2,
-          "2": 163.296,
-          "4": 180.331,
-          "8": 208.58,
-          "16": 256.763,
-          "32": 339.885
+          "1": 189.0,
+          "2": 204.12,
+          "4": 225.414,
+          "8": 260.725,
+          "16": 320.954,
+          "32": 424.856
         },
-        "provenance": "synthetic: scaled from embed-small (latency x12.6, cold start x1.5); not measured"
+        "provenance": "synthetic: scaled from embed-small (latency x15.75, cold start x1.5); not measured"
       }
     }
   },
@@ -188,9 +188,9 @@
     "derived_from": "rerank-large",
     "scale": {
       "latency": {
-        "T4": 4.06,
-        "L4": 4.64,
-        "A100-40GB": 3.77
+        "T4": 5.075,
+        "L4": 5.8,
+        "A100-40GB": 4.7125
       },
       "cold_start": 1.25
     },
@@ -201,14 +201,14 @@
         "cold_start_ms": 17500,
         "max_batch": 32,
         "latency_ms": {
-          "1": 730.8,
-          "2": 774.648,
-          "4": 836.397,
-          "8": 938.782,
-          "16": 1113.467,
-          "32": 1414.772
+          "1": 913.5,
+          "2": 968.31,
+          "4": 1045.496,
+          "8": 1173.477,
+          "16": 1391.834,
+          "32": 1768.465
         },
-        "provenance": "synthetic: scaled from rerank-large (latency x4.06, cold start x1.25); not measured"
+        "provenance": "synthetic: scaled from rerank-large (latency x5.075, cold start x1.25); not measured"
       },
       "L4": {
         "name": "L4",
@@ -216,14 +216,14 @@
         "cold_start_ms": 15000,
         "max_batch": 32,
         "latency_ms": {
-          "1": 510.4,
-          "2": 541.024,
-          "4": 584.148,
-          "8": 655.66,
-          "16": 777.659,
-          "32": 988.097
+          "1": 638.0,
+          "2": 676.28,
+          "4": 730.185,
+          "8": 819.575,
+          "16": 972.074,
+          "32": 1235.122
         },
-        "provenance": "synthetic: scaled from rerank-large (latency x4.64, cold start x1.25); not measured"
+        "provenance": "synthetic: scaled from rerank-large (latency x5.8, cold start x1.25); not measured"
       },
       "A100-40GB": {
         "name": "A100-40GB",
@@ -231,14 +231,14 @@
         "cold_start_ms": 25000,
         "max_batch": 32,
         "latency_ms": {
-          "1": 188.5,
-          "2": 199.81,
-          "4": 215.738,
-          "8": 242.147,
-          "16": 287.202,
-          "32": 364.921
+          "1": 235.625,
+          "2": 249.763,
+          "4": 269.673,
+          "8": 302.684,
+          "16": 359.003,
+          "32": 456.151
         },
-        "provenance": "synthetic: scaled from rerank-large (latency x3.77, cold start x1.25); not measured"
+        "provenance": "synthetic: scaled from rerank-large (latency x4.7125, cold start x1.25); not measured"
       }
     }
   }

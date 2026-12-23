@@ -70,7 +70,7 @@ def _trough_cap_s(mult: float) -> float:
 class V2Params:
     """Tunable sampler parameters (Task 6 tunes them on development namespaces only). Ranges are inclusive."""
 
-    peak_mult: tuple[float, float] = (3.0, 12.0)  # peak = mult x one container's throughput, log-uniform
+    peak_mult: tuple[float, float] = (3.0, 15.0)  # peak = mult x one container's throughput, log-uniform (round 2: 12 -> 15)
     rate_cap_rps: float = 400.0  # compute cap: top of the scaled peak range (round 1: 1200 -> 400)
     low_rate_frac: float = 0.25  # steady and diurnal: share of low-rate, loose-latency tasks
     low_rate_mult: tuple[float, float] = (0.5, 2.0)  # low-rate top = mult x batch1_rps, log-uniform (round 1)
@@ -200,24 +200,40 @@ def draw_traffic_v2(rng: np.random.Generator, scenario: str, gpus: dict[str, Gpu
     raise ValueError(f"unknown scenario {scenario!r}")
 
 
-def _sized_max(task: TaskSpec, gpu: str, batch: int, min_c: int) -> int:
-    """Smallest grid max_containers >= max(min_c, peak / (0.7 mu)), mu = the GPU's throughput at `batch`
-    (as generate.heuristic_config); the grid maximum when none is large enough."""
+def _need(task: TaskSpec, gpu: str, batch: int, min_c: int) -> float:
+    """Containers needed at the peak: max(min_c, peak / (0.7 mu)), mu = the GPU's throughput at `batch`."""
     mu = batch * 1000.0 / interp_latency(task.gpus[gpu], batch)
-    need = max(min_c, gen.traffic_rates(task.traffic)[1] / (0.7 * mu))
+    return max(min_c, gen.traffic_rates(task.traffic)[1] / (0.7 * mu))
+
+
+def _sized_max(task: TaskSpec, gpu: str, batch: int, min_c: int) -> int:
+    """Smallest grid max_containers >= _need (as generate.heuristic_config); the grid maximum if none is."""
     maxs = sorted(task.space.max_containers)
-    return next((m for m in maxs if m >= need), maxs[-1])
+    return next((m for m in maxs if m >= _need(task, gpu, batch, min_c)), maxs[-1])
+
+
+def _serving(task: TaskSpec, gpu: str, batch: int, min_c: int) -> tuple[str, int]:
+    """(gpu, batch) of a reference member that can serve the peak: its own if the grid maximum suffices, else
+    batch 32 on its GPU, else batch 32 on the fastest GPU (round 2: a saturated reference gives a loose target)."""
+    top = max(task.space.max_containers)
+    for g, b in ((gpu, batch), (gpu, 32), (gen.fastest_gpu(task), 32)):
+        if b <= task.gpus[g].max_batch and _need(task, g, b, min_c) <= top:
+            return g, b
+    return gen.fastest_gpu(task), 32
 
 
 def reference_configs_v2(task: TaskSpec) -> tuple[Config, ...]:
     """The reference family that sets targets. Index 1 is the "waiting" member that low-rate tasks use.
-    Each member's max_containers is sized to the task's peak (round 1), so a tightness-1.0 target is not
-    loose from queueing behind a too-small cap."""
+    Each member serves the task's peak (batch and GPU raised if 16 containers cannot) and its max_containers
+    is sized to the peak, so a target is not loose from queueing behind a saturated reference."""
     mid, cheap, fast = gen.mid_gpu(task), gen.cheapest_gpu(task), gen.fastest_gpu(task)
     rows = ((mid, 16, 0, 1, 0, 60), (cheap, 32, 50, 0, 1, 180), (fast, 4, 0, 2, 1, 10), (mid, 32, 20, 1, 1, 60))
-    return tuple(Config(gpu=g, max_batch_size=b, wait_ms=w, min_containers=mn, buffer_containers=bf,
-                        max_containers=_sized_max(task, g, b, mn), scaledown_window_s=sd)
-                 for g, b, w, mn, bf, sd in rows)
+    out = []
+    for g, b, w, mn, bf, sd in rows:
+        g, b = _serving(task, g, b, mn)
+        out.append(Config(gpu=g, max_batch_size=b, wait_ms=w, min_containers=mn, buffer_containers=bf,
+                          max_containers=_sized_max(task, g, b, mn), scaledown_window_s=sd))
+    return tuple(out)
 
 
 LOW_RATE_REFERENCE = 1
