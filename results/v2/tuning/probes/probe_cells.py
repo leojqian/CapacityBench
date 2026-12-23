@@ -9,6 +9,7 @@ checks a mechanism and the compute cost before a full round.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 from concurrent.futures import ProcessPoolExecutor
 
@@ -17,8 +18,10 @@ from capacitybench import generate_v2 as g2
 
 
 def _job(args):
-    slot, seed = args
-    rec = gen._run_attempt({"slot": slot, "attempt": 0, "seed": seed, "sampler": g2.sample_task_v2})
+    slot, seed, arm = args
+    kw = {"A": {}, "B": {"warm_start": True}, "C": {"warm_start": True, "gap_bands": True}}[arm]
+    sampler = functools.partial(g2.sample_task_v2, params=g2.V2Params(**kw)) if kw else g2.sample_task_v2
+    rec = gen._run_attempt({"slot": slot, "attempt": 0, "seed": seed, "sampler": sampler})
     t = rec.pop("task", None)
     if t is not None:
         tr = t.traffic
@@ -37,13 +40,15 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--tasks-out", default=None, help="also write the accepted tasks as TaskSpec JSONL")
     ap.add_argument("--scenarios", nargs="+", default=list(g2.SCENARIOS))
+    ap.add_argument("--arm", choices="ABC", default="A",
+                    help="A: PARAMS; B: + warm start and warm reference; C: B + gap bands and sized bursts")
     a = ap.parse_args()
     assert a.ns.startswith("devx"), "probes use devx<K> namespaces only"
     cells = [(sc, pr, t) for t in a.tightness for sc in a.scenarios for pr in g2.PROFILES_V2]
     slots = [gen.Slot(900 + j, sc, pr, t, replicate=0, namespace=a.ns) for j, (sc, pr, t) in enumerate(cells)]
     tasks = []
     with ProcessPoolExecutor(a.workers) as ex, open(a.out, "w") as f:
-        for rec in ex.map(_job, [(s, a.seed) for s in slots]):
+        for rec in ex.map(_job, [(s, a.seed, a.arm) for s in slots]):
             tj = rec.pop("task_json", None)
             if tj is not None:
                 tasks.append(tj)

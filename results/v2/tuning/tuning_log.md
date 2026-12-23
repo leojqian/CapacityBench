@@ -302,3 +302,15 @@ The owner chose a longer horizon plus a higher rate cap for the fast profiles. T
 - **Ruling: per-profile rate cap = min(`peak_mult[1]` × unit_rps(profile), `rate_cap_rps` = 1200 rps)** — at 400 rps a fast profile's top peak was under one L4 container, so the template was right. At 1200, rerank-large's top peak needs ~8 L4 (~10 T4) containers at batch 32 and embed-small's ~2 L4 (~3.4 T4). The slow profiles' range is unchanged (scale 1, top ~390 rps) — *cost if wrong:* oracle solve time rises with rate × horizon. The round-5 worst case was 705 s at ≤ 400 rps × 300 s, so up to ~6× that is possible on fast-profile tasks. The probe measures it before any round.
 - **Ruling: burst durations scale with the horizon, (15, 45) → (30, 90)** — the time to serve a burst should grow with the horizon so that the cold part of the first burst can fall under 5% — *cost if wrong:* longer burst tasks cost more to simulate; gaps (5–98 s) and troughs (5–98 s) stay as in round 5, so the 60 and 180 s windows still bridge them.
 - Probe before round 6: `devx2` (tightness 1.0, the 4 profiles × 3 shapes, 12 attempts) through generate's real per-attempt path. The result goes below.
+
+### Probe arms (literature-review adjustment, coordinator 2026-12-23)
+
+The arms run on the same `devx2` slots and seeds. Steady and diurnal draws are identical in every arm; only burst traffic, and the burst reference, change.
+
+- **Arm A:** 600 s horizon + per-profile cap (the rulings above).
+- **Arm B:** A + warm start + warm reference.
+  - **Ruling: the first burst starts at −U[30, 55] s and lasts until ≥ 15 s after t = 0** — a forced cold first burst sets the reference p95 at or above the cold-start time, so cold restarts pass and long windows only cost idle. The 30 s lead exceeds every cold start (≤ 27 s), and 55 s fits inside the 60 s warm-up, which stays unmeasured and unbilled (rule 12 unchanged) — *cost if wrong:* the first measured burst is warm on every burst task, a new regularity an agent can learn.
+  - **Ruling: burst targets and idle budgets come from the drawn reference with `scaledown_window_s` = 180** (the grid maximum) — the calibration trap: a 10 s or 60 s reference restarts cold after gaps, so its p95 and its idle spend price cold restarts in — *cost if wrong:* idle budgets on burst tasks grow by up to the 180 s keep-alive, which can loosen the idle constraint.
+- **Arm C:** B + designed gaps + sized bursts.
+  - **Ruling: gaps come from a 40/30/30 mix of the bands [10, 10 + C] (a 60 s window bridges, 10 s doesn't), [60, 60 + C] (only 180 s bridges) and [180 + C, 260] (nothing bridges, so 10 s wins).** C is the median GPU's cold start in seconds — the review's ski-rental break-even; the long band keeps 180 from becoming a new constant — *cost if wrong:* gap lengths cluster on cold-start multiples, which is synthetic and disclosed.
+  - **Ruling: every later burst has one sized duration, dur = C / (s × n) with s ~ log-U[1%, 8%], clipped to [20, 150] s** — the band where n_cold(10 s) × s > 5% ≥ n_cold(longer) × s, so the window decides — *cost if wrong:* bursts that bridge the horizon are cut and s rises above 8% on those tasks.
