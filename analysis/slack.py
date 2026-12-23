@@ -88,7 +88,7 @@ COLS = ["model", "mode", "task_id", "epoch", "efficiency", "passed", "slack_ms"]
 
 
 def _fmt(v):
-    if v is None:
+    if v is None or (isinstance(v, float) and v != v):
         return ""
     if isinstance(v, bool):
         return int(v)
@@ -122,7 +122,7 @@ def write_outputs(rows: list[dict], out: Path, wall: float, logs: str) -> list[d
          "| model | mode | answers with slack | Spearman(efficiency, slack_ms) |", "|---|---|---|---|"]
     for c in corr:
         L.append(f"| {c['model'].split('/')[-1]} | {c['mode']} | {c['n_slack']} | {_fmt(c['spearman']) or 'n/a'} |")
-    L += ["", f"Logs: `{logs}`. Wall time {wall:.0f} s. Per-answer rows are in `slack.csv`."]
+    L += ["", f"Logs: `{Path(logs).name}` (v1 scored-run logs, local, not in git). Wall time {wall:.0f} s. Per-answer rows are in `slack.csv`."]
     (out / "slack.md").write_text("\n".join(L) + "\n")
     return corr
 

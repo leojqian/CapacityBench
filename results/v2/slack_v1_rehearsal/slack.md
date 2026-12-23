@@ -13,4 +13,4 @@ Pipeline check on the v1 scored-run logs. Slack = largest overhead in 0, 15, 30,
 | qwen3-30b-a3b | loadtest | 27 | -0.400101 |
 | qwen3-30b-a3b | oneshot | 4 | 0.777778 |
 
-Logs: `/Users/leoqian/projects/dridteam/.claude/worktrees/impl/logs`. Wall time 34 s. Per-answer rows are in `slack.csv`.
+Logs: `logs` (v1 scored-run logs, local, not in git). Wall time 89 s. Per-answer rows are in `slack.csv`.

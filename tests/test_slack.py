@@ -59,3 +59,13 @@ def test_slack_rows(tiny_task_with_oracle):
     assert set(rows[0]) == {"model", "mode", "task_id", "epoch", "efficiency", "passed", "slack_ms"}
     assert rows[0]["slack_ms"] == slack.slack_ms(t, good)
     assert [r["slack_ms"] for r in rows[1:]] == [None, None, None]
+
+
+def test_nan_correlation_renders_na_and_no_local_path(tmp_path):
+    rows = [dict(model="a/m", mode="oneshot", task_id="t", epoch=i, efficiency=0.5, passed=True, slack_ms=30.0)
+            for i in range(2)]  # n < 3: Spearman is NaN
+    slack.write_outputs(rows, tmp_path, 1.0, "/some/abs/path/logs")
+    md = (tmp_path / "slack.md").read_text()
+    assert "| 2 | n/a |" in md and "nan" not in md.lower()
+    assert "/some/abs" not in md and "`logs`" in md
+    assert (tmp_path / "spearman.csv").read_text().splitlines()[1].endswith(",")
