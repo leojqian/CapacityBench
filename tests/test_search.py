@@ -67,9 +67,133 @@ def test_deterministic_given_seed(tiny_task_with_oracle, name):
 def test_run_task_rows(tiny_task_with_oracle):
     rows = search.run_task(tiny_task_with_oracle, budget=8, reps=2, others=[tiny_task_with_oracle])
     names = {r["baseline"] for r in rows}
-    assert names == {"random", "local", "tpe", "dev_exhaustive", "queueing", "constant"}
-    assert sum(r["baseline"] == "random" for r in rows) == 2
-    assert sum(r["baseline"] == "local" for r in rows) == 1
+    assert names >= {"random", "local", "tpe", "dev_exhaustive", "queueing", "constant"}
+    assert sum(r["baseline"] == "random" and r["delta"] == 0.0 for r in rows) == 2
+    assert sum(r["baseline"] == "local" and r["delta"] == 0.0 for r in rows) == 1
     for r in rows:
         Config(**json.loads(r["config"]))
         assert 0.0 <= r["score"] <= 1.0
+
+
+# ---- Amendment A (Task 10) ----
+from capacitybench.schema import SimResult  # noqa: E402
+
+
+def _sr(p95, idle=0.0, served=1.0, cost=1.0):
+    return SimResult(p95_ms=p95, mean_latency_ms=p95, served_frac=served, idle_usd=idle, cost_usd=cost,
+                     n_requests=100, n_dropped=0, billed_s=1.0, busy_s=1.0, cold_start_s=0.0)
+
+
+def _hist(t, items):
+    base = heuristic_config(t)
+    cfgs = [base.model_copy(update={"wait_ms": w}) for w in (0, 20)] + [base.model_copy(update={"max_batch_size": 4})]
+    return [(c, r) for c, r in zip(cfgs, items)]
+
+
+def test_choose_delta_zero_equals_old_rule(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    h = search.dev_exhaustive(t, search.dev_probe(t))
+    old = min(h, key=lambda x: (*search._f(t, x[1]), search.config_rank(t, x[0])))[0]
+    assert search.choose(t, h) == search.choose(t, h, 0.0) == old
+    hn = search.random_search(t.model_copy(update={"targets": t.targets.model_copy(update={"p95_ms": 0.001})}),
+                              search.dev_probe(t), 8, _rng())
+    t0 = t.model_copy(update={"targets": t.targets.model_copy(update={"p95_ms": 0.001})})
+    assert search.choose(t0, hn, 0.0) == min(hn, key=lambda x: (*search._f(t0, x[1]), search.config_rank(t0, x[0])))[0]
+
+
+def test_choose_margin_rejects_095_accepts_085(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    tgt = t.targets.p95_ms
+    h = _hist(t, [_sr(0.95 * tgt, cost=1.0), _sr(0.85 * tgt, cost=2.0), _sr(0.99 * tgt, cost=0.5)])
+    assert search.choose(t, h, 0.0) == h[2][0]       # cheapest passing, no margin
+    assert search.choose(t, h, 0.10) == h[1][0]      # 0.95x fails the 10% margin, 0.85x passes
+    h2 = _hist(t, [_sr(0.95 * tgt), _sr(0.99 * tgt), _sr(2 * tgt)])
+    assert search.choose(t, h2, 0.10) == search.choose(t, h2, 0.0)  # none with margin: fallback
+
+
+def test_choose_margin_applies_to_idle(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    b = t.targets.idle_budget_usd
+    h = _hist(t, [_sr(1.0, idle=0.95 * b, cost=1.0), _sr(1.0, idle=0.5 * b, cost=3.0), _sr(1.0, served=0.0, cost=0.1)])
+    assert search.choose(t, h, 0.10) == h[1][0]
+
+
+def test_tpe_repeat_consumes_probe(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    for name in ("tpe", "tpe_warm"):
+        h = search.SEARCHERS[name](t, search.dev_probe(t), 40, np.random.default_rng(1))
+        assert len(h) == 40
+
+
+def test_tpe_repeats_counted_with_forced_repeat(tiny_task_with_oracle):
+    # a one-config space forces TPE to re-suggest the same config: each repeat must be charged
+    t = tiny_task_with_oracle
+    sp = t.space.model_copy(update=dict(max_batch_size=[16], wait_ms=[20], min_containers=[1], buffer_containers=[0],
+                                        max_containers=[8], scaledown_window_s=[60]))
+    t1 = t.model_copy(update={"space": sp})
+    calls = []
+    real = search.dev_probe(t1)
+    h = search.tpe_search(t1, lambda c: calls.append(c) or real(c), 5, _rng())
+    assert len(h) == 5 and len(calls) == 1
+
+
+def test_warm_and_gpbo_start_with_heuristic(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    for name in ("tpe_warm", "gpbo"):
+        h = search.SEARCHERS[name](t, search.dev_probe(t), 8, _rng())
+        assert h[0][0] == heuristic_config(t)
+
+
+@pytest.mark.parametrize("name", ["random", "tpe", "tpe_warm", "local_rs", "gpbo"])
+def test_stochastic_exactly_budget_and_deterministic(tiny_task_with_oracle, name):
+    t = tiny_task_with_oracle
+    a = search.SEARCHERS[name](t, search.dev_probe(t), 8, np.random.default_rng(3))
+    b = search.SEARCHERS[name](t, search.dev_probe(t), 8, np.random.default_rng(3))
+    assert len(a) == 8 and [c for c, _ in a] == [c for c, _ in b]
+    assert all(t.space.validate_config(c, t.gpus) is None for c, _ in a)
+
+
+@pytest.mark.parametrize("name", ["local_rs", "gpbo"])
+def test_no_repeats(tiny_task_with_oracle, name):
+    t = tiny_task_with_oracle
+    h = search.SEARCHERS[name](t, search.dev_probe(t), 12, np.random.default_rng(5))
+    assert len({c for c, _ in h}) == 12
+
+
+def test_local_rs_starts_random_and_descends(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    h = search.local_rs_search(t, search.dev_probe(t), 20, np.random.default_rng(11))
+    # after the random start, the next probe is a one-knob neighbour of it
+    assert sum(getattr(h[0][0], k) != getattr(h[1][0], k) for k in KNOBS) == 1
+
+
+def test_gpbo_ei_is_exact_argmax_over_unprobed(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    n = len(list(t.space.enumerate(t.gpus)))
+    h = search.gpbo_search(t, search.dev_probe(t), n, np.random.default_rng(2))
+    assert len({c for c, _ in h}) == n   # visits every valid config exactly once when budget = grid size
+
+
+def test_run_task_deltas_and_unprobed_rows(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    sl = {t.task_id: 0, "sib": 0}
+    sib = t.model_copy(update={"task_id": "sib"})
+    rows = search.run_task(t, budget=8, reps=2, others=[t, sib], slots=sl)
+    names = {r["baseline"] for r in rows}
+    assert names == {"random", "local", "tpe", "tpe_warm", "local_rs", "gpbo", "dev_exhaustive",
+                     "queueing", "constant", "sibling"}
+    for name in ("random", "tpe", "tpe_warm", "local_rs", "gpbo"):
+        rs = [r for r in rows if r["baseline"] == name]
+        assert len(rs) == 2 * 4 and {r["delta"] for r in rs} == set(search.DELTAS)
+        assert all(r["n_probes"] == 8 for r in rs)
+    assert sum(r["baseline"] == "local" for r in rows) == 4
+    for r in rows:
+        if r["baseline"] in ("queueing", "constant", "sibling"):
+            assert r["n_probes"] == 0 and r["delta"] == 0.0
+        Config(**json.loads(r["config"]))
+    assert list(rows[0]).index("delta") == list(rows[0]).index("rep") + 1
+
+
+def test_run_task_without_slots_has_no_sibling(tiny_task_with_oracle):
+    rows = search.run_task(tiny_task_with_oracle, budget=4, reps=1, others=[tiny_task_with_oracle])
+    assert "sibling" not in {r["baseline"] for r in rows}

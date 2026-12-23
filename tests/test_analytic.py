@@ -46,3 +46,40 @@ def test_constant_guess_is_leave_one_out_mode(tiny_task_with_oracle):
     g = analytic.constant_guess(t, others)
     assert g.max_batch_size == 4                      # mode over a, b, c; t itself excluded
     assert t.space.validate_config(g, t.gpus) is None
+
+
+def _oracle_variant(t, tid, **kw):
+    o = t.oracle
+    return t.model_copy(update={"task_id": tid, "oracle": o.model_copy(update={"config": o.config.model_copy(update=kw)})})
+
+
+def test_constant_guess_leave_slot_out(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    a = _oracle_variant(t, "a", max_batch_size=4)
+    b = _oracle_variant(t, "b", max_batch_size=4)
+    c = _oracle_variant(t, "c", max_batch_size=1)
+    sibs = [_oracle_variant(t, f"s{i}", max_batch_size=1) for i in range(5)]  # would flip the mode to 1
+    slots = {t.task_id: 7, **{s.task_id: 7 for s in sibs}}
+    others = [a, b, c, t, *sibs]
+    assert analytic.constant_guess(t, others, slots).max_batch_size == 4      # siblings ignored
+    assert analytic.constant_guess(t, others).max_batch_size == 1             # slots=None: leave-one-out only
+
+
+def test_sibling_guess_nearest_mean_rate_tie_lowest_id(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    mk = lambda tid, rps, **kw: _oracle_variant(t, tid, **kw).model_copy(update={"traffic": TrafficSpec(kind="steady", base_rps=rps, horizon_s=300)})
+    far = mk("far", 50.0, max_batch_size=1)
+    near_b = mk("nb", 6.0, max_batch_size=4)
+    near_a = mk("na", 4.0, max_batch_size=16, wait_ms=0)   # |4-5| == |6-5|: tie -> lowest id "na"
+    other_cluster = mk("oc", 5.0, max_batch_size=1)
+    slots = {t.task_id: 1, "far": 1, "nb": 1, "na": 1, "oc": 2}
+    g = analytic.sibling_guess(t, [t, far, near_b, near_a, other_cluster], slots)
+    assert g.max_batch_size == 16 and g.wait_ms == 0
+    assert t.space.validate_config(g, t.gpus) is None
+
+
+def test_sibling_guess_none_without_sibling(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    assert analytic.sibling_guess(t, [t], {t.task_id: 1}) is None
+    assert analytic.sibling_guess(t, [t, _oracle_variant(t, "x")], {t.task_id: 1, "x": 2}) is None
+    assert analytic.sibling_guess(t, [t, _oracle_variant(t, "x")], {}) is None   # v1: own cluster
