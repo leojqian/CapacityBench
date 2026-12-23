@@ -465,3 +465,10 @@ This is generator plumbing only. The measured profiles (rerank-std, rerank-deep,
   - `nonblocking_overhead_ms` is 0 until measured.
 - **Ruling: the rate range bounds the top (peak) rate of every draw.** The high branch is log-uniform on [lo, hi]. The low-rate branch is clipped into [lo, hi]. Burst peaks are log-uniform on the overlap with the on/off range [1, 9] — *why:* traffic stays inside the stated qps — *cost if wrong:* if the range was meant as the mean rate, steady and diurnal means sit up to ~20% below it.
 - **Ruling: the p95 target is the menu value nearest the reference-calibrated end-to-end target** (tightness × reference p95, plus the non-blocking overhead), with ties going to the looser value. The stored (simulated) target is that value minus the overhead; render() shows the end-to-end value — *why:* tightness keeps its order while the agent sees round, realistic SLOs — *cost if wrong:* 4 tightness levels fall onto 3 menu values, and a calibrated target that snaps down can be infeasible. Acceptance rejects those, which costs substitutions.
+
+The `devr1` smoke draw was re-run after the multiplier removal (new RNG stream; `probes/devr1_realism.json` replaced).
+- Rate classes: < 1: 12, 1–10: 32, 10–100: 52. All 96 tasks are labelled realistic.
+- 10–100 steady and diurnal: inside on 13/14 statistics (CV the exception), as before.
+- 1–10 burst: 10/14 (share_ge12 0.23, share_ge30 0.77, n_ge12 0.68, idle_ge12_frac 0.68).
+- < 1 burst: 9/14.
+- The reading is unchanged.

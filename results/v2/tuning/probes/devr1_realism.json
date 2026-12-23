@@ -3,145 +3,145 @@
   "1-10": {
    "all": {
     "iat_cv": {
-     "inside": 0.933,
-     "n": 30,
+     "inside": 0.938,
+     "n": 32,
      "verdict": "inside"
     },
     "idc_1": {
      "inside": 1.0,
-     "n": 30,
+     "n": 32,
      "verdict": "inside"
     },
     "idc_10": {
      "inside": 1.0,
-     "n": 30,
+     "n": 32,
      "verdict": "inside"
     },
     "idc_60": {
      "inside": 1.0,
-     "n": 30,
+     "n": 32,
      "verdict": "inside"
     },
     "share_ge12": {
-     "inside": 0.467,
-     "n": 30,
+     "inside": 0.469,
+     "n": 32,
      "verdict": "partly outside"
     },
     "share_ge30": {
-     "inside": 0.867,
-     "n": 30,
+     "inside": 0.844,
+     "n": 32,
      "verdict": "inside"
     },
     "share_ge60": {
-     "inside": 0.867,
-     "n": 30,
+     "inside": 0.875,
+     "n": 32,
      "verdict": "inside"
     },
     "n_ge12": {
-     "inside": 0.667,
-     "n": 30,
+     "inside": 0.781,
+     "n": 32,
      "verdict": "partly outside"
     },
     "idle_ge12_frac": {
-     "inside": 0.8,
-     "n": 30,
-     "verdict": "inside"
+     "inside": 0.781,
+     "n": 32,
+     "verdict": "partly outside"
     },
     "peak1": {
-     "inside": 0.967,
-     "n": 30,
+     "inside": 1.0,
+     "n": 32,
      "verdict": "inside"
     },
     "peak10": {
-     "inside": 1.0,
-     "n": 30,
+     "inside": 0.969,
+     "n": 32,
      "verdict": "inside"
     },
     "peak60": {
-     "inside": 0.967,
-     "n": 30,
+     "inside": 0.938,
+     "n": 32,
      "verdict": "inside"
     },
     "trough60": {
-     "inside": 0.967,
-     "n": 30,
+     "inside": 0.969,
+     "n": 32,
      "verdict": "inside"
     },
     "lag1": {
      "inside": 1.0,
-     "n": 30,
+     "n": 32,
      "verdict": "inside"
     }
    },
    "burst": {
     "iat_cv": {
-     "inside": 0.9,
-     "n": 20,
+     "inside": 0.909,
+     "n": 22,
      "verdict": "inside"
     },
     "idc_1": {
      "inside": 1.0,
-     "n": 20,
+     "n": 22,
      "verdict": "inside"
     },
     "idc_10": {
      "inside": 1.0,
-     "n": 20,
+     "n": 22,
      "verdict": "inside"
     },
     "idc_60": {
      "inside": 1.0,
-     "n": 20,
+     "n": 22,
      "verdict": "inside"
     },
     "share_ge12": {
-     "inside": 0.2,
-     "n": 20,
+     "inside": 0.227,
+     "n": 22,
      "verdict": "partly outside"
     },
     "share_ge30": {
-     "inside": 0.8,
-     "n": 20,
-     "verdict": "inside"
+     "inside": 0.773,
+     "n": 22,
+     "verdict": "partly outside"
     },
     "share_ge60": {
-     "inside": 0.8,
-     "n": 20,
+     "inside": 0.818,
+     "n": 22,
      "verdict": "inside"
     },
     "n_ge12": {
-     "inside": 0.5,
-     "n": 20,
+     "inside": 0.682,
+     "n": 22,
      "verdict": "partly outside"
     },
     "idle_ge12_frac": {
-     "inside": 0.7,
-     "n": 20,
+     "inside": 0.682,
+     "n": 22,
      "verdict": "partly outside"
     },
     "peak1": {
      "inside": 1.0,
-     "n": 20,
+     "n": 22,
      "verdict": "inside"
     },
     "peak10": {
      "inside": 1.0,
-     "n": 20,
+     "n": 22,
      "verdict": "inside"
     },
     "peak60": {
      "inside": 1.0,
-     "n": 20,
+     "n": 22,
      "verdict": "inside"
     },
     "trough60": {
      "inside": 1.0,
-     "n": 20,
+     "n": 22,
      "verdict": "inside"
     },
     "lag1": {
      "inside": 1.0,
-     "n": 20,
+     "n": 22,
      "verdict": "inside"
     }
    },
@@ -264,17 +264,17 @@
      "verdict": "inside"
     },
     "peak1": {
-     "inside": 0.75,
-     "n": 4,
-     "verdict": "partly outside"
-    },
-    "peak10": {
      "inside": 1.0,
      "n": 4,
      "verdict": "inside"
     },
-    "peak60": {
+    "peak10": {
      "inside": 0.75,
+     "n": 4,
+     "verdict": "partly outside"
+    },
+    "peak60": {
+     "inside": 0.5,
      "n": 4,
      "verdict": "partly outside"
     },
@@ -298,7 +298,7 @@
      "verdict": "outside"
     },
     "idc_1": {
-     "inside": 0.942,
+     "inside": 0.923,
      "n": 52,
      "verdict": "inside"
     },
@@ -308,7 +308,7 @@
      "verdict": "inside"
     },
     "idc_60": {
-     "inside": 0.981,
+     "inside": 0.962,
      "n": 52,
      "verdict": "inside"
     },
@@ -338,12 +338,12 @@
      "verdict": "inside"
     },
     "peak1": {
-     "inside": 0.942,
+     "inside": 0.904,
      "n": 52,
      "verdict": "inside"
     },
     "peak10": {
-     "inside": 0.981,
+     "inside": 0.962,
      "n": 52,
      "verdict": "inside"
     },
@@ -353,7 +353,7 @@
      "verdict": "inside"
     },
     "trough60": {
-     "inside": 0.904,
+     "inside": 0.981,
      "n": 52,
      "verdict": "inside"
     },
@@ -370,7 +370,7 @@
      "verdict": "outside"
     },
     "idc_1": {
-     "inside": 0.875,
+     "inside": 0.833,
      "n": 24,
      "verdict": "inside"
     },
@@ -420,12 +420,12 @@
      "verdict": "inside"
     },
     "peak60": {
-     "inside": 1.0,
+     "inside": 0.958,
      "n": 24,
      "verdict": "inside"
     },
     "trough60": {
-     "inside": 0.917,
+     "inside": 0.958,
      "n": 24,
      "verdict": "inside"
     },
@@ -452,7 +452,7 @@
      "verdict": "inside"
     },
     "idc_60": {
-     "inside": 0.964,
+     "inside": 0.929,
      "n": 28,
      "verdict": "inside"
     },
@@ -482,22 +482,22 @@
      "verdict": "inside"
     },
     "peak1": {
-     "inside": 1.0,
+     "inside": 0.929,
      "n": 28,
      "verdict": "inside"
     },
     "peak10": {
-     "inside": 1.0,
-     "n": 28,
-     "verdict": "inside"
-    },
-    "peak60": {
      "inside": 0.964,
      "n": 28,
      "verdict": "inside"
     },
+    "peak60": {
+     "inside": 1.0,
+     "n": 28,
+     "verdict": "inside"
+    },
     "trough60": {
-     "inside": 0.893,
+     "inside": 1.0,
      "n": 28,
      "verdict": "inside"
     },
@@ -511,145 +511,145 @@
   "<1": {
    "all": {
     "iat_cv": {
-     "inside": 0.643,
-     "n": 14,
+     "inside": 0.667,
+     "n": 12,
      "verdict": "partly outside"
     },
     "idc_1": {
      "inside": 1.0,
-     "n": 14,
+     "n": 12,
      "verdict": "inside"
     },
     "idc_10": {
-     "inside": 0.429,
-     "n": 14,
+     "inside": 0.583,
+     "n": 12,
      "verdict": "partly outside"
     },
     "idc_60": {
-     "inside": 0.143,
-     "n": 14,
+     "inside": 0.167,
+     "n": 12,
      "verdict": "outside"
     },
     "share_ge12": {
      "inside": 1.0,
-     "n": 14,
+     "n": 12,
      "verdict": "inside"
     },
     "share_ge30": {
      "inside": 1.0,
-     "n": 14,
+     "n": 12,
      "verdict": "inside"
     },
     "share_ge60": {
      "inside": 1.0,
-     "n": 14,
+     "n": 12,
      "verdict": "inside"
     },
     "n_ge12": {
-     "inside": 0.857,
-     "n": 14,
+     "inside": 0.917,
+     "n": 12,
      "verdict": "inside"
     },
     "idle_ge12_frac": {
      "inside": 1.0,
-     "n": 14,
+     "n": 12,
      "verdict": "inside"
     },
     "peak1": {
-     "inside": 0.214,
-     "n": 14,
+     "inside": 0.583,
+     "n": 12,
      "verdict": "partly outside"
     },
     "peak10": {
-     "inside": 0.857,
-     "n": 14,
+     "inside": 0.917,
+     "n": 12,
      "verdict": "inside"
     },
     "peak60": {
      "inside": 1.0,
-     "n": 14,
+     "n": 12,
      "verdict": "inside"
     },
     "trough60": {
-     "inside": 0.929,
-     "n": 14,
+     "inside": 0.917,
+     "n": 12,
      "verdict": "inside"
     },
     "lag1": {
-     "inside": 0.357,
-     "n": 14,
+     "inside": 0.5,
+     "n": 12,
      "verdict": "partly outside"
     }
    },
    "burst": {
     "iat_cv": {
-     "inside": 0.583,
-     "n": 12,
+     "inside": 0.6,
+     "n": 10,
      "verdict": "partly outside"
     },
     "idc_1": {
      "inside": 1.0,
-     "n": 12,
+     "n": 10,
      "verdict": "inside"
     },
     "idc_10": {
-     "inside": 0.333,
-     "n": 12,
+     "inside": 0.5,
+     "n": 10,
      "verdict": "partly outside"
     },
     "idc_60": {
      "inside": 0.0,
-     "n": 12,
+     "n": 10,
      "verdict": "outside"
     },
     "share_ge12": {
      "inside": 1.0,
-     "n": 12,
+     "n": 10,
      "verdict": "inside"
     },
     "share_ge30": {
      "inside": 1.0,
-     "n": 12,
+     "n": 10,
      "verdict": "inside"
     },
     "share_ge60": {
      "inside": 1.0,
-     "n": 12,
+     "n": 10,
      "verdict": "inside"
     },
     "n_ge12": {
-     "inside": 0.833,
-     "n": 12,
+     "inside": 0.9,
+     "n": 10,
      "verdict": "inside"
     },
     "idle_ge12_frac": {
      "inside": 1.0,
-     "n": 12,
+     "n": 10,
      "verdict": "inside"
     },
     "peak1": {
-     "inside": 0.25,
-     "n": 12,
+     "inside": 0.7,
+     "n": 10,
      "verdict": "partly outside"
     },
     "peak10": {
      "inside": 1.0,
-     "n": 12,
+     "n": 10,
      "verdict": "inside"
     },
     "peak60": {
      "inside": 1.0,
-     "n": 12,
+     "n": 10,
      "verdict": "inside"
     },
     "trough60": {
      "inside": 1.0,
-     "n": 12,
+     "n": 10,
      "verdict": "inside"
     },
     "lag1": {
-     "inside": 0.25,
-     "n": 12,
+     "inside": 0.4,
+     "n": 10,
      "verdict": "partly outside"
     }
    },
@@ -705,9 +705,9 @@
      "verdict": "outside"
     },
     "peak10": {
-     "inside": 0.0,
+     "inside": 0.5,
      "n": 2,
-     "verdict": "outside"
+     "verdict": "partly outside"
     },
     "peak60": {
      "inside": 1.0,
@@ -829,8 +829,8 @@
   "realistic": 96
  },
  "classes": {
-  "<1": 14,
-  "1-10": 30,
+  "<1": 12,
+  "1-10": 32,
   "10-100": 52,
   ">100": 0
  }
