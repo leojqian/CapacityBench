@@ -1,0 +1,75 @@
+"""R5 set-level diagnostics (v2b plan Task 5)."""
+from capacitybench import generate as gen
+from capacitybench import search
+from capacitybench import set_diagnostics as sd
+from capacitybench.schema import Config, ConfigSpace, OracleResult, Targets, TaskSpec, TrafficSpec
+
+KEYS = ("gpu", "max_batch_size", "wait_ms", "min_containers", "buffer_containers", "max_containers", "scaledown_window_s")
+
+
+def test_r5_thresholds_exact():
+    assert sd.R5 == {"template_probe_max": 0.60, "fixed_template_max": 0.30, "off_template_min": 0.25,
+                     "gpu_share_min": 0.15, "distinct_min": 40}
+
+
+def _m(**kw):
+    base = dict(template_probe_mean=0.60, fixed_template_mean=0.30, distinct_oracle_configs=40, check_rc=0,
+                off_template_share={k: 0.25 for k in sd.TEMPLATE_VALUES},
+                gpu_share={"T4": 0.15, "L4": 0.40, "A100-40GB": 0.45})
+    base.update(kw); return base
+
+
+def test_r5_verdict_boundaries_inclusive():
+    assert all(sd.r5_verdict(_m()).values())
+    assert not sd.r5_verdict(_m(template_probe_mean=0.6001))["template_probe"]
+    assert not sd.r5_verdict(_m(fixed_template_mean=0.3001))["fixed_template"]
+    assert not sd.r5_verdict(_m(distinct_oracle_configs=39))["distinct"]
+    assert not sd.r5_verdict(_m(gpu_share={"T4": 0.1499, "L4": 0.4, "A100-40GB": 0.4501}))["gpu_T4"]
+    v = sd.r5_verdict(_m(off_template_share={**{k: 0.25 for k in sd.TEMPLATE_VALUES}, "max_containers": 0.2499}))
+    assert not v["off_max_containers"] and v["off_wait_ms"]
+    assert not sd.r5_verdict(_m(check_rc=1))["acceptance"]
+
+
+def _tasks_with_oracles(cfgs):
+    gpus = gen.load_profiles(gen.PROFILES_PATH)["embed-small"]
+    out = []
+    for i, vals in enumerate(cfgs):
+        tid = f"hand-{['steady', 'burst'][i % 2]}-embed-small-t{[0.8, 1.0][i // 2 % 2]}-k0-a{i}"
+        out.append(TaskSpec(task_id=tid, scenario=["steady", "burst"][i % 2], profile="embed-small", gpus=gpus,
+                            traffic=TrafficSpec(kind="steady", base_rps=20.0),
+                            targets=Targets(p95_ms=10_000.0, idle_budget_usd=10.0), space=ConfigSpace(),
+                            oracle=OracleResult(config=Config(**dict(zip(KEYS, vals))), oracle_cost_usd=1.0,
+                                                heldout_cost_usd=1.0, heldout_passes=5, evaluated=1),
+                            **gen.task_seeds(tid)))
+    return out
+
+
+def test_shares_and_distinct_on_hand_oracles():
+    tasks = _tasks_with_oracles([("L4", 32, 0, 1, 0, 4, 10), ("L4", 32, 20, 1, 0, 8, 10),
+                                 ("T4", 16, 0, 0, 1, 4, 60), ("L4", 32, 0, 1, 0, 4, 10)])
+    tp = {t.task_id: s for t, s in zip(tasks, (1.0, 0.5, 0.0, 0.5))}
+    ft = {t.task_id: 0.0 for t in tasks}
+    m = sd.set_metrics(tasks, check_rc=0, scores_override=(tp, ft))
+    assert m["off_template_share"] == {"wait_ms": 0.25, "buffer_containers": 0.25, "max_containers": 0.25, "scaledown_window_s": 0.25}
+    assert m["gpu_share"] == {"T4": 0.25, "L4": 0.75, "A100-40GB": 0.0} and m["distinct_oracle_configs"] == 3
+    assert m["n_tasks"] == 4 and m["template_probe_mean"] == 0.5 and m["template_probe_pass"] == 0.75
+    assert m["fixed_template_mean"] == 0.0 and m["substitutions"] == 0 and m["check_rc"] == 0
+    assert m["by_stratum"]["scenario"] == {"burst": 0.5, "steady": 0.5}
+    assert m["by_stratum"]["tightness"] == {"0.8": 0.75, "1.0": 0.25}
+    assert m["by_stratum"]["profile"] == {"embed-small": 0.5}
+
+
+def test_scores_are_template_probe_choice_graded_on_heldout(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    want = search.grade_config(t, search.choose(t, search.template_probe_search(t, search.dev_probe(t), 8), 0.0)).score
+    assert sd.template_probe_scores([t]) == {t.task_id: want}
+    assert sd.fixed_template_scores([t]) == {t.task_id: 0.0}  # HAND task: the A100 template is invalid
+
+
+def test_cli_exit_code(monkeypatch, tmp_path):
+    (tmp_path / "x.jsonl").write_text("")
+    monkeypatch.setattr(sd, "set_metrics", lambda *a, **k: _m()); monkeypatch.setattr(gen, "check", lambda *a, **k: 0)
+    assert sd.main(["--tasks", str(tmp_path / "x.jsonl"), "--json", str(tmp_path / "d.json")]) == 0
+    assert (tmp_path / "d.json").exists()
+    monkeypatch.setattr(sd, "set_metrics", lambda *a, **k: _m(distinct_oracle_configs=10))
+    assert sd.main(["--tasks", str(tmp_path / "x.jsonl")]) == 1

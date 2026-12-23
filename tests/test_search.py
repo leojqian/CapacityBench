@@ -181,9 +181,13 @@ def test_run_task_deltas_and_unprobed_rows(tiny_task_with_oracle):
     rows = search.run_task(t, budget=8, reps=2, others=[t, sib], slots=sl)
     names = {r["baseline"] for r in rows}
     assert names == {"random", "local", "tpe", "tpe_warm", "local_rs", "gpbo", "dev_exhaustive",
-                     "queueing", "queueing_v2", "plan_probe", "constant", "sibling"}
+                     "queueing", "queueing_v2", "plan_probe", "constant", "sibling", "template_probe", "fixed_template"}
     pp = [r for r in rows if r["baseline"] == "plan_probe"]
     assert len(pp) == 4 and {r["delta"] for r in pp} == set(search.DELTAS) and all(r["n_probes"] == 8 for r in pp)
+    tp = [r for r in rows if r["baseline"] == "template_probe"]
+    assert len(tp) == 4 and {r["delta"] for r in tp} == set(search.DELTAS)
+    ft = [r for r in rows if r["baseline"] == "fixed_template"]
+    assert len(ft) == 1 and ft[0]["n_probes"] == 0 and ft[0]["delta"] == 0.0 and ft[0]["valid"] is False  # no A100 on HAND
     for name in ("random", "tpe", "tpe_warm", "local_rs", "gpbo"):
         rs = [r for r in rows if r["baseline"] == name]
         assert len(rs) == 2 * 4 and {r["delta"] for r in rs} == set(search.DELTAS)
@@ -216,9 +220,11 @@ def test_searchers_ignore_oracle_and_non_dev_seeds(tiny_task_with_oracle):
             return search.plan_probe_search(task, p, 8, analytic.PLANNER_MARGIN)
         if name == "dev_exhaustive":
             return search.dev_exhaustive(task, p)
+        if name == "template_probe":
+            return search.template_probe_search(task, p, 8)
         return search.SEARCHERS[name](task, p, 8, np.random.default_rng(3))
 
-    for name in [*search.SEARCHERS, "plan_probe", "dev_exhaustive"]:
+    for name in [*search.SEARCHERS, "plan_probe", "dev_exhaustive", "template_probe"]:
         assert hist(poisoned, name) == hist(t, name), name
     assert analytic.queueing_planner_v2(poisoned, analytic.PLANNER_MARGIN) == analytic.queueing_planner_v2(
         t, analytic.PLANNER_MARGIN)
@@ -238,3 +244,41 @@ def test_v2_task_file_pinned_and_baselines_cover_exactly_its_tasks():
     with open(root / "results" / "v2" / "search_baselines.csv", newline="") as f:
         assert {r["task_id"] for r in csv.DictReader(f)} == ids
     assert len(ids) == 96
+
+
+# ---- v2b Task 4: template_probe (red-team B1) and the fixed-template oneshot reference
+
+def _three_gpu_task(profile, price_scale=None):
+    from capacitybench import generate as gen
+    from capacitybench.schema import ConfigSpace, Targets, TaskSpec, TrafficSpec
+    scale = price_scale or {}
+    gpus = {n: g.model_copy(update={"price_per_s": g.price_per_s * scale.get(n, 1.0)})
+            for n, g in gen.load_profiles(gen.PROFILES_PATH)[profile].items()}
+    tid = f"hand-steady-{profile}"
+    return TaskSpec(task_id=tid, scenario="steady", profile=profile, gpus=gpus,
+                    traffic=TrafficSpec(kind="steady", base_rps=20.0), targets=Targets(p95_ms=10_000.0, idle_budget_usd=10.0),
+                    space=ConfigSpace(), **gen.task_seeds(tid))
+
+
+def test_template_gpus_fastest_plus_cheapest_throughput():
+    assert search.template_gpus(_three_gpu_task("embed-small")) == ("A100-40GB", "L4")
+
+
+def test_template_gpus_follow_price_changes():
+    assert search.template_gpus(_three_gpu_task("embed-small", price_scale={"T4": 0.5})) == ("A100-40GB", "T4")
+
+
+def test_template_probe_is_eight_fixed_configs():
+    t = _three_gpu_task("embed-small"); h = search.template_probe_search(t, search.dev_probe(t), 8)
+    assert [c.model_dump() for c, _ in h] == [dict(gpu=g, max_batch_size=32, wait_ms=0, min_containers=m, buffer_containers=0,
+              max_containers=4, scaledown_window_s=10) for g in ("A100-40GB", "L4") for m in (0, 1, 2, 4)]
+
+
+def test_fixed_template_config():
+    assert search.fixed_template_config(_three_gpu_task("embed-small")) == Config(
+        gpu="A100-40GB", max_batch_size=32, wait_ms=0, min_containers=1, buffer_containers=0, max_containers=4, scaledown_window_s=10)
+
+
+def test_template_probe_on_single_gpu_tiny_task(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    assert [c.min_containers for c, _ in search.template_probe_search(t, search.dev_probe(t), 8)] == [0, 1]
