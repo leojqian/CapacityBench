@@ -10,7 +10,9 @@ Create it with: modal secret create capacitybench-vllm-key VLLM_API_KEY=<random>
 Serve flags follow the official vLLM recipe for DeepSeek-V4.1-Flash-1214 (fp8_1214 variant), with
 tensor parallel 4 on H200 and the engram weights offloaded to CPU (about 23.6 GiB of host RAM per rank).
 """
+import os
 import subprocess
+import threading
 
 import modal
 
@@ -69,19 +71,24 @@ app = modal.App(APP_NAME)
 class Flash:
     @modal.enter()
     def start(self):
-        import os
-
         key = os.environ["VLLM_API_KEY"]
         cmd = [
             "vllm", "serve", REPO, "--revision", REVISION,
             "--served-model-name", SHORT,
             "--host", "0.0.0.0", "--port", str(VLLM_PORT),
             "--api-key", key,
-            "--max-model-len", "32768",
+            "--max-model-len", "65536",  # 16000 output + long loadtest conversations; KV has room (recipe: ~38 GiB/GPU)
             *EXTRA,
         ]
         print("starting:", " ".join("***" if c == key else c for c in cmd))
         self.proc = subprocess.Popen(cmd)
+        threading.Thread(target=self._exit_if_vllm_dies, daemon=True).start()
+
+    def _exit_if_vllm_dies(self):
+        """End the container as soon as vLLM exits (bad flag, OOM), instead of holding 4 H200 until startup_timeout."""
+        code = self.proc.wait()
+        print(f"vllm exited with code {code}; stopping the container")
+        os._exit(1)
 
     @modal.web_server(port=VLLM_PORT, startup_timeout=60 * MINUTES)
     def serve(self):
