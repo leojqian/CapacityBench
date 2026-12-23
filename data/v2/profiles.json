@@ -130,7 +130,7 @@
       "latency": {
         "T4": 26.25,
         "L4": 21.875,
-        "A100-40GB": 15.75
+        "A100-40GB": 22.8
       },
       "cold_start": 1.5
     },
@@ -171,14 +171,14 @@
         "cold_start_ms": 22752,
         "max_batch": 32,
         "latency_ms": {
-          "1": 189.0,
-          "2": 204.12,
-          "4": 225.414,
-          "8": 260.725,
-          "16": 320.954,
-          "32": 424.856
+          "1": 273.6,
+          "2": 295.488,
+          "4": 326.314,
+          "8": 377.431,
+          "16": 464.618,
+          "32": 615.03
         },
-        "provenance": "synthetic: scaled from embed-small (latency x15.75, cold start x1.5); not measured"
+        "provenance": "synthetic: scaled from embed-small (latency x22.8, cold start x1.5); not measured"
       }
     }
   },
@@ -190,7 +190,7 @@
       "latency": {
         "T4": 5.075,
         "L4": 5.8,
-        "A100-40GB": 4.7125
+        "A100-40GB": 6.38
       },
       "cold_start": 1.25
     },
@@ -231,14 +231,14 @@
         "cold_start_ms": 25000,
         "max_batch": 32,
         "latency_ms": {
-          "1": 235.625,
-          "2": 249.763,
-          "4": 269.673,
-          "8": 302.684,
-          "16": 359.003,
-          "32": 456.151
+          "1": 319.0,
+          "2": 338.14,
+          "4": 365.096,
+          "8": 409.787,
+          "16": 486.035,
+          "32": 617.558
         },
-        "provenance": "synthetic: scaled from rerank-large (latency x4.7125, cold start x1.25); not measured"
+        "provenance": "synthetic: scaled from rerank-large (latency x6.38, cold start x1.25); not measured"
       }
     }
   }

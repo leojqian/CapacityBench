@@ -235,6 +235,19 @@ def test_reference_family_not_only_wait20(fakes):
     assert fam[1].gpu == gen.cheapest_gpu(t) and fam[1].wait_ms > 0  # the "waiting" member low-rate tasks use
 
 
+def test_high_branch_targets_come_from_wait0_members(fakes, monkeypatch):
+    used = []
+
+    def spy(task, config, seeds, *, fail_fast=False):
+        used.append(config)
+        return _fake_evaluate(task, config, seeds, fail_fast=fail_fast)
+
+    monkeypatch.setattr(gen, "_evaluate", spy)
+    for i in range(30):
+        g2.sample_task_v2(np.random.default_rng([12, i]), "burst", "rerank-large", 1.0, task_id=f"dev9-h{i}")
+    assert all(c.wait_ms == 0 for c in used) and {c.max_batch_size for c in used} >= {4, 16}
+
+
 def test_low_rate_tasks_use_the_waiting_reference(fakes, monkeypatch):
     used = []
 
@@ -256,7 +269,7 @@ def test_reference_max_containers_sized_to_peak(fakes):
     then to the fastest GPU at batch 32 (round 2), so no reference saturates unless even that cannot serve."""
     from capacitybench.schema import interp_latency
 
-    base = {0: (16, 0, 1, 0, 60), 1: (32, 50, 0, 1, 180), 2: (4, 0, 2, 1, 10), 3: (32, 20, 1, 1, 60)}
+    base = {0: (16, 0, 1, 0, 60), 1: (32, 50, 0, 1, 180), 2: (4, 0, 2, 1, 10)}
     moved = 0
     for i, (sc, pr) in enumerate([("steady", "rerank-xl"), ("burst", "embed-large"), ("diurnal", "rerank-large"),
                                   ("steady", "embed-small"), ("burst", "rerank-xl"), ("steady", "embed-large")] * 3):

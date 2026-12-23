@@ -227,7 +227,7 @@ def reference_configs_v2(task: TaskSpec) -> tuple[Config, ...]:
     Each member serves the task's peak (batch and GPU raised if 16 containers cannot) and its max_containers
     is sized to the peak, so a target is not loose from queueing behind a saturated reference."""
     mid, cheap, fast = gen.mid_gpu(task), gen.cheapest_gpu(task), gen.fastest_gpu(task)
-    rows = ((mid, 16, 0, 1, 0, 60), (cheap, 32, 50, 0, 1, 180), (fast, 4, 0, 2, 1, 10), (mid, 32, 20, 1, 1, 60))
+    rows = ((mid, 16, 0, 1, 0, 60), (cheap, 32, 50, 0, 1, 180), (fast, 4, 0, 2, 1, 10))
     out = []
     for g, b, w, mn, bf, sd in rows:
         g, b = _serving(task, g, b, mn)
@@ -237,6 +237,7 @@ def reference_configs_v2(task: TaskSpec) -> tuple[Config, ...]:
 
 
 LOW_RATE_REFERENCE = 1
+HIGH_REFERENCES = (0, 2)  # round 3: wait-0 members only, so waiting does not loosen high-branch targets
 
 
 def p95_target(tightness: float, ref_p95: float) -> float:
@@ -249,8 +250,8 @@ def p95_target(tightness: float, ref_p95: float) -> float:
 def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightness: float, *,
                    task_id: str | None = None, gpus: dict[str, GpuOption] | None = None,
                    params: V2Params = PARAMS) -> TaskSpec:
-    """Draw order is fixed: prices, traffic, reference index (always drawn; low-rate tasks then use the
-    waiting member), idle multiplier. Targets come from the chosen reference's dev trace."""
+    """Draw order is fixed: prices, traffic, reference index (always drawn, from the wait-0 members; low-rate
+    tasks then use the waiting member), idle multiplier. Targets come from the chosen reference's dev trace."""
     base = gpus if gpus is not None else load_v2_profiles()[profile]
     tid = task_id or gen.make_task_id(scenario, profile, tightness, 0)
     gp = apply_price_multipliers(base, rng, params)
@@ -262,7 +263,7 @@ def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightn
         **seeds, trace_sha256=gen.trace_hashes(traffic, seeds),
     )
     family = reference_configs_v2(provisional)
-    ref_i = int(rng.integers(len(family)))
+    ref_i = HIGH_REFERENCES[int(rng.integers(len(HIGH_REFERENCES)))]
     if branch == "low_rate":
         ref_i = LOW_RATE_REFERENCE
     idle_mult = float(rng.uniform(*params.idle_mult))
