@@ -5,6 +5,10 @@
 #   MAX_SAMPLES=64 (tools are local CPU)         MAX_CONNECTIONS=16
 #   TASKS=data/tasks.jsonl (task file, passed to inspect as -T tasks_path=$TASKS)
 #   TASK_FILE=capacitybench/inspect_task.py (Inspect task file; v2 uses capacitybench/inspect_task_v2.py)
+#   MODES="oneshot loadtest" (rerun one mode only, e.g. MODES=loadtest MODELS_FILTER=<model>)
+# Every run writes new log files into LOG_DIR; nothing here deletes, moves or overwrites an earlier log, so a
+# rerun keeps every superseded log (v2_report refuses a second success log per model and mode unless it is
+# named with --allow-extra-log).
 # models.txt: "<inspect model string> <generation flags>"; '#' lines and blanks ignored.
 set -u
 cd "$(dirname "$0")/.."
@@ -16,6 +20,10 @@ MAX_SAMPLES="${MAX_SAMPLES:-64}"
 MAX_CONNECTIONS="${MAX_CONNECTIONS:-16}"
 TASKS="${TASKS:-data/tasks.jsonl}"
 TASK_FILE="${TASK_FILE:-capacitybench/inspect_task.py}"
+MODES="${MODES:-oneshot loadtest}"
+for mode in $MODES; do
+  case "$mode" in oneshot|loadtest) ;; *) echo "[run_all] unknown mode in MODES: $mode" >&2; exit 1 ;; esac
+done
 mkdir -p "$LOG_DIR"
 if [ ! -r "$MODELS_FILE" ]; then
   echo "[run_all] cannot read MODELS_FILE=$MODELS_FILE" >&2
@@ -25,7 +33,7 @@ fi
 run_model() {
   local model="$1"; shift
   local mode
-  for mode in oneshot loadtest; do
+  for mode in $MODES; do
     echo "[run_all] start $model $mode"
     inspect eval "$TASK_FILE" -T "mode=$mode" -T "tasks_path=$TASKS" --model "$model" "$@" \
       --epochs "$EPOCHS" --log-dir "$LOG_DIR" \

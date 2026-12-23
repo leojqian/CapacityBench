@@ -631,3 +631,99 @@ def test_require_v2_logs_refuses_partial_overlap(tmp_path, monkeypatch):
     v1 = tmp_path / "v1.jsonl"
     v1.write_text('{"task_id": "foreign-1"}\n')
     v2.require_v2_logs([tmp_path], str(v1))  # disjoint: gate skipped
+
+
+# ---- pre-tag rank 6: close the run forks
+
+def test_duplicate_success_logs_refused_unless_extra_is_allow_listed():
+    entries = [("a.eval", "m/x", "oneshot", "success"), ("b.eval", "m/x", "oneshot", "success"),
+               ("c.eval", "m/x", "loadtest", "success"), ("d.eval", "m/x", "loadtest", "error")]
+    (why,) = v2.duplicate_log_refusals(entries, allow=set())
+    assert "m/x oneshot" in why and "a.eval" in why and "b.eval" in why and "--allow-extra-log" in why
+    assert v2.duplicate_log_refusals(entries, allow={"b.eval"}) == []  # one log not on the list: fine
+    assert v2.duplicate_log_refusals(entries, allow={"a.eval"}) == []
+    assert v2.duplicate_log_refusals(entries + [("e.eval", "m/x", "oneshot", "success")], allow={"b.eval"}) != []
+
+
+def test_main_refuses_a_second_success_log_by_name(tmp_path, monkeypatch):
+    import types
+    import inspect_ai.log as L
+    monkeypatch.chdir(ROOT)
+
+    def hdr(name):
+        return types.SimpleNamespace(status="success", eval=types.SimpleNamespace(
+            task="capacitybench", task_file=V2_HDR, model="anthropic/claude-opus-5-5",
+            task_args={"mode": "oneshot", "variant": 0, "tasks_path": "data/v2/tasks.jsonl"}))
+    infos = [types.SimpleNamespace(name=f"x/{n}") for n in ("first.eval", "rerun.eval")]
+    monkeypatch.setattr(L, "list_eval_logs", lambda *a, **k: infos)
+    monkeypatch.setattr(L, "read_eval_log", lambda info, **k: hdr(info.name))
+    args = [str(tmp_path), "--slots", str(ROOT / "data/v2/generation_log.jsonl"), "--tasks", "data/v2/tasks.jsonl",
+            "--out", str(tmp_path / "o")]
+    with pytest.raises(SystemExit) as e:
+        v2.main(args)
+    assert "first.eval" in str(e.value.code) and "rerun.eval" in str(e.value.code)
+    assert v2.check_logs([tmp_path], 0, False, "data/v2/tasks.jsonl", allow_extra={"rerun.eval"}) == []
+
+
+def _rec(model, mode, task, epoch, error=None):
+    return dict(model=model, mode=mode, task_id=task, epoch=epoch, score=0.0 if error else 1.0, passed=not error,
+                valid=not error, errored=bool(error), error=error)
+
+
+def test_admission_coverage_and_infrastructure_error_cap():
+    tasks = [f"t{i}" for i in range(50)]  # 50 tasks x 3 epochs = 150 samples; cap 2% -> at most 3 infra errors
+    full = [_rec("m/ok", "oneshot", t, e) for t in tasks for e in (1, 2, 3)]
+    gap = [_rec("m/gap", "oneshot", t, e) for t in tasks for e in (1, 2, 3)][1:]
+    infra = [_rec("m/infra", "oneshot", t, e, "error:APIConnectionError" if i < 4 and e == 1 else None)
+             for i, t in enumerate(tasks) for e in (1, 2, 3)]
+    edge = [_rec("m/edge", "oneshot", t, e, "error:RateLimitError" if i < 3 and e == 1 else None)
+            for i, t in enumerate(tasks) for e in (1, 2, 3)]
+    ctx = [_rec("m/ctx", "loadtest", t, e, "error:context_length" if i < 20 and e == 1 else None)
+           for i, t in enumerate(tasks) for e in (1, 2, 3)]
+    base = [dict(model="baseline:plan_probe", mode="n/a", task_id="t0", epoch=0, score=0.5)]
+    rows = {(r["model"], r["mode"]): r for r in v2.admission_rows(full + gap + infra + edge + ctx + base, tasks, 3)}
+    assert ("baseline:plan_probe", "n/a") not in rows
+    assert rows[("m/ok", "oneshot")]["admitted"] and rows[("m/ok", "oneshot")]["n_present"] == 150
+    assert not rows[("m/gap", "oneshot")]["admitted"] and "coverage" in rows[("m/gap", "oneshot")]["reason"]
+    assert not rows[("m/infra", "oneshot")]["admitted"] and "infrastructure" in rows[("m/infra", "oneshot")]["reason"]
+    assert rows[("m/edge", "oneshot")]["admitted"] and rows[("m/edge", "oneshot")]["n_infra_errors"] == 3
+    r = rows[("m/ctx", "loadtest")]  # context overflow is the model's error (R25): never counted against the cap
+    assert r["admitted"] and r["n_model_errors"] == 20 and r["n_infra_errors"] == 0
+    kept = v2.admit(full + gap + base, v2.admission_rows(full + gap + base, tasks, 3))
+    assert {x["model"] for x in kept} == {"m/ok", "baseline:plan_probe"}
+
+
+def test_cluster_design_problems():
+    slots = {f"t{c}_{k}": c for c in range(24) for k in range(4)}
+    ids = sorted(slots)
+    assert v2.cluster_design_problems(ids, slots, full_set=True) == []
+    assert v2.cluster_design_problems(ids[:24], slots, full_set=False) == []
+    (p,) = v2.cluster_design_problems(ids + ["stray"], slots, full_set=False)
+    assert "stray" in p and "generation log" in p
+    bad = dict(slots, t0_3=1)  # cluster s0 has 3 tasks, s1 has 5
+    probs = v2.cluster_design_problems(ids, bad, full_set=True)
+    assert probs and any("4 tasks" in x for x in probs)
+    assert v2.cluster_design_problems(ids[:95], slots, full_set=True)  # 95 tasks: not the registered design
+
+
+def test_v2_with_too_few_feasible_clusters_enters_holm_as_not_testable():
+    opus, haiku = v2.report.DEFAULT_H5
+    clusters, recs, sens = {}, [], []
+    for c in range(6):  # 6 feasible clusters < V2_MIN_CLUSTERS
+        t = f"c{c}"
+        clusters[t] = f"s{c}"
+        for model, s in ((opus, 0.9), (haiku, 0.4)):
+            recs.append(dict(model=model, mode="oneshot", task_id=t, epoch=1, score=s, passed=True, valid=True,
+                             errored=False, tightness=1.0, efficiency=1.0))
+            for d in ("0", "45"):
+                sens.append(dict(model=model, mode="oneshot", delta_ms=d, task_id=t, score=str(s), block="pre-registered"))
+    assert v2.V2_MIN_CLUSTERS == 7
+    out = v2.build_headlines(recs, [], [], clusters, sens=sens, v1_reps=10, maxt_reps=10, boot_reps=10)
+    text = "\n".join(out["lines"])
+    assert "WARNING: family incomplete (missing input: V3, V4)" in text  # no baselines here; V2 is not missing
+    assert "V2: missing input" not in text
+    block = v2.confirmatory_block({"V2": (0.0, 1.0), "V3": (0.3, 0.001), "V4": (0.3, 0.001), "V5": (0.3, 0.001)},
+                                  notes={"V2": "6 feasible clusters < 7"})
+    t2 = "\n".join(block)
+    assert "WARNING" not in t2 and "V2: estimate=+0.000 raw p=1.0000 (one-sided) Holm p=1.0000" in t2
+    assert "verdict=not testable (6 feasible clusters < 7)" in t2 and t2.count("verdict=confirmed") == 3

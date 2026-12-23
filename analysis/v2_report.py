@@ -4,7 +4,7 @@ Usage:
   python analysis/v2_report.py LOGS [LOGS ...] --tasks data/v2/tasks.jsonl \
       --baselines results/v2/search_baselines.csv --out results/v2 [--workers N] \
       --slots data/v2/generation_log.jsonl [--sens-pertask results/v2/sensitivity/pertask_shifted.csv] \
-      [--variant V] [--allow-v1-logs] [--prices prices.json]
+      [--variant V] [--allow-v1-logs] [--prices prices.json] [--epochs 3] [--allow-extra-log FILE ...]
 
 Writes summary.csv, paired_diffs.csv, baselines.csv, headroom.csv, stability.csv, ranking.csv, metrics.csv,
 tokens.csv, maxt.csv, v1_strata.csv, dev_percentile.csv, slack.csv and report_output.txt (the V1-V8 lines;
@@ -16,6 +16,12 @@ is required. The V2-V5 lines show a slot-cluster bootstrap as the secondary inte
 percentile bootstrap stays only in the CSV boot_* columns. A task missing from the cluster map is its own
 cluster; nothing is dropped. Without `--sens-pertask` V2 has no input, so the confirmatory family is
 incomplete and no verdict is issued; a `--sens-pertask` path that does not exist is an error.
+
+Run forks are closed in code: a second successful log of a (model, mode) is refused by name unless it is named with
+`--allow-extra-log`; a (model, mode) enters the analysis only if it covers every task x epoch and loses at most
+INFRA_ERROR_CAP of its samples to infrastructure errors (admission.csv); v2 task content must map every task to a
+slot cluster, and the full scored set must be 96 tasks in 24 clusters of 4. V2 with fewer than V2_MIN_CLUSTERS
+feasible clusters is "not testable" and enters Holm with p = 1.
 
 Every `capacitybench` log must come from `capacitybench/inspect_task_v2.py` with task arg `variant` equal to
 `--variant` (default 0) and a task arg `tasks_path` whose file agrees by content with `--tasks`; any other log is refused by
@@ -616,15 +622,19 @@ def _paired_line(label, a: dict, b: dict, clusters: dict[str, str], reps: int = 
             f"n_tasks={len(d)} n_clusters={g}; secondary slot-cluster bootstrap CI [{_fmt3(blo)}, {_fmt3(bhi)}]"), m, p
 
 
+V2_MIN_CLUSTERS = 7  # fewer feasible clusters at +45 ms: V2 is not testable (prereg section 3); 2**-7 < 0.0125
 CONFIRMATORY = (("V2", "one-sided"), ("V3", "two-sided"), ("V4", "two-sided"), ("V5", "two-sided"))  # all predicted > 0
 
 
-def confirmatory_block(entries: dict, alpha: float = 0.05) -> list[str]:
+def confirmatory_block(entries: dict, alpha: float = 0.05, notes: dict | None = None) -> list[str]:
     """Holm across V2-V5 as pre-registered. `entries` maps V2..V5 to (estimate, raw p) or None (missing input).
     Confirmed: Holm-adjusted p < alpha and estimate > 0; significant against prediction: adjusted p < alpha and
     estimate < 0; otherwise not confirmed. Holm is never run over fewer than four: an incomplete family gets a
-    warning and no adjusted p or verdict."""
-    ok = {h: e for h, e in entries.items() if e is not None and not any(math.isnan(x) for x in e)}
+    warning and no adjusted p or verdict. A hypothesis in `notes` (V2 with too few feasible clusters) has an
+    input, enters Holm with its p (1.0) and gets the verdict "not testable (<note>)"."""
+    notes = notes or {}
+    ok = {h: e for h, e in entries.items() if e is not None and not math.isnan(e[1])
+          and (h in notes or not math.isnan(e[0]))}
     complete = all(h in ok for h, _ in CONFIRMATORY)
     adj = dict(zip([h for h, _ in CONFIRMATORY], report.holm([ok[h][1] for h, _ in CONFIRMATORY]))) if complete else {}
     L = ["Confirmatory family (Holm across V2-V5; predicted sign > 0 for all four):"]
@@ -640,7 +650,8 @@ def confirmatory_block(entries: dict, alpha: float = 0.05) -> list[str]:
             L.append(f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p=n/a verdict=not evaluated (family incomplete)")
             continue
         a = adj[h]
-        verdict = ("confirmed" if a < alpha and est > 0 else
+        verdict = (f"not testable ({notes[h]})" if h in notes else
+                   "confirmed" if a < alpha and est > 0 else
                    "significant against prediction" if a < alpha and est < 0 else "not confirmed")
         L.append(f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p={a:.4f} predicted > 0 verdict={verdict}")
     return L
@@ -662,6 +673,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     L: list[str] = []
     tables: dict = {}
     confirm: dict = {"V2": None, "V3": None, "V4": None, "V5": None}  # (estimate, registered p) per hypothesis
+    notes: dict = {}  # hypotheses with an input that is not testable (V2 below V2_MIN_CLUSTERS)
 
     # V1 (exploratory)
     v1 = v1_stats(slack_rows, clusters, reps=v1_reps)
@@ -687,8 +699,12 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
             a0, b0, a45, b45 = ser(opus, 0.0), ser(haiku, 0.0), ser(opus, 45.0), ser(haiku, 45.0)
             res = interaction_v2(a0, b0, a45, b45, clusters, reps=boot_reps)
             tag = "primary" if mode == "oneshot" else "secondary"
-            if res["n_tasks"] == 0:
-                L.append(f"V2 {mode} ({tag}): n/a (no tasks feasible at both deltas)")
+            if res["n_clusters"] < V2_MIN_CLUSTERS:  # registered rule: V2 is not testable, enters Holm with p = 1
+                L.append(f"V2 {mode} ({tag}): not testable ({res['n_clusters']} feasible clusters < {V2_MIN_CLUSTERS}; "
+                         f"n_tasks={res['n_tasks']})")
+                if mode == "oneshot":
+                    confirm["V2"] = (0.0 if math.isnan(res["diff"]) else res["diff"], 1.0)
+                    notes["V2"] = f"{res['n_clusters']} feasible clusters < {V2_MIN_CLUSTERS}"
                 continue
             L.append(f"V2 {mode} ({tag}) interaction gap(0)-gap(45) [{opus} - {haiku}]: diff={res['diff']:+.3f} "
                      f"slot-cluster t CI [{_fmt3(res['ci_lo'])}, {_fmt3(res['ci_hi'])}] one-sided p (predicted > 0)={res['p_one_sided']:.3f} "
@@ -731,7 +747,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     else:
         L.append("V5 Opus - Haiku oneshot: n/a (no v2 logs)")
 
-    L += confirmatory_block(confirm)
+    L += confirmatory_block(confirm, notes=notes)
 
     # V6
     hr = headroom_rows(llm)
@@ -956,21 +972,98 @@ def log_refusal(name: str, task_file, task_args, variant: int, allow_v1: bool = 
     return f"{name}: {why}" if why else None
 
 
-def check_logs(log_dirs, variant: int, allow_v1: bool = False, tasks=None) -> list[str]:
-    """log_refusal over every `capacitybench` log header in `log_dirs` (complete or not)."""
+def duplicate_log_refusals(entries, allow: set[str]) -> list[str]:
+    """One refusal per (model, mode) with more than one log of status "success" of which more than one is not in
+    `allow` (file names). `entries` = (file name, model, mode, status). A rerun of a (model, mode) whose earlier
+    log succeeded is a fork: the later log would silently replace every sample, so it must be named explicitly."""
+    groups: dict[tuple, list[str]] = {}
+    for name, model, mode, status in entries:
+        if status == "success":
+            groups.setdefault((str(model), str(mode)), []).append(name)
+    out = []
+    for (model, mode), names in sorted(groups.items()):
+        if len(names) > 1 and sum(n not in allow for n in names) > 1:
+            out.append(f"{model} {mode}: {len(names)} successful logs ({', '.join(sorted(names))}); a rerun must be "
+                       "named with --allow-extra-log (and recorded in the Deviations table), else the later log "
+                       "silently replaces the earlier one")
+    return out
+
+
+def check_logs(log_dirs, variant: int, allow_v1: bool = False, tasks=None, allow_extra: set[str] | None = None) -> list[str]:
+    """log_refusal over every `capacitybench` log header in `log_dirs` (complete or not), plus, when `allow_extra`
+    is given (v2_report), duplicate_log_refusals over the successful logs."""
     from inspect_ai.log import list_eval_logs, read_eval_log
 
     bad = []
     cache: dict = {}
+    entries = []
     for d in log_dirs:
         for info in list_eval_logs(str(d), formats=["eval", "json"]):
             hdr = read_eval_log(info, header_only=True)
             if hdr.eval.task != "capacitybench":
                 continue
-            why = log_refusal(Path(info.name).name, hdr.eval.task_file, hdr.eval.task_args, variant, allow_v1, tasks, cache)
+            name = Path(info.name).name
+            why = log_refusal(name, hdr.eval.task_file, hdr.eval.task_args, variant, allow_v1, tasks, cache)
             if why:
                 bad.append(why)
+            entries.append((name, getattr(hdr.eval, "model", None), (hdr.eval.task_args or {}).get("mode"),
+                            getattr(hdr, "status", None)))
+    if allow_extra is not None:
+        bad += duplicate_log_refusals(entries, allow_extra)
     return bad
+
+
+# ------------------------------------------------------------------ admission: coverage and infrastructure errors
+
+INFRA_ERROR_CAP = 0.02  # max share of a (model, mode)'s samples lost to infrastructure errors (prereg section 7)
+MODEL_ERRORS = ("error:context_length",)  # the model's own failure (R25): an invalid answer, not infrastructure
+
+
+def admission_rows(records: list[dict], task_ids, epochs: int, cap: float = INFRA_ERROR_CAP) -> list[dict]:
+    """Per LLM (model, mode): expected samples (every task x epochs 1..`epochs`), present, infrastructure-errored
+    (errored for any cause but MODEL_ERRORS) and model-errored. Admitted only with full coverage and an
+    infrastructure-error share of at most `cap`; errored samples still score 0 (R25) when admitted."""
+    want = {(t, e) for t in task_ids for e in range(1, epochs + 1)}
+    rows = []
+    for model, mode in sorted({(r["model"], r["mode"]) for r in records if not r["model"].startswith("baseline:")}):
+        recs = {(r["task_id"], r["epoch"]): r for r in records if r["model"] == model and r["mode"] == mode}
+        have = [recs[k] for k in sorted(want & set(recs))]
+        infra = sum(bool(r.get("errored")) and r.get("error") not in MODEL_ERRORS for r in have)
+        merr = sum(bool(r.get("errored")) and r.get("error") in MODEL_ERRORS for r in have)
+        rate = infra / len(want) if want else 0.0
+        reason = ("" if len(have) == len(want) else f"coverage {len(have)}/{len(want)} samples < 100%")
+        if rate > cap:
+            reason = "; ".join(x for x in (reason, f"infrastructure errors {infra}/{len(want)} = {rate:.1%} > {cap:.0%}") if x)
+        rows.append(dict(model=model, mode=mode, n_expected=len(want), n_present=len(have), n_infra_errors=infra,
+                         n_model_errors=merr, infra_error_rate=rate, admitted=not reason, reason=reason))
+    return rows
+
+
+def admit(records: list[dict], rows: list[dict]) -> list[dict]:
+    """Records of admitted (model, mode)s plus every baseline record."""
+    ok = {(r["model"], r["mode"]) for r in rows if r["admitted"]}
+    return [r for r in records if r["model"].startswith("baseline:") or (r["model"], r["mode"]) in ok]
+
+
+def cluster_design_problems(task_ids, slots: dict[str, int], full_set: bool) -> list[str]:
+    """For v2 task content: every task must be in the generation log (never its own cluster); the full scored set
+    must be exactly 96 tasks in 24 clusters of 4."""
+    from capacitybench import slots as S
+
+    ids = sorted(task_ids)
+    probs = []
+    missing = [t for t in ids if t not in slots]
+    if missing:
+        probs.append(f"{len(missing)} task(s) not in the generation log (--slots): {', '.join(missing[:5])}")
+    if full_set:
+        sizes: dict[str, int] = {}
+        for t in ids:
+            c = S.cluster_of(t, slots)
+            sizes[c] = sizes.get(c, 0) + 1
+        if len(ids) != 96 or len(sizes) != 24 or set(sizes.values()) != {4}:
+            probs.append(f"the scored set must be 96 tasks in 24 clusters of 4 tasks each; found {len(ids)} tasks in "
+                         f"{len(sizes)} clusters of sizes {sorted(set(sizes.values()))}")
+    return probs
 
 
 def require_v2_logs(log_dirs, tasks, variant: int = 0) -> None:
@@ -1026,6 +1119,10 @@ def main(argv=None) -> int:
     ap.add_argument("--allow-v1-logs", action="store_true",
                     help="also accept v1-harness logs (inspect_task.py) as variant 0: rehearsal on v1 logs only")
     ap.add_argument("--prices", default=None, help='JSON {model: {"input_per_mtok": x, "output_per_mtok": y}}; dollars only if given')
+    ap.add_argument("--allow-extra-log", action="append", default=[], metavar="FILE",
+                    help="file name of a rerun log accepted as a second successful log of its (model, mode); repeatable; "
+                         "each use is a Deviations row")
+    ap.add_argument("--epochs", type=int, default=3, help="epochs every admitted (model, mode) must cover (default 3)")
     ap.add_argument("--reps", type=int, default=report.N_BOOT,
                     help="bootstrap replicates (V1 CI, V2-V5 cluster-bootstrap CIs, max-T, rank intervals)")
     a = ap.parse_args(argv)
@@ -1033,7 +1130,7 @@ def main(argv=None) -> int:
         ap.error(f"at most {slack.MAX_WORKERS} workers (shared machine)")
     if a.sens_pertask and not Path(a.sens_pertask).exists():
         ap.error(f"--sens-pertask file not found: {a.sens_pertask}")
-    refused = check_logs(a.logs, a.variant, a.allow_v1_logs, a.tasks)
+    refused = check_logs(a.logs, a.variant, a.allow_v1_logs, a.tasks, allow_extra=set(a.allow_extra_log))
     if refused:
         raise SystemExit("refusing logs that are not v2 variant-{} logs:\n  ".format(a.variant) + "\n  ".join(refused))
     from _logs import load_samples
@@ -1044,6 +1141,11 @@ def main(argv=None) -> int:
 
     sl = S.load_slots(a.slots)
     clusters = {t: S.cluster_of(t, sl) for t in tasks}
+    if is_v2_tasks(a.tasks):
+        committed = set(_task_lines(_ROOT / V2_TASKS_DIR / "tasks.jsonl"))
+        probs = cluster_design_problems(tasks, sl, full_set=set(tasks) == committed)
+        if probs:
+            raise SystemExit("refusing: the v2 cluster design does not hold:\n  " + "\n  ".join(probs))
     skipped: list = []
     try:
         records = merge_log_dirs([load_samples(d, skipped_logs=skipped) for d in a.logs])
@@ -1052,6 +1154,9 @@ def main(argv=None) -> int:
     if skipped:
         print("incomplete logs skipped (model, mode, status):", skipped, file=sys.stderr)
     records = [r for r in records if r["task_id"] in tasks]
+    adm = admission_rows(records, sorted(tasks), a.epochs)
+    records = admit(records, adm)
+    admitted = {(r["model"], r["mode"]) for r in adm if r["admitted"]}
     brows: list[dict] = []
     if a.baselines:
         with open(a.baselines, newline="") as f:
@@ -1060,7 +1165,7 @@ def main(argv=None) -> int:
     sens = None
     if a.sens_pertask:
         with open(a.sens_pertask, newline="") as f:
-            sens = [r for r in csv.DictReader(f) if r["task_id"] in tasks]
+            sens = [r for r in csv.DictReader(f) if r["task_id"] in tasks and (r["model"], r["mode"]) in admitted]
     prices = json.loads(Path(a.prices).read_text()) if a.prices else None
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -1070,6 +1175,8 @@ def main(argv=None) -> int:
     _write(out / "paired_diffs.csv", DIFF_COLS_V2, clustered_paired(records + base, clusters))
     _write(out / "baselines.csv", ["baseline", "n_tasks", "n_clusters", "mean_score", "ci_lo", "ci_hi", "boot_ci_lo", "boot_ci_hi"],
            baseline_summary(brows, clusters))
+    _write(out / "admission.csv", ["model", "mode", "n_expected", "n_present", "n_infra_errors", "n_model_errors",
+                                   "infra_error_rate", "admitted", "reason"], adm)
     _write(out / "headroom.csv", ["model", "oneshot", "loadtest", "gain", "headroom_gain", "n_tasks"], headroom_rows(records))
     _write(out / "stability.csv", ["mode", "k", "stability"], stability_rows(records))
     _write(out / "dev_percentile.csv", ["model", "mode", "task_id", "epoch", "passed", "dev_percentile"],
@@ -1090,7 +1197,12 @@ def main(argv=None) -> int:
          f"Prompt variant: {a.variant}" + (" (v1-harness logs accepted: rehearsal only, not a v2 result)"
                                           if a.allow_v1_logs else ""),
          "Incomplete logs skipped (model, mode, status): "
-         + ("; ".join(f"{m} {md} {st}" for m, md, st in skipped) or "none"), ""]
+         + ("; ".join(f"{m} {md} {st}" for m, md, st in skipped) or "none"),
+         "Extra logs allowed (--allow-extra-log): " + (", ".join(sorted(a.allow_extra_log)) or "none"),
+         f"Admission (full coverage of {len(tasks)} tasks x {a.epochs} epochs; infrastructure errors <= {INFRA_ERROR_CAP:.0%}): "
+         + ("; ".join(f"{r['model']} {r['mode']} EXCLUDED ({r['reason']})" for r in adm if not r["admitted"]) or "all admitted")
+         + "; " + (", ".join(f"{r['model']} {r['mode']} {r['n_infra_errors']} infra / {r['n_model_errors']} model errors"
+                             for r in adm if r["n_infra_errors"] or r["n_model_errors"]) or "no errored samples"), ""]
     for r in rows:
         L.append(f"{r['model']} / {r['mode']}: n={r['n']} score={_fmt(r['mean_score'])} "
                  f"[{_fmt(r['score_ci_lo'])}, {_fmt(r['score_ci_hi'])}] pass={_fmt(r['pass_rate'])}")
