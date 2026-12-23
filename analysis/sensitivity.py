@@ -410,6 +410,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default="results/sensitivity")
     ap.add_argument("--models-file", default=None,
                     help="model order (file order) and `# H5:` pair; default: the v1 ORDER and Opus vs Haiku")
+    ap.add_argument("--variant", type=int, default=0, help="prompt variant the logs must carry when --tasks is v2 content")
     ap.add_argument("--shift-target", action="store_true", help="also add each overhead to the p95 target")
     a = ap.parse_args(argv)
     sfx = "_shifted" if a.shift_target else ""
@@ -420,7 +421,7 @@ def main(argv=None) -> int:
     from _logs import load_samples
 
     import v2_report  # refuses non-v2 logs when --tasks is a v2 task file; v1 usage is unchanged
-    v2_report.require_v2_logs([a.logs] + ([a.extra_logs] if a.extra_logs else []), a.tasks)
+    v2_report.require_v2_logs([a.logs] + ([a.extra_logs] if a.extra_logs else []), a.tasks, a.variant)
 
     order, h5 = load_models_file(a.models_file) if a.models_file else (ORDER, ORDER[:2])
 

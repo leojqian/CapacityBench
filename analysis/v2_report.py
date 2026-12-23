@@ -18,7 +18,7 @@ cluster; nothing is dropped. Without `--sens-pertask` V2 has no input, so the co
 incomplete and no verdict is issued; a `--sens-pertask` path that does not exist is an error.
 
 Every `capacitybench` log must come from `capacitybench/inspect_task_v2.py` with task arg `variant` equal to
-`--variant` (default 0) and task arg `tasks_path` naming the same file as `--tasks`; any other log is refused by
+`--variant` (default 0) and a task arg `tasks_path` whose file agrees by content with `--tasks`; any other log is refused by
 name. `--allow-v1-logs` also accepts v1-harness logs
 (`inspect_task.py`, no variant), for a rehearsal on the v1 logs only (never for a v2 result).
 """
@@ -860,23 +860,74 @@ def _candidates(p) -> set[Path]:
     return {p.resolve()} if p.is_absolute() else {(Path.cwd() / p).resolve(), (_ROOT / p).resolve()}
 
 
-def same_file(a, b) -> bool:
-    """Whether two paths name the same file (relative ones read from the working directory or the repo root)."""
-    return bool(_candidates(a) & _candidates(b))
+def _locate(p) -> Path | None:
+    """The existing file a recorded task path refers to here: the path itself (from the working directory or the
+    repo root), else its suffix from the last `data/` component resolved against the repo root (a log recorded
+    on another checkout), else None."""
+    for c in _candidates(p):
+        if c.is_file():
+            return c
+    parts = Path(str(p)).parts
+    if "data" in parts:
+        i = len(parts) - 1 - parts[::-1].index("data")
+        c = (_ROOT.joinpath(*parts[i:])).resolve()
+        if c.is_file():
+            return c
+    return None
 
 
-def is_v2_tasks(tasks) -> bool:
-    """Whether `tasks` is a file under data/v2/ (the v2 task set)."""
-    v2_dir = (_ROOT / V2_TASKS_DIR).resolve()
-    return any(v2_dir in c.parents for c in _candidates(tasks))
+def _task_lines(path: Path, cache: dict | None = None) -> dict[str, str]:
+    """{task_id: exact line} of a task file."""
+    if cache is not None and path in cache:
+        return cache[path]
+    out = {}
+    for ln in path.read_text().splitlines():
+        if ln.strip():
+            out[json.loads(ln)["task_id"]] = ln
+    if cache is not None:
+        cache[path] = out
+    return out
 
 
-def log_refusal(name: str, task_file, task_args, variant: int, allow_v1: bool = False, tasks=None) -> str | None:
+def tasks_compatible(recorded, tasks, cache: dict | None = None) -> str | None:
+    """None if the task file a log recorded (`recorded`) and the report's `tasks` file are compatible by content:
+    they share at least one task id and every shared id has an identical line (a subset file matches its full
+    file; the same content at another path matches). Else the reason."""
+    rec = _locate(recorded)
+    if rec is None:
+        return f"task arg tasks_path={str(recorded)!r} was not found here"
+    mine = _locate(tasks)
+    if mine is None:
+        return f"the report's tasks file {str(tasks)!r} was not found"
+    a, b = _task_lines(rec, cache), _task_lines(mine, cache)
+    shared = a.keys() & b.keys()
+    if not shared:
+        return f"task arg tasks_path={str(recorded)!r} shares no task id with the report's tasks file {str(tasks)!r}"
+    diff = sorted(t for t in shared if a[t] != b[t])
+    if diff:
+        return (f"task arg tasks_path={str(recorded)!r} differs from the report's tasks file {str(tasks)!r} "
+                f"on {len(diff)} shared task(s), e.g. {diff[0]}")
+    return None
+
+
+def is_v2_tasks(tasks, cache: dict | None = None) -> bool:
+    """Whether `tasks` is non-empty and every line of it is a line of the committed data/v2/tasks.jsonl."""
+    p = _locate(tasks)
+    committed = _ROOT / V2_TASKS_DIR / "tasks.jsonl"
+    if p is None or not committed.is_file():
+        return False
+    mine, ref = _task_lines(p, cache), _task_lines(committed, cache)
+    return bool(mine) and all(ref.get(t) == ln for t, ln in mine.items())
+
+
+def log_refusal(name: str, task_file, task_args, variant: int, allow_v1: bool = False, tasks=None,
+                cache: dict | None = None) -> str | None:
     """Why a `capacitybench` log must not enter a v2 report, or None if it may. It must come from
     inspect_task_v2.py with task arg `variant` == `variant` (Inspect records defaults, so a v2 log always has
     it). A v1-harness log (inspect_task.py, no variant arg) passes only with `allow_v1` and variant 0. When
     `tasks` is given, the log's task arg `tasks_path` (absent: the harness default) must be that same file,
-    for v1-harness logs too: a log scored on another task file would show its task ids as missing data."""
+    for v1-harness logs too: a log scored on other tasks would show its task ids as missing data. The
+    comparison is by content (see `tasks_compatible`), not by path."""
     tf = Path(str(task_file or "")).name
     args = task_args or {}
     if tf == V1_TASK_FILE and allow_v1 and variant == 0 and "variant" not in args:
@@ -894,9 +945,8 @@ def log_refusal(name: str, task_file, task_args, variant: int, allow_v1: bool = 
     if why or tasks is None:
         return why
     tp = args.get("tasks_path") or HARNESS_DEFAULT_TASKS
-    if not same_file(tp, tasks):
-        return f"{name}: task arg tasks_path={tp!r} is not the report's tasks file {str(tasks)!r}"
-    return None
+    why = tasks_compatible(tp, tasks, cache)
+    return f"{name}: {why}" if why else None
 
 
 def check_logs(log_dirs, variant: int, allow_v1: bool = False, tasks=None) -> list[str]:
@@ -904,19 +954,20 @@ def check_logs(log_dirs, variant: int, allow_v1: bool = False, tasks=None) -> li
     from inspect_ai.log import list_eval_logs, read_eval_log
 
     bad = []
+    cache: dict = {}
     for d in log_dirs:
         for info in list_eval_logs(str(d), formats=["eval", "json"]):
             hdr = read_eval_log(info, header_only=True)
             if hdr.eval.task != "capacitybench":
                 continue
-            why = log_refusal(Path(info.name).name, hdr.eval.task_file, hdr.eval.task_args, variant, allow_v1, tasks)
+            why = log_refusal(Path(info.name).name, hdr.eval.task_file, hdr.eval.task_args, variant, allow_v1, tasks, cache)
             if why:
                 bad.append(why)
     return bad
 
 
 def require_v2_logs(log_dirs, tasks, variant: int = 0) -> None:
-    """Gate for the other analysis scripts: when `tasks` is a v2 task file, exit naming every log that
+    """Gate for the other analysis scripts: when `tasks` is v2 content (every line in data/v2/tasks.jsonl), exit naming every log that
     v2_report would refuse. A v1 task file is not checked (the v1 scripts' own inputs)."""
     if not is_v2_tasks(tasks):
         return

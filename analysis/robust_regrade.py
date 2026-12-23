@@ -146,6 +146,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--n", type=int, default=50)
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--limit", type=int, default=None, help="re-grade only the first N answers (smoke test)")
+    ap.add_argument("--variant", type=int, default=0, help="prompt variant the logs must carry when --tasks is v2 content")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     if not (a.baselines or a.logs):
@@ -154,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
         tasks = {t.task_id: t for t in (TaskSpec.model_validate_json(l) for l in f if l.strip())}
     if a.logs:
         import v2_report  # lazy: heavy; refuses non-v2 logs when --tasks is a v2 task file
-        v2_report.require_v2_logs([a.logs], a.tasks)
+        v2_report.require_v2_logs([a.logs], a.tasks, a.variant)
     rows: list[dict] = []
     skipped_answers: list = []
     if a.baselines:

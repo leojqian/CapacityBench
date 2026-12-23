@@ -533,3 +533,66 @@ def test_require_v2_logs_gate(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         v2.require_v2_logs([d], "data/v2/tasks.jsonl")
     assert src.name in str(e.value.code)
+
+
+# ---- fix round 1: content-based task-file compatibility, content-based v2-ness, --variant
+
+def _subset(tmp_path, n=24, name="subset24.jsonl", edit=None):
+    lines = [ln for ln in (ROOT / "data/v2/tasks.jsonl").read_text().splitlines() if ln.strip()][:n]
+    if edit:
+        lines[0] = edit(lines[0])
+    p = tmp_path / name
+    p.write_text("\n".join(lines) + "\n")
+    return p
+
+
+def test_tasks_compat_subset_and_foreign_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    sub = _subset(tmp_path)
+    a = {"variant": 0, "tasks_path": "data/v2/tasks.jsonl"}
+    assert v2.log_refusal("a.eval", V2_HDR, a, 0, tasks=str(sub)) is None  # subset vs full
+    foreign = dict(a, tasks_path="/home/p2/CapacityBench/data/v2/tasks.jsonl")  # other checkout
+    assert v2.log_refusal("b.eval", V2_HDR, foreign, 0, tasks=str(sub)) is None
+    gone = dict(a, tasks_path="/nowhere/at/all.jsonl")
+    why = v2.log_refusal("c.eval", V2_HDR, gone, 0, tasks=str(sub))
+    assert why.startswith("c.eval:") and "/nowhere/at/all.jsonl" in why
+    v1 = dict(a, tasks_path="data/tasks.jsonl")  # no shared task ids
+    assert "shares no task id" in v2.log_refusal("d.eval", V2_HDR, v1, 0, tasks=str(sub))
+
+
+def test_tasks_compat_refuses_differing_shared_line(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    changed = _subset(tmp_path, name="changed.jsonl", edit=lambda ln: ln.replace("{", '{"x_extra": 1, ', 1))
+    a = {"variant": 0, "tasks_path": "data/v2/tasks.jsonl"}
+    why = v2.log_refusal("e.eval", V2_HDR, a, 0, tasks=str(changed))
+    assert why.startswith("e.eval:") and "differs" in why
+
+
+def test_is_v2_tasks_is_content_based(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    assert v2.is_v2_tasks(str(_subset(tmp_path)))  # outside data/v2
+    assert not v2.is_v2_tasks(str(_subset(tmp_path, name="chg.jsonl", edit=lambda ln: ln.replace("{", '{"x": 1, ', 1))))
+    assert not v2.is_v2_tasks("data/tasks.jsonl")
+    empty = tmp_path / "e.jsonl"
+    empty.write_text("\n")
+    assert not v2.is_v2_tasks(str(empty))
+
+
+def _fake_log_dir(monkeypatch, variant, tasks_path="data/v2/tasks.jsonl"):
+    import types
+    import inspect_ai.log as L
+    hdr = types.SimpleNamespace(eval=types.SimpleNamespace(
+        task="capacitybench", task_file=V2_HDR,
+        task_args={"mode": "oneshot", "variant": variant, "tasks_path": tasks_path}))
+    monkeypatch.setattr(L, "list_eval_logs", lambda *a, **k: [types.SimpleNamespace(name="x/v.eval")])
+    monkeypatch.setattr(L, "read_eval_log", lambda *a, **k: hdr)
+
+
+def test_require_v2_logs_subset_outside_data_v2_and_variant(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    sub = str(_subset(tmp_path))
+    _fake_log_dir(monkeypatch, 1)
+    v2.require_v2_logs([tmp_path], sub, variant=1)
+    with pytest.raises(SystemExit) as e:
+        v2.require_v2_logs([tmp_path], sub)  # default variant 0
+    assert "v.eval" in str(e.value.code) and "variant=1" in str(e.value.code)

@@ -170,3 +170,26 @@ def test_robust_regrade_refuses_wrong_harness_logs_on_v2_tasks(tmp_path, monkeyp
     with pytest.raises(SystemExit) as e:
         robust_regrade.main(["--tasks", "data/v2/tasks.jsonl", "--logs", str(d), "--out", str(tmp_path / "o.csv")])
     assert src.name in str(e.value.code)
+
+
+def test_regrade_and_sensitivity_gate_take_variant(tmp_path, monkeypatch):
+    import sys
+    import types
+    import inspect_ai.log as L
+    monkeypatch.chdir(_A.parent)
+    monkeypatch.syspath_prepend(str(_A))
+    hdr = types.SimpleNamespace(eval=types.SimpleNamespace(
+        task="capacitybench", task_file="capacitybench/inspect_task_v2.py",
+        task_args={"variant": 1, "tasks_path": "data/v2/tasks.jsonl"}))
+    monkeypatch.setattr(L, "list_eval_logs", lambda *a, **k: [types.SimpleNamespace(name="x/v1.eval")])
+    monkeypatch.setattr(L, "read_eval_log", lambda *a, **k: hdr)
+    import v2_report
+    v2_report.require_v2_logs([tmp_path], "data/v2/tasks.jsonl", 1)
+    with pytest.raises(SystemExit):
+        robust_regrade.main(["--tasks", "data/v2/tasks.jsonl", "--logs", str(tmp_path), "--out", str(tmp_path / "o.csv")])
+    # with --variant 1 the gate passes; stop right after it (no inspect samples to read)
+    monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(
+        load_samples=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("past the gate"))))
+    with pytest.raises(RuntimeError, match="past the gate"):
+        robust_regrade.main(["--tasks", "data/v2/tasks.jsonl", "--logs", str(tmp_path), "--variant", "1",
+                             "--out", str(tmp_path / "o.csv")])
