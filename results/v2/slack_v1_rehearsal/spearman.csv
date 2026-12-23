@@ -1,0 +1,9 @@
+model,mode,n_slack,n_passed,spearman
+anthropic/claude-haiku-5-5,loadtest,51,51,0.113157
+anthropic/claude-haiku-5-5,oneshot,36,36,0.0450799
+anthropic/claude-opus-5-5,loadtest,67,67,0.407557
+anthropic/claude-opus-5-5,oneshot,68,68,0.448771
+openai-api/cbgptoss/gpt-oss-20b,loadtest,39,39,-0.121267
+openai-api/cbgptoss/gpt-oss-20b,oneshot,11,11,-0.235211
+openai-api/cbqwen/qwen3-30b-a3b,loadtest,27,27,-0.400101
+openai-api/cbqwen/qwen3-30b-a3b,oneshot,4,4,0.777778
