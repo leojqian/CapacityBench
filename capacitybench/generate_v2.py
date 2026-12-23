@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import json
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,7 +18,16 @@ import numpy as np
 
 from capacitybench import generate as gen
 from capacitybench.generate import SCENARIOS, SLOT_TIGHTNESS_ORDER, Slot
-from capacitybench.schema import Config, ConfigSpace, GpuOption, Targets, TaskSpec, TrafficSpec, interp_latency
+from capacitybench.schema import (
+    Config,
+    ConfigSpace,
+    GpuOption,
+    Targets,
+    TaskSpec,
+    TrafficSpec,
+    derive_seed,
+    interp_latency,
+)
 from capacitybench.traffic import load_profiles
 
 REPO = Path(__file__).resolve().parent.parent
@@ -74,11 +84,11 @@ class V2Params:
     rate_cap_rps: float = 400.0  # compute cap: top of the scaled peak range (round 1: 1200 -> 400)
     low_rate_frac: float = 0.25  # steady and diurnal: share of low-rate, loose-latency tasks
     low_rate_mult: tuple[float, float] = (0.5, 2.0)  # low-rate top = mult x batch1_rps, log-uniform (round 1)
-    burst_n: tuple[int, int] = (2, 4)
+    burst_n: tuple[int, int] = (3, 5)  # round 4: (2, 4) -> (3, 5)
     burst_dur_s: tuple[int, int] = (15, 45)
-    gap_s: tuple[float, float] = (10, 200)  # idle gap between bursts, log-uniform
+    gap_s: tuple[float, float] = (5, 140)  # idle gap between bursts, log-uniform (round 4: (10, 200) -> (5, 140))
     burst_base_rps: tuple[float, float] = (0.0, 0.2)
-    trough_s: tuple[float, float] = (10, 200)  # diurnal: seconds per period below one container's batch-1 rate
+    trough_s: tuple[float, float] = (5, 140)  # diurnal: s per period below one container's rate (round 4: 10-200 -> 5-140)
     spot_frac: float = 0.5  # probability that a GPU's price is multiplied
     idle_mult: tuple[float, float] = (0.5, 1.5)  # idle budget = mult x the reference's idle spend
 
@@ -167,15 +177,23 @@ def _bursts(rng: np.random.Generator, params: V2Params, horizon: int) -> list[tu
     return out
 
 
+def slot_is_low_rate(task_id: str, params: V2Params = PARAMS) -> bool:
+    """Round 4: the low-rate branch is fixed per slot (the task ID without its `-a<attempt>` suffix), from a
+    sha256-derived uniform, so the acceptance screen cannot select the branch by rejecting attempts."""
+    u = (derive_seed(re.sub(r"-a\d+$", "", task_id), "branch", 0) - 10**9) / (9 * 10**9)
+    return u < params.low_rate_frac
+
+
 def draw_traffic_v2(rng: np.random.Generator, scenario: str, gpus: dict[str, GpuOption],
-                    params: V2Params = PARAMS) -> tuple[TrafficSpec, str]:
+                    params: V2Params = PARAMS, low: bool | None = None) -> tuple[TrafficSpec, str]:
     """(traffic, branch). branch is "low_rate" (steady and diurnal, share low_rate_frac) or "high"; burst is
-    always "high". High rates are peak_mult x unit_rps x peak_scale (<= rate_cap_rps). Rates round to 2 decimals and
+    always "high". `low` (from slot_is_low_rate) fixes the branch; None draws it from rng. High rates are peak_mult x unit_rps x peak_scale (<= rate_cap_rps). Rates round to 2 decimals and
     the burst base to 3, so the rendered prompt shows the exact values."""
     cap = params.rate_cap_rps
     unit = trough_theta(gpus, params)  # unit_rps x peak_scale: one (scaled) container's throughput
     if scenario in ("steady", "diurnal"):
-        if float(rng.uniform()) < params.low_rate_frac:
+        u = float(rng.uniform())  # always drawn, so the draw order does not depend on `low`
+        if (u < params.low_rate_frac) if low is None else low:
             # Near one container's batch-1 rate: waiting to fill a batch can make the cheapest container count
             # meet p95 (tuning probe, round 1). Capped like the high branch.
             top = round(min(gen._log_uniform(rng, *params.low_rate_mult) * batch1_rps(gpus), cap), 2)
@@ -255,7 +273,7 @@ def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightn
     base = gpus if gpus is not None else load_v2_profiles()[profile]
     tid = task_id or gen.make_task_id(scenario, profile, tightness, 0)
     gp = apply_price_multipliers(base, rng, params)
-    traffic, branch = draw_traffic_v2(rng, scenario, gp, params)
+    traffic, branch = draw_traffic_v2(rng, scenario, gp, params, low=slot_is_low_rate(tid, params))
     seeds = gen.task_seeds(tid)
     provisional = TaskSpec(
         task_id=tid, scenario=scenario, profile=profile, gpus=gp, traffic=traffic,
