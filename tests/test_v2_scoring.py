@@ -183,17 +183,51 @@ def test_resolve_family_sources_and_skips():
     ids = ["t0", "t1"]
     task_refs = {"naive": {"t0": 0.0, "t1": 0.0}, "over": {"t0": 0.1, "t1": 0.1}, "heuristic": {"t0": 0.2, "t1": 0.2},
                  "random": {"t0": 0.3}}
-    base = (_base("fixed_template", {"t0": 0.4, "t1": 0.4}) + _base("template_probe", {"t0": 0.7, "t1": 0.9})
-            + _base("constant", {"t0": 0.5, "t1": 0.5}) + _base("sibling", {"t0": 1.0, "t1": 1.0}))
+    base = (_base("fixed_template", {"t0": 0.4, "t1": 0.4}) + _base("template_probe", {"t0": 0.7, "t1": 0.9}))
     scores, sources, missing = v2.resolve_family(base, task_refs, ids)
-    assert set(scores) == {"naive", "over_provision", "heuristic", "fixed_template", "template_probe", "constant_loco"}
-    assert "random" in missing and "covers 1 of 2 tasks" in missing["random"]
+    assert set(scores) == {"naive", "over_provision", "heuristic", "fixed_template", "template_probe"}
+    assert "random_uniform" in missing and "covers 1 of 2 tasks" in missing["random_uniform"]
     assert "not in the baselines CSV" in missing["reference_rule"] and "template_probe_long" in missing
-    assert "constant" in sources["constant_loco"] and "task file" in sources["naive"]
-    _s, _src, miss2 = v2.resolve_family([b for b in base if b["model"] != "baseline:sibling"], task_refs, ids)
-    assert "--slots" in miss2["constant_loco"]  # without --slots, `constant` is leave-one-task-out
+    assert "task file" in sources["naive"] and "constant_loco" in missing
     s3, src3, _m = v2.resolve_family(base + _base("constant_loco", {"t0": 0.6, "t1": 0.6}), task_refs, ids)
     assert s3["constant_loco"] == {"t0": 0.6, "t1": 0.6} and "constant_loco" in src3["constant_loco"]
+
+
+def _cell_tasks(tiny_task_with_oracle):
+    """8 tasks in 4 v2b cells (oracle min_containers per task below). Leave-cell-out under this map, under a stale
+    map that merges cells j and j + 2 (as 200/24 merges j and j + 24), and leave-one-task-out all differ."""
+    t0 = tiny_task_with_oracle
+    tasks, cells = {}, {}
+    for i, mc in enumerate((0, 0, 0, 1, 0, 1, 1, 1)):
+        c, k = divmod(i, 2)
+        tid = f"v2b-x{c}-k{k}"
+        o = t0.oracle.model_copy(update={"config": t0.oracle.config.model_copy(update={"min_containers": mc})})
+        tasks[tid] = t0.model_copy(update={"task_id": tid, "oracle": o})
+        cells[tid] = c
+    return tasks, cells
+
+
+def _constant_rows(tasks, slots):
+    import json
+    from capacitybench import analytic
+    others = list(tasks.values())
+    return [dict(model="baseline:constant", mode="n/a", task_id=t, epoch=0, score=0.5,
+                 config=json.dumps(analytic.constant_guess(tasks[t], others, slots).model_dump())) for t in tasks]
+
+
+def test_constant_counts_as_constant_loco_only_under_the_v2b_cell_map(tiny_task_with_oracle):
+    tasks, cells = _cell_tasks(tiny_task_with_oracle)
+    stale = {t: c % 2 for t, c in cells.items()}
+    rows = _constant_rows(tasks, cells)
+    assert rows != _constant_rows(tasks, stale) and rows != _constant_rows(tasks, None)  # the fixture separates them
+    ids = sorted(tasks)
+    s, src, miss = v2.resolve_family(_constant_rows(tasks, cells), {}, ids, tasks=tasks, cells=cells)
+    assert "constant_loco" in s and "leave-cell-out" in src["constant_loco"]
+    for bad in (stale, None):  # a 200/24-style map, and no --slots at all (leave-one-task-out)
+        _s, _src, miss = v2.resolve_family(_constant_rows(tasks, bad), {}, ids, tasks=tasks, cells=cells)
+        assert "constant_loco" not in _s and "base 400 / 48 cells" in miss["constant_loco"]
+    _s, _src, miss = v2.resolve_family(_constant_rows(tasks, cells), {}, ids)  # no task specs: cannot verify
+    assert "constant_loco" not in _s and "cannot verify" in miss["constant_loco"]
 
 
 def test_gate_takes_the_max_and_redoes_it_inside_each_bootstrap_replicate():
@@ -228,8 +262,11 @@ def test_gate_failure_and_incomplete_family_are_disclosed():
 
 def test_family_table_lists_the_ladder_and_diagnostics_outside_the_gate():
     base = _base("plan_probe", {"t0": 0.5}) + _base("sibling", {"t0": 1.0}) + _base("dev_exhaustive", {"t0": 1.0})
+    base += _base("random", {"t0": 0.2})
     rows = {r["member"]: r for r in v2.outside_gate_rows(base, ["t0"])}
     assert rows["plan_probe"]["role"] == "comparator ladder" and rows["plan_probe"]["in_gate"] is False
+    assert "random" not in rows and rows["random_search"]["mean_score"] == pytest.approx(0.2)
+    assert rows["random_search"]["source"] == "baselines CSV: random"
     assert rows["sibling"]["role"].startswith("diagnostic") and rows["dev_exhaustive"]["role"].startswith("reference")
 
 
@@ -247,9 +284,46 @@ def test_main_writes_family_normalised_and_net_win_tables(tmp_path, monkeypatch)
     assert v2.main(["logs-v2", "--slots", str(log), "--tasks", str(ROOT / "data/v2/tasks.jsonl"), "--out", str(out),
                     "--reps", "10"]) == 0
     fam = list(csv.DictReader(open(out / "baseline_family.csv")))
-    assert {"naive", "over_provision", "heuristic", "random"} <= {r["member"] for r in fam}
+    assert {"naive", "over_provision", "heuristic", "random_uniform"} <= {r["member"] for r in fam}
+    assert len({r["member"] for r in fam}) == len(fam)  # member names are unique
     assert any(r["member"] == "template_probe_long" and r["status"].startswith("skipped") for r in fam)
     text = (out / "report_output.txt").read_text()
     assert "Shortcut family (F1-F3" in text and "Gamma =" in text
     for f in ("normalised.csv", "net_wins.csv"):
         assert (out / f).exists()
+
+
+def test_g_point_and_interval_agree_on_unbalanced_cells():
+    """With a task missing, cells are unbalanced: G is the ratio of sums everywhere and its interval is centred on
+    it, on the V3/V4 line and in normalised.csv alike."""
+    opus = v2.report.DEFAULT_H5[0]
+    clusters, recs, base = {}, [], []
+    vals = {"c0": (1.0, 0.0), "c1": (0.6, 0.2), "c2": (0.9, 0.5), "c3": (0.3, 0.1)}
+    for c, (a, b) in vals.items():
+        for k in range(2):
+            t = f"{c}k{k}"
+            clusters[t] = c
+            if t != "c0k1":  # missing: cell c0 has one task
+                recs += _recs(opus, "loadtest", {t: [a - 0.1 * k] * 3})
+            base += _base("plan_probe", {t: b}) + _base("template_probe", {t: 0.0})
+    out = v2.build_headlines(recs, base, [], clusters, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10)
+    row = [r for r in out["normalised"] if r["model"] == opus and r["mode"] == "loadtest"
+           and r["reference"] == "plan_probe"][0]
+    am = {t: float(np.mean(x)) for t, x in v2.epoch_scores(recs, opus, "loadtest").items()}
+    bm = v2.report.task_means(base, "baseline:plan_probe", "n/a", "score")
+    g = sum(am[t] - bm[t] for t in am) / sum(1 - bm[t] for t in am)
+    assert row["G"] == pytest.approx(g) and (row["ci_lo"] + row["ci_hi"]) / 2 == pytest.approx(g)
+    (v3,) = [x for x in out["lines"] if x.startswith(f"V3 {opus} loadtest - plan_probe")]
+    assert f"effect size G_plan_probe={g:+.3f} [{row['ci_lo']:+.3f}, {row['ci_hi']:+.3f}]" in v3
+
+
+def test_n1w1_line_prints_the_stratum_split_against_f_star():
+    opus = v2.report.DEFAULT_H5[0]
+    recs = _recs(opus, "oneshot", {"t0": [1.0] * 3, "t1": [0.5] * 3, "t2": [0.0, 1.0, 1.0]})
+    fam = {"naive": {"t0": 0.0, "t1": 0.5, "t2": 1.0}}
+    out = v2.build_headlines(recs, [], [], {}, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10,
+                             family=fam, fstar="naive")
+    (line,) = [x for x in out["lines"] if x.startswith(f"N1/W1 (descriptive) {opus} oneshot")]
+    assert "NW vs F* (naive)=" in line
+    assert "by reference status: fail (n=1) 1.000/0.000/0.000; partial (n=1) 0.000/1.000/0.000; " \
+           "optimal (n=1) 0.000/0.667/0.333" in line
