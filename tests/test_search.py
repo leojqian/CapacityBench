@@ -181,7 +181,8 @@ def test_run_task_deltas_and_unprobed_rows(tiny_task_with_oracle):
     rows = search.run_task(t, budget=8, reps=2, others=[t, sib], slots=sl)
     names = {r["baseline"] for r in rows}
     assert names == {"random", "local", "tpe", "tpe_warm", "local_rs", "gpbo", "dev_exhaustive",
-                     "queueing", "queueing_v2", "plan_probe", "constant", "sibling", "template_probe", "fixed_template"}
+                     "queueing", "queueing_v2", "plan_probe", "constant", "sibling", "template_probe", "fixed_template",
+                     "reference_rule", "template_probe_long"}
     pp = [r for r in rows if r["baseline"] == "plan_probe"]
     assert len(pp) == 4 and {r["delta"] for r in pp} == set(search.DELTAS) and all(r["n_probes"] == 8 for r in pp)
     tp = [r for r in rows if r["baseline"] == "template_probe"]
@@ -299,3 +300,46 @@ def test_main_loads_the_v2b_cell_map(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         search.main(["--tasks", "x.jsonl", "--slots", "log.jsonl", "--out", str(tmp_path / "o.csv")])
     assert seen == dict(base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS) == dict(base=400, n_slots=48)
+
+
+# ---- shortcut-family members (prereg 3.1 F1): reference_rule and template_probe_long
+
+def test_template_probe_long_is_the_same_eight_probes_at_180s():
+    t = _three_gpu_task("embed-small")
+    short = search.template_probe_search(t, search.dev_probe(t), 8)
+    long = search.template_probe_long_search(t, search.dev_probe(t), 8)
+    assert [c.model_dump() for c, _ in long] == [dict(c.model_dump(), scaledown_window_s=180) for c, _ in short]
+    assert [c.model_dump() for c, _ in long] == [dict(gpu=g, max_batch_size=32, wait_ms=0, min_containers=m,
+            buffer_containers=0, max_containers=4, scaledown_window_s=180) for g in ("A100-40GB", "L4") for m in (0, 1, 2, 4)]
+    assert len(long) == len(short) == 8  # the same 8-probe dev-trace budget
+
+
+def test_template_probe_default_scaledown_unchanged():
+    t = _three_gpu_task("embed-small")
+    assert {c.scaledown_window_s for c, _ in search.template_probe_search(t, search.dev_probe(t), 8)} == {10}
+
+
+def test_reference_rule_config_is_generate_reference_config():
+    from capacitybench import generate as gen
+    t = _three_gpu_task("embed-small")
+    c = search.reference_rule_config(t)
+    assert c == gen.reference_config(t)
+    assert c.model_dump() == dict(gpu=gen.mid_gpu(t), max_batch_size=16, wait_ms=20, min_containers=1,
+                                  buffer_containers=1, max_containers=8, scaledown_window_s=60)
+
+
+def test_run_task_emits_both_new_family_members(tiny_task_with_oracle):
+    rows = search.run_task(tiny_task_with_oracle, budget=8, reps=1)
+    by = {}
+    for r in rows:
+        by.setdefault(r["baseline"], []).append(r)
+    assert {"reference_rule", "template_probe_long"} <= set(by)
+    assert {r["n_probes"] for r in by["reference_rule"]} == {0}
+    assert {r["n_probes"] for r in by["template_probe_long"]} == {2}  # tiny task: one GPU x min_containers {0,1}
+    from capacitybench import generate as gen
+    assert json.loads(by["reference_rule"][0]["config"]) == gen.reference_config(tiny_task_with_oracle).model_dump()
+
+
+def test_template_probe_long_on_a_grid_without_180_uses_the_grid_maximum(tiny_task_with_oracle):
+    t = tiny_task_with_oracle  # synthetic grid [10, 60]
+    assert {c.scaledown_window_s for c, _ in search.template_probe_long_search(t, search.dev_probe(t), 8)} == {60}

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from capacitybench.generate import fastest_gpu, heuristic_config, random_configs, read_jsonl
+from capacitybench.generate import fastest_gpu, heuristic_config, random_configs, read_jsonl, reference_config
 from capacitybench.grade import grade
 from capacitybench.schema import KNOBS, Config, GradeResult, SimResult, TaskSpec, derive_seed, interp_latency
 from capacitybench.sim import meets, simulate
@@ -275,21 +275,37 @@ def template_gpus(task: TaskSpec) -> tuple[str, ...]:
     return (first, min(rest, key=per_request))
 
 
-def template_config(task: TaskSpec, gpu: str, min_containers: int) -> Config:
-    """The cost-minimal template: largest allowed grid batch, smallest wait, buffer and scaledown,
-    and the smallest max_containers >= min_containers."""
+def template_config(task: TaskSpec, gpu: str, min_containers: int, scaledown_window_s: int | None = None) -> Config:
+    """The cost-minimal template: largest allowed grid batch, smallest wait, buffer and scaledown (or the
+    given `scaledown_window_s`), and the smallest max_containers >= min_containers."""
     sp = task.space
     return Config(gpu=gpu, max_batch_size=_largest_batch(task, gpu), wait_ms=min(sp.wait_ms),
                   min_containers=min_containers, buffer_containers=min(sp.buffer_containers),
                   max_containers=min(v for v in sp.max_containers if v >= min_containers),
-                  scaledown_window_s=min(sp.scaledown_window_s))
+                  scaledown_window_s=min(sp.scaledown_window_s) if scaledown_window_s is None else scaledown_window_s)
 
 
-def template_probe_search(task, probe: Probe, budget: int = 8, rng=None) -> History:
+def template_probe_search(task, probe: Probe, budget: int = 8, rng=None, scaledown_window_s: int | None = None) -> History:
     """Red-team B1's 8-probe rule: `template_gpus` x min_containers ascending (GPU 1 first), each as
     `template_config`, truncated to `budget`. Deterministic; `rng` is unused."""
-    cfgs = [template_config(task, g, m) for g in template_gpus(task) for m in sorted(task.space.min_containers)]
+    cfgs = [template_config(task, g, m, scaledown_window_s)
+            for g in template_gpus(task) for m in sorted(task.space.min_containers)]
     return [(c, probe(c)) for c in cfgs[:budget]]
+
+
+LONG_SCALEDOWN_S = 180  # prereg 3.1 F1: template_probe_long
+
+
+def template_probe_long_search(task, probe: Probe, budget: int = 8, rng=None) -> History:
+    """Shortcut-family member (prereg 3.1 F1): `template_probe`'s probe set with scaledown_window_s = 180.
+    Every real grid has 180 (it is the grid maximum); a synthetic test grid without it uses its own maximum."""
+    sd = LONG_SCALEDOWN_S if LONG_SCALEDOWN_S in task.space.scaledown_window_s else max(task.space.scaledown_window_s)
+    return template_probe_search(task, probe, budget, rng, scaledown_window_s=sd)
+
+
+def reference_rule_config(task: TaskSpec) -> Config:
+    """Shortcut-family member (prereg 3.1 F1): `generate.reference_config`, the rule that sets the v1 targets. No calls."""
+    return reference_config(task)
 
 
 FIXED_TEMPLATE: dict = dict(gpu="A100-40GB", max_batch_size=32, wait_ms=0, min_containers=1, buffer_containers=0,
@@ -344,10 +360,12 @@ def run_task(task: TaskSpec, budget: int = 8, reps: int = 10, others: Sequence[T
     from capacitybench import analytic  # late import: analytic imports this module
     add("plan_probe", 0, plan_probe_search(task, probe, budget, analytic.PLANNER_MARGIN))
     add("template_probe", 0, template_probe_search(task, probe, budget))
+    add("template_probe_long", 0, template_probe_long_search(task, probe, budget))
     guesses = [("queueing", analytic.queueing_planner(task)),
                ("queueing_v2", analytic.queueing_planner_v2(task, analytic.PLANNER_MARGIN)),
                ("constant", analytic.constant_guess(task, others, slots)),
-               ("fixed_template", fixed_template_config(task))]
+               ("fixed_template", fixed_template_config(task)),
+               ("reference_rule", reference_rule_config(task))]
     sib = analytic.sibling_guess(task, others, slots) if slots is not None else None
     if sib is not None:
         guesses.append(("sibling", sib))

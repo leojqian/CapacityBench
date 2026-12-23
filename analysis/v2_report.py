@@ -49,6 +49,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
 from capacitybench import grade as G  # noqa: E402
+from capacitybench import shortcut_gate  # noqa: E402
 from capacitybench.schema import Config, TaskSpec  # noqa: E402
 
 
@@ -775,21 +776,9 @@ TIE = 1e-9  # W1: |s - s_R| <= TIE is a tie
 G_UNSTABLE = 0.10  # N1: 1 - mean(s_R) below this flags "unstable denominator"
 W_MIN_CELLS = 7  # W2: fewer cells with a non-zero sum enter Holm with p = 1 (2**(1-k) > 0.025 for k < 7)
 FAMILY2 = (("W3", "two-sided"), ("W4", "two-sided"))
-GATE_LIMIT = 0.60  # F2: Gamma <= 0.60
+GATE_LIMIT = shortcut_gate.GATE_LIMIT  # F2: Gamma <= 0.60 (shared with set_diagnostics)
 GATE_REPS, GATE_SEED = 2000, 0  # F3: cell bootstrap of Gamma
-# F1: the shortcut family S, in registered order. member -> sources tried in order: ("task", key) reads
-# TaskSpec.baselines[key] (zero-call baselines graded at generation), ("csv", name) reads the baselines CSV.
-SHORTCUT_FAMILY = (
-    ("naive", (("task", "naive"),)),
-    ("over_provision", (("task", "over"),)),
-    ("heuristic", (("task", "heuristic"),)),
-    ("random", (("task", "random"),)),
-    ("fixed_template", (("csv", "fixed_template"),)),
-    ("reference_rule", (("csv", "reference_rule"),)),
-    ("template_probe", (("csv", "template_probe"),)),
-    ("template_probe_long", (("csv", "template_probe_long"),)),
-    ("constant_loco", (("csv", "constant_loco"), ("csv", "constant"))),
-)
+SHORTCUT_FAMILY = shortcut_gate.SHORTCUT_FAMILY  # F1, defined once in capacitybench/shortcut_gate.py
 # Outside S and outside the gate, but reported (F1).
 OUTSIDE_GATE = (
     ("plan_probe", "comparator ladder"), ("queueing_v2", "comparator ladder"), ("queueing", "comparator ladder"),
@@ -980,15 +969,7 @@ def family2_block(entries: dict, gate_open: bool, gate_note: str = "", alpha: fl
 def taskfile_scores(tasks: dict) -> dict[str, dict[str, float]]:
     """F1 zero-call members graded at generation (TaskSpec.baselines, held-out seeds, the task's oracle):
     naive, over, heuristic (`score`) and random (`mean_score` over its registered draws)."""
-    out: dict[str, dict[str, float]] = {"naive": {}, "over": {}, "heuristic": {}, "random": {}}
-    for tid, t in tasks.items():
-        b = getattr(t, "baselines", None) or {}
-        for k in ("naive", "over", "heuristic"):
-            if k in b and b[k].get("score") is not None:
-                out[k][tid] = float(b[k]["score"])
-        if "random" in b and b["random"].get("mean_score") is not None:
-            out["random"][tid] = float(b["random"]["mean_score"])
-    return out
+    return shortcut_gate.task_baseline_scores(tasks)
 
 
 def resolve_family(base_records: list[dict], task_refs: dict, task_ids) -> tuple[dict, dict, dict]:
@@ -1054,9 +1035,8 @@ def gate_report(scores: dict, missing: dict, clusters: dict[str, str], task_ids,
         return dict(out, lines=L + ["Gamma = n/a (no family member present)"])
     members = [m for m in scores]
     M = np.array([[scores[m][t] for t in ids] for m in members], float)
-    means = M.mean(axis=1)
-    j = int(np.argmax(means))
-    gamma, fstar, vbs = float(means[j]), members[j], float(M.max(axis=0).mean())
+    gamma, fstar = shortcut_gate.gamma_of(scores, ids)  # F2, the shared definition
+    vbs = float(M.max(axis=0).mean())
     cells = sorted({clusters.get(t, t) for t in ids})
     cidx = np.array([cells.index(clusters.get(t, t)) for t in ids])
     rng = np.random.default_rng(seed)

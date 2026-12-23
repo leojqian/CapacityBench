@@ -8,12 +8,12 @@ KEYS = ("gpu", "max_batch_size", "wait_ms", "min_containers", "buffer_containers
 
 
 def test_r5_thresholds_exact():
-    assert sd.R5 == {"template_probe_max": 0.60, "fixed_template_max": 0.30, "off_template_min": 0.25,
+    assert sd.R5 == {"gamma_max": 0.60, "fixed_template_max": 0.30, "off_template_min": 0.25,
                      "gpu_share_min": 0.15, "distinct_min": 40}
 
 
 def _m(**kw):
-    base = dict(template_probe_mean=0.60, fixed_template_mean=0.30, distinct_oracle_configs=40, check_rc=0,
+    base = dict(template_probe_mean=0.60, gamma=0.60, fstar="template_probe", family_means={m: 0.1 for m in sd.shortcut_gate.MEMBERS}, family_missing={}, fixed_template_mean=0.30, distinct_oracle_configs=40, check_rc=0,
                 off_template_share={k: 0.25 for k in sd.TEMPLATE_VALUES},
                 gpu_share={"T4": 0.15, "L4": 0.40, "A100-40GB": 0.45})
     base.update(kw); return base
@@ -21,13 +21,20 @@ def _m(**kw):
 
 def test_r5_verdict_boundaries_inclusive():
     assert all(sd.r5_verdict(_m()).values())
-    assert not sd.r5_verdict(_m(template_probe_mean=0.6001))["template_probe"]
+    assert not sd.r5_verdict(_m(gamma=0.6001))["gamma"]
+    assert sd.r5_verdict(_m(template_probe_mean=0.99))["gamma"]  # template_probe alone no longer gates; Gamma does
     assert not sd.r5_verdict(_m(fixed_template_mean=0.3001))["fixed_template"]
     assert not sd.r5_verdict(_m(distinct_oracle_configs=39))["distinct"]
     assert not sd.r5_verdict(_m(gpu_share={"T4": 0.1499, "L4": 0.4, "A100-40GB": 0.4501}))["gpu_T4"]
     v = sd.r5_verdict(_m(off_template_share={**{k: 0.25 for k in sd.TEMPLATE_VALUES}, "max_containers": 0.2499}))
     assert not v["off_max_containers"] and v["off_wait_ms"]
     assert not sd.r5_verdict(_m(check_rc=1))["acceptance"]
+
+
+def _family(tasks, **over):
+    ids = [t.task_id for t in tasks]
+    return {m: {i: over.get(m, 0.1) for i in ids} for m in ("naive", "over_provision", "heuristic", "random",
+            "fixed_template", "reference_rule", "template_probe", "template_probe_long", "constant_loco")}
 
 
 def _tasks_with_oracles(cfgs):
@@ -49,7 +56,7 @@ def test_shares_and_distinct_on_hand_oracles():
                                  ("T4", 16, 0, 0, 1, 4, 60), ("L4", 32, 0, 1, 0, 4, 10)])
     tp = {t.task_id: s for t, s in zip(tasks, (1.0, 0.5, 0.0, 0.5))}
     ft = {t.task_id: 0.0 for t in tasks}
-    m = sd.set_metrics(tasks, check_rc=0, scores_override=(tp, ft))
+    m = sd.set_metrics(tasks, check_rc=0, scores_override=(tp, ft), family_override=_family(tasks))
     assert m["off_template_share"] == {"wait_ms": 0.25, "buffer_containers": 0.25, "max_containers": 0.25, "scaledown_window_s": 0.25}
     assert m["gpu_share"] == {"T4": 0.25, "L4": 0.75, "A100-40GB": 0.0} and m["distinct_oracle_configs"] == 3
     assert m["n_tasks"] == 4 and m["template_probe_mean"] == 0.5 and m["template_probe_pass"] == 0.75
@@ -73,3 +80,35 @@ def test_cli_exit_code(monkeypatch, tmp_path):
     assert (tmp_path / "d.json").exists()
     monkeypatch.setattr(sd, "set_metrics", lambda *a, **k: _m(distinct_oracle_configs=10))
     assert sd.main(["--tasks", str(tmp_path / "x.jsonl")]) == 1
+
+
+def test_gamma_gate_is_max_over_family_and_prints_every_member(capsys):
+    tasks = _tasks_with_oracles([("L4", 32, 0, 1, 0, 4, 10), ("L4", 32, 20, 1, 0, 8, 10)])
+    tp = {t.task_id: 0.2 for t in tasks}; ft = {t.task_id: 0.0 for t in tasks}
+    m = sd.set_metrics(tasks, 0, scores_override=(tp, ft), family_override=_family(tasks, template_probe_long=0.7))
+    assert m["gamma"] == 0.7 and m["fstar"] == "template_probe_long" and m["family_missing"] == {}
+    assert set(m["family_means"]) == set(sd.shortcut_gate.MEMBERS)
+    v = sd.r5_verdict(m)
+    assert v["gamma"] is False
+    print("\n".join(sd._table(m, v)))
+    out = capsys.readouterr().out
+    assert all(name in out for name in sd.shortcut_gate.MEMBERS) and "Gamma" in out
+
+
+def test_missing_family_member_blocks_pass():
+    tasks = _tasks_with_oracles([("L4", 32, 0, 1, 0, 4, 10), ("L4", 32, 20, 1, 0, 8, 10)])
+    fam = _family(tasks); del fam["constant_loco"]
+    tp = {t.task_id: 0.2 for t in tasks}; ft = {t.task_id: 0.0 for t in tasks}
+    m = sd.set_metrics(tasks, 0, scores_override=(tp, ft), family_override=fam)
+    assert "constant_loco" in m["family_missing"] and m["gamma"] == 0.1
+    assert sd.r5_verdict(m)["gamma"] is False
+
+
+def test_family_scores_computed_for_the_new_members(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    fam = sd.family_scores([t])
+    assert set(fam) >= {"fixed_template", "reference_rule", "template_probe", "template_probe_long"}
+    assert "constant_loco" not in fam and "naive" not in fam  # no slots / no generation-time baselines on this task
+    hist = search.template_probe_long_search(t, search.dev_probe(t), 8)
+    assert fam["template_probe_long"] == {t.task_id: search.grade_config(t, search.choose(t, hist, 0.0)).score}
+    assert fam["reference_rule"] == {t.task_id: search.grade_config(t, search.reference_rule_config(t)).score}
