@@ -2,6 +2,7 @@
 import importlib.util
 import math
 import sys
+from types import SimpleNamespace
 from pathlib import Path
 
 import numpy as np
@@ -42,8 +43,32 @@ def test_baseline_summary_averages_reps_within_task():
 def test_dev_percentile_in_unit_range(tiny_task_with_oracle):
     t = tiny_task_with_oracle
     c = t.oracle.config
-    p = v2.dev_percentile(t, c)
-    assert 0.0 <= p <= 1.0 and (p * 5) == pytest.approx(round(p * 5))
+    lt, eq = v2.dev_percentile(t, c)
+    assert 0.0 <= lt <= lt + eq <= 1.0
+    assert (lt * 5) == pytest.approx(round(lt * 5)) and (eq * 5) == pytest.approx(round(eq * 5))
+
+
+def _sr(p95):
+    return SimpleNamespace(p95_ms=p95)
+
+
+def test_dev_percentile_reports_ties(monkeypatch, tiny_task_with_oracle):
+    task, cfg = tiny_task_with_oracle, tiny_task_with_oracle.oracle.config
+    p95s = iter([50.0, 40.0, 50.0, 50.0, 60.0, 70.0])  # dev first, then the 5 held-out traces
+    monkeypatch.setattr(v2.G, "evaluate", lambda t, c, seeds, fail_fast=False: [_sr(next(p95s)) for _ in seeds])
+    assert v2.dev_percentile(task, cfg) == (0.2, 0.4)
+
+
+def test_v6_drops_undefined_headroom_and_names_the_models():
+    recs = []
+    for m, (o, lt) in {"p/a": (0.5, 0.75), "p/b": (0.6, 0.7), "p/c": (0.8, 0.9), "p/d": (1.0, 1.0)}.items():
+        for mode, s in (("oneshot", o), ("loadtest", lt)):
+            recs.append(dict(model=m, mode=mode, task_id="t1", epoch=0, score=s, passed=s > 0))
+    hr = v2.headroom_rows(recs)
+    line = v2.v6_line(hr)
+    assert "n_models=3" in line and "excluded (undefined headroom gain): p/d" in line
+    assert line.startswith("V6 Spearman(oneshot score, headroom gain) across models: rho=")
+    assert "n/a" in v2.v6_line(hr[:2] + hr[3:])  # 2 defined gains: fewer than 3
 
 
 # ------------------------------------------------------------------ slot-clustered inference (Task 12)
@@ -217,7 +242,9 @@ def test_baseline_records_and_dev_percentile_rows(tiny_task_with_oracle):
     (b,) = v2.baseline_records(rows)
     assert b["model"] == "baseline:random" and b["epoch"] == 1 and b["passed"] is True and b["valid"] is True
     out = v2.dev_percentile_rows([b], {t.task_id: t})
-    assert len(out) == 1 and 0.0 <= out[0]["dev_percentile"] <= 1.0 and out[0]["model"] == "baseline:random"
+    assert len(out) == 1 and out[0]["model"] == "baseline:random" and "dev_percentile" not in out[0]
+    r = out[0]
+    assert 0.0 <= r["dev_lt"] <= 1.0 and r["dev_midrank"] == pytest.approx(r["dev_lt"] + r["dev_eq"] / 2)
     assert v2.dev_percentile_rows([dict(b, errored=True)], {t.task_id: t}) == []
     assert v2.dev_percentile_rows([dict(b, task_id="nope")], {t.task_id: t}) == []
 

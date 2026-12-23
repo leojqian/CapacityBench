@@ -224,8 +224,11 @@ def overclaim_rate(recs) -> float:
 
 
 def spearman(x, y) -> float:
-    """Spearman rank correlation (average ranks for ties); NaN for n < 3 or zero variance."""
+    """Spearman rank correlation (average ranks for ties); NaN for n < 3 or zero variance. Pairs where either value
+    is NaN are dropped first (a NaN is never ranked), and n counts the pairs kept."""
     x, y = np.asarray(x, float), np.asarray(y, float)
+    keep = ~(np.isnan(x) | np.isnan(y))
+    x, y = x[keep], y[keep]
     if len(x) < 3:
         return float("nan")
 

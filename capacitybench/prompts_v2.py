@@ -3,7 +3,9 @@
 v2 reuses v1's task facts verbatim (same text, same order) and changes only the instruction wording:
 - it states the tools truthfully in both modes (v1's oneshot prompt said "There are no tools" while the agent
   still had a `submit` tool; thesis A9);
-- it offers three hand-written paraphrases of the instructions (`variant` 0, 1, 2) carrying the same numbers.
+- it offers three hand-written paraphrases of the instructions (`variant` 0, 1, 2) carrying the same numbers;
+- it names the knob `scaledown_window_s`, as the grid and the answer do (red-team N1);
+- its rules say the oracle is chosen on the oracle traces and that the score is capped at 1 (`RULES_V2`, red-team D2).
 Never shows seeds, traces or the oracle.
 """
 from __future__ import annotations
@@ -18,14 +20,14 @@ VARIANTS = (0, 1, 2)
 _INTRO = (
     "You are configuring a Modal deployment of a batched inference endpoint "
     "(`@modal.batched(max_batch_size, wait_ms)` with autoscaler settings `min_containers`, `buffer_containers`, "
-    "`max_containers`, `scaledown_window`). Each request arrives individually. Choose the config that "
+    "`max_containers`, `scaledown_window_s`). Each request arrives individually. Choose the config that "
     "meets the targets at the lowest cost.",
     "Your job is to pick the settings of a Modal deployment of a batched inference endpoint "
     "(`@modal.batched(max_batch_size, wait_ms)`, plus the autoscaler settings `min_containers`, "
-    "`buffer_containers`, `max_containers` and `scaledown_window`). Requests arrive one at a time. "
+    "`buffer_containers`, `max_containers` and `scaledown_window_s`). Requests arrive one at a time. "
     "Find the cheapest config that still meets the targets.",
     "A batched inference endpoint is deployed on Modal with `@modal.batched(max_batch_size, wait_ms)` and the "
-    "autoscaler settings `min_containers`, `buffer_containers`, `max_containers` and `scaledown_window`. "
+    "autoscaler settings `min_containers`, `buffer_containers`, `max_containers` and `scaledown_window_s`. "
     "Requests arrive individually. Your task is to choose the config with the lowest cost that meets the targets.",
 )
 
@@ -62,6 +64,17 @@ _OUTPUT_HEAD = (
     "Format of the answer: submit a JSON object and nothing else, as the submit tool's answer:",
 )
 
+# D2: v1.RULES says the oracle "passes" without saying on which traces, and never says the score is capped.
+# v2 replaces that one line; every other rule is v1's text, unchanged.
+_RULES_OLD_LINE = ("- efficiency = min(1, oracle_cost / your_cost), where oracle_cost is the mean held-out cost of the "
+                   "cheapest config on the grid that passes, and your_cost is your config's mean held-out cost.")
+_RULES_NEW_LINE = ("- efficiency = min(1, oracle_cost / your_cost), where oracle_cost is the mean held-out cost of the "
+                   "oracle, the cheapest config on the grid that passes the oracle traces (5 other traces from the same "
+                   "process, separate from the held-out traces), and your_cost is your config's mean held-out cost; "
+                   "efficiency, and so the score, is capped at 1, even for a config cheaper than the oracle.")
+assert _RULES_OLD_LINE in v1.RULES, "v1.RULES changed: the D2 replacement line no longer matches"
+RULES_V2 = v1.RULES.replace(_RULES_OLD_LINE, _RULES_NEW_LINE)
+
 # Everything after the first line of v1's OUTPUT (the JSON template and the optional-fields note) is reused as is.
 _OUTPUT_TAIL = v1.OUTPUT.split("\n", 1)[1]
 
@@ -84,7 +97,7 @@ def render(
         f"idle spend <= ${tg.idle_budget_usd:g}.",
         "Allowed values (the grid; anything else is invalid):\n" + v1._grid(task),
         v1.SEMANTICS.format(timeout_ms=task.timeout_ms),
-        v1.RULES,
+        RULES_V2,
         tools,
         _OUTPUT_HEAD[variant] + "\n" + _OUTPUT_TAIL,
     ]

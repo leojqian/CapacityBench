@@ -101,11 +101,13 @@ def ranking_stability(task_scores: dict[str, dict[str, float]], ks: Sequence[int
     return out
 
 
-def dev_percentile(task: TaskSpec, c: Config) -> float:
-    """Share of the 5 held-out traces whose p95 under `c` is <= the dev-trace p95 under `c`."""
+def dev_percentile(task: TaskSpec, c: Config) -> tuple[float, float]:
+    """(share_lt, share_eq): the shares of the 5 held-out traces whose p95 under `c` is strictly below, and exactly
+    equal to, the dev-trace p95 under `c`. Exact ties are common (latencies take discrete table values), so both
+    are reported and the mid-rank is share_lt + share_eq / 2 (red-team D1)."""
     dev = G.evaluate(task, c, [task.dev_seed], fail_fast=False)[0].p95_ms
     held = [r.p95_ms for r in G.evaluate(task, c, task.heldout_seeds, fail_fast=False)]
-    return float(np.mean([h <= dev for h in held]))
+    return float(np.mean([h < dev for h in held])), float(np.mean([h == dev for h in held]))
 
 
 def _b(x) -> bool:
@@ -191,8 +193,9 @@ def dev_percentile_rows(records: list[dict], tasks: dict[str, TaskSpec]) -> list
         key = (r["task_id"], c)
         if key not in cache:
             cache[key] = dev_percentile(t, c)
+        lt, eq = cache[key]
         rows.append(dict(model=r["model"], mode=r["mode"], task_id=r["task_id"], epoch=r["epoch"],
-                         passed=bool(r["passed"]), dev_percentile=cache[key]))
+                         passed=bool(r["passed"]), dev_lt=lt, dev_eq=eq, dev_midrank=lt + eq / 2))
     return rows
 
 
@@ -731,6 +734,18 @@ def confirmatory_block(entries: dict, alpha: float = 0.05, notes: dict | None = 
     return L
 
 
+def v6_line(hr: list[dict]) -> str:
+    """V6 (descriptive): Spearman over the models whose headroom gain is defined. A model at oneshot = 1 has an
+    undefined gain; it is dropped and named, never ranked (red-team D4). The raw gain stays in headroom.csv."""
+    ok = [h for h in hr if not math.isnan(h["headroom_gain"])]
+    dropped = "excluded (undefined headroom gain): " + (", ".join(h["model"] for h in hr if h not in ok) or "none")
+    if len(ok) < 3:
+        return (f"V6 Spearman(oneshot score, headroom gain) across models: n/a ({len(ok)} models with a defined "
+                f"headroom gain; need 3); {dropped}")
+    rho = report.spearman([h["oneshot"] for h in ok], [h["headroom_gain"] for h in ok])
+    return f"V6 Spearman(oneshot score, headroom gain) across models: rho={rho:+.3f} n_models={len(ok)}; {dropped}"
+
+
 def _model_series(llm, model, mode):
     return report.task_means(llm, model, mode, "score") if model else {}
 
@@ -826,12 +841,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     L += confirmatory_block(confirm, notes=notes)
 
     # V6
-    hr = headroom_rows(llm)
-    if len(hr) >= 3:
-        L.append("V6 Spearman(oneshot score, headroom gain) across models: rho="
-                 f"{report.spearman([h['oneshot'] for h in hr], [h['headroom_gain'] for h in hr]):+.3f} n_models={len(hr)}")
-    else:
-        L.append(f"V6 Spearman(oneshot score, headroom gain) across models: n/a ({len(hr)} models with both modes; need 3)")
+    L.append(v6_line(headroom_rows(llm)))
 
     # V7: descriptive stability plus slot-bootstrap ranks and split-half tau
     stab = stability_rows(llm)
@@ -1390,7 +1400,7 @@ def main(argv=None) -> int:
     _write(out / "secondary_models.csv", SECONDARY_COLS, secondary_rows(sec_records, base, clusters))
     _write(out / "headroom.csv", ["model", "oneshot", "loadtest", "gain", "headroom_gain", "n_tasks"], headroom_rows(records))
     _write(out / "stability.csv", ["mode", "k", "stability"], stability_rows(records))
-    _write(out / "dev_percentile.csv", ["model", "mode", "task_id", "epoch", "passed", "dev_percentile"],
+    _write(out / "dev_percentile.csv", ["model", "mode", "task_id", "epoch", "passed", "dev_lt", "dev_eq", "dev_midrank"],
            dev_percentile_rows(records + base, tasks))
     srows = slack.slack_rows(records, tasks, a.workers)
     _write(out / "slack.csv", slack.COLS, srows)

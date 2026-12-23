@@ -226,6 +226,12 @@ def test_spearman():
     assert np.isnan(report.spearman([1, 2], [1, 2]))  # n < 3
 
 
+def test_spearman_drops_nan_pairs():
+    nan = float("nan")
+    assert report.spearman([0.9, 0.95, 1.0, 0.5], [0.1, 0.2, nan, 0.3]) == report.spearman([0.9, 0.95, 0.5], [0.1, 0.2, 0.3])
+    assert np.isnan(report.spearman([1, 2, 3], [nan, 1, 2]))
+
+
 def _fake_error(msg, tb=""):
     from inspect_ai._util.error import EvalError
     return EvalError(message=msg, traceback=tb, traceback_ansi=tb)
