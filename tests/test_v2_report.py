@@ -463,3 +463,11 @@ def test_build_headlines_feeds_registered_p_values_to_confirmatory_block():
     assert "WARNING" not in block
     for h, (est, p, side) in want.items():
         assert f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p=" in block
+
+
+def test_merge_log_dirs_refuses_a_sample_in_two_directories():
+    a = [{"model": "m", "mode": "oneshot", "task_id": "t1", "epoch": 1, "score": 1.0}]
+    b = [{"model": "m", "mode": "oneshot", "task_id": "t2", "epoch": 1, "score": 0.0}]
+    assert [r["task_id"] for r in v2.merge_log_dirs([a, b])] == ["t1", "t2"]
+    with pytest.raises(ValueError, match="m oneshot t1 epoch 1"):
+        v2.merge_log_dirs([a, [dict(a[0], score=0.5)]])

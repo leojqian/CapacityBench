@@ -883,6 +883,26 @@ def check_logs(log_dirs, variant: int, allow_v1: bool = False) -> list[str]:
     return bad
 
 
+def merge_log_dirs(per_dir: list[list[dict]]) -> list[dict]:
+    """Concatenate per-directory records, refusing a (model, mode, task_id, epoch) found in two
+    directories: load_samples keeps the latest log only within one directory, so a rerun saved in a
+    second directory would otherwise be averaged in twice."""
+    seen: dict[tuple, int] = {}
+    dup: list[str] = []
+    out: list[dict] = []
+    for i, recs in enumerate(per_dir):
+        for r in recs:
+            k = (r["model"], r["mode"], r["task_id"], r["epoch"])
+            if k in seen and seen[k] != i:
+                dup.append(f"{k[0]} {k[1]} {k[2]} epoch {k[3]}")
+            seen[k] = i
+            out.append(r)
+    if dup:
+        raise ValueError(f"{len(dup)} samples appear in more than one LOGS directory (pass each sample once): "
+                         + "; ".join(dup[:10]))
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("logs", nargs="+")
@@ -916,9 +936,11 @@ def main(argv=None) -> int:
 
     sl = S.load_slots(a.slots)
     clusters = {t: S.cluster_of(t, sl) for t in tasks}
-    records, skipped = [], []
-    for d in a.logs:
-        records += load_samples(d, skipped_logs=skipped)
+    skipped: list = []
+    try:
+        records = merge_log_dirs([load_samples(d, skipped_logs=skipped) for d in a.logs])
+    except ValueError as e:
+        ap.error(str(e))
     if skipped:
         print("incomplete logs skipped (model, mode, status):", skipped, file=sys.stderr)
     records = [r for r in records if r["task_id"] in tasks]
