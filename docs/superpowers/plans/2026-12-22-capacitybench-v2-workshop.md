@@ -655,7 +655,7 @@ git commit -m "feat: v2 analysis (headroom gain, ranking stability, dev-trace po
 
 - [ ] **Step 3: Rehearse the dry run.**
   - `TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl LIMIT=2 EPOCHS=1 MODELS_FILE=models_v2.txt MODELS_FILTER=haiku LOG_DIR=/tmp/v2-pilot bash scripts/run_all.sh`.
-  - Then `python analysis/v2_report.py /tmp/v2-pilot --tasks data/v2/tasks.jsonl --baselines results/v2/search_baselines.csv --slots data/v2/generation_log.jsonl --epochs 1 --out /tmp/v2-pilot-out` (a 2-task pilot fails the 96-task coverage rule at the default `--epochs 3`, and every model is then excluded).
+  - Then `python analysis/v2_report.py /tmp/v2-pilot --tasks data/v2/tasks.jsonl --baselines results/v2/search_baselines.csv --slots data/v2/generation_log.jsonl --out /tmp/v2-pilot-out`. A 2-task pilot cannot pass admission, which judges variant-0 logs on the full 96 tasks × 3 epochs (prereg section 7), so every model is excluded and listed in `admission.csv`; the rehearsal checks that the command runs, the log checks (harness, generate config, duplicate logs) and the admission listing, not the numbers.
   - **This spends API credit** (2 tasks × 2 modes × Haiku, cents). Ask the user for the go-ahead first.
   - Expected: both commands exit 0, and `report_output.txt` lists V1–V8 with values or "n/a (pilot)".
 

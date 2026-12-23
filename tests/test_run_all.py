@@ -41,3 +41,10 @@ def test_modes_filter_reruns_one_mode_and_keeps_earlier_logs(tmp_path):
 def test_modes_filter_rejects_unknown_mode(tmp_path):
     r, calls = _run(tmp_path, MODES="oneshot bogus")
     assert r.returncode != 0 and "bogus" in r.stderr and calls == []
+
+
+def test_every_run_retries_sample_errors_and_keeps_going(tmp_path):
+    r, calls = _run(tmp_path)
+    assert r.returncode == 0, r.stderr
+    for c in calls:
+        assert "--retry-on-error=3" in c.split() and "--no-fail-on-error" in c.split()

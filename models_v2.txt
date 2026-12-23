@@ -1,13 +1,28 @@
 # CapacityBench v2 models — frozen with data/v2/tasks.jsonl at tag frozen-v2.
 # One model per line: <Inspect model string> <generation flags passed to `inspect eval`>.
 # The four models of models.txt, the Sonnet 5.5 and gpt-oss-120b models of models_extra.txt, and DeepSeek-V4.1-Flash-1214
-# (7 models). Their flags differ from v1's as described below.
+# (7 registered models), plus one secondary model, gpt-6.3-astra. Their flags differ from v1's as described below.
+#
+# Registered models: every registered secondary family (max-T critical values, the within-mode Holm family,
+# V1, V6, V7 and ranking stability) is computed over exactly these 7, whatever else is in the logs
+# (v2_report.split_family). A model not listed here gets descriptive results only, in secondary_models.csv.
+# REGISTERED: anthropic/claude-opus-5-5
+# REGISTERED: anthropic/claude-haiku-5-5
+# REGISTERED: openai-api/cbgptoss/gpt-oss-20b
+# REGISTERED: openai-api/cbqwen/qwen3-30b-a3b
+# REGISTERED: anthropic/claude-sonnet-5-5
+# REGISTERED: openai-api/cbgptoss120/gpt-oss-120b
+# REGISTERED: openai-api/cbdeepseek/deepseek-v4.1-flash
+#
+# The analysis refuses any log whose model is not on a line below, or whose recorded generate config
+# (max_tokens, temperature, top_p, top_k, reasoning_effort, reasoning_tokens, extra_body) differs from its line.
 #
 # H5 pair, named before the freeze (A - B is the reported difference):
 # H5: anthropic/claude-opus-5-5 vs anthropic/claude-haiku-5-5
 #
-# Generation settings are explicit on every line: --temperature, --max-tokens and, where the model
-# honours it, --reasoning-effort. No provider default is left implicit for these three.
+# Generation settings are explicit on every registered line: --temperature, --max-tokens and, where the model
+# honours it, --reasoning-effort. No provider default is left implicit for these three. Reasoning settings follow
+# each model's documented default; they are not matched across providers (docs/v2/preregistration.md section 10).
 # v1 (models.txt) passed only --max-tokens; every other setting was a provider default. The v1 logs'
 # recorded generate config shows temperature, top_p and reasoning_effort all unset.
 #
@@ -46,6 +61,11 @@
 # for this thinking model, which is infeasible here. Served by vLLM on Modal
 # (modal_serving/vllm_app_deepseek.py), so Inspect reads CBDEEPSEEK_BASE_URL and CBDEEPSEEK_API_KEY.
 #
+# openai/gpt-6.3-astra (secondary; outside V3-V5 and every registered family): OpenAI's flagship per its models
+# page. --reasoning-effort medium is its documented default effort. No dated snapshot exists, so the run date
+# is recorded with the results. No --temperature: Inspect does not send temperature on the Responses API for
+# this reasoning model, so the effective temperature is the API's 1.
+#
 anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
 anthropic/claude-haiku-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
 openai-api/cbgptoss/gpt-oss-20b --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
@@ -53,3 +73,4 @@ openai-api/cbqwen/qwen3-30b-a3b --max-tokens 16000 --temperature 0.7 --top-p 0.8
 anthropic/claude-sonnet-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high
 openai-api/cbgptoss120/gpt-oss-120b --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
 openai-api/cbdeepseek/deepseek-v4.1-flash --max-tokens 16000 --temperature 1.0 --top-p 1.0 --reasoning-effort high
+openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort medium

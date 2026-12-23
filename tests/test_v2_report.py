@@ -550,11 +550,14 @@ def test_is_v2_tasks_is_content_based(tmp_path, monkeypatch):
     assert not v2.is_v2_tasks(str(empty))
 
 
+OPUS_CFG = {"max_tokens": 16000, "temperature": 1.0, "reasoning_effort": "medium"}  # models_v2.txt
+
+
 def _fake_log_dir(monkeypatch, variant, tasks_path="data/v2/tasks.jsonl"):
     import types
     import inspect_ai.log as L
     hdr = types.SimpleNamespace(eval=types.SimpleNamespace(
-        task="capacitybench", task_file=V2_HDR,
+        task="capacitybench", task_file=V2_HDR, model="anthropic/claude-opus-5-5", model_generate_config=OPUS_CFG,
         task_args={"mode": "oneshot", "variant": variant, "tasks_path": tasks_path}))
     monkeypatch.setattr(L, "list_eval_logs", lambda *a, **k: [types.SimpleNamespace(name="x/v.eval")])
     monkeypatch.setattr(L, "read_eval_log", lambda *a, **k: hdr)
@@ -776,3 +779,100 @@ def test_rank_sets_from_simultaneous_pairwise_intervals():
     assert ri["B"]["rank_lo"] == 2 and ri["B"]["rank_hi"] == 3 and ri["C"]["rank_lo"] == 2 and ri["C"]["rank_hi"] == 3
     pw = {(r["model_a"], r["model_b"]): r for r in v2.pairwise_maxt(ts, clusters, reps=400, seed=0)}
     assert pw[("B", "C")]["ci_lo"] < 0 < pw[("B", "C")]["ci_hi"] and pw[("A", "D")]["ci_hi"] < 0
+
+
+# ---- fix round 1 (PR #5): generate-config check, shared admission, registered families
+
+def test_models_file_parse_registered_and_expected_config():
+    mf = v2.load_models_file(ROOT / "models_v2.txt")
+    assert len(mf["registered"]) == 7 and "openai/gpt-6.3-astra" in mf["models"]
+    assert "openai/gpt-6.3-astra" not in mf["registered"]
+    assert mf["h5"] == ("anthropic/claude-opus-5-5", "anthropic/claude-haiku-5-5")
+    q = v2.expected_generate_config(mf["models"]["openai-api/cbqwen/qwen3-30b-a3b"])
+    assert q == dict(max_tokens=16000, temperature=0.7, top_p=0.8, top_k=None, reasoning_effort=None,
+                     reasoning_tokens=None, extra_body={"top_k": 20})
+    o = v2.expected_generate_config(mf["models"]["openai/gpt-6.3-astra"])
+    assert o["temperature"] is None and o["reasoning_effort"] == "medium" and o["max_tokens"] == 16000
+
+
+def test_generate_config_refusal_names_the_field():
+    mf = v2.load_models_file(ROOT / "models_v2.txt")
+    ok = {"max_connections": 16, "max_tokens": 16000, "temperature": 1.0, "reasoning_effort": "medium"}
+    assert v2.generate_config_refusal("a.eval", "anthropic/claude-opus-5-5", ok, mf) is None
+    why = v2.generate_config_refusal("b.eval", "anthropic/claude-opus-5-5", dict(ok, reasoning_effort="high"), mf)
+    assert "b.eval" in why and "reasoning_effort" in why and "'high'" in why and "'medium'" in why
+    why = v2.generate_config_refusal("c.eval", "anthropic/claude-opus-5-5", dict(ok, max_tokens=8192), mf)
+    assert "max_tokens" in why
+    assert "not in" in v2.generate_config_refusal("d.eval", "openai/gpt-5", ok, mf)
+    q = {"max_tokens": 16000, "temperature": 0.7, "top_p": 0.8, "extra_body": {"top_k": 20}}
+    assert v2.generate_config_refusal("e.eval", "openai-api/cbqwen/qwen3-30b-a3b", q, mf) is None
+    assert "extra_body" in v2.generate_config_refusal("f.eval", "openai-api/cbqwen/qwen3-30b-a3b",
+                                                       dict(q, extra_body=None), mf)
+
+
+def test_check_logs_refuses_a_log_run_with_other_flags(tmp_path, monkeypatch):
+    import types
+    import inspect_ai.log as L
+    monkeypatch.chdir(ROOT)
+    gcfg = types.SimpleNamespace(model_dump=lambda **k: {"max_tokens": 16000, "temperature": 1.0,
+                                                          "reasoning_effort": "high"})
+    hdr = types.SimpleNamespace(status="success", eval=types.SimpleNamespace(
+        task="capacitybench", task_file=V2_HDR, model="anthropic/claude-haiku-5-5", model_generate_config=gcfg,
+        task_args={"mode": "oneshot", "variant": 0, "tasks_path": "data/v2/tasks.jsonl"}))
+    monkeypatch.setattr(L, "list_eval_logs", lambda *a, **k: [types.SimpleNamespace(name="x/hi.eval")])
+    monkeypatch.setattr(L, "read_eval_log", lambda *a, **k: hdr)
+    mf = v2.load_models_file(ROOT / "models_v2.txt")
+    (why,) = v2.check_logs([tmp_path], 0, False, "data/v2/tasks.jsonl", models=mf)
+    assert "hi.eval" in why and "reasoning_effort" in why
+    with pytest.raises(SystemExit) as e:
+        v2.require_v2_logs([tmp_path], "data/v2/tasks.jsonl")  # the gate of the other scripts checks it too
+    assert "reasoning_effort" in str(e.value.code)
+
+
+def _full_records(model, mode, ids, infra_on=()):
+    return [dict(model=model, mode=mode, task_id=t, epoch=e, score=0.0 if (t, e) in infra_on else 1.0,
+                 errored=(t, e) in infra_on, error="error:RateLimitError" if (t, e) in infra_on else None)
+            for t in ids for e in (1, 2, 3)]
+
+
+def test_variant0_admission_uses_the_full_run_even_for_a_subset():
+    """2 infra errors on subset tasks: 2/72 = 2.8% on the 24-task subset, 2/288 = 0.7% on the full run. The base
+    (variant 0) is admitted on the full run in every analysis; a variant run is judged on its own subset."""
+    full = sorted(v2._task_lines(ROOT / "data/v2/tasks.jsonl"))
+    sub = sorted(v2.subset_ids_v2())
+    assert len(full) == 96 and len(sub) == 24
+    recs = _full_records("m/x", "oneshot", full, infra_on={(sub[0], 1), (sub[1], 1)})
+    assert v2.admission_task_ids(sub, variant=0, v2_content=True) == full
+    kept, rows = v2.admit_v2(recs, sub, variant=0, v2_content=True)
+    assert rows[0]["admitted"] and rows[0]["n_expected"] == 288 and {r["model"] for r in kept} == {"m/x"}
+    sub_recs = [r for r in recs if r["task_id"] in set(sub)]
+    kept1, rows1 = v2.admit_v2(sub_recs, sub, variant=1, v2_content=True)
+    assert not rows1[0]["admitted"] and rows1[0]["n_expected"] == 72 and kept1 == []
+    assert v2.admission_task_ids(["a", "b"], variant=0, v2_content=False) == ["a", "b"]  # v1: the given tasks
+
+
+def test_registered_families_ignore_secondary_models():
+    rng = np.random.default_rng(3)
+    clusters = {f"t{i}": f"s{i % 24}" for i in range(48)}
+    reg = ["anthropic/claude-opus-5-5", "anthropic/claude-haiku-5-5", "m/c"]
+
+    def recs(models):
+        out = []
+        for j, m in enumerate(models):
+            for mode in ("oneshot", "loadtest"):
+                for t in clusters:
+                    out.append(dict(model=m, mode=mode, task_id=t, epoch=1, score=float(np.clip(rng.normal(0.3 + 0.1 * j, 0.2), 0, 1)),
+                                    passed=True, valid=True, errored=False, tightness=1.0, efficiency=1.0))
+        return out
+    base = recs(reg)
+    extra = [dict(r, model="m/secondary") for r in recs(["x"]) if r["task_id"] != "t0"]  # incomplete secondary
+    fam, sec = v2.split_family(base + extra, reg)
+    assert {r["model"] for r in sec} == {"m/secondary"} and {r["model"] for r in fam} == set(reg)
+    h1 = v2.build_headlines(fam, [], [], clusters, sens=None, v1_reps=20, maxt_reps=50, boot_reps=20)
+    h2 = v2.build_headlines(v2.split_family(base, reg)[0], [], [], clusters, sens=None, v1_reps=20, maxt_reps=50, boot_reps=20)
+    assert h1["lines"] == h2["lines"] and h1["ranking"] == h2["ranking"]
+    assert v2.clustered_paired(fam, clusters) == v2.clustered_paired(v2.split_family(base, reg)[0], clusters)
+    rows = v2.secondary_rows(sec, [], clusters)
+    assert {(r["model"], r["mode"]) for r in rows} == {("m/secondary", "oneshot"), ("m/secondary", "loadtest")}
+    assert all(r["n_tasks"] == 47 for r in rows)
+    assert v2.split_family(base + extra, []) == (base + extra, [])  # no REGISTERED list: everything is family

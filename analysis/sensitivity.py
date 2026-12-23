@@ -440,6 +440,8 @@ def main(argv=None) -> int:
                     help="model order (file order) and `# H5:` pair; default: the v1 ORDER and Opus vs Haiku")
     ap.add_argument("--variant", type=int, default=0, help="prompt variant the logs must carry when --tasks is v2 content")
     ap.add_argument("--shift-target", action="store_true", help="also add each overhead to the p95 target")
+    ap.add_argument("--allow-extra-log", action="append", default=[], metavar="FILE",
+                    help="v2: rerun log accepted as a second successful log of its (model, mode), as in v2_report")
     a = ap.parse_args(argv)
     sfx = "_shifted" if a.shift_target else ""
     if a.workers > 8:
@@ -451,16 +453,23 @@ def main(argv=None) -> int:
     from _logs import load_samples
 
     import v2_report  # refuses non-v2 logs when --tasks is a v2 task file; v1 usage is unchanged
-    v2_report.require_v2_logs([a.logs] + ([a.extra_logs] if a.extra_logs else []), a.tasks, a.variant)
+    is_v2 = v2_report.require_v2_logs([a.logs] + ([a.extra_logs] if a.extra_logs else []), a.tasks, a.variant,
+                                      a.allow_extra_log, a.models_file)
     # v2 (prereg section 3): a re-solved oracle counts only if it passes >= 4 of 5 validation seeds; v1 unchanged
-    validate = v2_report.is_v2_tasks(a.tasks)
+    validate = bool(is_v2)
 
     order, h5 = load_models_file(a.models_file) if a.models_file else (ORDER, ORDER[:2])
 
     tasks = [TaskSpec.model_validate_json(ln) for ln in Path(a.tasks).read_text().splitlines() if ln.strip()]
     by_id = {t.task_id: t for t in tasks}
     skipped_pre: list = []
-    records = [_slim(r, "pre-registered") for r in load_samples(a.logs, skipped_logs=skipped_pre)]
+    raw = load_samples(a.logs, skipped_logs=skipped_pre)
+    if is_v2:  # the (model, mode)s v2_report admits (shared rule), so V2's inputs match the report's
+        raw, adm = v2_report.admit_v2(raw, list(by_id), a.variant, True)
+        for r in adm:
+            if not r["admitted"]:
+                print(f"excluded (admission): {r['model']} {r['mode']}: {r['reason']}", file=sys.stderr)
+    records = [_slim(r, "pre-registered") for r in raw]
     if skipped_pre:
         print("pre-registered logs skipped as incomplete:", skipped_pre, file=sys.stderr)
     skipped_extra: list = []

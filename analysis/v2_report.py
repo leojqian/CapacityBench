@@ -35,6 +35,7 @@ import csv
 import importlib.util
 import json
 import math
+import re
 import sys
 from itertools import combinations
 from math import comb
@@ -60,6 +61,7 @@ def _load(name: str):
 
 report = _load("report")
 slack = _load("slack")
+_logs_mod = _load("_logs")
 
 KS = (6, 12, 24, 48, 96)
 RANDOM_LIKE = ("random", "local", "tpe")
@@ -1064,9 +1066,102 @@ def duplicate_log_refusals(entries, allow: set[str]) -> list[str]:
     return out
 
 
-def check_logs(log_dirs, variant: int, allow_v1: bool = False, tasks=None, allow_extra: set[str] | None = None) -> list[str]:
+# ------------------------------------------------------------------ models file: flags, registered family
+
+V2_MODELS_FILE = "models_v2.txt"
+GEN_FLAGS = {"--max-tokens": ("max_tokens", int), "--temperature": ("temperature", float),
+             "--top-p": ("top_p", float), "--top-k": ("top_k", int), "--reasoning-effort": ("reasoning_effort", str),
+             "--reasoning-tokens": ("reasoning_tokens", int), "--extra-body": ("extra_body", json.loads)}
+
+
+def load_models_file(path) -> dict:
+    """{"models": {model: [flags]}, "registered": [models of the `# REGISTERED:` lines, file order], "h5": pair}.
+    Lines are split on whitespace exactly as scripts/run_all.sh splits them."""
+    models: dict[str, list[str]] = {}
+    registered: list[str] = []
+    for line in Path(path).read_text().splitlines():
+        t = line.split()
+        if not t:
+            continue
+        if t[0].startswith("#"):
+            m = re.match(r"\s*#\s*REGISTERED:\s*(\S+)\s*$", line)
+            if m:
+                registered.append(m.group(1))
+            continue
+        models[t[0]] = t[1:]
+    return dict(models=models, registered=registered, h5=report.read_h5_pair(path))
+
+
+def expected_generate_config(flags: list[str]) -> dict:
+    """The GenerateConfig fields a log must record for a model line: each GEN_FLAGS field, None when its flag is
+    absent (the field must then be unset in the log too)."""
+    out = {field: None for field, _ in GEN_FLAGS.values()}
+    for i, f in enumerate(flags):
+        if f in GEN_FLAGS and i + 1 < len(flags):
+            field, conv = GEN_FLAGS[f]
+            out[field] = conv(flags[i + 1])
+    return out
+
+
+def generate_config_refusal(name: str, model, cfg, models: dict) -> str | None:
+    """Refusal naming the log and every GEN_FLAGS field whose recorded value differs from the models-file line
+    (or the model's absence from the file); None when they match. `cfg` is the log's model_generate_config."""
+    if model not in models["models"]:
+        return f"{name}: model {model!r} is not in the models file"
+    if cfg is not None and hasattr(cfg, "model_dump"):
+        cfg = cfg.model_dump(exclude_none=True)
+    cfg = dict(cfg or {})
+    bad = []
+    for field, want in expected_generate_config(models["models"][model]).items():
+        got = cfg.get(field)
+        same = (got is None and want is None) or (
+            got is not None and want is not None
+            and (math.isclose(float(got), float(want)) if isinstance(want, float) else got == want))
+        if not same:
+            bad.append(f"{field}={got!r} (models file: {want!r})")
+    return f"{name}: {model} generate config differs from the models file: {'; '.join(bad)}" if bad else None
+
+
+def split_family(records: list[dict], registered) -> tuple[list[dict], list[dict]]:
+    """(family records: baselines and registered models; secondary model records). Every registered secondary
+    family (max-T, all-pairs Holm, V1, V6, V7, stability) is computed on the family records only, so adding a
+    secondary model cannot change it. An empty `registered` list puts every model in the family (v1 files)."""
+    if not registered:
+        return list(records), []
+    reg = set(registered)
+    fam = [r for r in records if r["model"].startswith("baseline:") or r["model"] in reg]
+    return fam, [r for r in records if not r["model"].startswith("baseline:") and r["model"] not in reg]
+
+
+def secondary_rows(records: list[dict], base_records: list[dict], clusters: dict[str, str]) -> list[dict]:
+    """Descriptive table for secondary models: per (model, mode) mean score with a slot-cluster t interval, and
+    the unadjusted slot-cluster t difference against the two registered baseline arms. No family, no Holm."""
+    arms = {"plan_probe": report.task_means(base_records, "baseline:plan_probe", "n/a", "score"),
+            "queueing_v2": report.task_means(base_records, "baseline:queueing_v2", "n/a", "score")}
+    rows = []
+    for model, mode in sorted({(r["model"], r["mode"]) for r in records}):
+        tm = report.task_means(records, model, mode, "score")
+        m, lo, hi = cluster_t_ci(tm, clusters)
+        row = dict(model=model, mode=mode, n_tasks=len(tm), n_clusters=len(cluster_means(tm, clusters)),
+                   mean_score=m, ci_lo=lo, ci_hi=hi)
+        for arm, bs in arms.items():
+            d = paired_diff_dict(tm, bs)
+            dm, dlo, dhi = cluster_t_ci(d, clusters) if d else (float("nan"),) * 3
+            row.update({f"diff_{arm}": dm, f"diff_{arm}_lo": dlo, f"diff_{arm}_hi": dhi})
+        rows.append(row)
+    return rows
+
+
+SECONDARY_COLS = ["model", "mode", "n_tasks", "n_clusters", "mean_score", "ci_lo", "ci_hi", "diff_plan_probe",
+                  "diff_plan_probe_lo", "diff_plan_probe_hi", "diff_queueing_v2", "diff_queueing_v2_lo",
+                  "diff_queueing_v2_hi"]
+
+
+def check_logs(log_dirs, variant: int, allow_v1: bool = False, tasks=None, allow_extra: set[str] | None = None,
+               models: dict | None = None) -> list[str]:
     """log_refusal over every `capacitybench` log header in `log_dirs` (complete or not), plus, when `allow_extra`
-    is given (v2_report), duplicate_log_refusals over the successful logs."""
+    is given, duplicate_log_refusals over the successful logs and, when `models` (load_models_file) is given,
+    generate_config_refusal for every log."""
     from inspect_ai.log import list_eval_logs, read_eval_log
 
     bad = []
@@ -1081,6 +1176,11 @@ def check_logs(log_dirs, variant: int, allow_v1: bool = False, tasks=None, allow
             why = log_refusal(name, hdr.eval.task_file, hdr.eval.task_args, variant, allow_v1, tasks, cache)
             if why:
                 bad.append(why)
+            if models is not None:
+                why = generate_config_refusal(name, getattr(hdr.eval, "model", None),
+                                              getattr(hdr.eval, "model_generate_config", None), models)
+                if why:
+                    bad.append(why)
             entries.append((name, getattr(hdr.eval, "model", None), (hdr.eval.task_args or {}).get("mode"),
                             getattr(hdr, "status", None)))
     if allow_extra is not None:
@@ -1091,7 +1191,7 @@ def check_logs(log_dirs, variant: int, allow_v1: bool = False, tasks=None, allow
 # ------------------------------------------------------------------ admission: coverage and infrastructure errors
 
 INFRA_ERROR_CAP = 0.02  # max share of a (model, mode)'s samples lost to infrastructure errors (prereg section 7)
-MODEL_ERRORS = ("error:context_length",)  # the model's own failure (R25): an invalid answer, not infrastructure
+MODEL_ERRORS = _logs_mod.MODEL_ERRORS  # the model's own failure (R25): an invalid answer, not infrastructure
 
 
 def admission_rows(records: list[dict], task_ids, epochs: int, cap: float = INFRA_ERROR_CAP) -> list[dict]:
@@ -1120,6 +1220,31 @@ def admit(records: list[dict], rows: list[dict]) -> list[dict]:
     return [r for r in records if r["model"].startswith("baseline:") or (r["model"], r["mode"]) in ok]
 
 
+def subset_ids_v2(generation_log=None) -> list[str]:
+    """The prompt-variant subset: accepted tasks with replicate index (slot_index - 200) // 24 == 0, by cluster."""
+    rows = [json.loads(ln) for ln in Path(generation_log or _ROOT / V2_TASKS_DIR / "generation_log.jsonl")
+            .read_text().splitlines() if ln.strip()]
+    keep = [(int(r["slot_index"]) - 200, r["task_id"]) for r in rows if r.get("accepted")]
+    return [t for k, t in sorted(keep) if k // 24 == 0]
+
+
+def admission_task_ids(task_ids, variant: int, v2_content: bool) -> list[str]:
+    """The task set a (model, mode) is admitted on. Variant-0 logs on v2 content are always judged on the full
+    96-task scored run, whatever subset an analysis reads, so every analysis admits the same (model, mode)s;
+    a variant run (1, 2) covers only its subset and is judged on the tasks given."""
+    if v2_content and variant == 0:
+        return sorted(_task_lines(_ROOT / V2_TASKS_DIR / "tasks.jsonl"))
+    return sorted(task_ids)
+
+
+def admit_v2(records: list[dict], task_ids, variant: int, v2_content: bool, epochs: int = 3):
+    """(admitted records, admission rows): the shared admission of v2_report, sensitivity, robust_regrade and
+    variant_compare. `records` must hold every task of admission_task_ids (load them before subsetting)."""
+    ids = admission_task_ids(task_ids, variant, v2_content)
+    keep = set(ids)
+    rows = admission_rows([r for r in records if r["task_id"] in keep], ids, epochs)
+    return admit(records, rows), rows
+
 def cluster_design_problems(task_ids, slots: dict[str, int], full_set: bool) -> list[str]:
     """For v2 task content: every task must be in the generation log (never its own cluster); the full scored set
     must be exactly 96 tasks in 24 clusters of 4."""
@@ -1141,10 +1266,12 @@ def cluster_design_problems(task_ids, slots: dict[str, int], full_set: bool) -> 
     return probs
 
 
-def require_v2_logs(log_dirs, tasks, variant: int = 0) -> None:
+def require_v2_logs(log_dirs, tasks, variant: int = 0, allow_extra=(), models_file=None) -> bool:
     """Gate for the other analysis scripts: when `tasks` is v2 content (every line in data/v2/tasks.jsonl), exit
-    naming every log that v2_report would refuse. A file disjoint from the v2 set (v1) is not checked (the v1
-    scripts' own inputs); one that overlaps it without being an exact line subset is refused outright."""
+    naming every log that v2_report would refuse (harness, task file, variant, a second successful log of a
+    (model, mode) not named in `allow_extra`, generate config against `models_file`, default models_v2.txt).
+    A file disjoint from the v2 set (v1) is not checked (the v1 scripts' own inputs); one that overlaps it
+    without being an exact line subset is refused outright. Returns whether `tasks` is v2 content."""
     committed = _ROOT / V2_TASKS_DIR / "tasks.jsonl"
     if not committed.is_file():
         raise SystemExit(f"cannot decide whether {tasks} is a v2 task file: {V2_TASKS_DIR / 'tasks.jsonl'} is missing")
@@ -1152,11 +1279,13 @@ def require_v2_logs(log_dirs, tasks, variant: int = 0) -> None:
         p = _locate(tasks)
         if p is not None and _task_lines(p).keys() & _task_lines(committed).keys():
             raise SystemExit(f"{tasks} is neither the v2 task set (or a subset of its lines) nor disjoint from it")
-        return
-    refused = check_logs(log_dirs, variant, False, tasks)
+        return False
+    models = load_models_file(models_file or _ROOT / V2_MODELS_FILE)
+    refused = check_logs(log_dirs, variant, False, tasks, allow_extra=set(allow_extra or ()), models=models)
     if refused:
         raise SystemExit("refusing logs that are not v2 variant-{} logs for {}:\n  ".format(variant, tasks)
                          + "\n  ".join(refused))
+    return True
 
 
 def merge_log_dirs(per_dir: list[list[dict]]) -> list[dict]:
@@ -1198,6 +1327,9 @@ def main(argv=None) -> int:
                     help="file name of a rerun log accepted as a second successful log of its (model, mode); repeatable; "
                          "each use is a Deviations row")
     ap.add_argument("--epochs", type=int, default=3, help="epochs every admitted (model, mode) must cover (default 3)")
+    ap.add_argument("--models-file", default=None,
+                    help="models file: generate configs the logs must match and the REGISTERED family "
+                         "(default models_v2.txt; not checked with --allow-v1-logs)")
     ap.add_argument("--reps", type=int, default=report.N_BOOT,
                     help="bootstrap replicates (V1 CI, max-T intervals and rank sets; the sign-flip test is exact)")
     a = ap.parse_args(argv)
@@ -1205,7 +1337,9 @@ def main(argv=None) -> int:
         ap.error(f"at most {slack.MAX_WORKERS} workers (shared machine)")
     if a.sens_pertask and not Path(a.sens_pertask).exists():
         ap.error(f"--sens-pertask file not found: {a.sens_pertask}")
-    refused = check_logs(a.logs, a.variant, a.allow_v1_logs, a.tasks, allow_extra=set(a.allow_extra_log))
+    mfile = a.models_file or (None if a.allow_v1_logs else _ROOT / V2_MODELS_FILE)
+    models = load_models_file(mfile) if mfile else None
+    refused = check_logs(a.logs, a.variant, a.allow_v1_logs, a.tasks, allow_extra=set(a.allow_extra_log), models=models)
     if refused:
         raise SystemExit("refusing logs that are not v2 variant-{} logs:\n  ".format(a.variant) + "\n  ".join(refused))
     from _logs import load_samples
@@ -1228,10 +1362,11 @@ def main(argv=None) -> int:
         ap.error(str(e))
     if skipped:
         print("incomplete logs skipped (model, mode, status):", skipped, file=sys.stderr)
+    v2c = is_v2_tasks(a.tasks)
+    records, adm = admit_v2(records, sorted(tasks), a.variant, v2c, a.epochs)  # variant 0: on the full 96-task run
     records = [r for r in records if r["task_id"] in tasks]
-    adm = admission_rows(records, sorted(tasks), a.epochs)
-    records = admit(records, adm)
     admitted = {(r["model"], r["mode"]) for r in adm if r["admitted"]}
+    records, sec_records = split_family(records, models["registered"] if models else [])
     brows: list[dict] = []
     if a.baselines:
         with open(a.baselines, newline="") as f:
@@ -1252,6 +1387,7 @@ def main(argv=None) -> int:
            baseline_summary(brows, clusters))
     _write(out / "admission.csv", ["model", "mode", "n_expected", "n_present", "n_infra_errors", "n_model_errors",
                                    "infra_error_rate", "admitted", "reason"], adm)
+    _write(out / "secondary_models.csv", SECONDARY_COLS, secondary_rows(sec_records, base, clusters))
     _write(out / "headroom.csv", ["model", "oneshot", "loadtest", "gain", "headroom_gain", "n_tasks"], headroom_rows(records))
     _write(out / "stability.csv", ["mode", "k", "stability"], stability_rows(records))
     _write(out / "dev_percentile.csv", ["model", "mode", "task_id", "epoch", "passed", "dev_percentile"],
@@ -1267,8 +1403,12 @@ def main(argv=None) -> int:
         subsets.append(("without_weak_oracle", set(tasks) - weak))
     L = ["# CapacityBench v2 report (the V2-V5 verdicts are computed in code by the registered decision rule)",
          f"Inference unit: slot cluster ({len(set(clusters.values()))} clusters over {len(tasks)} tasks); "
-         "primary intervals are t-intervals over cluster means; V2-V5 secondary intervals are slot-cluster bootstraps "
+         "primary intervals are t-intervals over cluster means; V2-V5 also print the exact slot-cluster sign-flip p "
          "(task-bootstrap intervals only in the CSV boot_* columns).",
+         "Registered family (max-T, Holm, V1, V6, V7, stability): "
+         + (", ".join(models["registered"]) if models and models["registered"] else "every model in the logs")
+         + "; secondary models (descriptive only, secondary_models.csv): "
+         + (", ".join(sorted({r["model"] for r in sec_records})) or "none"),
          f"Prompt variant: {a.variant}" + (" (v1-harness logs accepted: rehearsal only, not a v2 result)"
                                           if a.allow_v1_logs else ""),
          "Incomplete logs skipped (model, mode, status): "

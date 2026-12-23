@@ -9,8 +9,10 @@ admitted in both the variant-0 logs and the variant-V logs:
     mean score on the subset (`v2_report.kendall_tau`: a pair ordered the same way counts +1, the opposite way
     -1, a tie in either ordering 0; divided by the number of pairs).
 Each log directory is checked as v2_report checks it (harness, task file, variant, one successful log per
-(model, mode) unless --allow-extra-log), and each (model, mode) must cover the subset x 3 epochs with at most
-2% infrastructure errors (v2_report.admission_rows); excluded ones are listed in variant_admission.csv.
+(model, mode) unless --allow-extra-log, generate config against --models-file). Admission is v2_report.admit_v2:
+the variant-0 logs are admitted on the full 96-task run (the same decision as the main report), a variant run on
+its 24 tasks x 3 epochs; excluded ones are listed in variant_admission.csv. Kendall tau is over the registered
+models of the models file only.
 
 Usage:
   python analysis/variant_compare.py logs-v2 --variant-logs 1=logs-v2-variant1 2=logs-v2-variant2 \\
@@ -38,10 +40,8 @@ report = V.report
 
 
 def subset_ids(generation_log) -> list[str]:
-    """Accepted tasks with replicate index 0, sorted by cluster."""
-    rows = [json.loads(ln) for ln in Path(generation_log).read_text().splitlines() if ln.strip()]
-    keep = [(int(r["slot_index"]) - 200, r["task_id"]) for r in rows if r.get("accepted")]
-    return [t for k, t in sorted(keep) if k // 24 == 0]
+    """Accepted tasks with replicate index 0, sorted by cluster (v2_report.subset_ids_v2)."""
+    return V.subset_ids_v2(generation_log)
 
 
 def write_subset(tasks_path, generation_log, out_path) -> int:
@@ -52,8 +52,10 @@ def write_subset(tasks_path, generation_log, out_path) -> int:
     return len(lines)
 
 
-def variant_rows(base: list[dict], variants: dict[int, list[dict]], task_ids, clusters: dict[str, str]):
-    """(diff rows, tau rows); see the module docstring."""
+def variant_rows(base: list[dict], variants: dict[int, list[dict]], task_ids, clusters: dict[str, str],
+                 registered=None):
+    """(diff rows, tau rows); see the module docstring. Kendall tau is over the `registered` models only (all
+    models if None or empty), so a secondary model cannot change it."""
     keep = set(task_ids)
     diffs, taus = [], []
     for v in sorted(variants):
@@ -61,6 +63,7 @@ def variant_rows(base: list[dict], variants: dict[int, list[dict]], task_ids, cl
         for mode in sorted({r["mode"] for r in base} | {r["mode"] for r in var}):
             models = sorted({r["model"] for r in base if r["mode"] == mode} & {r["model"] for r in var if r["mode"] == mode})
             m0, mv = [], []
+            fam = [m for m in models if not registered or m in registered]
             for m in models:
                 a = {t: x for t, x in report.task_means(var, m, mode, "score").items() if t in keep}
                 b = {t: x for t, x in report.task_means(base, m, mode, "score").items() if t in keep}
@@ -68,22 +71,24 @@ def variant_rows(base: list[dict], variants: dict[int, list[dict]], task_ids, cl
                 mean, lo, hi = V.cluster_t_ci(d, clusters)
                 diffs.append(dict(variant=v, model=m, mode=mode, n_tasks=len(d), n_clusters=len(V.cluster_means(d, clusters)),
                                   variant_mean=V._mean(a), base_mean=V._mean(b), diff=mean, ci_lo=lo, ci_hi=hi))
-                m0.append(V._mean(b))
-                mv.append(V._mean(a))
-            taus.append(dict(variant=v, mode=mode, n_models=len(models),
-                             kendall_tau_a=V.kendall_tau(np.array(m0), np.array(mv)) if len(models) > 1 else float("nan")))
+                if m in fam:
+                    m0.append(V._mean(b))
+                    mv.append(V._mean(a))
+            taus.append(dict(variant=v, mode=mode, n_models=len(fam),
+                             kendall_tau_a=V.kendall_tau(np.array(m0), np.array(mv)) if len(fam) > 1 else float("nan")))
     return diffs, taus
 
 
-def _load(d, variant: int, tasks_path, allow: set[str], ids: list[str], epochs: int):
+def _load(d, variant: int, tasks_path, allow: set[str], ids: list[str], epochs: int, models: dict):
+    """Records of the subset `ids` from admitted (model, mode)s. Variant 0 (logs-v2) is admitted on the full
+    96-task run, as in v2_report, so both analyses admit the same arms; a variant run on its 24 tasks."""
     from _logs import load_samples
 
-    refused = V.check_logs([d], variant, False, tasks_path, allow_extra=allow)
+    refused = V.check_logs([d], variant, False, tasks_path, allow_extra=allow, models=models)
     if refused:
         raise SystemExit(f"refusing {d} (variant {variant}):\n  " + "\n  ".join(refused))
-    recs = [r for r in load_samples(d) if r["task_id"] in set(ids)]
-    adm = V.admission_rows(recs, ids, epochs)
-    return V.admit(recs, adm), [dict(variant=variant, **r) for r in adm]
+    kept, adm = V.admit_v2(load_samples(d), ids, variant, True, epochs)
+    return [r for r in kept if r["task_id"] in set(ids)], [dict(variant=variant, **r) for r in adm]
 
 
 def main(argv=None) -> int:
@@ -94,6 +99,7 @@ def main(argv=None) -> int:
     ap.add_argument("--slots", default="data/v2/generation_log.jsonl")
     ap.add_argument("--allow-extra-log", action="append", default=[], metavar="FILE")
     ap.add_argument("--epochs", type=int, default=3)
+    ap.add_argument("--models-file", default=V.V2_MODELS_FILE)
     ap.add_argument("--out", default="results/v2/variants")
     a = ap.parse_args(argv)
     spec = {}
@@ -110,12 +116,14 @@ def main(argv=None) -> int:
     if len(ids) != 24 or len(set(clusters.values())) != 24:
         raise SystemExit(f"the variant subset must be 24 tasks in 24 clusters; found {len(ids)}")
     allow = set(a.allow_extra_log)
-    base, adm = _load(a.base_logs, 0, a.tasks, allow, ids, a.epochs)
+    models = V.load_models_file(a.models_file)
+    base, adm = _load(a.base_logs, 0, a.tasks, allow, ids, a.epochs, models)
     variants = {}
     for v, d in sorted(spec.items()):
-        variants[v], av = _load(d, v, a.tasks, allow, ids, a.epochs)
+        variants[v], av = _load(d, v, a.tasks, allow, ids, a.epochs, models)
         adm += av
-    diffs, taus = variant_rows(base, variants, ids, clusters)
+    fam = set(models["registered"])  # tau over the registered models only (S3); diffs for every admitted model
+    diffs, taus = variant_rows(base, variants, ids, clusters, registered=fam)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     write_subset(a.tasks, a.slots, out / "subset_tasks.jsonl")

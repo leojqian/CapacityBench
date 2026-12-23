@@ -6,6 +6,8 @@
 #   TASKS=data/tasks.jsonl (task file, passed to inspect as -T tasks_path=$TASKS)
 #   TASK_FILE=capacitybench/inspect_task.py (Inspect task file; v2 uses capacitybench/inspect_task_v2.py)
 #   MODES="oneshot loadtest" (rerun one mode only, e.g. MODES=loadtest MODELS_FILTER=<model>)
+# Each sample that errors is retried up to 3 times (--retry-on-error=3; Inspect records the earlier attempts in
+# the sample's error_retries, and analysis/_logs.py keeps a model error such as a context overflow as the score).
 # Every run writes new log files into LOG_DIR; nothing here deletes, moves or overwrites an earlier log, so a
 # rerun keeps every superseded log (v2_report refuses a second success log per model and mode unless it is
 # named with --allow-extra-log).
@@ -38,7 +40,7 @@ run_model() {
     inspect eval "$TASK_FILE" -T "mode=$mode" -T "tasks_path=$TASKS" --model "$model" "$@" \
       --epochs "$EPOCHS" --log-dir "$LOG_DIR" \
       --max-samples "$MAX_SAMPLES" --max-connections "$MAX_CONNECTIONS" \
-      --no-fail-on-error ${LIMIT:+--limit "$LIMIT"} || return 1
+      --no-fail-on-error --retry-on-error=3 ${LIMIT:+--limit "$LIMIT"} || return 1
   done
 }
 

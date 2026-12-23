@@ -30,7 +30,7 @@ def test_claude_effort_is_each_models_documented_default():
 
 def test_every_model_gets_16000_output_tokens():
     m = _models()
-    assert len(m) == 7
+    assert len(m) == 8
     for model, args in m.items():
         assert _flag(args, "--max-tokens") == "16000", model
 

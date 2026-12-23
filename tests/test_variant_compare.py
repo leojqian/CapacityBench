@@ -73,3 +73,35 @@ def test_main_writes_subset_file_and_refuses_bad_variant_spec(tmp_path):
     full = (ROOT / "data/v2/tasks.jsonl").read_text().splitlines()
     assert len(lines) == 24 and all(ln in full for ln in lines)
     assert {json.loads(ln)["task_id"] for ln in lines} == set(vc.subset_ids(ROOT / "data/v2/generation_log.jsonl"))
+
+
+def test_base_admission_comes_from_the_full_run(monkeypatch):
+    """2 infra errors on subset tasks: excluded if judged on 72 subset samples, admitted on the 288 of the run."""
+    import types
+    ids = vc.subset_ids(ROOT / "data/v2/generation_log.jsonl")
+    full = sorted(vc.V._task_lines(ROOT / "data/v2/tasks.jsonl"))
+    recs = [dict(model="m/x", mode="oneshot", task_id=t, epoch=e, score=1.0, errored=False, error=None)
+            for t in full for e in (1, 2, 3)]
+    for r in recs:
+        if r["task_id"] in ids[:2] and r["epoch"] == 1:
+            r.update(score=0.0, errored=True, error="error:APIConnectionError")
+    monkeypatch.setattr(vc.V, "check_logs", lambda *a, **k: [])
+    monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(load_samples=lambda d: list(recs)))
+    kept, adm = vc._load("logs-v2", 0, "data/v2/tasks.jsonl", set(), ids, 3, {})
+    assert adm[0]["admitted"] and adm[0]["n_expected"] == 288 and {r["task_id"] for r in kept} == set(ids)
+    sub = [r for r in recs if r["task_id"] in set(ids)]
+    monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(load_samples=lambda d: list(sub)))
+    kept1, adm1 = vc._load("logs-v2-variant1", 1, "data/v2/tasks.jsonl", set(), ids, 3, {})
+    assert not adm1[0]["admitted"] and adm1[0]["n_expected"] == 72 and kept1 == []
+
+
+def test_tau_is_over_registered_models_only():
+    tasks = [f"t{i}" for i in range(4)]
+    clusters = {t: f"s{i}" for i, t in enumerate(tasks)}
+    base = _recs("m/a", "oneshot", {t: 0.9 for t in tasks}) + _recs("m/b", "oneshot", {t: 0.5 for t in tasks}) \
+        + _recs("m/sec", "oneshot", {t: 0.1 for t in tasks})
+    var = _recs("m/a", "oneshot", {t: 0.8 for t in tasks}) + _recs("m/b", "oneshot", {t: 0.4 for t in tasks}) \
+        + _recs("m/sec", "oneshot", {t: 0.95 for t in tasks})
+    diffs, taus = vc.variant_rows(base, {1: var}, tasks, clusters, registered={"m/a", "m/b"})
+    assert taus[0]["n_models"] == 2 and taus[0]["kendall_tau_a"] == pytest.approx(1.0)
+    assert {r["model"] for r in diffs} == {"m/a", "m/b", "m/sec"}
