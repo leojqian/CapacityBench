@@ -8,20 +8,21 @@ Usage:
 
 Writes summary.csv, paired_diffs.csv, baselines.csv, headroom.csv, stability.csv, ranking.csv, metrics.csv,
 tokens.csv, maxt.csv, pairwise_maxt.csv, admission.csv, v1_strata.csv, dev_percentile.csv, slack.csv and report_output.txt (the V1-V8 lines;
-the V2-V5 verdicts are computed in code by the registered decision rule, `confirmatory_block`).
+the V3-V5 verdicts are computed in code by the registered decision rule, `confirmatory_block`).
 
 Inference unit = slot cluster. Epochs, baseline reps and the replicate tasks of a slot are averaged
 (cluster means first) and the interval is a t-interval over the clusters (df = n_clusters - 1). `--slots`
-is required. The V2-V5 lines show a slot-cluster bootstrap as the secondary interval; the task-level
-percentile bootstrap stays only in the CSV boot_* columns. A task missing from the cluster map is its own
-cluster; nothing is dropped. Without `--sens-pertask` V2 has no input, so the confirmatory family is
-incomplete and no verdict is issued; a `--sens-pertask` path that does not exist is an error.
+is required. The V2-V5 lines also print the exact slot-cluster sign-flip p; the task-level percentile bootstrap
+stays only in the CSV boot_* columns. A task missing from the cluster map is its own cluster; nothing is dropped.
+The confirmatory family is V3-V5 (Holm across three); V2 is exploratory (red-team B2) and never enters it. The
+V3 comparator is the stronger of template_probe and plan_probe on the full scored set (`v3_comparator`).
+Without `--sens-pertask` V2 has no input and is reported n/a; a `--sens-pertask` path that does not exist is an error.
 
 Run forks are closed in code: a second successful log of a (model, mode) is refused by name unless it is named with
 `--allow-extra-log`; a (model, mode) enters the analysis only if it covers every task x epoch and loses at most
 INFRA_ERROR_CAP of its samples to infrastructure errors (admission.csv); v2 task content must map every task to a
 slot cluster, and the full scored set must be 96 tasks in 24 clusters of 4. V2 with fewer than V2_MIN_CLUSTERS
-feasible clusters is "not testable" and enters Holm with p = 1.
+feasible clusters is reported as "not testable".
 
 Every `capacitybench` log must come from `capacitybench/inspect_task_v2.py` with task arg `variant` equal to
 `--variant` (default 0) and a task arg `tasks_path` whose file agrees by content with `--tasks`; any other log is refused by
@@ -260,6 +261,13 @@ def t_crit(df: float, alpha: float = 0.05) -> float:
     return 0.5 * (lo + hi)
 
 
+def mde(sigma: float, G: int, m: int, rho: float, alpha: float) -> float:
+    """Minimum detectable effect (two-sided level `alpha`, power 0.8) of a paired mean difference over G clusters of
+    m tasks: task-level SD `sigma`, intra-cluster correlation `rho`, so design effect 1 + (m - 1) * rho; t with
+    df = G - 1 (t_crit(df, 0.4) is the one-sided 0.2 quantile)."""
+    return (t_crit(G - 1, alpha) + t_crit(G - 1, 0.4)) * sigma * math.sqrt((1 + (m - 1) * rho) / (m * G))
+
+
 def cluster_means(vals: dict[str, float], clusters: dict[str, str]) -> dict[str, float]:
     """Per-cluster mean of per-task values. A task absent from `clusters` is its own cluster."""
     acc: dict[str, list] = {}
@@ -289,8 +297,8 @@ def cluster_t_ci(diffs_by_task: dict[str, float], clusters: dict[str, str], alph
     return m, lo, hi
 
 
-SIGN_FLIP_EXACT_MAX = 40  # exact enumeration (meet in the middle, 2 x 2**20 sums) up to this many clusters
-SIGN_FLIP_MC_REPS = 200_000  # seeded Monte Carlo beyond it (never reached by the registered 24-cluster design)
+SIGN_FLIP_EXACT_MAX = 48  # exact enumeration (meet in the middle, 2 x 2**24 sums: ~1.3 s, < 1 GB) up to this many clusters
+SIGN_FLIP_MC_REPS = 200_000  # seeded Monte Carlo beyond it (never reached by the registered 48-cluster design)
 
 
 def _half_sums(x: np.ndarray) -> np.ndarray:
@@ -699,22 +707,22 @@ def _paired_line(label, a: dict, b: dict, clusters: dict[str, str], reps: int = 
             f"n_tasks={len(d)} n_clusters={g}; exact slot-cluster sign-flip p={sf:.4f}; registered p: {which}"), m, reg
 
 
-V2_MIN_CLUSTERS = 7  # fewer feasible clusters at +45 ms: V2 is not testable (prereg section 3); 2**-7 < 0.0125
-CONFIRMATORY = (("V2", "one-sided"), ("V3", "two-sided"), ("V4", "two-sided"), ("V5", "two-sided"))  # all predicted > 0
+V2_MIN_CLUSTERS = 7  # fewer feasible clusters at +45 ms: V2 (exploratory) is reported as not testable
+# V3-V5, all predicted > 0. V2 left the family (red-team B2: its interaction is positive by construction for any
+# pair where A is more efficient than B) and is reported as exploratory.
+CONFIRMATORY = (("V3", "two-sided"), ("V4", "two-sided"), ("V5", "two-sided"))
+V3_ARMS = ("template_probe", "plan_probe")  # the V3 comparator is the stronger of these (v3_comparator)
 
 
-def confirmatory_block(entries: dict, alpha: float = 0.05, notes: dict | None = None) -> list[str]:
-    """Holm across V2-V5 as pre-registered. `entries` maps V2..V5 to (estimate, raw p) or None (missing input).
-    Confirmed: Holm-adjusted p < alpha and estimate > 0; significant against prediction: adjusted p < alpha and
-    estimate < 0; otherwise not confirmed. Holm is never run over fewer than four: an incomplete family gets a
-    warning and no adjusted p or verdict. A hypothesis in `notes` (V2 with too few feasible clusters) has an
-    input, enters Holm with its p (1.0) and gets the verdict "not testable (<note>)"."""
-    notes = notes or {}
-    ok = {h: e for h, e in entries.items() if e is not None and not math.isnan(e[1])
-          and (h in notes or not math.isnan(e[0]))}
+def confirmatory_block(entries: dict, alpha: float = 0.05) -> list[str]:
+    """Holm across V3-V5 as pre-registered. `entries` maps V3..V5 to (estimate, raw p) or None (missing input);
+    any other key is ignored. Confirmed: Holm-adjusted p < alpha and estimate > 0; significant against prediction:
+    adjusted p < alpha and estimate < 0; otherwise not confirmed. Holm is never run over fewer than three: an
+    incomplete family gets a warning and no adjusted p or verdict."""
+    ok = {h: e for h, e in entries.items() if e is not None and not math.isnan(e[1]) and not math.isnan(e[0])}
     complete = all(h in ok for h, _ in CONFIRMATORY)
     adj = dict(zip([h for h, _ in CONFIRMATORY], report.holm([ok[h][1] for h, _ in CONFIRMATORY]))) if complete else {}
-    L = ["Confirmatory family (Holm across V2-V5; predicted sign > 0 for all four):"]
+    L = ["Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):"]
     if not complete:
         L.append("WARNING: family incomplete (missing input: " + ", ".join(h for h, _ in CONFIRMATORY if h not in ok)
                  + "); Holm not computed and no verdicts issued.")
@@ -727,11 +735,26 @@ def confirmatory_block(entries: dict, alpha: float = 0.05, notes: dict | None = 
             L.append(f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p=n/a verdict=not evaluated (family incomplete)")
             continue
         a = adj[h]
-        verdict = (f"not testable ({notes[h]})" if h in notes else
-                   "confirmed" if a < alpha and est > 0 else
+        verdict = ("confirmed" if a < alpha and est > 0 else
                    "significant against prediction" if a < alpha and est < 0 else "not confirmed")
         L.append(f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p={a:.4f} predicted > 0 verdict={verdict}")
     return L
+
+
+def _v3_means(base_records: list[dict]) -> tuple[float, float, int]:
+    """(template_probe mean, plan_probe mean, n shared tasks): cluster-free means of task means over the tasks
+    both arms have (nan if none)."""
+    tp, pp = (report.task_means(base_records, f"baseline:{a}", "n/a", "score") for a in V3_ARMS)
+    shared = sorted(set(tp) & set(pp))
+    return _mean({t: tp[t] for t in shared}), _mean({t: pp[t] for t in shared}), len(shared)
+
+
+def v3_comparator(base_records: list[dict]) -> str:
+    """The registered V3 comparator (prereg R4): "template_probe" if its mean of task means, over the tasks both arms
+    have, is strictly greater than plan_probe's; otherwise (ties, or either arm missing) "plan_probe". Run it on
+    baseline records already filtered by `filter_baseline_delta`; no model result enters it."""
+    tp, pp, _n = _v3_means(base_records)
+    return "template_probe" if tp > pp else "plan_probe"
 
 
 def v6_line(hr: list[dict]) -> str:
@@ -752,8 +775,12 @@ def _model_series(llm, model, mode):
 
 def build_headlines(records: list[dict], base_records: list[dict], slack_rows: list[dict],
                     clusters: dict[str, str], sens: list[dict] | None, v1_reps: int = report.N_BOOT,
-                    maxt_reps: int = report.N_BOOT, boot_reps: int = report.N_BOOT) -> dict:
-    """The V1-V8 lines plus the tables behind them (ranking, max-T, V1 strata, stability) for one task subset."""
+                    maxt_reps: int = report.N_BOOT, boot_reps: int = report.N_BOOT, v3_arm: str | None = None) -> dict:
+    """The V1-V8 lines plus the tables behind them (ranking, max-T, V1 strata, stability) for one task subset.
+    `v3_arm` is the V3 comparator chosen on the full scored set (main passes it to every subset); None chooses it
+    with `v3_comparator(base_records)`."""
+    from capacitybench import slots as S
+
     llm = [r for r in records if not r["model"].startswith("baseline:")]
     models = sorted({r["model"] for r in llm})
     om = sorted({r["model"] for r in llm if r["mode"] == "oneshot"})
@@ -761,8 +788,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     haiku = report._match(models, report.DEFAULT_H5[1])
     L: list[str] = []
     tables: dict = {}
-    confirm: dict = {"V2": None, "V3": None, "V4": None, "V5": None}  # (estimate, registered p) per hypothesis
-    notes: dict = {}  # hypotheses with an input that is not testable (V2 below V2_MIN_CLUSTERS)
+    confirm: dict = {"V3": None, "V4": None, "V5": None}  # (estimate, registered p) per hypothesis
 
     # V1 (exploratory)
     v1 = v1_stats(slack_rows, clusters, reps=v1_reps)
@@ -778,7 +804,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
         L.append("V1 P(slack_ms > 0) by efficiency bin: " + "; ".join(
             f"{b['bin']} {b['p_slack_positive']:.3f} (n={b['n']})" for b in v1["bins"]))
 
-    # V2 (confirmatory): interaction on tasks feasible at both deltas; TOST secondary
+    # V2 (exploratory, red-team B2): interaction on tasks feasible at both deltas; TOST secondary; never in Holm
     if sens and opus and haiku:
         for mode in ("oneshot", "loadtest"):
             def ser(model, d):
@@ -788,28 +814,29 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
             a0, b0, a45, b45 = ser(opus, 0.0), ser(haiku, 0.0), ser(opus, 45.0), ser(haiku, 45.0)
             res = interaction_v2(a0, b0, a45, b45, clusters, reps=boot_reps)
             tag = "primary" if mode == "oneshot" else "secondary"
-            if res["n_clusters"] < V2_MIN_CLUSTERS:  # registered rule: V2 is not testable, enters Holm with p = 1
-                L.append(f"V2 {mode} ({tag}): not testable ({res['n_clusters']} feasible clusters < {V2_MIN_CLUSTERS}; "
-                         f"n_tasks={res['n_tasks']})")
-                if mode == "oneshot":
-                    confirm["V2"] = (0.0 if math.isnan(res["diff"]) else res["diff"], 1.0)
-                    notes["V2"] = f"{res['n_clusters']} feasible clusters < {V2_MIN_CLUSTERS}"
+            if res["n_clusters"] < V2_MIN_CLUSTERS:
+                L.append(f"V2 (exploratory) {mode} ({tag}): not testable ({res['n_clusters']} feasible clusters < "
+                         f"{V2_MIN_CLUSTERS}; n_tasks={res['n_tasks']})")
                 continue
-            L.append(f"V2 {mode} ({tag}) interaction gap(0)-gap(45) [{opus} - {haiku}]: diff={res['diff']:+.3f} "
+            L.append(f"V2 (exploratory) {mode} ({tag}) interaction gap(0)-gap(45) [{opus} - {haiku}]: diff={res['diff']:+.3f} "
                      f"slot-cluster t CI [{_fmt3(res['ci_lo'])}, {_fmt3(res['ci_hi'])}] one-sided p (predicted > 0)={res['p_one_sided']:.3f} "
                      f"gap0={res['gap0']:+.3f} gap45={res['gap45']:+.3f} n_tasks={res['n_tasks']} n_clusters={res['n_clusters']}; "
                      f"exact slot-cluster sign-flip one-sided p={res['sign_flip_p_one_sided']:.4f}; registered p: "
                      + ("exact sign-flip (floor/ceiling rule)" if res["at_bound"] else "t")
                      + f"; TOST gap45 within +-0.10 (descriptive, low power): p={res['tost_p']:.3f} "
                      f"equivalent={res['tost_equivalent']}")
-            if mode == "oneshot":
-                confirm["V2"] = (res["diff"], res["p_registered"])
     else:
-        L.append("V2 interaction gap(0)-gap(45): n/a (no per-task sensitivity CSV or Opus/Haiku not both present)")
+        L.append("V2 (exploratory) interaction gap(0)-gap(45): n/a (no per-task sensitivity CSV or Opus/Haiku not both present)")
 
-    # V3 / V4: the pre-named model against a named baseline arm
+    # V3 / V4: the pre-named model against a named baseline arm; V3's arm is the registered comparator
     delta_star = _delta_star()
-    for tag, mode, arm, extra in (("V3", "loadtest", "plan_probe", f" at delta*={delta_star:g}"),
+    tp_m, pp_m, n_sh = _v3_means(base_records)
+    arm3 = v3_arm or v3_comparator(base_records)
+    L.append(f"V3 comparator: {arm3} (registered rule: the stronger of template_probe and plan_probe on the scored set"
+             + (", chosen on the full scored set" if v3_arm else "")
+             + f"); this subset's means of task means over {n_sh} shared tasks: template_probe={tp_m:.3f} "
+             f"plan_probe={pp_m:.3f}")
+    for tag, mode, arm, extra in (("V3", "loadtest", arm3, f" at delta*={delta_star:g}" if arm3 == "plan_probe" else ""),
                                   ("V4", "oneshot", "queueing_v2", "")):
         bs = report.task_means(base_records, f"baseline:{arm}", "n/a", "score")
         if opus and bs and report.task_means(llm, opus, mode, "score"):
@@ -829,6 +856,15 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
                      f"crit={mt[0]['crit']:.2f}: " + "; ".join(
                          f"{r['model'].split('/')[-1]} {r['diff']:+.3f} [{_fmt3(r['ci_lo'])}, {_fmt3(r['ci_hi'])}]" for r in mt))
 
+    # V4 reference (descriptive, outside the family): the single fixed template config, oneshot
+    fx = report.task_means(base_records, "baseline:fixed_template", "n/a", "score")
+    if opus and fx and report.task_means(llm, opus, "oneshot", "score"):
+        L.append(_paired_line(f"V4 reference (descriptive): {opus} oneshot - fixed_template",
+                              _model_series(llm, opus, "oneshot"), fx, clusters, reps=boot_reps)[0])
+    else:
+        L.append(f"V4 reference (descriptive): {opus or 'Opus 5.5'} oneshot - fixed_template: n/a "
+                 "(no v2 logs or no fixed_template baseline rows)")
+
     # V5
     if opus and haiku and om and opus in om and haiku in om:
         line, est, p = _paired_line(f"V5 oneshot {opus} - {haiku}", _model_series(llm, opus, "oneshot"),
@@ -838,7 +874,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     else:
         L.append("V5 Opus - Haiku oneshot: n/a (no v2 logs)")
 
-    L += confirmatory_block(confirm, notes=notes)
+    L += confirmatory_block(confirm)
 
     # V6
     L.append(v6_line(headroom_rows(llm)))
@@ -846,9 +882,9 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     # V7: descriptive stability plus slot-bootstrap ranks and split-half tau
     stab = stability_rows(llm)
     tables["stability"] = stab
-    s24 = [s for s in stab if s["k"] == 24]
-    L.append("V7 ranking_stability at k=24 (descriptive): " + (", ".join(f"{s['mode']}={s['stability']:.3f}" for s in s24)
-                                                              if s24 else "n/a (no v2 logs)"))
+    sk = [s for s in stab if s["k"] == S.N_SLOTS]
+    L.append(f"V7 ranking_stability at k={S.N_SLOTS} (descriptive): "
+             + (", ".join(f"{s['mode']}={s['stability']:.3f}" for s in sk) if sk else "n/a (no v2 logs)"))
     for mode in sorted({r["mode"] for r in llm}):
         ts = {m: report.task_means(llm, m, mode, "score") for m in sorted({r["model"] for r in llm if r["mode"] == mode})}
         if len(ts) < 2:
@@ -862,8 +898,8 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
 
     # V8
     de = report.task_means(base_records, "baseline:dev_exhaustive", "n/a", "passed")
-    L.append(f"V8 dev_exhaustive pass rate: {_mean(de):.3f} over {len(de)} tasks" if de else
-             "V8 dev_exhaustive pass rate: n/a (no dev_exhaustive rows)")
+    L.append(f"V8 dev_exhaustive (dev-trace search reference) pass rate: {_mean(de):.3f} over {len(de)} tasks" if de else
+             "V8 dev_exhaustive (dev-trace search reference) pass rate: n/a (no dev_exhaustive rows)")
     return dict(lines=L, **tables)
 
 
@@ -1328,7 +1364,7 @@ def main(argv=None) -> int:
     ap.add_argument("--slots", required=True, help="data/v2/generation_log.jsonl: slot clusters (required)")
     ap.add_argument("--sens-pertask", default=None,
                     help="per-task sensitivity CSV written by sensitivity.py (pertask*.csv), for V2; must exist if given "
-                         "(omitted: V2 has no input, the family is incomplete and no verdict is issued)")
+                         "(omitted: V2, which is exploratory, is reported n/a)")
     ap.add_argument("--variant", type=int, default=0, help="prompt variant every log must carry (default 0)")
     ap.add_argument("--allow-v1-logs", action="store_true",
                     help="also accept v1-harness logs (inspect_task.py) as variant 0: rehearsal on v1 logs only")
@@ -1411,7 +1447,7 @@ def main(argv=None) -> int:
     subsets = [("all", set(tasks))]
     if weak:
         subsets.append(("without_weak_oracle", set(tasks) - weak))
-    L = ["# CapacityBench v2 report (the V2-V5 verdicts are computed in code by the registered decision rule)",
+    L = ["# CapacityBench v2 report (the V3-V5 verdicts are computed in code by the registered decision rule)",
          f"Inference unit: slot cluster ({len(set(clusters.values()))} clusters over {len(tasks)} tasks); "
          "primary intervals are t-intervals over cluster means; V2-V5 also print the exact slot-cluster sign-flip p "
          "(task-bootstrap intervals only in the CSV boot_* columns).",
@@ -1432,9 +1468,10 @@ def main(argv=None) -> int:
         L.append(f"{r['model']} / {r['mode']}: n={r['n']} score={_fmt(r['mean_score'])} "
                  f"[{_fmt(r['score_ci_lo'])}, {_fmt(r['score_ci_hi'])}] pass={_fmt(r['pass_rate'])}")
     metrics, ranking, maxt, strata, pmaxt = [], [], [], [], []
+    arm3 = v3_comparator(base)  # registered: chosen once, on the full scored set, from baseline rows only
     for name, keep in subsets:
         rec, bs, sr, se = _subset(records, base, srows, sens, keep)
-        h = build_headlines(rec, bs, sr, clusters, se, v1_reps=a.reps, maxt_reps=a.reps, boot_reps=a.reps)
+        h = build_headlines(rec, bs, sr, clusters, se, v1_reps=a.reps, maxt_reps=a.reps, boot_reps=a.reps, v3_arm=arm3)
         L += ["", f"## Headlines: {name} ({len(keep)} tasks)" + ("" if name == "all" else
               f"; excluded {len(weak)} tasks whose oracle passes < 4 of 5 held-out traces: {', '.join(sorted(weak))}")] + h["lines"]
         metrics += metric_rows(rec, clusters, name)
