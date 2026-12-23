@@ -12,6 +12,7 @@ oracle seeds, found by branch-and-bound (thesis A5 "Oracle", A6 lower bound).
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
@@ -74,6 +75,11 @@ def _evaluate_config(task: TaskSpec, config: Config) -> float | None:
             r = evaluate(task, config, [s], fail_fast=False)[0]
         costs.append(r.cost_usd)
     return float(np.mean(costs))
+
+
+def config_costs(task: TaskSpec, configs: Sequence[Config]) -> list[float | None]:
+    """Mean oracle-seed cost of each config if it passes >= PASS_MIN of the oracle seeds, else None."""
+    return [_evaluate_config(task, c) for c in configs]
 
 
 def solve(task: TaskSpec, workers: int | None = None, exhaustive: bool = False) -> OracleResult | None:
