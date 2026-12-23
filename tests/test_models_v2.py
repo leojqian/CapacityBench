@@ -28,11 +28,12 @@ def test_claude_effort_is_each_models_documented_default():
     assert _flag(m["anthropic/claude-sonnet-5-5"], "--reasoning-effort") == "high"
 
 
-def test_every_model_gets_16000_output_tokens():
+def test_every_model_gets_16000_output_tokens_except_deepseek_32000():
     m = _models()
     assert len(m) == 8
     for model, args in m.items():
-        assert _flag(args, "--max-tokens") == "16000", model
+        want = "32000" if model == "openai-api/cbdeepseek/deepseek-v4.1-flash" else "16000"
+        assert _flag(args, "--max-tokens") == want, model
 
 
 def test_qwen_instruct_2507_sampling_from_its_generation_config():
