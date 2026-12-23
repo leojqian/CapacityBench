@@ -237,15 +237,26 @@ def gpbo_search(task, probe: Probe, budget: int, rng: np.random.Generator) -> Hi
 
 
 def plan_probe_search(task, probe: Probe, budget: int, margin: float) -> History:
-    """Plan-then-probe: probe the top `budget` configs of planner v2's ranking (`analytic.rank_v2`):
-    predicted-feasible under `margin` cheapest first, then the rest by predicted p95. The first probe
-    is planner v2's own choice. Deterministic; no config is probed twice."""
+    """Plan-then-probe: walk planner v2's ranking (`analytic.ranked_v2`: predicted-feasible under
+    `margin` cheapest first, then the rest by predicted p95) and probe each config whose rounded
+    prediction (`analytic.prediction_key`) differs from every one already probed, until `budget` probes.
+    The first probe is planner v2's own choice. If fewer than `budget` distinct predictions exist, the
+    remaining probes take the skipped configs in ranking order. Deterministic; no config is probed twice."""
     from capacitybench import analytic  # late import: analytic imports this module
-    return [(c, probe(c)) for c in analytic.rank_v2(task, margin)[:budget]]
+    ranked = analytic.ranked_v2(task, margin)
+    seen, pick, skipped = set(), [], []
+    for c, p in ranked:
+        if len(pick) >= budget:
+            break
+        key = analytic.prediction_key(p)
+        (skipped if key in seen else pick).append(c)
+        seen.add(key)
+    pick += skipped[:budget - len(pick)]
+    return [(c, probe(c)) for c in pick]
 
 
-# tuned on v1 only (results/v2/calibration_v1.md; all four deltas tied there, the rule takes the smallest),
-# frozen before any v2 model run
+# tuned on v1 only (results/v2/calibration_v1.md, pass 2; at margin 1.1 all four deltas tie, the rule
+# takes the smallest), frozen before any v2 model run
 DELTA_STAR = 0.0
 
 

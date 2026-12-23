@@ -107,7 +107,8 @@ def test_predict_v2_wait0_low_load_batch_near_one(tiny_task):
     c = _cfg(wait_ms=0)
     assert analytic.effective_batch(tiny_task, c) == 1.0
     p = analytic.predict_v2(tiny_task, c)
-    assert math.isclose(p.p95_ms, interp_latency(g, 1), rel_tol=1e-9)  # Erlang C(8, 0.5) << 0.05: no queueing
+    # one live container, busy half the time: p95 = s(1) + residual s(1) * (1 - 0.05 / 0.5) (pass 2)
+    assert math.isclose(p.p95_ms, interp_latency(g, 1) * (2 - 0.05 / 0.5), rel_tol=1e-9)
     assert p.p95_ms < analytic.predict(tiny_task, c).p95_ms
 
 
@@ -224,3 +225,60 @@ def test_calibrate_choice_rule_ties_to_smaller():
     cal = _calibrate_module()
     assert cal.pick({1.0: 0.2, 1.1: 0.3, 1.25: 0.3, 2.0: 0.1}) == 1.1
     assert cal.pick({0.0: 0.5, 0.05: 0.5}) == 0.0
+
+
+# ---- Task 11 pass 2 (Step 5b): distinct-prediction probing, on-demand billing, residual service ----
+
+def test_plan_probe_probes_distinct_predictions(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    h = search.plan_probe_search(t, search.dev_probe(t), 8, 1.25)
+    keys = [analytic.prediction_key(analytic.predict_v2(t, c)) for c, _ in h]
+    assert len(h) == 8 and len(set(keys)) == 8
+    assert h[0][0] == analytic.queueing_planner_v2(t, 1.25)
+    ranked = analytic.rank_v2(t, 1.25)
+    idx = [ranked.index(c) for c, _ in h]
+    assert idx == sorted(idx)            # walked in ranking order
+
+
+def test_plan_probe_fills_budget_when_predictions_run_out(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    n_keys = len({analytic.prediction_key(p) for _, p in analytic.ranked_v2(t, 1.25)})
+    h = search.plan_probe_search(t, search.dev_probe(t), n_keys + 5, 1.25)
+    assert len(h) == n_keys + 5 and len({c for c, _ in h}) == n_keys + 5
+
+
+def _cost(t, **kw):
+    return analytic.predict_v2(t, _cfg(**kw)).cost_usd
+
+
+def test_on_demand_keep_alive_grows_with_scaledown_window(tiny_task):
+    # 0.05 rps (gaps ~20 s), scale from zero: a longer window keeps the container billed between requests
+    t = _steady(tiny_task, 0.05)
+    costs = [_cost(t, min_containers=0, max_batch_size=1, wait_ms=0, scaledown_window_s=w) for w in (10, 60, 180)]
+    assert costs[0] < costs[1] < costs[2]
+    assert costs[2] <= tiny_task.gpus["HAND"].price_per_s * 300 * 1.0001   # never more than one container
+
+
+def test_on_demand_starts_billed_and_grow_with_load(tiny_task):
+    # batch 1, scale from zero: more load -> more concurrent requests -> more on-demand containers
+    costs = [_cost(_steady(tiny_task, r), min_containers=0, max_batch_size=1, wait_ms=0, scaledown_window_s=10)
+             for r in (1.0, 4.0, 8.0)]
+    assert costs == sorted(costs) and costs[0] < costs[-1]
+    p = analytic.predict_v2(_steady(tiny_task, 4.0), _cfg(min_containers=0, max_batch_size=1, wait_ms=0))
+    assert p.cost_usd > analytic.predict(_steady(tiny_task, 4.0), _cfg(min_containers=0, max_batch_size=1, wait_ms=0)).cost_usd
+
+
+def test_on_demand_burst_cost_grows_with_scaledown_window(tiny_task):
+    t = tiny_task.model_copy(update={"traffic": TrafficSpec(kind="burst", base_rps=0.1, peak_rps=60.0, horizon_s=300,
+                                                             bursts=[(50, 40), (200, 30)])})
+    costs = [_cost(t, min_containers=0, max_batch_size=4, wait_ms=0, scaledown_window_s=w) for w in (10, 60, 180)]
+    assert costs == sorted(costs) and costs[0] < costs[-1]
+
+
+def test_residual_service_grows_with_load_and_fades_with_wait(tiny_task):
+    g = tiny_task.gpus["HAND"]
+    p95s = [analytic.predict_v2(_steady(tiny_task, r), _cfg(wait_ms=0)).p95_ms for r in (1.0, 2.0, 4.0)]  # batch ~1
+    assert all(x > interp_latency(g, 1) for x in p95s) and p95s == sorted(p95s) and p95s[0] < p95s[-1]
+    c = _cfg(wait_ms=200)    # wait >= service time: a forming batch absorbs arrivals, no residual term
+    be = analytic.effective_batch(tiny_task, c)
+    assert analytic.predict_v2(tiny_task, c).p95_ms == c.wait_ms + interp_latency(g, round(be))

@@ -56,10 +56,12 @@ def queueing_planner(task: TaskSpec) -> Config:
 
 # ---- Planner v2 (Amendment A, Task 11). v1 `predict`/`queueing_planner` above stay unchanged: they
 # are the pre-registered naive planner. v2 fixes v1's named blind spots one by one (effective batch,
-# cold starts for every traffic kind with scale-up, buffer billing) and adds a p95 margin. Still a
-# closed-form/iterative calculator over the rendered task parameters: no simulator, trace, seed or oracle.
+# cold starts for every traffic kind with scale-up, buffer billing) and adds a p95 margin. Pass 2 (Step 5b,
+# after the first v1 calibration) adds on-demand start billing and a residual-service p95 term. Still a
+# closed-form / bounded-iteration calculator over the rendered task parameters: no simulator, trace,
+# seed or oracle.
 
-PLANNER_MARGIN = 1.25  # tuned on v1 only (results/v2/calibration_v1.md), frozen before any v2 model run
+PLANNER_MARGIN = 1.1  # tuned on v1 only (results/v2/calibration_v1.md, pass 2), frozen before any v2 model run
 
 
 def _containers_needed(task: TaskSpec, c: Config) -> int:
@@ -73,18 +75,145 @@ def _containers_needed(task: TaskSpec, c: Config) -> int:
     return min(max(1, math.ceil(peak / (0.85 * mu_full))), c.max_containers)
 
 
-def effective_batch(task: TaskSpec, c: Config) -> float:
-    """b_eff = clamp(lam_c * (wait_ms + s(b_eff)) / 1000, 1, max_batch_size), lam_c = peak / n, iterated
-    from 1 at most 20 times. The map is increasing in b_eff, so the iterates rise monotonically."""
-    g, b = task.gpus[c.gpu], c.max_batch_size
-    lam_c = traffic_rates(task.traffic)[1] / _containers_needed(task, c)
+def _batch_at(g, c: Config, lam_c: float) -> float:
+    """b_eff = clamp(lam_c * (wait_ms + s(b_eff)) / 1000, 1, max_batch_size), iterated from 1 at most 20
+    times. The map is increasing in b_eff, so the iterates rise monotonically."""
     x = 1.0
     for _ in range(20):
-        nx = min(max(lam_c * (c.wait_ms + interp_latency(g, max(1, round(x)))) / 1000.0, 1.0), float(b))
+        nx = min(max(lam_c * (c.wait_ms + interp_latency(g, max(1, round(x)))) / 1000.0, 1.0),
+                 float(c.max_batch_size))
         if nx == x:
             break
         x = nx
     return x
+
+
+def effective_batch(task: TaskSpec, c: Config) -> float:
+    """The effective batch at peak, per container: lam_c = peak / n."""
+    return _batch_at(task.gpus[c.gpu], c, traffic_rates(task.traffic)[1] / _containers_needed(task, c))
+
+
+WARMUP_S = 60.0     # the simulator's warm-up (thesis A5): min_containers warm at t = -60 s
+DIURNAL_SEGMENTS = 24
+
+
+def _rate(spec, t: float) -> float:
+    """Instantaneous declared rate at t seconds (the formula `traffic` documents; no trace)."""
+    if spec.kind == "diurnal":
+        return spec.base_rps + (spec.peak_rps - spec.base_rps) * (1 - math.cos(2 * math.pi * t / spec.horizon_s)) / 2
+    if spec.kind == "burst" and any(st <= t < st + d for st, d in spec.bursts):
+        return spec.peak_rps
+    return spec.base_rps
+
+
+def _segments(spec) -> list[tuple[float, float]]:
+    """[0, H) as (duration_s, rate) pieces: one for steady, one per burst / gap, 24 equal ones for diurnal."""
+    H = float(spec.horizon_s)
+    if spec.kind == "steady":
+        return [(H, spec.base_rps)]
+    if spec.kind == "diurnal":
+        d = H / DIURNAL_SEGMENTS
+        return [(d, _rate(spec, (i + 0.5) * d)) for i in range(DIURNAL_SEGMENTS)]
+    cuts = sorted({0.0, H, *(min(max(float(x), 0.0), H) for st, du in spec.bursts for x in (st, st + du))})
+    return [(b - a, _rate(spec, (a + b) / 2)) for a, b in zip(cuts, cuts[1:]) if b > a]
+
+
+def _pois_sf(a: float, mmax: int) -> list[float]:
+    """[P(Poisson(a) >= m) for m in 0..mmax]; exact recursion, exactly 0 far in the tail."""
+    out = [1.0] * (mmax + 1)
+    if a <= 0:
+        return [1.0] + [0.0] * mmax
+    term, cdf = math.exp(-a), 0.0
+    cut = a + 12.0 * math.sqrt(a) + 30.0
+    for m in range(1, mmax + 1):
+        cdf += term
+        term *= a / m
+        out[m] = 0.0 if m > cut else min(1.0, max(0.0, 1.0 - cdf))
+    return out
+
+
+def _live_fraction(r: float, cs: float, sd: float) -> tuple[float, float]:
+    """A container (re)started by triggers at Poisson rate r: each start bills the cold start, then it
+    stays up until a gap of sd without a trigger (mean (e^{r sd} - 1)/r). Returns (fraction of time
+    live, mean live period) from the alternating-renewal ratio."""
+    if r <= 0:
+        return 0.0, math.inf
+    x = r * sd
+    if x > 50:
+        return 1.0, math.inf
+    up = cs + math.expm1(x) / r
+    return up / (up + 1.0 / r), up
+
+
+def _on_demand(task: TaskSpec, c: Config, n: int) -> tuple[float, float, float]:
+    """(billed container-s, cold container-s, live containers at peak) under the autoscaler's on-demand
+    starts. Per segment and per container slot j = 1..max: slots j <= min are always live; slot j is
+    triggered by an arrival that finds the autoscaler target ceil(outstanding/B) + buffer >= j
+    (outstanding ~ Poisson(lam (wait + s)/1000)) or, once started, all j-1 lower slots occupied (LIFO
+    keeps it in use). Live fraction from `_live_fraction`. Rate rises (the warm-up start and each
+    burst) whose backlog over the cold start exceeds the live pool start ceil(backlog/B) + buffer slots,
+    each billing cold + scale-down at least; a drop between segments bills scale-down tails."""
+    g, B, k, mn, buf = task.gpus[c.gpu], c.max_batch_size, c.max_containers, c.min_containers, c.buffer_containers
+    cs, sd = g.cold_start_ms / 1000.0, float(c.scaledown_window_s)
+    mu_full = 1000.0 * B / interp_latency(g, B)
+    segs = _segments(task.traffic)
+    trig = []  # per segment: (dur, lam, scale-trigger prob per slot, use-trigger prob per slot)
+    for dur, lam in segs:
+        be = _batch_at(g, c, lam / n)
+        s = interp_latency(g, max(1, round(be)))
+        a_out = lam * (c.wait_ms + s) / 1000.0
+        sf_out = _pois_sf(a_out, max(0, (k - buf - 1) * B))
+        sf_use = _pois_sf(a_out / be, k)
+        ps = [1.0 if j <= buf + 1 else sf_out[(j - buf - 1) * B] for j in range(1, k + 1)]
+        pu = [sf_use[j - 1] for j in range(1, k + 1)]
+        trig.append((dur, lam, ps, pu))
+
+    def live(started: int) -> list[tuple[float, float]]:
+        out = []
+        for dur, lam, ps, pu in trig:
+            L, starts = 0.0, 0.0
+            for j in range(1, k + 1):
+                if j <= mn:
+                    L += 1.0
+                elif j <= started:
+                    p, up = _live_fraction(lam * max(ps[j - 1], pu[j - 1]), cs, sd)
+                    L += p
+                    starts += dur * p / up
+            out.append((L, starts))
+        return out
+
+    started = mn
+    for dur, lam, ps, _ in trig:
+        for j in range(mn + 1, k + 1):
+            if lam * dur * ps[j - 1] >= 1.0:
+                started = max(started, j)
+    L0 = live(started)
+    rises = []  # (segment index or -1 for warm-up, slots started by the backlog)
+    prev_lam, prev_L = _rate(task.traffic, -WARMUP_S), float(mn)
+    for i, (dur, lam, _, _) in enumerate([(None, prev_lam, None, None)] + trig):
+        if i > 0:
+            prev_L = L0[max(i - 2, 0)][0]  # the pool live just before (for t = 0: what the warm-up left)
+        backlog = max(0.0, lam - max(round(prev_L), 0) * mu_full) * cs if (i == 0 or lam > prev_lam) else 0.0
+        if backlog > 0:
+            j_tr = min(k, max(mn, math.ceil(backlog / B) + buf))
+            rises.append((i - 1, j_tr))
+            started = max(started, j_tr)
+        prev_lam = lam
+    Ls = live(started)
+    billed = sum(dur * L for (dur, *_), (L, _) in zip(trig, Ls))
+    cold = cs * sum(st for _, st in Ls)
+    billed += sd * sum(max(0.0, a[0] - b[0]) for a, b in zip(Ls, Ls[1:]))
+    for i, j_tr in rises:
+        if i < 0:  # warm-up start: only what outlives t = 0 is billed
+            extra = max(0.0, j_tr - Ls[0][0])
+            billed += max(0.0, cs + sd - WARMUP_S) * extra
+            cold += max(0.0, cs - WARMUP_S) * extra
+        elif i < len(Ls):
+            extra = max(0.0, j_tr - Ls[i][0])
+            billed += (cs + sd) * extra
+            cold += cs * extra
+    ipk = max(range(len(segs)), key=lambda i: (segs[i][1], -i))
+    return billed, cold, Ls[ipk][0]
 
 
 def predict_v2(task: TaskSpec, c: Config) -> Prediction:
@@ -100,6 +229,12 @@ def predict_v2(task: TaskSpec, c: Config) -> Prediction:
     a = peak / mu
     C = erlang_c(k, a) if peak > 0 else 0.0
     q95 = 0.0 if C <= 0.05 else 1000.0 * math.log(C / 0.05) / (k * mu - peak)
+    od_billed, od_cold, L_peak = _on_demand(task, c, n)
+    # residual service (pass 2): an arrival that finds every live container serving waits for the batch
+    # in service; residual ~ U(0, s), so its p95 is s * (1 - 0.05 / P(busy)). Fades out as wait_ms -> s
+    # (a forming batch absorbs arrivals instead).
+    p_busy = erlang_c(max(1, min(k, round(L_peak))), peak * s / (1000.0 * be)) if peak > 0 else 0.0
+    resid = s * (1.0 - 0.05 / p_busy) * max(0.0, 1.0 - c.wait_ms / s) if p_busy > 0.05 else 0.0
     fill = 0.0 if (b == 1 or peak <= 0) else min(c.wait_ms, 1000.0 * (b - 1) * n / peak)
     cold = 0.0
     if mean > 0 and c.min_containers + c.buffer_containers < n:
@@ -119,12 +254,14 @@ def predict_v2(task: TaskSpec, c: Config) -> Prediction:
     events = {"burst": len(task.traffic.bursts), "diurnal": 1, "steady": 0}[task.traffic.kind]
     billed = (max(c.min_containers * H, busy) + extra * H
               + events * c.scaledown_window_s * max(0, n - c.min_containers))
-    return Prediction(fill + s + q95 + cold, g.price_per_s * (billed - busy), g.price_per_s * billed)
+    billed = max(billed, od_billed, busy)  # pass 2: on-demand starts and keep-alive; pass-1 terms stay a floor
+    idle = max(0.0, billed - busy - od_cold)
+    return Prediction(fill + s + max(q95, resid) + cold, g.price_per_s * idle, g.price_per_s * billed)
 
 
-def rank_v2(task: TaskSpec, margin: float) -> list[Config]:
-    """All valid configs: those predicted feasible with p95 * margin (cheapest first), then the rest by
-    predicted p95, then cost. Ties: lowest grid rank."""
+def ranked_v2(task: TaskSpec, margin: float) -> list[tuple[Config, Prediction]]:
+    """All valid configs with their predictions: those predicted feasible with p95 * margin (cheapest
+    first), then the rest by predicted p95, then cost. Ties: lowest grid rank."""
     tg = task.targets
     scored = [(c, predict_v2(task, c)) for c in task.space.enumerate(task.gpus)]
     ok = [(c, p) for c, p in scored if margin * p.p95_ms <= tg.p95_ms and p.idle_usd <= tg.idle_budget_usd]
@@ -132,7 +269,16 @@ def rank_v2(task: TaskSpec, margin: float) -> list[Config]:
     rest = [(c, p) for c, p in scored if c not in okset]
     ok.sort(key=lambda cp: (cp[1].cost_usd, config_rank(task, cp[0])))
     rest.sort(key=lambda cp: (cp[1].p95_ms, cp[1].cost_usd, config_rank(task, cp[0])))
-    return [c for c, _ in ok + rest]
+    return ok + rest
+
+
+def rank_v2(task: TaskSpec, margin: float) -> list[Config]:
+    return [c for c, _ in ranked_v2(task, margin)]
+
+
+def prediction_key(p: Prediction) -> tuple[str, str, str]:
+    """Rounded prediction used to skip look-alike probes: p95 to 0.1 ms, cost and idle to 4 significant figures."""
+    return (f"{p.p95_ms:.1f}", f"{p.cost_usd:.4g}", f"{p.idle_usd:.4g}")
 
 
 def queueing_planner_v2(task: TaskSpec, margin: float) -> Config:
