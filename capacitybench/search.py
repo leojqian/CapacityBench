@@ -236,6 +236,19 @@ def gpbo_search(task, probe: Probe, budget: int, rng: np.random.Generator) -> Hi
     return hist
 
 
+def plan_probe_search(task, probe: Probe, budget: int, margin: float) -> History:
+    """Plan-then-probe: probe the top `budget` configs of planner v2's ranking (`analytic.rank_v2`):
+    predicted-feasible under `margin` cheapest first, then the rest by predicted p95. The first probe
+    is planner v2's own choice. Deterministic; no config is probed twice."""
+    from capacitybench import analytic  # late import: analytic imports this module
+    return [(c, probe(c)) for c in analytic.rank_v2(task, margin)[:budget]]
+
+
+# tuned on v1 only (results/v2/calibration_v1.md; all four deltas tied there, the rule takes the smallest),
+# frozen before any v2 model run
+DELTA_STAR = 0.0
+
+
 def dev_exhaustive(task, probe: Probe) -> History:
     return [(c, probe(c)) for c in task.space.enumerate(task.gpus)]
 
@@ -272,7 +285,9 @@ def run_task(task: TaskSpec, budget: int = 8, reps: int = 10, others: Sequence[T
     add("local", 0, local_search(task, probe, budget))
     rows.append(_row(task, "dev_exhaustive", 0, dev_exhaustive(task, probe)))
     from capacitybench import analytic  # late import: analytic imports this module
+    add("plan_probe", 0, plan_probe_search(task, probe, budget, analytic.PLANNER_MARGIN))
     guesses = [("queueing", analytic.queueing_planner(task)),
+               ("queueing_v2", analytic.queueing_planner_v2(task, analytic.PLANNER_MARGIN)),
                ("constant", analytic.constant_guess(task, others, slots))]
     sib = analytic.sibling_guess(task, others, slots) if slots is not None else None
     if sib is not None:

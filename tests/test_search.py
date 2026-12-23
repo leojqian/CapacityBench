@@ -181,14 +181,16 @@ def test_run_task_deltas_and_unprobed_rows(tiny_task_with_oracle):
     rows = search.run_task(t, budget=8, reps=2, others=[t, sib], slots=sl)
     names = {r["baseline"] for r in rows}
     assert names == {"random", "local", "tpe", "tpe_warm", "local_rs", "gpbo", "dev_exhaustive",
-                     "queueing", "constant", "sibling"}
+                     "queueing", "queueing_v2", "plan_probe", "constant", "sibling"}
+    pp = [r for r in rows if r["baseline"] == "plan_probe"]
+    assert len(pp) == 4 and {r["delta"] for r in pp} == set(search.DELTAS) and all(r["n_probes"] == 8 for r in pp)
     for name in ("random", "tpe", "tpe_warm", "local_rs", "gpbo"):
         rs = [r for r in rows if r["baseline"] == name]
         assert len(rs) == 2 * 4 and {r["delta"] for r in rs} == set(search.DELTAS)
         assert all(r["n_probes"] == 8 for r in rs)
     assert sum(r["baseline"] == "local" for r in rows) == 4
     for r in rows:
-        if r["baseline"] in ("queueing", "constant", "sibling"):
+        if r["baseline"] in ("queueing", "queueing_v2", "constant", "sibling"):
             assert r["n_probes"] == 0 and r["delta"] == 0.0
         Config(**json.loads(r["config"]))
     assert list(rows[0]).index("delta") == list(rows[0]).index("rep") + 1

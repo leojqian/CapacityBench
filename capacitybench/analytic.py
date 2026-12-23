@@ -54,6 +54,92 @@ def queueing_planner(task: TaskSpec) -> Config:
     return min(scored, key=lambda cp: (cp[1].p95_ms, cp[1].cost_usd, config_rank(task, cp[0])))[0]
 
 
+# ---- Planner v2 (Amendment A, Task 11). v1 `predict`/`queueing_planner` above stay unchanged: they
+# are the pre-registered naive planner. v2 fixes v1's named blind spots one by one (effective batch,
+# cold starts for every traffic kind with scale-up, buffer billing) and adds a p95 margin. Still a
+# closed-form/iterative calculator over the rendered task parameters: no simulator, trace, seed or oracle.
+
+PLANNER_MARGIN = 1.25  # tuned on v1 only (results/v2/calibration_v1.md), frozen before any v2 model run
+
+
+def _containers_needed(task: TaskSpec, c: Config) -> int:
+    """n: containers the autoscaler brings up at peak, ceil(peak / (0.85 * full-batch rate)), in [1, max]
+    (v1's `need`; the simulator's target ceil(outstanding / B) aims at full batches)."""
+    g, b = task.gpus[c.gpu], c.max_batch_size
+    peak = traffic_rates(task.traffic)[1]
+    if peak <= 0:
+        return 1
+    mu_full = 1000.0 * b / interp_latency(g, b)
+    return min(max(1, math.ceil(peak / (0.85 * mu_full))), c.max_containers)
+
+
+def effective_batch(task: TaskSpec, c: Config) -> float:
+    """b_eff = clamp(lam_c * (wait_ms + s(b_eff)) / 1000, 1, max_batch_size), lam_c = peak / n, iterated
+    from 1 at most 20 times. The map is increasing in b_eff, so the iterates rise monotonically."""
+    g, b = task.gpus[c.gpu], c.max_batch_size
+    lam_c = traffic_rates(task.traffic)[1] / _containers_needed(task, c)
+    x = 1.0
+    for _ in range(20):
+        nx = min(max(lam_c * (c.wait_ms + interp_latency(g, max(1, round(x)))) / 1000.0, 1.0), float(b))
+        if nx == x:
+            break
+        x = nx
+    return x
+
+
+def predict_v2(task: TaskSpec, c: Config) -> Prediction:
+    g, b, k = task.gpus[c.gpu], c.max_batch_size, c.max_containers
+    mean, peak = traffic_rates(task.traffic)
+    H = float(task.traffic.horizon_s)
+    n = _containers_needed(task, c)
+    be = effective_batch(task, c)
+    s = interp_latency(g, max(1, round(be)))      # ms per batch at the effective batch
+    mu = 1000.0 * be / s                            # rps per container at the effective batch
+    if peak > 0 and peak >= k * mu:
+        return Prediction(math.inf, math.inf, math.inf)
+    a = peak / mu
+    C = erlang_c(k, a) if peak > 0 else 0.0
+    q95 = 0.0 if C <= 0.05 else 1000.0 * math.log(C / 0.05) / (k * mu - peak)
+    fill = 0.0 if (b == 1 or peak <= 0) else min(c.wait_ms, 1000.0 * (b - 1) * n / peak)
+    cold = 0.0
+    if mean > 0 and c.min_containers + c.buffer_containers < n:
+        cs = g.cold_start_ms / 1000.0
+        if task.traffic.kind == "burst":       # each burst is a scale-up
+            up = sum(min(cs, d) for _, d in task.traffic.bursts)
+        elif task.traffic.kind == "diurnal":   # one ramp per period (the period is the horizon)
+            up = min(cs, H / 2)
+        else:
+            up = 0.0
+        cold = g.cold_start_ms if up * peak / (mean * H) > 0.05 else 0.0
+    busy = mean * H * s / (1000.0 * be)
+    # buffer containers above what min and the serving containers keep live, billed while requests
+    # are outstanding (~ the whole horizon when mean > 0)
+    lo, hi = c.min_containers, k
+    extra = (min(max(n + c.buffer_containers, lo), hi) - min(max(n, lo), hi)) if mean > 0 else 0
+    events = {"burst": len(task.traffic.bursts), "diurnal": 1, "steady": 0}[task.traffic.kind]
+    billed = (max(c.min_containers * H, busy) + extra * H
+              + events * c.scaledown_window_s * max(0, n - c.min_containers))
+    return Prediction(fill + s + q95 + cold, g.price_per_s * (billed - busy), g.price_per_s * billed)
+
+
+def rank_v2(task: TaskSpec, margin: float) -> list[Config]:
+    """All valid configs: those predicted feasible with p95 * margin (cheapest first), then the rest by
+    predicted p95, then cost. Ties: lowest grid rank."""
+    tg = task.targets
+    scored = [(c, predict_v2(task, c)) for c in task.space.enumerate(task.gpus)]
+    ok = [(c, p) for c, p in scored if margin * p.p95_ms <= tg.p95_ms and p.idle_usd <= tg.idle_budget_usd]
+    okset = {c for c, _ in ok}
+    rest = [(c, p) for c, p in scored if c not in okset]
+    ok.sort(key=lambda cp: (cp[1].cost_usd, config_rank(task, cp[0])))
+    rest.sort(key=lambda cp: (cp[1].p95_ms, cp[1].cost_usd, config_rank(task, cp[0])))
+    return [c for c, _ in ok + rest]
+
+
+def queueing_planner_v2(task: TaskSpec, margin: float) -> Config:
+    """Cheapest config predicted feasible by `predict_v2` with p95 * margin; if none, the lowest predicted p95."""
+    return rank_v2(task, margin)[0]
+
+
 def _mode(xs: list):
     cnt = Counter(xs)
     return min(cnt, key=lambda v: (-cnt[v], v))
