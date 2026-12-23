@@ -224,7 +224,7 @@ def test_searchers_ignore_oracle_and_non_dev_seeds(tiny_task_with_oracle):
         t, analytic.PLANNER_MARGIN)
 
 
-V2_TASKS_SHA256 = "4fa4b7c83930f9fe69e28e2d66b5bfaff6ff72113b40ca71a52fc649868d56c1"
+V2_TASKS_SHA256 = "3733a7c70a2b901336c450eb56903651f7f797b9fabc6ecd9755b5538b5d7609"
 
 
 def test_v2_task_file_pinned_and_baselines_cover_exactly_its_tasks():
