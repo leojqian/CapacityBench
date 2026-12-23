@@ -29,8 +29,8 @@
 - **Seeds for baselines:** stochastic baselines use `np.random.default_rng(derive_seed(task_id, f"search:{name}", rep))` for `rep in range(10)`.
 - **v2 task set:** 96 main tasks, which is 4 replicates × the 24 v1 slot combinations. There are no reserves. Generator seed `--seed 1`. Output goes to `data/v2/tasks.jsonl`.
 - **v2 model set:**
-  - The 4 frozen models plus Sonnet 5.5, gpt-oss-120b and DeepSeek-V4.1-Flash-1214 (7 models). The first six use the same generation flags as `models.txt` and `models_extra.txt`; DeepSeek's are in `models_v2.txt`.
-  - Ruling: DeepSeek-V4.1-Flash-1214 was added on 2026-12-23, before the `frozen-v2` tag and after the Claude-only pilot, as a larger open-weight model; no v2 score informed the choice.
+  - The 4 frozen models plus Sonnet 5.5, gpt-oss-120b and DeepSeek-V4.1-Flash-1214 (7 models). Every generation flag is in `models_v2.txt`, with its source. Pre-tag fixes (2026-12-23) changed them from v1's: Claude effort at each model's documented default (medium for Opus and Haiku, high for Sonnet), Qwen3-30B-A3B-Instruct-2507-FP8 (non-thinking) at its generation_config sampling (0.7 / 0.8 / top_k 20), and 16,000 output tokens and a 65,536-token context for every open-weight model (prereg Deviations).
+  - Ruling: DeepSeek-V4.1-Flash-1214 was added on 2026-12-23, before the `frozen-v2` tag and after the Claude-only pilot, as a larger open-weight model. No open-weight v2 output existed when it was committed; the Claude pilot's scores on 2 tasks were visible when the owner approved it. DeepSeek enters no confirmatory test (prereg Deviations, provenance row).
   - 3 epochs.
   - Both modes, `oneshot` and `loadtest`.
 - **Spend gates.** Any API or Modal spend, any `git tag` push, any arXiv or venue submission, and any Hugging Face upload needs the user's explicit go-ahead in conversation. State a cost estimate first.
@@ -654,8 +654,8 @@ git commit -m "feat: v2 analysis (headroom gain, ranking stability, dev-trace po
 - [ ] **Step 2: Write `models_v2.txt`.** Copy the 4 lines of `models.txt`, plus the Sonnet 5.5 and gpt-oss-120b lines from `models_extra.txt`, with identical flags. The header must contain `# frozen with data/v2/tasks.jsonl at tag frozen-v2` and the line `# H5: anthropic/claude-opus-5-5 vs anthropic/claude-haiku-5-5`, in the format `report.read_h5_pair` parses.
 
 - [ ] **Step 3: Rehearse the dry run.**
-  - `TASKS=data/v2/tasks.jsonl LIMIT=2 EPOCHS=1 MODELS_FILE=models_v2.txt MODELS_FILTER=haiku LOG_DIR=/tmp/v2-pilot bash scripts/run_all.sh`.
-  - Then `python analysis/v2_report.py /tmp/v2-pilot --tasks data/v2/tasks.jsonl --baselines results/v2/search_baselines.csv --out /tmp/v2-pilot-out`.
+  - `TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl LIMIT=2 EPOCHS=1 MODELS_FILE=models_v2.txt MODELS_FILTER=haiku LOG_DIR=/tmp/v2-pilot bash scripts/run_all.sh`.
+  - Then `python analysis/v2_report.py /tmp/v2-pilot --tasks data/v2/tasks.jsonl --baselines results/v2/search_baselines.csv --slots data/v2/generation_log.jsonl --out /tmp/v2-pilot-out`. A 2-task pilot cannot pass admission, which judges variant-0 logs on the full 96 tasks × 3 epochs (prereg section 7), so every model is excluded and listed in `admission.csv`; the rehearsal checks that the command runs, the log checks (harness, generate config, duplicate logs) and the admission listing, not the numbers.
   - **This spends API credit** (2 tasks × 2 modes × Haiku, cents). Ask the user for the go-ahead first.
   - Expected: both commands exit 0, and `report_output.txt` lists V1–V8 with values or "n/a (pilot)".
 
@@ -681,11 +681,10 @@ After the user merges, ask for the go-ahead to create and push the tag: `git tag
   - Add Modal vLLM serving: 3 open-weight models × H100 hours, from the v1 run's duration × 4.
   - Present the estimate to the user and wait for an explicit go-ahead.
 - [ ] **Step 2: Deploy the open-weight servers** as in `modal_serving/README.md`, with `timeout=` set.
-- [ ] **Step 3: Run.** `TASKS=data/v2/tasks.jsonl MODELS_FILE=models_v2.txt EPOCHS=3 LOG_DIR=logs-v2 bash scripts/run_all.sh`. Expected: `[run_all] done (fail=0)`. Rerun any failed model alone with `MODELS_FILTER`, and record the rerun in the deviations table.
+- [ ] **Step 3: Run.** `TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl MODELS_FILE=models_v2.txt EPOCHS=3 LOG_DIR=logs-v2 bash scripts/run_all.sh` (the command in prereg section 1). Expected: `[run_all] done (fail=0)`. Rerun a failed (model, mode) alone with `MODELS_FILTER=<model> MODES=<mode>`, only as prereg section 7 allows, name the new log with `--allow-extra-log` in the analysis, and record the rerun in the deviations table.
 - [ ] **Step 4: Tear down.** `bash scripts/modal_teardown.sh && modal app list`. Expected: no `capacitybench-*` app with containers running.
 - [ ] **Step 5: Analyse.**
-  - `python analysis/v2_report.py logs-v2 --tasks data/v2/tasks.jsonl --baselines results/v2/search_baselines.csv --out results/v2`.
-  - `python analysis/sensitivity.py logs-v2 --tasks data/v2/tasks.jsonl --models-file models_v2.txt --deltas 0 45 --out results/v2/sensitivity`, for V2. The Δ = 0 control must reproduce every score exactly, as in v1; the CLI already stops otherwise.
+  - Run the commands of prereg section 8 exactly, in its order: `sensitivity.py ... --deltas 0 45 --shift-target` first (V2's input; the Δ = 0 control must reproduce every score exactly, and the CLI stops otherwise), then `v2_report.py ... --slots data/v2/generation_log.jsonl --sens-pertask results/v2/sensitivity/pertask_shifted.csv --prices data/v2/prices.json --out results/v2/report`, then `robust_regrade.py`, then the prompt-variant runs and `variant_compare.py`.
   - `sensitivity.py` hard-codes the v1 model order (`ORDER`) and `EXTRA_MODEL`. Before running, add `--models-file PATH`: its model strings, in file order, replace `ORDER`, and the H5 pair is read from the file's `# H5:` header, as `report.read_h5_pair` already does. Add one test, `test_models_file_sets_order_and_h5`, to `tests/test_sensitivity.py`. Without the flag, the CLI behaves as today.
 - [ ] **Step 6: Commit the results** (not the logs, which are gitignored).
 

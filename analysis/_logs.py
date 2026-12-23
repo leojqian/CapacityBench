@@ -72,17 +72,31 @@ def load_samples(log_dir, *, complete_only: bool = True, skipped_logs: list | No
     return samples_from_logs(logs)
 
 
+MODEL_ERRORS = ("error:context_length",)  # the model's own failure (R25); every other sample error is infrastructure
+
+
 def samples_from_logs(logs) -> list[dict]:
-    """Flatten Inspect-like log objects (eval.model/task_args/created, samples) into sorted records."""
+    """Flatten Inspect-like log objects (eval.model/task_args/created, samples) into sorted records.
+
+    `retried_errors` lists the causes of the sample's earlier attempts (Inspect's `error_retries`, filled by
+    `--retry-on-error`). Retries are meant for infrastructure errors only: if an earlier attempt failed with a
+    MODEL_ERRORS cause, the sample stays errored with that cause and scores 0, whatever the retry returned."""
     logs = sorted(logs, key=lambda lg: lg.eval.created)
     out: dict[tuple, dict] = {}
     for lg in logs:
         mode = str((lg.eval.task_args or {}).get("mode", "unknown"))
         for s in lg.samples:
             rec = report.sample_to_record(lg.eval.model, mode, s)
+            retried = [report._error_cause(e) for e in (getattr(s, "error_retries", None) or [])]
+            model_err = next((c for c in retried if c in MODEL_ERRORS), None)
+            if model_err:  # a model error stands, whatever the retry returned (a score or another error)
+                rec.update(score=0.0, passed=False, valid=False, efficiency=0.0, mean_cost_usd=None, errored=True,
+                           error=model_err, overclaim=None, predicted_pass=None,
+                           **{f"viol_{k}": 0 for k in report.VIOLS})
             if rec.get("errored") and rec["error"] == "error:TraceMismatchError":
                 raise report.TraceMismatch(f"trace-hash mismatch: {rec['model']} {rec['task_id']}")
             rec["answer"] = None if rec.get("errored") else s.scores[report.SCORER].answer
             rec["tool_configs"] = tool_configs(s)
+            rec["retried_errors"] = retried
             out[(rec["model"], rec["mode"], rec["task_id"], rec["epoch"])] = rec
     return [out[k] for k in sorted(out)]

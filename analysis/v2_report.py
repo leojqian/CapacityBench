@@ -4,10 +4,10 @@ Usage:
   python analysis/v2_report.py LOGS [LOGS ...] --tasks data/v2/tasks.jsonl \
       --baselines results/v2/search_baselines.csv --out results/v2 [--workers N] \
       --slots data/v2/generation_log.jsonl [--sens-pertask results/v2/sensitivity/pertask_shifted.csv] \
-      [--variant V] [--allow-v1-logs] [--prices prices.json]
+      [--variant V] [--allow-v1-logs] [--prices prices.json] [--epochs 3] [--allow-extra-log FILE ...]
 
 Writes summary.csv, paired_diffs.csv, baselines.csv, headroom.csv, stability.csv, ranking.csv, metrics.csv,
-tokens.csv, maxt.csv, v1_strata.csv, dev_percentile.csv, slack.csv and report_output.txt (the V1-V8 lines;
+tokens.csv, maxt.csv, pairwise_maxt.csv, admission.csv, v1_strata.csv, dev_percentile.csv, slack.csv and report_output.txt (the V1-V8 lines;
 the V2-V5 verdicts are computed in code by the registered decision rule, `confirmatory_block`).
 
 Inference unit = slot cluster. Epochs, baseline reps and the replicate tasks of a slot are averaged
@@ -16,6 +16,12 @@ is required. The V2-V5 lines show a slot-cluster bootstrap as the secondary inte
 percentile bootstrap stays only in the CSV boot_* columns. A task missing from the cluster map is its own
 cluster; nothing is dropped. Without `--sens-pertask` V2 has no input, so the confirmatory family is
 incomplete and no verdict is issued; a `--sens-pertask` path that does not exist is an error.
+
+Run forks are closed in code: a second successful log of a (model, mode) is refused by name unless it is named with
+`--allow-extra-log`; a (model, mode) enters the analysis only if it covers every task x epoch and loses at most
+INFRA_ERROR_CAP of its samples to infrastructure errors (admission.csv); v2 task content must map every task to a
+slot cluster, and the full scored set must be 96 tasks in 24 clusters of 4. V2 with fewer than V2_MIN_CLUSTERS
+feasible clusters is "not testable" and enters Holm with p = 1.
 
 Every `capacitybench` log must come from `capacitybench/inspect_task_v2.py` with task arg `variant` equal to
 `--variant` (default 0) and a task arg `tasks_path` whose file agrees by content with `--tasks`; any other log is refused by
@@ -29,6 +35,7 @@ import csv
 import importlib.util
 import json
 import math
+import re
 import sys
 from itertools import combinations
 from math import comb
@@ -54,6 +61,7 @@ def _load(name: str):
 
 report = _load("report")
 slack = _load("slack")
+_logs_mod = _load("_logs")
 
 KS = (6, 12, 24, 48, 96)
 RANDOM_LIKE = ("random", "local", "tpe")
@@ -278,15 +286,54 @@ def cluster_t_ci(diffs_by_task: dict[str, float], clusters: dict[str, str], alph
     return m, lo, hi
 
 
-def cluster_bootstrap_ci(diffs_by_task: dict[str, float], clusters: dict[str, str], alpha: float = 0.05,
-                         reps: int = report.N_BOOT, seed: int = report.SEED) -> tuple[float, float, float]:
-    """Percentile bootstrap over cluster means (clusters resampled with replacement)."""
+SIGN_FLIP_EXACT_MAX = 40  # exact enumeration (meet in the middle, 2 x 2**20 sums) up to this many clusters
+SIGN_FLIP_MC_REPS = 200_000  # seeded Monte Carlo beyond it (never reached by the registered 24-cluster design)
+
+
+def _half_sums(x: np.ndarray) -> np.ndarray:
+    """All 2**len(x) signed sums of x (each element +x or -x)."""
+    s = np.zeros(1)
+    for v in x:
+        s = np.concatenate([s + v, s - v])
+    return s
+
+
+def sign_flip_p(diffs_by_task: dict[str, float], clusters: dict[str, str], side: str = "two-sided",
+                seed: int = report.SEED) -> float:
+    """Randomisation test of H0: the paired cluster-mean differences are symmetric about 0. Every cluster's sign
+    is flipped independently; p = share of the 2**G sign vectors whose sum is at least as extreme as the observed
+    one (side "greater": sum >= observed; "two-sided": |sum| >= |observed|). Exact for G <= SIGN_FLIP_EXACT_MAX,
+    so no seed enters; seeded Monte Carlo (with the observed vector counted) beyond it."""
     cm = np.array(list(cluster_means(diffs_by_task, clusters).values()), float)
-    if len(cm) == 0:
-        return (float("nan"),) * 3
-    rng = np.random.default_rng(seed)
-    b = cm[rng.integers(0, len(cm), size=(reps, len(cm)))].mean(axis=1)
-    return float(cm.mean()), float(np.percentile(b, 100 * alpha / 2)), float(np.percentile(b, 100 * (1 - alpha / 2)))
+    g = len(cm)
+    if g == 0:
+        return float("nan")
+    obs = float(cm.sum())
+    eps = 1e-12 * max(1.0, float(np.abs(cm).sum()))
+    if side == "two-sided" and abs(obs) <= eps:
+        return 1.0
+    if g > SIGN_FLIP_EXACT_MAX:
+        rng = np.random.default_rng(seed)
+        sums = (rng.choice((-1.0, 1.0), size=(SIGN_FLIP_MC_REPS, g)) * cm).sum(axis=1)
+        hit = (sums >= obs - eps) if side == "greater" else (np.abs(sums) >= abs(obs) - eps)
+        return float((1 + hit.sum()) / (1 + SIGN_FLIP_MC_REPS))
+    h = g // 2
+    a, b = _half_sums(cm[:h]), np.sort(_half_sums(cm[h:]))
+
+    def at_least(thr: float) -> int:  # number of (sa, sb) with sa + sb >= thr
+        return int((len(b) - np.searchsorted(b, thr - a - eps, side="left")).sum())
+
+    if side == "greater":
+        n = at_least(obs)
+    else:
+        n = at_least(abs(obs)) + int(np.searchsorted(b, -abs(obs) - a + eps, side="right").sum())
+    return n / 2.0 ** g
+
+
+def at_bound(vals: dict[str, float], clusters: dict[str, str]) -> bool:
+    """Floor/ceiling rule: at least half of the arm's cluster means are exactly 0 or exactly 1."""
+    cm = list(cluster_means(vals, clusters).values())
+    return bool(cm) and 2 * sum(v in (0.0, 1.0) for v in cm) >= len(cm)
 
 
 def paired_diff_dict(a: dict[str, float], b: dict[str, float]) -> dict[str, float]:
@@ -324,9 +371,11 @@ def interaction_v2(a0: dict, b0: dict, a45: dict, b45: dict, clusters: dict[str,
     m, lo, hi, p, g = _cluster_t(d, clusters, alpha)
     p1 = float("nan") if math.isnan(p) else (p / 2 if m > 0 else 1 - p / 2)
     tp, tr = tost(g45, clusters) if shared else (float("nan"), False)
+    sf1 = sign_flip_p(d, clusters, "greater") if shared else float("nan")
+    bound = any(at_bound({t: arm[t] for t in shared}, clusters) for arm in (a0, b0, a45, b45)) if shared else False
     return dict(n_tasks=len(shared), n_clusters=g, gap0=_mean(g0), gap45=_mean(g45), diff=m, ci_lo=lo, ci_hi=hi,
-                p_two_sided=p, p_one_sided=p1, tost_p=tp, tost_equivalent=tr,
-                boot=cluster_bootstrap_ci(d, clusters, alpha, reps=reps) if shared else (float("nan"),) * 3,
+                p_two_sided=p, p_one_sided=p1, tost_p=tp, tost_equivalent=tr, sign_flip_p_one_sided=sf1,
+                at_bound=bound, p_registered=sf1 if bound else p1,
                 gap45_ci=cluster_t_ci(g45, clusters, alpha) if shared else (float("nan"),) * 3)
 
 
@@ -338,11 +387,21 @@ def _cluster_matrix(diffs_by_model: dict[str, dict[str, float]], clusters: dict[
     return models, labels, np.array([[c[l] for c in cms] for l in labels], float).reshape(len(labels), len(models))
 
 
+def _studentise(mb: np.ndarray, mean: np.ndarray, sb: np.ndarray, se: np.ndarray) -> np.ndarray:
+    """|t*| per replicate (rows) and column. A replicate with zero bootstrap SE is studentised by the full-sample
+    SE instead (setting it to 0 would bias the critical value down); a column with zero full-sample SE is
+    excluded from the max (returned as 0: its interval is the point, whatever the critical value)."""
+    den = np.where(sb > 0, sb, se)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = np.abs(mb - mean) / den
+    return np.where((se > 0) & np.isfinite(t), t, 0.0)
+
+
 def maxt_intervals(diffs_by_model: dict[str, dict[str, float]], clusters: dict[str, str], alpha: float = 0.05,
                    reps: int = report.N_BOOT, seed: int = report.SEED) -> list[dict]:
-    """Simultaneous (max-T) intervals over clusters for several paired differences against a common
-    baseline: bootstrap the clusters jointly, studentise each model's mean, take the (1 - alpha) quantile
-    of max |t*| as the common critical value."""
+    """Simultaneous (max-T) intervals over clusters for several paired differences: bootstrap the clusters
+    jointly, studentise each column's mean (`_studentise`), take the (1 - alpha) quantile of max |t*| over the
+    columns with nonzero SE as the common critical value."""
     models, labels, C = _cluster_matrix(diffs_by_model, clusters)
     G = len(labels)
     if G < 2 or not models:
@@ -353,12 +412,8 @@ def maxt_intervals(diffs_by_model: dict[str, dict[str, float]], clusters: dict[s
     rng = np.random.default_rng(seed)
     idx = rng.integers(0, G, size=(reps, G))
     Cb = C[idx]  # reps x G x M
-    mb = Cb.mean(axis=1)
-    sb = Cb.std(axis=1, ddof=1) / math.sqrt(G)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        tstar = np.abs(mb - mean) / sb
-    tstar = np.where(np.isfinite(tstar), tstar, 0.0)
-    crit = float(np.quantile(tstar.max(axis=1), 1 - alpha))
+    tstar = _studentise(Cb.mean(axis=1), mean, Cb.std(axis=1, ddof=1) / math.sqrt(G), se)
+    crit = float(np.quantile(tstar.max(axis=1), 1 - alpha)) if (se > 0).any() else float("nan")
     tc = t_crit(G - 1, alpha)
     return [dict(model=m, n_clusters=G, diff=float(mean[j]), ci_lo=float(mean[j] - crit * se[j]),
                  ci_hi=float(mean[j] + crit * se[j]), crit=crit, single_lo=float(mean[j] - tc * se[j]),
@@ -379,20 +434,41 @@ def _ranks(means: np.ndarray) -> np.ndarray:
     return np.array([1 + int((means > x).sum()) for x in means])
 
 
+def pairwise_maxt(task_scores: dict[str, dict[str, float]], clusters: dict[str, str], alpha: float = 0.05,
+                  reps: int = report.N_BOOT, seed: int = report.SEED) -> list[dict]:
+    """Simultaneous (max-T) 95% intervals for every pairwise difference model_a - model_b (a < b by name) over
+    the tasks every model has, clusters bootstrapped jointly."""
+    models = sorted(task_scores)
+    tasks = sorted(set.intersection(*(set(task_scores[m]) for m in models))) if models else []
+    pairs = [(a, b) for i, a in enumerate(models) for b in models[i + 1:]]
+    diffs = {f"{i:06d}": {t: task_scores[a][t] - task_scores[b][t] for t in tasks} for i, (a, b) in enumerate(pairs)}
+    rows = {r["model"]: r for r in maxt_intervals(diffs, clusters, alpha, reps, seed)} if pairs and tasks else {}
+    return [dict(model_a=a, model_b=b, n_clusters=rows[k]["n_clusters"], diff=rows[k]["diff"], ci_lo=rows[k]["ci_lo"],
+                 ci_hi=rows[k]["ci_hi"], crit=rows[k]["crit"]) for k, (a, b) in zip(sorted(diffs), pairs) if k in rows]
+
+
 def rank_intervals(task_scores: dict[str, dict[str, float]], clusters: dict[str, str],
                    reps: int = report.N_BOOT, seed: int = report.SEED) -> list[dict]:
-    """Per model: point rank and 95% slot-bootstrap rank interval (clusters resampled)."""
+    """Per model: point rank and a simultaneous 95% rank set from the pairwise max-T intervals (Mogstad et al.):
+    rank_lo = 1 + #models significantly above it, rank_hi = M - #models significantly below it. Joint over all
+    models: with probability >= 95% every true rank lies in its set."""
     models, labels, C = _score_matrix(task_scores, clusters)
     G = len(labels)
     if G < 1:
         return []
-    rng = np.random.default_rng(seed)
-    mb = C[rng.integers(0, G, size=(reps, G))].mean(axis=1)  # reps x M
-    rb = np.array([_ranks(row) for row in mb])
+    above = {m: 0 for m in models}
+    below = {m: 0 for m in models}
+    for r in pairwise_maxt(task_scores, clusters, reps=reps, seed=seed):
+        if r["ci_lo"] > 0:  # a significantly above b
+            above[r["model_b"]] += 1
+            below[r["model_a"]] += 1
+        elif r["ci_hi"] < 0:
+            above[r["model_a"]] += 1
+            below[r["model_b"]] += 1
     pt = _ranks(C.mean(axis=0))
-    return [dict(model=m, mean_score=float(C[:, j].mean()), rank=int(pt[j]),
-                 rank_lo=int(math.floor(np.percentile(rb[:, j], 2.5))),
-                 rank_hi=int(math.ceil(np.percentile(rb[:, j], 97.5))), n_clusters=G) for j, m in enumerate(models)]
+    M = len(models)
+    return [dict(model=m, mean_score=float(C[:, j].mean()), rank=int(pt[j]), rank_lo=1 + above[m],
+                 rank_hi=M - below[m], n_clusters=G) for j, m in enumerate(models)]
 
 
 def kendall_tau(x: np.ndarray, y: np.ndarray) -> float:
@@ -606,25 +682,33 @@ def _fmt3(x) -> str:
 
 
 def _paired_line(label, a: dict, b: dict, clusters: dict[str, str], reps: int = report.N_BOOT):
-    """(report line, estimate, two-sided p); the secondary interval is the slot-cluster bootstrap."""
+    """(report line, estimate, registered two-sided p). The corroborating test is the exact cluster sign-flip;
+    under the floor/ceiling rule (either arm `at_bound` on the shared tasks) it is also the registered p."""
     d = paired_diff_dict(a, b)
     if not d:
         return f"{label}: n/a (no shared tasks)", float("nan"), float("nan")
     m, lo, hi, p, g = _cluster_t(d, clusters)
-    _, blo, bhi = cluster_bootstrap_ci(d, clusters, reps=reps)
-    return (f"{label}: diff={m:+.3f} slot-cluster t CI [{_fmt3(lo)}, {_fmt3(hi)}] p={p:.3f} (two-sided) "
-            f"n_tasks={len(d)} n_clusters={g}; secondary slot-cluster bootstrap CI [{_fmt3(blo)}, {_fmt3(bhi)}]"), m, p
+    sf = sign_flip_p(d, clusters)
+    bound = at_bound({t: a[t] for t in d}, clusters) or at_bound({t: b[t] for t in d}, clusters)
+    reg = sf if bound else p
+    which = "exact sign-flip (floor/ceiling rule)" if bound else "t"
+    return (f"{label}: diff={m:+.3f} slot-cluster t CI [{_fmt3(lo)}, {_fmt3(hi)}] t p={p:.3f} (two-sided) "
+            f"n_tasks={len(d)} n_clusters={g}; exact slot-cluster sign-flip p={sf:.4f}; registered p: {which}"), m, reg
 
 
+V2_MIN_CLUSTERS = 7  # fewer feasible clusters at +45 ms: V2 is not testable (prereg section 3); 2**-7 < 0.0125
 CONFIRMATORY = (("V2", "one-sided"), ("V3", "two-sided"), ("V4", "two-sided"), ("V5", "two-sided"))  # all predicted > 0
 
 
-def confirmatory_block(entries: dict, alpha: float = 0.05) -> list[str]:
+def confirmatory_block(entries: dict, alpha: float = 0.05, notes: dict | None = None) -> list[str]:
     """Holm across V2-V5 as pre-registered. `entries` maps V2..V5 to (estimate, raw p) or None (missing input).
     Confirmed: Holm-adjusted p < alpha and estimate > 0; significant against prediction: adjusted p < alpha and
     estimate < 0; otherwise not confirmed. Holm is never run over fewer than four: an incomplete family gets a
-    warning and no adjusted p or verdict."""
-    ok = {h: e for h, e in entries.items() if e is not None and not any(math.isnan(x) for x in e)}
+    warning and no adjusted p or verdict. A hypothesis in `notes` (V2 with too few feasible clusters) has an
+    input, enters Holm with its p (1.0) and gets the verdict "not testable (<note>)"."""
+    notes = notes or {}
+    ok = {h: e for h, e in entries.items() if e is not None and not math.isnan(e[1])
+          and (h in notes or not math.isnan(e[0]))}
     complete = all(h in ok for h, _ in CONFIRMATORY)
     adj = dict(zip([h for h, _ in CONFIRMATORY], report.holm([ok[h][1] for h, _ in CONFIRMATORY]))) if complete else {}
     L = ["Confirmatory family (Holm across V2-V5; predicted sign > 0 for all four):"]
@@ -640,7 +724,8 @@ def confirmatory_block(entries: dict, alpha: float = 0.05) -> list[str]:
             L.append(f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p=n/a verdict=not evaluated (family incomplete)")
             continue
         a = adj[h]
-        verdict = ("confirmed" if a < alpha and est > 0 else
+        verdict = (f"not testable ({notes[h]})" if h in notes else
+                   "confirmed" if a < alpha and est > 0 else
                    "significant against prediction" if a < alpha and est < 0 else "not confirmed")
         L.append(f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p={a:.4f} predicted > 0 verdict={verdict}")
     return L
@@ -662,6 +747,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     L: list[str] = []
     tables: dict = {}
     confirm: dict = {"V2": None, "V3": None, "V4": None, "V5": None}  # (estimate, registered p) per hypothesis
+    notes: dict = {}  # hypotheses with an input that is not testable (V2 below V2_MIN_CLUSTERS)
 
     # V1 (exploratory)
     v1 = v1_stats(slack_rows, clusters, reps=v1_reps)
@@ -687,16 +773,22 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
             a0, b0, a45, b45 = ser(opus, 0.0), ser(haiku, 0.0), ser(opus, 45.0), ser(haiku, 45.0)
             res = interaction_v2(a0, b0, a45, b45, clusters, reps=boot_reps)
             tag = "primary" if mode == "oneshot" else "secondary"
-            if res["n_tasks"] == 0:
-                L.append(f"V2 {mode} ({tag}): n/a (no tasks feasible at both deltas)")
+            if res["n_clusters"] < V2_MIN_CLUSTERS:  # registered rule: V2 is not testable, enters Holm with p = 1
+                L.append(f"V2 {mode} ({tag}): not testable ({res['n_clusters']} feasible clusters < {V2_MIN_CLUSTERS}; "
+                         f"n_tasks={res['n_tasks']})")
+                if mode == "oneshot":
+                    confirm["V2"] = (0.0 if math.isnan(res["diff"]) else res["diff"], 1.0)
+                    notes["V2"] = f"{res['n_clusters']} feasible clusters < {V2_MIN_CLUSTERS}"
                 continue
             L.append(f"V2 {mode} ({tag}) interaction gap(0)-gap(45) [{opus} - {haiku}]: diff={res['diff']:+.3f} "
                      f"slot-cluster t CI [{_fmt3(res['ci_lo'])}, {_fmt3(res['ci_hi'])}] one-sided p (predicted > 0)={res['p_one_sided']:.3f} "
                      f"gap0={res['gap0']:+.3f} gap45={res['gap45']:+.3f} n_tasks={res['n_tasks']} n_clusters={res['n_clusters']}; "
-                     f"secondary slot-cluster bootstrap CI [{_fmt3(res['boot'][1])}, {_fmt3(res['boot'][2])}]; "
-                     f"TOST gap45 within +-0.10: p={res['tost_p']:.3f} equivalent={res['tost_equivalent']}")
+                     f"exact slot-cluster sign-flip one-sided p={res['sign_flip_p_one_sided']:.4f}; registered p: "
+                     + ("exact sign-flip (floor/ceiling rule)" if res["at_bound"] else "t")
+                     + f"; TOST gap45 within +-0.10 (descriptive, low power): p={res['tost_p']:.3f} "
+                     f"equivalent={res['tost_equivalent']}")
             if mode == "oneshot":
-                confirm["V2"] = (res["diff"], res["p_one_sided"])
+                confirm["V2"] = (res["diff"], res["p_registered"])
     else:
         L.append("V2 interaction gap(0)-gap(45): n/a (no per-task sensitivity CSV or Opus/Haiku not both present)")
 
@@ -731,7 +823,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     else:
         L.append("V5 Opus - Haiku oneshot: n/a (no v2 logs)")
 
-    L += confirmatory_block(confirm)
+    L += confirmatory_block(confirm, notes=notes)
 
     # V6
     hr = headroom_rows(llm)
@@ -753,9 +845,10 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
             continue
         ri = rank_intervals(ts, clusters, reps=maxt_reps)
         tables.setdefault("ranking", []).extend(dict(mode=mode, **r) for r in ri)
+        tables.setdefault("pairwise_maxt", []).extend(dict(mode=mode, **r) for r in pairwise_maxt(ts, clusters, reps=maxt_reps))
         tau, tlo, thi = split_half_tau(ts, clusters)
         L.append(f"V7 {mode}: split-half Kendall tau over random halves of the clusters = {tau:.3f} [{tlo:.3f}, {thi:.3f}]; "
-                 "slot-bootstrap ranks " + ", ".join(f"{r['model'].split('/')[-1]} {r['rank']} [{r['rank_lo']}-{r['rank_hi']}]" for r in ri))
+                 "simultaneous 95% rank sets (pairwise max-T) " + ", ".join(f"{r['model'].split('/')[-1]} {r['rank']} [{r['rank_lo']}-{r['rank_hi']}]" for r in ri))
 
     # V8
     de = report.task_means(base_records, "baseline:dev_exhaustive", "n/a", "passed")
@@ -956,27 +1049,229 @@ def log_refusal(name: str, task_file, task_args, variant: int, allow_v1: bool = 
     return f"{name}: {why}" if why else None
 
 
-def check_logs(log_dirs, variant: int, allow_v1: bool = False, tasks=None) -> list[str]:
-    """log_refusal over every `capacitybench` log header in `log_dirs` (complete or not)."""
+def duplicate_log_refusals(entries, allow: set[str]) -> list[str]:
+    """One refusal per (model, mode) with more than one log of status "success" of which more than one is not in
+    `allow` (file names). `entries` = (file name, model, mode, status). A rerun of a (model, mode) whose earlier
+    log succeeded is a fork: the later log would silently replace every sample, so it must be named explicitly."""
+    groups: dict[tuple, list[str]] = {}
+    for name, model, mode, status in entries:
+        if status == "success":
+            groups.setdefault((str(model), str(mode)), []).append(name)
+    out = []
+    for (model, mode), names in sorted(groups.items()):
+        if len(names) > 1 and sum(n not in allow for n in names) > 1:
+            out.append(f"{model} {mode}: {len(names)} successful logs ({', '.join(sorted(names))}); a rerun must be "
+                       "named with --allow-extra-log (and recorded in the Deviations table), else the later log "
+                       "silently replaces the earlier one")
+    return out
+
+
+# ------------------------------------------------------------------ models file: flags, registered family
+
+V2_MODELS_FILE = "models_v2.txt"
+GEN_FLAGS = {"--max-tokens": ("max_tokens", int), "--temperature": ("temperature", float),
+             "--top-p": ("top_p", float), "--top-k": ("top_k", int), "--reasoning-effort": ("reasoning_effort", str),
+             "--reasoning-tokens": ("reasoning_tokens", int), "--extra-body": ("extra_body", json.loads)}
+
+
+def load_models_file(path) -> dict:
+    """{"models": {model: [flags]}, "registered": [models of the `# REGISTERED:` lines, file order], "h5": pair}.
+    Lines are split on whitespace exactly as scripts/run_all.sh splits them."""
+    models: dict[str, list[str]] = {}
+    registered: list[str] = []
+    for line in Path(path).read_text().splitlines():
+        t = line.split()
+        if not t:
+            continue
+        if t[0].startswith("#"):
+            m = re.match(r"\s*#\s*REGISTERED:\s*(\S+)\s*$", line)
+            if m:
+                registered.append(m.group(1))
+            continue
+        models[t[0]] = t[1:]
+    return dict(models=models, registered=registered, h5=report.read_h5_pair(path))
+
+
+def expected_generate_config(flags: list[str]) -> dict:
+    """The GenerateConfig fields a log must record for a model line: each GEN_FLAGS field, None when its flag is
+    absent (the field must then be unset in the log too)."""
+    out = {field: None for field, _ in GEN_FLAGS.values()}
+    for i, f in enumerate(flags):
+        if f in GEN_FLAGS and i + 1 < len(flags):
+            field, conv = GEN_FLAGS[f]
+            out[field] = conv(flags[i + 1])
+    return out
+
+
+def generate_config_refusal(name: str, model, cfg, models: dict) -> str | None:
+    """Refusal naming the log and every GEN_FLAGS field whose recorded value differs from the models-file line
+    (or the model's absence from the file); None when they match. `cfg` is the log's model_generate_config."""
+    if model not in models["models"]:
+        return f"{name}: model {model!r} is not in the models file"
+    if cfg is not None and hasattr(cfg, "model_dump"):
+        cfg = cfg.model_dump(exclude_none=True)
+    cfg = dict(cfg or {})
+    bad = []
+    for field, want in expected_generate_config(models["models"][model]).items():
+        got = cfg.get(field)
+        same = (got is None and want is None) or (
+            got is not None and want is not None
+            and (math.isclose(float(got), float(want)) if isinstance(want, float) else got == want))
+        if not same:
+            bad.append(f"{field}={got!r} (models file: {want!r})")
+    return f"{name}: {model} generate config differs from the models file: {'; '.join(bad)}" if bad else None
+
+
+def split_family(records: list[dict], registered) -> tuple[list[dict], list[dict]]:
+    """(family records: baselines and registered models; secondary model records). Every registered secondary
+    family (max-T, all-pairs Holm, V1, V6, V7, stability) is computed on the family records only, so adding a
+    secondary model cannot change it. An empty `registered` list puts every model in the family (v1 files)."""
+    if not registered:
+        return list(records), []
+    reg = set(registered)
+    fam = [r for r in records if r["model"].startswith("baseline:") or r["model"] in reg]
+    return fam, [r for r in records if not r["model"].startswith("baseline:") and r["model"] not in reg]
+
+
+def secondary_rows(records: list[dict], base_records: list[dict], clusters: dict[str, str]) -> list[dict]:
+    """Descriptive table for secondary models: per (model, mode) mean score with a slot-cluster t interval, and
+    the unadjusted slot-cluster t difference against the two registered baseline arms. No family, no Holm."""
+    arms = {"plan_probe": report.task_means(base_records, "baseline:plan_probe", "n/a", "score"),
+            "queueing_v2": report.task_means(base_records, "baseline:queueing_v2", "n/a", "score")}
+    rows = []
+    for model, mode in sorted({(r["model"], r["mode"]) for r in records}):
+        tm = report.task_means(records, model, mode, "score")
+        m, lo, hi = cluster_t_ci(tm, clusters)
+        row = dict(model=model, mode=mode, n_tasks=len(tm), n_clusters=len(cluster_means(tm, clusters)),
+                   mean_score=m, ci_lo=lo, ci_hi=hi)
+        for arm, bs in arms.items():
+            d = paired_diff_dict(tm, bs)
+            dm, dlo, dhi = cluster_t_ci(d, clusters) if d else (float("nan"),) * 3
+            row.update({f"diff_{arm}": dm, f"diff_{arm}_lo": dlo, f"diff_{arm}_hi": dhi})
+        rows.append(row)
+    return rows
+
+
+SECONDARY_COLS = ["model", "mode", "n_tasks", "n_clusters", "mean_score", "ci_lo", "ci_hi", "diff_plan_probe",
+                  "diff_plan_probe_lo", "diff_plan_probe_hi", "diff_queueing_v2", "diff_queueing_v2_lo",
+                  "diff_queueing_v2_hi"]
+
+
+def check_logs(log_dirs, variant: int, allow_v1: bool = False, tasks=None, allow_extra: set[str] | None = None,
+               models: dict | None = None) -> list[str]:
+    """log_refusal over every `capacitybench` log header in `log_dirs` (complete or not), plus, when `allow_extra`
+    is given, duplicate_log_refusals over the successful logs and, when `models` (load_models_file) is given,
+    generate_config_refusal for every log."""
     from inspect_ai.log import list_eval_logs, read_eval_log
 
     bad = []
     cache: dict = {}
+    entries = []
     for d in log_dirs:
         for info in list_eval_logs(str(d), formats=["eval", "json"]):
             hdr = read_eval_log(info, header_only=True)
             if hdr.eval.task != "capacitybench":
                 continue
-            why = log_refusal(Path(info.name).name, hdr.eval.task_file, hdr.eval.task_args, variant, allow_v1, tasks, cache)
+            name = Path(info.name).name
+            why = log_refusal(name, hdr.eval.task_file, hdr.eval.task_args, variant, allow_v1, tasks, cache)
             if why:
                 bad.append(why)
+            if models is not None:
+                why = generate_config_refusal(name, getattr(hdr.eval, "model", None),
+                                              getattr(hdr.eval, "model_generate_config", None), models)
+                if why:
+                    bad.append(why)
+            entries.append((name, getattr(hdr.eval, "model", None), (hdr.eval.task_args or {}).get("mode"),
+                            getattr(hdr, "status", None)))
+    if allow_extra is not None:
+        bad += duplicate_log_refusals(entries, allow_extra)
     return bad
 
 
-def require_v2_logs(log_dirs, tasks, variant: int = 0) -> None:
+# ------------------------------------------------------------------ admission: coverage and infrastructure errors
+
+INFRA_ERROR_CAP = 0.02  # max share of a (model, mode)'s samples lost to infrastructure errors (prereg section 7)
+MODEL_ERRORS = _logs_mod.MODEL_ERRORS  # the model's own failure (R25): an invalid answer, not infrastructure
+
+
+def admission_rows(records: list[dict], task_ids, epochs: int, cap: float = INFRA_ERROR_CAP) -> list[dict]:
+    """Per LLM (model, mode): expected samples (every task x epochs 1..`epochs`), present, infrastructure-errored
+    (errored for any cause but MODEL_ERRORS) and model-errored. Admitted only with full coverage and an
+    infrastructure-error share of at most `cap`; errored samples still score 0 (R25) when admitted."""
+    want = {(t, e) for t in task_ids for e in range(1, epochs + 1)}
+    rows = []
+    for model, mode in sorted({(r["model"], r["mode"]) for r in records if not r["model"].startswith("baseline:")}):
+        recs = {(r["task_id"], r["epoch"]): r for r in records if r["model"] == model and r["mode"] == mode}
+        have = [recs[k] for k in sorted(want & set(recs))]
+        infra = sum(bool(r.get("errored")) and r.get("error") not in MODEL_ERRORS for r in have)
+        merr = sum(bool(r.get("errored")) and r.get("error") in MODEL_ERRORS for r in have)
+        rate = infra / len(want) if want else 0.0
+        reason = ("" if len(have) == len(want) else f"coverage {len(have)}/{len(want)} samples < 100%")
+        if rate > cap:
+            reason = "; ".join(x for x in (reason, f"infrastructure errors {infra}/{len(want)} = {rate:.1%} > {cap:.0%}") if x)
+        rows.append(dict(model=model, mode=mode, n_expected=len(want), n_present=len(have), n_infra_errors=infra,
+                         n_model_errors=merr, infra_error_rate=rate, admitted=not reason, reason=reason))
+    return rows
+
+
+def admit(records: list[dict], rows: list[dict]) -> list[dict]:
+    """Records of admitted (model, mode)s plus every baseline record."""
+    ok = {(r["model"], r["mode"]) for r in rows if r["admitted"]}
+    return [r for r in records if r["model"].startswith("baseline:") or (r["model"], r["mode"]) in ok]
+
+
+def subset_ids_v2(generation_log=None) -> list[str]:
+    """The prompt-variant subset: accepted tasks with replicate index (slot_index - 200) // 24 == 0, by cluster."""
+    rows = [json.loads(ln) for ln in Path(generation_log or _ROOT / V2_TASKS_DIR / "generation_log.jsonl")
+            .read_text().splitlines() if ln.strip()]
+    keep = [(int(r["slot_index"]) - 200, r["task_id"]) for r in rows if r.get("accepted")]
+    return [t for k, t in sorted(keep) if k // 24 == 0]
+
+
+def admission_task_ids(task_ids, variant: int, v2_content: bool) -> list[str]:
+    """The task set a (model, mode) is admitted on. Variant-0 logs on v2 content are always judged on the full
+    96-task scored run, whatever subset an analysis reads, so every analysis admits the same (model, mode)s;
+    a variant run (1, 2) covers only its subset and is judged on the tasks given."""
+    if v2_content and variant == 0:
+        return sorted(_task_lines(_ROOT / V2_TASKS_DIR / "tasks.jsonl"))
+    return sorted(task_ids)
+
+
+def admit_v2(records: list[dict], task_ids, variant: int, v2_content: bool, epochs: int = 3):
+    """(admitted records, admission rows): the shared admission of v2_report, sensitivity, robust_regrade and
+    variant_compare. `records` must hold every task of admission_task_ids (load them before subsetting)."""
+    ids = admission_task_ids(task_ids, variant, v2_content)
+    keep = set(ids)
+    rows = admission_rows([r for r in records if r["task_id"] in keep], ids, epochs)
+    return admit(records, rows), rows
+
+def cluster_design_problems(task_ids, slots: dict[str, int], full_set: bool) -> list[str]:
+    """For v2 task content: every task must be in the generation log (never its own cluster); the full scored set
+    must be exactly 96 tasks in 24 clusters of 4."""
+    from capacitybench import slots as S
+
+    ids = sorted(task_ids)
+    probs = []
+    missing = [t for t in ids if t not in slots]
+    if missing:
+        probs.append(f"{len(missing)} task(s) not in the generation log (--slots): {', '.join(missing[:5])}")
+    if full_set:
+        sizes: dict[str, int] = {}
+        for t in ids:
+            c = S.cluster_of(t, slots)
+            sizes[c] = sizes.get(c, 0) + 1
+        if len(ids) != 96 or len(sizes) != 24 or set(sizes.values()) != {4}:
+            probs.append(f"the scored set must be 96 tasks in 24 clusters of 4 tasks each; found {len(ids)} tasks in "
+                         f"{len(sizes)} clusters of sizes {sorted(set(sizes.values()))}")
+    return probs
+
+
+def require_v2_logs(log_dirs, tasks, variant: int = 0, allow_extra=(), models_file=None) -> bool:
     """Gate for the other analysis scripts: when `tasks` is v2 content (every line in data/v2/tasks.jsonl), exit
-    naming every log that v2_report would refuse. A file disjoint from the v2 set (v1) is not checked (the v1
-    scripts' own inputs); one that overlaps it without being an exact line subset is refused outright."""
+    naming every log that v2_report would refuse (harness, task file, variant, a second successful log of a
+    (model, mode) not named in `allow_extra`, generate config against `models_file`, default models_v2.txt).
+    A file disjoint from the v2 set (v1) is not checked (the v1 scripts' own inputs); one that overlaps it
+    without being an exact line subset is refused outright. Returns whether `tasks` is v2 content."""
     committed = _ROOT / V2_TASKS_DIR / "tasks.jsonl"
     if not committed.is_file():
         raise SystemExit(f"cannot decide whether {tasks} is a v2 task file: {V2_TASKS_DIR / 'tasks.jsonl'} is missing")
@@ -984,11 +1279,13 @@ def require_v2_logs(log_dirs, tasks, variant: int = 0) -> None:
         p = _locate(tasks)
         if p is not None and _task_lines(p).keys() & _task_lines(committed).keys():
             raise SystemExit(f"{tasks} is neither the v2 task set (or a subset of its lines) nor disjoint from it")
-        return
-    refused = check_logs(log_dirs, variant, False, tasks)
+        return False
+    models = load_models_file(models_file or _ROOT / V2_MODELS_FILE)
+    refused = check_logs(log_dirs, variant, False, tasks, allow_extra=set(allow_extra or ()), models=models)
     if refused:
         raise SystemExit("refusing logs that are not v2 variant-{} logs for {}:\n  ".format(variant, tasks)
                          + "\n  ".join(refused))
+    return True
 
 
 def merge_log_dirs(per_dir: list[list[dict]]) -> list[dict]:
@@ -1026,14 +1323,23 @@ def main(argv=None) -> int:
     ap.add_argument("--allow-v1-logs", action="store_true",
                     help="also accept v1-harness logs (inspect_task.py) as variant 0: rehearsal on v1 logs only")
     ap.add_argument("--prices", default=None, help='JSON {model: {"input_per_mtok": x, "output_per_mtok": y}}; dollars only if given')
+    ap.add_argument("--allow-extra-log", action="append", default=[], metavar="FILE",
+                    help="file name of a rerun log accepted as a second successful log of its (model, mode); repeatable; "
+                         "each use is a Deviations row")
+    ap.add_argument("--epochs", type=int, default=3, help="epochs every admitted (model, mode) must cover (default 3)")
+    ap.add_argument("--models-file", default=None,
+                    help="models file: generate configs the logs must match and the REGISTERED family "
+                         "(default models_v2.txt; not checked with --allow-v1-logs)")
     ap.add_argument("--reps", type=int, default=report.N_BOOT,
-                    help="bootstrap replicates (V1 CI, V2-V5 cluster-bootstrap CIs, max-T, rank intervals)")
+                    help="bootstrap replicates (V1 CI, max-T intervals and rank sets; the sign-flip test is exact)")
     a = ap.parse_args(argv)
     if a.workers > slack.MAX_WORKERS:
         ap.error(f"at most {slack.MAX_WORKERS} workers (shared machine)")
     if a.sens_pertask and not Path(a.sens_pertask).exists():
         ap.error(f"--sens-pertask file not found: {a.sens_pertask}")
-    refused = check_logs(a.logs, a.variant, a.allow_v1_logs, a.tasks)
+    mfile = a.models_file or (None if a.allow_v1_logs else _ROOT / V2_MODELS_FILE)
+    models = load_models_file(mfile) if mfile else None
+    refused = check_logs(a.logs, a.variant, a.allow_v1_logs, a.tasks, allow_extra=set(a.allow_extra_log), models=models)
     if refused:
         raise SystemExit("refusing logs that are not v2 variant-{} logs:\n  ".format(a.variant) + "\n  ".join(refused))
     from _logs import load_samples
@@ -1044,6 +1350,11 @@ def main(argv=None) -> int:
 
     sl = S.load_slots(a.slots)
     clusters = {t: S.cluster_of(t, sl) for t in tasks}
+    if is_v2_tasks(a.tasks):
+        committed = set(_task_lines(_ROOT / V2_TASKS_DIR / "tasks.jsonl"))
+        probs = cluster_design_problems(tasks, sl, full_set=set(tasks) == committed)
+        if probs:
+            raise SystemExit("refusing: the v2 cluster design does not hold:\n  " + "\n  ".join(probs))
     skipped: list = []
     try:
         records = merge_log_dirs([load_samples(d, skipped_logs=skipped) for d in a.logs])
@@ -1051,7 +1362,11 @@ def main(argv=None) -> int:
         ap.error(str(e))
     if skipped:
         print("incomplete logs skipped (model, mode, status):", skipped, file=sys.stderr)
+    v2c = is_v2_tasks(a.tasks)
+    records, adm = admit_v2(records, sorted(tasks), a.variant, v2c, a.epochs)  # variant 0: on the full 96-task run
     records = [r for r in records if r["task_id"] in tasks]
+    admitted = {(r["model"], r["mode"]) for r in adm if r["admitted"]}
+    records, sec_records = split_family(records, models["registered"] if models else [])
     brows: list[dict] = []
     if a.baselines:
         with open(a.baselines, newline="") as f:
@@ -1060,7 +1375,7 @@ def main(argv=None) -> int:
     sens = None
     if a.sens_pertask:
         with open(a.sens_pertask, newline="") as f:
-            sens = [r for r in csv.DictReader(f) if r["task_id"] in tasks]
+            sens = [r for r in csv.DictReader(f) if r["task_id"] in tasks and (r["model"], r["mode"]) in admitted]
     prices = json.loads(Path(a.prices).read_text()) if a.prices else None
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -1070,6 +1385,9 @@ def main(argv=None) -> int:
     _write(out / "paired_diffs.csv", DIFF_COLS_V2, clustered_paired(records + base, clusters))
     _write(out / "baselines.csv", ["baseline", "n_tasks", "n_clusters", "mean_score", "ci_lo", "ci_hi", "boot_ci_lo", "boot_ci_hi"],
            baseline_summary(brows, clusters))
+    _write(out / "admission.csv", ["model", "mode", "n_expected", "n_present", "n_infra_errors", "n_model_errors",
+                                   "infra_error_rate", "admitted", "reason"], adm)
+    _write(out / "secondary_models.csv", SECONDARY_COLS, secondary_rows(sec_records, base, clusters))
     _write(out / "headroom.csv", ["model", "oneshot", "loadtest", "gain", "headroom_gain", "n_tasks"], headroom_rows(records))
     _write(out / "stability.csv", ["mode", "k", "stability"], stability_rows(records))
     _write(out / "dev_percentile.csv", ["model", "mode", "task_id", "epoch", "passed", "dev_percentile"],
@@ -1085,16 +1403,25 @@ def main(argv=None) -> int:
         subsets.append(("without_weak_oracle", set(tasks) - weak))
     L = ["# CapacityBench v2 report (the V2-V5 verdicts are computed in code by the registered decision rule)",
          f"Inference unit: slot cluster ({len(set(clusters.values()))} clusters over {len(tasks)} tasks); "
-         "primary intervals are t-intervals over cluster means; V2-V5 secondary intervals are slot-cluster bootstraps "
+         "primary intervals are t-intervals over cluster means; V2-V5 also print the exact slot-cluster sign-flip p "
          "(task-bootstrap intervals only in the CSV boot_* columns).",
+         "Registered family (max-T, Holm, V1, V6, V7, stability): "
+         + (", ".join(models["registered"]) if models and models["registered"] else "every model in the logs")
+         + "; secondary models (descriptive only, secondary_models.csv): "
+         + (", ".join(sorted({r["model"] for r in sec_records})) or "none"),
          f"Prompt variant: {a.variant}" + (" (v1-harness logs accepted: rehearsal only, not a v2 result)"
                                           if a.allow_v1_logs else ""),
          "Incomplete logs skipped (model, mode, status): "
-         + ("; ".join(f"{m} {md} {st}" for m, md, st in skipped) or "none"), ""]
+         + ("; ".join(f"{m} {md} {st}" for m, md, st in skipped) or "none"),
+         "Extra logs allowed (--allow-extra-log): " + (", ".join(sorted(a.allow_extra_log)) or "none"),
+         f"Admission (full coverage of {len(tasks)} tasks x {a.epochs} epochs; infrastructure errors <= {INFRA_ERROR_CAP:.0%}): "
+         + ("; ".join(f"{r['model']} {r['mode']} EXCLUDED ({r['reason']})" for r in adm if not r["admitted"]) or "all admitted")
+         + "; " + (", ".join(f"{r['model']} {r['mode']} {r['n_infra_errors']} infra / {r['n_model_errors']} model errors"
+                             for r in adm if r["n_infra_errors"] or r["n_model_errors"]) or "no errored samples"), ""]
     for r in rows:
         L.append(f"{r['model']} / {r['mode']}: n={r['n']} score={_fmt(r['mean_score'])} "
                  f"[{_fmt(r['score_ci_lo'])}, {_fmt(r['score_ci_hi'])}] pass={_fmt(r['pass_rate'])}")
-    metrics, ranking, maxt, strata = [], [], [], []
+    metrics, ranking, maxt, strata, pmaxt = [], [], [], [], []
     for name, keep in subsets:
         rec, bs, sr, se = _subset(records, base, srows, sens, keep)
         h = build_headlines(rec, bs, sr, clusters, se, v1_reps=a.reps, maxt_reps=a.reps, boot_reps=a.reps)
@@ -1103,12 +1430,14 @@ def main(argv=None) -> int:
         metrics += metric_rows(rec, clusters, name)
         ranking += [dict(subset=name, **r) for r in h.get("ranking", [])]
         maxt += [dict(subset=name, **r) for r in h.get("maxt", [])]
+        pmaxt += [dict(subset=name, **r) for r in h.get("pairwise_maxt", [])]
         strata += [dict(subset=name, **r) for r in h.get("v1_strata", [])]
     if not weak:
         L += ["", "Every task's oracle passes >= 4 of 5 held-out traces: the without-weak-oracle headlines equal the full ones."]
     _write(out / "metrics.csv", ["subset", "model", "mode", "metric", "n_tasks", "n_clusters", "value", "ci_lo", "ci_hi"], metrics)
     _write(out / "ranking.csv", ["subset", "mode", "model", "mean_score", "rank", "rank_lo", "rank_hi", "n_clusters"], ranking)
     _write(out / "maxt.csv", ["subset", "arm", "mode", "model", "n_clusters", "diff", "ci_lo", "ci_hi", "crit", "single_lo", "single_hi"], maxt)
+    _write(out / "pairwise_maxt.csv", ["subset", "mode", "model_a", "model_b", "n_clusters", "diff", "ci_lo", "ci_hi", "crit"], pmaxt)
     _write(out / "v1_strata.csv", ["subset", "stratum", "n", "rho", "used"], strata)
     (out / "report_output.txt").write_text("\n".join(L) + "\n")
     print("\n".join(L))

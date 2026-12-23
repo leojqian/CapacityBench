@@ -5,9 +5,9 @@ Two OpenAI-compatible endpoints, tool calling enabled, one H100 each, scale to z
 | served model name | HF repo @ revision | tool parser | endpoint class |
 |---|---|---|---|
 | `gpt-oss-20b` | `openai/gpt-oss-20b` @ `6cee5e81ee83917806bbde320786a8fb61efebee` | `openai` | `GptOss` |
-| `qwen3-30b-a3b` | `Qwen/Qwen3-30B-A3B-Instruct-2507-FP8` @ `5a5a776300a41aaa681dd7ff0106608ef2bc90db` | `hermes` | `Qwen3` |
+| `qwen3-30b-a3b` | `Qwen/Qwen3-30B-A3B-Instruct-2507-FP8` @ `5a5a776300a41aaa681dd7ff0106608ef2bc90db` (non-thinking) | `hermes` | `Qwen3` |
 
-vLLM 0.34.0, `--max-model-len 32768`, `min_containers=0`, `max_containers=2`, `scaledown_window=300 s`, `timeout=3600 s`.
+vLLM 0.34.0, `--max-model-len 65536` (32768 in v1; every v2 open-weight app serves 65536), `min_containers=0`, `max_containers=2`, `scaledown_window=300 s`, `timeout=3600 s`.
 gpt-oss-20b is a reasoning model: reasoning is returned in `reasoning`/`reasoning_content`, so give it a generous `max_tokens`
 (a 200-token cap can be consumed entirely by reasoning, leaving `content` empty).
 
@@ -49,7 +49,7 @@ openai-api/cbgptoss/gpt-oss-20b
 openai-api/cbqwen/qwen3-30b-a3b
 ```
 
-Suggested generation settings: `temperature=0.6`, `max_tokens=4096` or more for gpt-oss (reasoning); `max_connections` 8 or fewer per endpoint.
+Generation settings are the flags in `models.txt` (v1) and `models_v2.txt` (v2), not the server's; give gpt-oss at least 4096 `max_tokens` (reasoning). Keep `max_connections` at 8 or fewer per endpoint.
 
 ## Smoke test
 
@@ -66,7 +66,7 @@ modal app stop capacitybench-vllm      # or scripts/modal_teardown.sh
 ## gpt-oss-120b (separate app `capacitybench-vllm-big`, added after the freeze)
 
 `modal_serving/vllm_app_big.py`: `openai/gpt-oss-120b` @ `b5c939de8f754692c1647ca79fbf85e8c1e70f8a`, one H100, vLLM 0.34.0,
-`--max-model-len 32768 --gpu-memory-utilization 0.95 --max-num-batched-tokens 2048 --tool-call-parser openai --enable-auto-tool-choice`.
+`--max-model-len 65536` (32768 in v1) `--gpu-memory-utilization 0.95 --max-num-batched-tokens 2048 --tool-call-parser openai --enable-auto-tool-choice`.
 Deploy: `modal run modal_serving/vllm_app_big.py::prefetch` (about 18 min, once), then `modal deploy modal_serving/vllm_app_big.py`.
 Stop: `modal app stop capacitybench-vllm-big`. Inspect: `openai-api/cbgptoss120/gpt-oss-120b` with
 `CBGPTOSS120_BASE_URL` (`https://<workspace>--capacitybench-vllm-big-gptoss120-serve.us-east.modal.run/v1`) and `CBGPTOSS120_API_KEY`.
@@ -76,7 +76,7 @@ While the container is cold Modal answers 303; use a client that follows redirec
 
 `modal_serving/vllm_app_deepseek.py`: `deepseek-ai/DeepSeek-V4.1-Flash-1214` (MIT) @ `1589ebaad349c28fa53ee02584ff0b48c1728522`,
 served as `deepseek-v4.1-flash`. Four H200 (`gpu="H200:4"`, `--tensor-parallel-size 4`), 256 GiB container RAM (the recipe offloads
-about 23.6 GiB per rank to the CPU with `--engram-config '{"cpu_offload":true}'`), vLLM 0.35.0, `--max-model-len 32768`,
+about 23.6 GiB per rank to the CPU with `--engram-config '{"cpu_offload":true}'`), vLLM 0.35.0, `--max-model-len 65536`,
 `--tokenizer-mode deepseek_v41 --tool-call-parser deepseek_v41 --enable-auto-tool-choice --reasoning-parser deepseek_v41`,
 env `VLLM_USE_RUST_FRONTEND=1` and `VLLM_ENGINE_READY_TIMEOUT_S=3600`. `min_containers=0`, `max_containers=1`,
 `scaledown_window=300 s`, container `timeout=3600 s`, `web_server` startup timeout 3600 s (the first load of the ~511 GB checkpoint is long).
@@ -94,3 +94,7 @@ Inspect: `openai-api/cbdeepseek/deepseek-v4.1-flash` with `CBDEEPSEEK_BASE_URL` 
 Cost: 4 H200 at about $5 per GPU-hour (modal.com/pricing), so about $20 per hour of container time, billed while it is up
 (including the scaledown window and the first load). Run `scripts/modal_teardown.sh` and check `modal app list` afterwards.
 The prefetch runs on CPU and bills no GPU time.
+
+The v2 serving configuration of every open-weight model (vLLM version, GPU, tensor parallelism, quantisation,
+chat-template hash, parsers, context) is tabulated in `docs/v2/preregistration.md` section 10. `modal_serving/*.py`
+is frozen at the `frozen-v2` tag (AGENTS.md rule 10).

@@ -179,7 +179,8 @@ def test_regrade_and_sensitivity_gate_take_variant(tmp_path, monkeypatch):
     monkeypatch.chdir(_A.parent)
     monkeypatch.syspath_prepend(str(_A))
     hdr = types.SimpleNamespace(eval=types.SimpleNamespace(
-        task="capacitybench", task_file="capacitybench/inspect_task_v2.py",
+        task="capacitybench", task_file="capacitybench/inspect_task_v2.py", model="anthropic/claude-opus-5-5",
+        model_generate_config={"max_tokens": 16000, "temperature": 1.0, "reasoning_effort": "medium"},
         task_args={"variant": 1, "tasks_path": "data/v2/tasks.jsonl"}))
     monkeypatch.setattr(L, "list_eval_logs", lambda *a, **k: [types.SimpleNamespace(name="x/v1.eval")])
     monkeypatch.setattr(L, "read_eval_log", lambda *a, **k: hdr)
@@ -193,3 +194,76 @@ def test_regrade_and_sensitivity_gate_take_variant(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="past the gate"):
         robust_regrade.main(["--tasks", "data/v2/tasks.jsonl", "--logs", str(tmp_path), "--variant", "1",
                              "--out", str(tmp_path / "o.csv")])
+
+
+def _two_success_logs(monkeypatch):
+    import types
+    import inspect_ai.log as L
+    cfg = {"max_tokens": 16000, "temperature": 1.0, "reasoning_effort": "medium"}
+    hdr = types.SimpleNamespace(status="success", eval=types.SimpleNamespace(
+        task="capacitybench", task_file="capacitybench/inspect_task_v2.py", model="anthropic/claude-opus-5-5",
+        model_generate_config=cfg, task_args={"mode": "oneshot", "variant": 0, "tasks_path": "data/v2/tasks.jsonl"}))
+    monkeypatch.setattr(L, "list_eval_logs", lambda *a, **k: [types.SimpleNamespace(name=f"x/{n}")
+                                                              for n in ("first.eval", "rerun.eval")])
+    monkeypatch.setattr(L, "read_eval_log", lambda *a, **k: hdr)
+
+
+def test_regrade_and_sensitivity_refuse_a_second_success_log_unless_allowed(tmp_path, monkeypatch):
+    import sys
+    import types
+    monkeypatch.chdir(_A.parent)
+    monkeypatch.syspath_prepend(str(_A))
+    _two_success_logs(monkeypatch)
+    import sensitivity
+    for run in (lambda extra: robust_regrade.main(["--tasks", "data/v2/tasks.jsonl", "--logs", str(tmp_path),
+                                                   "--out", str(tmp_path / "o.csv")] + extra),
+                lambda extra: sensitivity.main([str(tmp_path), "--tasks", "data/v2/tasks.jsonl", "--shift-target",
+                                                "--deltas", "0", "45", "--out", str(tmp_path / "o")] + extra)):
+        with pytest.raises(SystemExit) as e:
+            run([])
+        assert "first.eval" in str(e.value.code) and "rerun.eval" in str(e.value.code)
+        monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(
+            load_samples=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("past the gate"))))
+        with pytest.raises(RuntimeError, match="past the gate"):
+            run(["--allow-extra-log", "rerun.eval"])
+        monkeypatch.delitem(sys.modules, "_logs")
+
+
+def _recs(model, ids, infra=0):
+    out = []
+    for i, t in enumerate(ids):
+        for e in (1, 2, 3):
+            bad = i < infra and e == 1
+            out.append(dict(model=model, mode="oneshot", task_id=t, epoch=e, score=0.0 if bad else 1.0, passed=not bad,
+                            errored=bad, error="error:RateLimitError" if bad else None, answer=None))
+    return out
+
+
+def test_regrade_and_sensitivity_drop_the_arms_v2_report_excludes(tmp_path, monkeypatch):
+    import sys
+    import types
+    monkeypatch.chdir(_A.parent)
+    monkeypatch.syspath_prepend(str(_A))
+    import v2_report
+    ids = sorted(v2_report._task_lines(_A.parent / "data/v2/tasks.jsonl"))
+    recs = _recs("anthropic/claude-opus-5-5", ids) + _recs("anthropic/claude-haiku-5-5", ids, infra=10)  # 10/288
+    tasks = {t: None for t in ids}
+    skipped: list = []
+    monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(load_samples=lambda *a, **k: list(recs)))
+    out = robust_regrade.read_log_answers(str(tmp_path), tasks, skipped,
+                                          admit=lambda r: v2_report.admit_v2(r, ids, 0, True)[0])
+    assert out == [] and {r["model"] for r in skipped} == {"anthropic/claude-opus-5-5"}
+    monkeypatch.setattr(v2_report, "require_v2_logs", lambda *a, **k: True)
+    seen = {}
+
+    def spy(records, task_ids, variant, v2_content, epochs=3):
+        seen.update(models={r["model"] for r in records}, n_ids=len(task_ids), variant=variant)
+        raise RuntimeError("admission called")
+    monkeypatch.setattr(v2_report, "admit_v2", spy)
+    import sensitivity
+    monkeypatch.setattr(sensitivity, "load_samples", lambda *a, **k: list(recs), raising=False)
+    monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(load_samples=lambda *a, **k: list(recs)))
+    with pytest.raises(RuntimeError, match="admission called"):
+        sensitivity.main([str(tmp_path), "--tasks", "data/v2/tasks.jsonl", "--shift-target", "--deltas", "0", "45",
+                          "--out", str(tmp_path / "o")])
+    assert seen == dict(models={"anthropic/claude-opus-5-5", "anthropic/claude-haiku-5-5"}, n_ids=96, variant=0)

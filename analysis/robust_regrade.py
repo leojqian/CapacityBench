@@ -19,7 +19,10 @@ Inputs (either or both):
 
 Usage:
   python analysis/robust_regrade.py --tasks data/v2/tasks.jsonl --baselines results/v2/search_baselines.csv \
-      [--logs logs/] [--n 50] [--workers 8] --out results/v2/robust.csv
+      [--logs logs/] [--n 50] [--workers 8] [--allow-extra-log FILE ...] --out results/v2/robust.csv
+On v2 content, the logs pass v2_report's checks (one successful log per (model, mode) unless named with
+--allow-extra-log, generate config against models_v2.txt) and only the (model, mode)s v2_report admits are
+re-graded (v2_report.admit_v2).
 """
 from __future__ import annotations
 
@@ -88,12 +91,14 @@ def read_baselines(path: str) -> list[dict]:
         return [dict(r) for r in rd]
 
 
-def read_log_answers(log_dir: str, tasks: dict[str, TaskSpec], skipped: list | None = None) -> list[dict]:
-    """Scored answers with a parseable config; the others (no answer, errored, invalid) go to `skipped`."""
+def read_log_answers(log_dir: str, tasks: dict[str, TaskSpec], skipped: list | None = None, admit=None) -> list[dict]:
+    """Scored answers with a parseable config; the others (no answer, errored, invalid) go to `skipped`.
+    `admit` (v2: v2_report.admit_v2) drops the (model, mode)s that v2_report excludes, before anything else."""
     import _logs  # lazy: needs inspect_ai
 
     out = []
-    for rec in _logs.load_samples(log_dir):
+    recs = _logs.load_samples(log_dir)
+    for rec in (admit(recs) if admit else recs):
         if rec["task_id"] not in tasks:
             continue
         try:
@@ -147,21 +152,32 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--limit", type=int, default=None, help="re-grade only the first N answers (smoke test)")
     ap.add_argument("--variant", type=int, default=0, help="prompt variant the logs must carry when --tasks is v2 content")
+    ap.add_argument("--allow-extra-log", action="append", default=[], metavar="FILE",
+                    help="v2: rerun log accepted as a second successful log of its (model, mode), as in v2_report")
+    ap.add_argument("--models-file", default=None, help="v2: models file the logs' generate configs must match "
+                                                        "(default models_v2.txt)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     if not (a.baselines or a.logs):
         ap.error("give --baselines and/or --logs")
     with open(a.tasks) as f:
         tasks = {t.task_id: t for t in (TaskSpec.model_validate_json(l) for l in f if l.strip())}
+    admit = None
     if a.logs:
         import v2_report  # lazy: heavy; refuses non-v2 logs when --tasks is a v2 task file
-        v2_report.require_v2_logs([a.logs], a.tasks, a.variant)
+        if v2_report.require_v2_logs([a.logs], a.tasks, a.variant, a.allow_extra_log, a.models_file):
+            def admit(recs):  # the (model, mode)s v2_report admits (shared rule), listed on stderr
+                kept, adm = v2_report.admit_v2(recs, list(tasks), a.variant, True)
+                for r in adm:
+                    if not r["admitted"]:
+                        print(f"excluded (admission): {r['model']} {r['mode']}: {r['reason']}", file=sys.stderr)
+                return kept
     rows: list[dict] = []
     skipped_answers: list = []
     if a.baselines:
         rows += [{"source": "baseline", **r} for r in read_baselines(a.baselines)]
     if a.logs:
-        rows += [{"source": "log", **r} for r in read_log_answers(a.logs, tasks, skipped_answers)]
+        rows += [{"source": "log", **r} for r in read_log_answers(a.logs, tasks, skipped_answers, admit)]
     rows = [r for r in rows if r["task_id"] in tasks]
     no_config = [r for r in rows if _row_config(r) is None]
     rows = [r for r in rows if _row_config(r) is not None][: a.limit]

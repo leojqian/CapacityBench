@@ -64,3 +64,36 @@ def test_trace_mismatch_raises():
     lg = NS(eval=NS(model="m", task_args={"mode": "oneshot"}, created="x"), samples=[s])
     with pytest.raises(L.report.TraceMismatch):
         L.samples_from_logs([lg])
+
+
+def test_a_retried_model_error_stands_and_a_retried_infra_error_does_not():
+    """--retry-on-error retries every sample error; a model error (context overflow) in an earlier attempt keeps
+    the sample errored and scored 0 (ruling R25), an infrastructure error does not."""
+    ctx = NS(message="BadRequestError: This model's maximum context length is 65536 tokens", traceback="")
+    infra = NS(message="APIConnectionError: Connection error.", traceback="")
+    a = _sample(1, 0.9, "won on retry")
+    a.error_retries = [infra, ctx]
+    b = _sample(2, 0.8, "fine")
+    b.error_retries = [infra]
+    c = _sample(3, 0.7, "never retried")
+    lg = NS(eval=NS(model="m", task_args={"mode": "oneshot"}, created="x"), samples=[a, b, c])
+    ra, rb, rc = L.samples_from_logs([lg])
+    assert ra["errored"] and ra["score"] == 0.0 and not ra["passed"] and ra["answer"] is None
+    assert ra["error"] == "error:context_length" and ra["retried_errors"] == ["error:APIConnectionError", "error:context_length"]
+    assert not rb["errored"] and rb["score"] == 0.8 and rb["retried_errors"] == ["error:APIConnectionError"]
+    assert rc["retried_errors"] == []
+
+
+def test_a_model_error_stands_when_the_final_retry_errors_with_an_infra_cause():
+    ctx = NS(message="BadRequestError: This model's maximum context length is 65536 tokens", traceback="")
+    s = _sample(1, 0.0, None, errored=True)
+    s.error = NS(message="TimeoutError: request timed out", traceback="")
+    s.error_retries = [ctx]
+    lg = NS(eval=NS(model="m", task_args={"mode": "oneshot"}, created="x"), samples=[s])
+    (r,) = L.samples_from_logs([lg])
+    assert r["errored"] and r["error"] == "error:context_length" and r["score"] == 0.0
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
+    import v2_report
+    (row,) = v2_report.admission_rows([dict(r, task_id="t1", epoch=1)], ["t1"], 1)
+    assert row["n_infra_errors"] == 0 and row["n_model_errors"] == 1 and row["admitted"]

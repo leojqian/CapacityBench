@@ -106,7 +106,9 @@ Each of these holds up the benchmark's validity. A "simplification" here quietly
       - `docs/v2/preregistration.md` itself (later changes go in its Deviations table)
       - the same `capacitybench/` files above, plus `capacitybench/{prompts_v2,inspect_task_v2,slots,search,analytic,oracle,generate}.py` (`search.py` and `analytic.py` import from `generate.py`)
       - `scripts/run_all.sh` (the registered run command)
-      - `analysis/{v2_report,sensitivity,robust_regrade,calibrate_v1}.py` and the modules they import: `analysis/{report,_logs,slack}.py`
+      - `modal_serving/*.py` (the open-weight serving apps: context, parsers, revisions, vLLM version)
+      - `analysis/{v2_report,sensitivity,robust_regrade,calibrate_v1,variant_compare}.py` and the modules they import: `analysis/{report,_logs,slack}.py`
+      - `data/v2/prices.json` (the dated price sheet passed to `v2_report --prices`)
 11. **Choose reserve swaps at G2 by baseline difficulty,** never by pilot-model scores, and never swap out a pilot task. The H5 model pair is named in `models.txt` before the freeze.
 12. **60 s warm-up.** Only requests arriving at t ≥ 0 are measured, and billing and idle spend count from t = 0. Unit tests pass `warmup_s=0`.
 13. **The oracle's mean cost uses full simulations only.** A trace that fail-fast cut short is re-simulated without fail-fast before its cost enters a mean.
