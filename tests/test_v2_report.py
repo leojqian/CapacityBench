@@ -264,3 +264,55 @@ def test_v1_skips_replicates_with_undefined_fixed_stratum():
         rows.append(dict(model="m", mode="oneshot", task_id=t, efficiency=0.5 + i / 100, slack_ms=15.0 if i == 0 else 0.0))
     v = v2.v1_stats(rows, clusters, reps=300, seed=1)
     assert v["fixed_strata"] == ["m|oneshot"] and v["skipped"] > 100
+
+
+def test_v3_secondary_interval_is_cluster_bootstrap_not_task_bootstrap():
+    # 6 clusters x 3 tasks; the within-cluster spread makes the task and cluster bootstraps differ
+    rng = np.random.default_rng(3)
+    clusters, recs, base = {}, [], []
+    for c in range(6):
+        shift = rng.normal(0, 0.3)
+        for k in range(3):
+            t = f"c{c}k{k}"
+            clusters[t] = f"s{c}"
+            recs.append(dict(model="anthropic/claude-opus-5-5", mode="loadtest", task_id=t, epoch=1,
+                             score=float(np.clip(0.6 + shift + rng.normal(0, 0.2), 0, 1)), passed=True, valid=True,
+                             errored=False, tightness=1.0, efficiency=1.0))
+            base.append(dict(model="baseline:plan_probe", mode="n/a", task_id=t, epoch=0,
+                             score=float(rng.uniform(0, 0.6))))
+    out = v2.build_headlines(recs, base, [], clusters, sens=None, v1_reps=50, maxt_reps=50, boot_reps=500)
+    (line,) = [x for x in out["lines"] if x.startswith("V3 anthropic/claude-opus-5-5 loadtest")]
+    a = v2.report.task_means(recs, "anthropic/claude-opus-5-5", "loadtest", "score")
+    b = v2.report.task_means(base, "baseline:plan_probe", "n/a", "score")
+    d = v2.paired_diff_dict(a, b)
+    _, lo, hi = v2.cluster_bootstrap_ci(d, clusters, reps=500)
+    assert f"secondary slot-cluster bootstrap CI [{lo:+.3f}, {hi:+.3f}]" in line
+    _, tlo, thi = v2.report.bootstrap_ci(list(d.values()))
+    assert (round(tlo, 3), round(thi, 3)) != (round(lo, 3), round(hi, 3))
+    assert "task-bootstrap" not in line
+
+
+def test_confirmatory_block_verdicts_and_holm():
+    # raw p 0.001, 0.002, 0.04, 0.30 -> Holm 0.004, 0.006, 0.08, 0.30
+    entries = {"V2": (0.30, 0.001), "V3": (-0.20, 0.002), "V4": (0.10, 0.04), "V5": (0.05, 0.30)}
+    text = "\n".join(v2.confirmatory_block(entries))
+    assert "WARNING" not in text
+    assert "V2: estimate=+0.300 raw p=0.0010 (one-sided) Holm p=0.0040 predicted > 0 verdict=confirmed" in text
+    assert "V3: estimate=-0.200 raw p=0.0020 (two-sided) Holm p=0.0060 predicted > 0 verdict=significant against prediction" in text
+    assert "V4: estimate=+0.100 raw p=0.0400 (two-sided) Holm p=0.0800 predicted > 0 verdict=not confirmed" in text
+    assert "V5: estimate=+0.050 raw p=0.3000 (two-sided) Holm p=0.3000 predicted > 0 verdict=not confirmed" in text
+
+
+def test_confirmatory_block_missing_input_never_runs_holm_on_fewer_than_four():
+    for missing in (None, (float("nan"), float("nan"))):
+        entries = {"V2": missing, "V3": (0.3, 0.001), "V4": (0.3, 0.001), "V5": (0.3, 0.001)}
+        text = "\n".join(v2.confirmatory_block(entries))
+        assert "WARNING: family incomplete (missing input: V2)" in text
+        assert "V2: missing input" in text
+        assert "verdict=confirmed" not in text and "Holm p=0" not in text
+        assert text.count("not evaluated (family incomplete)") == 3
+    # build_headlines with no sensitivity CSV: V2 is missing and the warning is printed
+    recs = [dict(model="m", mode="oneshot", task_id="a", epoch=1, score=1.0, passed=True, valid=True, errored=False,
+                 tightness=1.0, efficiency=1.0)]
+    out = v2.build_headlines(recs, [], [], {"a": "s0"}, sens=None)
+    assert any("WARNING: family incomplete" in x for x in out["lines"])

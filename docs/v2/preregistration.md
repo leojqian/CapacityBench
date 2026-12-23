@@ -27,14 +27,23 @@ TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl MODELS_FILE
 - **Cluster variable.** A task's cluster is `(slot_index − 200) % 24`, read from the accepted rows of `data/v2/generation_log.jsonl` (`capacitybench/slots.py`). It is never parsed from the task ID: two tasks (`burst-embed-small-t0.8-k1-a16`, `burst-embed-small-t0.8-k3-a16`) carry tightness 0.8 in their IDs but were generated for a tightness-0.6 slot, and they belong to that slot's cluster. All 96 tasks are in the log, giving 24 clusters of 4 tasks each.
 - **Estimator** (`analysis/v2_report.py`, `_cluster_t`). Epochs are averaged within each task first. For a paired comparison, the per-task difference is taken over the tasks both arms have; an incomplete run is paired over the tasks it has, never filled with zeros. Task values are averaged within each cluster, so every cluster counts once. The interval is a Student-t interval over the cluster means with df = (number of clusters) − 1, which is 23 with full data, and the p-value is the matching t-test p-value. Intervals are not clipped to [−1, 1] or [0, 1].
 - **Slot clustering is used whatever ICC is realised.** Testing for clustering first would itself be a data-dependent choice.
-- **Secondary intervals, as the code prints them:** a task-level percentile bootstrap (B = 2000, seed 0) next to every slot-cluster t interval in the V3–V5 lines, `summary.csv`, `paired_diffs.csv` and `baselines.csv`. It ignores the clustering and is kept for continuity with v1 only. The audit's simulation puts its coverage at about 0.85 at ICC 0.25 (`docs/research/2026-12-22-methodology-audit/notes/statistics_and_power.md` §2). The code uses a slot-cluster bootstrap (clusters resampled with replacement, B = 2000, seed 0) for the V1 interval, the max-T intervals and the rank intervals. `interaction_v2` also returns one for V2 (field `boot`), but the report line does not print it.
+- **Secondary intervals.** The secondary interval is a slot-cluster percentile bootstrap (`cluster_bootstrap_ci`): clusters are resampled with replacement, with B = `--reps` (default 2000) and seed 0. It is printed next to the t interval on the V2, V3, V4 and V5 report lines. The code uses the same bootstrap for the V1 interval, the max-T intervals and the rank intervals.
+- **The task-level percentile bootstrap** stays only in the CSV `boot_*` columns (`summary.csv`, `paired_diffs.csv`, `baselines.csv`), for continuity with v1. It ignores the clustering: the audit's simulation puts its coverage at about 0.85 at ICC 0.25 (`docs/research/2026-12-22-methodology-audit/notes/statistics_and_power.md` §2).
 - **"96 tasks"** is reported as "96 tasks in 24 slot clusters" everywhere.
 
 ## 3. Confirmatory hypotheses
 
 The family is V2, V3, V4 and V5, with Holm's step-down correction across these four (`report.holm`) at a family-wise α of 0.05. All four run on all 96 tasks, with errored samples scoring 0 (section 7). Every comparison is paired by task. All intervals are 95%.
 
-**Decision rule.** Take the four p-values from the report lines named below: V2's one-sided p, and V3–V5's two-sided p. Holm-adjust them. A hypothesis is **confirmed** when its adjusted p is below 0.05 and its point estimate has the predicted sign. A result with adjusted p below 0.05 and the opposite sign is reported as significant against the prediction. Any other result is "not confirmed", and its interval is reported. Apart from V2's TOST, no result is read as evidence of equivalence.
+**Decision rule.** `v2_report` applies the rule itself and prints the verdicts in its "Confirmatory family (Holm across V2-V5)" block (`confirmatory_block`). Nothing is adjusted by hand.
+- **Inputs:** the four p-values, as registered. V2 uses its one-sided p; V3–V5 use their two-sided p.
+- **Adjustment:** Holm (`report.holm`) across the four.
+- **Verdicts:**
+  - **confirmed:** adjusted p below 0.05 and the point estimate has the predicted sign;
+  - **significant against prediction:** adjusted p below 0.05 and the opposite sign;
+  - **not confirmed:** any other result; its interval is reported.
+- **Missing input.** If any of the four has no input (for example, no sensitivity file for V2), the block prints that hypothesis as "missing input" and warns that the family is incomplete. It then computes no adjusted p and issues no verdict, so Holm never runs over fewer than four.
+- Apart from V2's TOST, no result is read as evidence of equivalence.
 
 | | Estimand: slot-cluster mean of the per-task difference | Prediction | p-value used | Report line |
 |---|---|---|---|---|
@@ -158,6 +167,7 @@ None of these is confirmatory. All are reported whatever they show, on all 96 ta
 - An errored or unscored sample is an invalid answer scoring 0, with no retry (v1 ruling R25). An off-grid answer is invalid and scores 0; it is never rounded.
 - The loader skips a log that did not finish (status not `success`) and lists it. That model and mode are re-run with the same command. For a given (model, mode, task, epoch), the later log wins.
 - Pilot or smoke-test logs never go in `logs-v2`.
+- Each prompt variant's logs go in their own directory, one per variant (`logs-v2-variant1`, `logs-v2-variant2`).
 
 ## 8. Analysis commands
 
@@ -178,8 +188,8 @@ python analysis/v2_report.py logs-v2 --tasks data/v2/tasks.jsonl \
   - if the `--sens-pertask` file is missing, V2 prints "n/a".
 
   The command is what fixes the analysis.
-- The confirmatory lines are in `results/v2/report/report_output.txt` under "Headlines: all (96 tasks)".
-- The weak-oracle sensitivity is under "Headlines: without_weak_oracle (91 tasks)".
+- The confirmatory lines and the "Confirmatory family (Holm across V2-V5)" block are in `results/v2/report/report_output.txt`, under "Headlines: all (96 tasks)".
+- The weak-oracle sensitivity, with its own block, is under "Headlines: without_weak_oracle (91 tasks)".
 
 Prompt-variant sensitivity (section 6.2). Each variant run is one `inspect eval` per model line of `models_v2.txt` and mode:
 

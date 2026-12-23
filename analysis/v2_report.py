@@ -12,8 +12,9 @@ placeholders; the hypothesis wording is finalized later).
 
 Inference unit = slot cluster. Epochs, baseline reps and the replicate tasks of a slot are averaged
 (cluster means first) and the interval is a t-interval over the clusters (df = n_clusters - 1). Without
---slots every task is its own cluster (the v1 design). The task-level percentile bootstrap is kept as a
-secondary column. A task missing from the cluster map is its own cluster; nothing is dropped.
+--slots every task is its own cluster (the v1 design). The V2-V5 lines show a slot-cluster bootstrap as
+the secondary interval; the task-level percentile bootstrap stays only in the CSV boot_* columns. A task
+missing from the cluster map is its own cluster; nothing is dropped.
 """
 from __future__ import annotations
 
@@ -306,7 +307,8 @@ def tost(diffs_by_task: dict[str, float], clusters: dict[str, str], margin: floa
     return p, bool(p < 0.05)
 
 
-def interaction_v2(a0: dict, b0: dict, a45: dict, b45: dict, clusters: dict[str, str], alpha: float = 0.05) -> dict:
+def interaction_v2(a0: dict, b0: dict, a45: dict, b45: dict, clusters: dict[str, str], alpha: float = 0.05,
+                   reps: int = report.N_BOOT) -> dict:
     """V2 interaction: gap(delta 0) - gap(delta 45) with gap = a - b (Opus - Haiku), over the tasks
     that have all four scores (feasible at both deltas). Slot-cluster t-interval; the predicted sign is > 0."""
     shared = sorted(set(a0) & set(b0) & set(a45) & set(b45))
@@ -318,7 +320,7 @@ def interaction_v2(a0: dict, b0: dict, a45: dict, b45: dict, clusters: dict[str,
     tp, tr = tost(g45, clusters) if shared else (float("nan"), False)
     return dict(n_tasks=len(shared), n_clusters=g, gap0=_mean(g0), gap45=_mean(g45), diff=m, ci_lo=lo, ci_hi=hi,
                 p_two_sided=p, p_one_sided=p1, tost_p=tp, tost_equivalent=tr,
-                boot=cluster_bootstrap_ci(d, clusters, alpha) if shared else (float("nan"),) * 3,
+                boot=cluster_bootstrap_ci(d, clusters, alpha, reps=reps) if shared else (float("nan"),) * 3,
                 gap45_ci=cluster_t_ci(g45, clusters, alpha) if shared else (float("nan"),) * 3)
 
 
@@ -596,14 +598,45 @@ def _fmt3(x) -> str:
     return "nan" if x is None or (isinstance(x, float) and math.isnan(x)) else f"{x:+.3f}"
 
 
-def _paired_line(label, a: dict, b: dict, clusters: dict[str, str]) -> str:
+def _paired_line(label, a: dict, b: dict, clusters: dict[str, str], reps: int = report.N_BOOT):
+    """(report line, estimate, two-sided p); the secondary interval is the slot-cluster bootstrap."""
     d = paired_diff_dict(a, b)
     if not d:
-        return f"{label}: n/a (no shared tasks)"
+        return f"{label}: n/a (no shared tasks)", float("nan"), float("nan")
     m, lo, hi, p, g = _cluster_t(d, clusters)
-    _, blo, bhi = report.bootstrap_ci(list(d.values()))
+    _, blo, bhi = cluster_bootstrap_ci(d, clusters, reps=reps)
     return (f"{label}: diff={m:+.3f} slot-cluster t CI [{_fmt3(lo)}, {_fmt3(hi)}] p={p:.3f} (two-sided) "
-            f"n_tasks={len(d)} n_clusters={g}; secondary task-bootstrap CI [{blo:+.3f}, {bhi:+.3f}]")
+            f"n_tasks={len(d)} n_clusters={g}; secondary slot-cluster bootstrap CI [{_fmt3(blo)}, {_fmt3(bhi)}]"), m, p
+
+
+CONFIRMATORY = (("V2", "one-sided"), ("V3", "two-sided"), ("V4", "two-sided"), ("V5", "two-sided"))  # all predicted > 0
+
+
+def confirmatory_block(entries: dict, alpha: float = 0.05) -> list[str]:
+    """Holm across V2-V5 as pre-registered. `entries` maps V2..V5 to (estimate, raw p) or None (missing input).
+    Confirmed: Holm-adjusted p < alpha and estimate > 0; significant against prediction: adjusted p < alpha and
+    estimate < 0; otherwise not confirmed. Holm is never run over fewer than four: an incomplete family gets a
+    warning and no adjusted p or verdict."""
+    ok = {h: e for h, e in entries.items() if e is not None and not any(math.isnan(x) for x in e)}
+    complete = all(h in ok for h, _ in CONFIRMATORY)
+    adj = dict(zip([h for h, _ in CONFIRMATORY], report.holm([ok[h][1] for h, _ in CONFIRMATORY]))) if complete else {}
+    L = ["Confirmatory family (Holm across V2-V5; predicted sign > 0 for all four):"]
+    if not complete:
+        L.append("WARNING: family incomplete (missing input: " + ", ".join(h for h, _ in CONFIRMATORY if h not in ok)
+                 + "); Holm not computed and no verdicts issued.")
+    for h, side in CONFIRMATORY:
+        if h not in ok:
+            L.append(f"  {h}: missing input")
+            continue
+        est, p = ok[h]
+        if not complete:
+            L.append(f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p=n/a verdict=not evaluated (family incomplete)")
+            continue
+        a = adj[h]
+        verdict = ("confirmed" if a < alpha and est > 0 else
+                   "significant against prediction" if a < alpha and est < 0 else "not confirmed")
+        L.append(f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p={a:.4f} predicted > 0 verdict={verdict}")
+    return L
 
 
 def _model_series(llm, model, mode):
@@ -612,7 +645,7 @@ def _model_series(llm, model, mode):
 
 def build_headlines(records: list[dict], base_records: list[dict], slack_rows: list[dict],
                     clusters: dict[str, str], sens: list[dict] | None, v1_reps: int = report.N_BOOT,
-                    maxt_reps: int = report.N_BOOT) -> dict:
+                    maxt_reps: int = report.N_BOOT, boot_reps: int = report.N_BOOT) -> dict:
     """The V1-V8 lines plus the tables behind them (ranking, max-T, V1 strata, stability) for one task subset."""
     llm = [r for r in records if not r["model"].startswith("baseline:")]
     models = sorted({r["model"] for r in llm})
@@ -621,6 +654,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     haiku = report._match(models, report.DEFAULT_H5[1])
     L: list[str] = []
     tables: dict = {}
+    confirm: dict = {"V2": None, "V3": None, "V4": None, "V5": None}  # (estimate, registered p) per hypothesis
 
     # V1 (exploratory)
     v1 = v1_stats(slack_rows, clusters, reps=v1_reps)
@@ -644,7 +678,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
                         if r["model"] == model and r["mode"] == mode and abs(float(r["delta_ms"]) - d) < 1e-9
                         and r.get("block", "pre-registered") == "pre-registered"}
             a0, b0, a45, b45 = ser(opus, 0.0), ser(haiku, 0.0), ser(opus, 45.0), ser(haiku, 45.0)
-            res = interaction_v2(a0, b0, a45, b45, clusters)
+            res = interaction_v2(a0, b0, a45, b45, clusters, reps=boot_reps)
             tag = "primary" if mode == "oneshot" else "secondary"
             if res["n_tasks"] == 0:
                 L.append(f"V2 {mode} ({tag}): n/a (no tasks feasible at both deltas)")
@@ -652,7 +686,10 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
             L.append(f"V2 {mode} ({tag}) interaction gap(0)-gap(45) [{opus} - {haiku}]: diff={res['diff']:+.3f} "
                      f"slot-cluster t CI [{_fmt3(res['ci_lo'])}, {_fmt3(res['ci_hi'])}] one-sided p (predicted > 0)={res['p_one_sided']:.3f} "
                      f"gap0={res['gap0']:+.3f} gap45={res['gap45']:+.3f} n_tasks={res['n_tasks']} n_clusters={res['n_clusters']}; "
+                     f"secondary slot-cluster bootstrap CI [{_fmt3(res['boot'][1])}, {_fmt3(res['boot'][2])}]; "
                      f"TOST gap45 within +-0.10: p={res['tost_p']:.3f} equivalent={res['tost_equivalent']}")
+            if mode == "oneshot":
+                confirm["V2"] = (res["diff"], res["p_one_sided"])
     else:
         L.append("V2 interaction gap(0)-gap(45): n/a (no per-task sensitivity CSV or Opus/Haiku not both present)")
 
@@ -662,7 +699,10 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
                                   ("V4", "oneshot", "queueing_v2", "")):
         bs = report.task_means(base_records, f"baseline:{arm}", "n/a", "score")
         if opus and bs and report.task_means(llm, opus, mode, "score"):
-            L.append(_paired_line(f"{tag} {opus} {mode} - {arm}{extra}", _model_series(llm, opus, mode), bs, clusters))
+            line, est, p = _paired_line(f"{tag} {opus} {mode} - {arm}{extra}", _model_series(llm, opus, mode), bs, clusters,
+                                        reps=boot_reps)
+            L.append(line)
+            confirm[tag] = (est, p)
         else:
             L.append(f"{tag} {opus or 'Opus 5.5'} {mode} - {arm}: n/a (no v2 logs or no {arm} baseline rows)")
         mx_models = sorted({r["model"] for r in llm if r["mode"] == mode})
@@ -677,10 +717,14 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
 
     # V5
     if opus and haiku and om and opus in om and haiku in om:
-        L.append(_paired_line(f"V5 oneshot {opus} - {haiku}", _model_series(llm, opus, "oneshot"),
-                              _model_series(llm, haiku, "oneshot"), clusters))
+        line, est, p = _paired_line(f"V5 oneshot {opus} - {haiku}", _model_series(llm, opus, "oneshot"),
+                                    _model_series(llm, haiku, "oneshot"), clusters, reps=boot_reps)
+        L.append(line)
+        confirm["V5"] = (est, p)
     else:
         L.append("V5 Opus - Haiku oneshot: n/a (no v2 logs)")
+
+    L += confirmatory_block(confirm)
 
     # V6
     hr = headroom_rows(llm)
@@ -801,7 +845,8 @@ def main(argv=None) -> int:
     ap.add_argument("--slots", default=None, help="data/v2/generation_log.jsonl: slot clusters (default: every task its own cluster)")
     ap.add_argument("--sens-pertask", default=None, help="per-task sensitivity CSV written by sensitivity.py (pertask*.csv), for V2")
     ap.add_argument("--prices", default=None, help='JSON {model: {"input_per_mtok": x, "output_per_mtok": y}}; dollars only if given')
-    ap.add_argument("--reps", type=int, default=report.N_BOOT, help="bootstrap replicates (V1 CI, max-T, rank intervals)")
+    ap.add_argument("--reps", type=int, default=report.N_BOOT,
+                    help="bootstrap replicates (V1 CI, V2-V5 cluster-bootstrap CIs, max-T, rank intervals)")
     a = ap.parse_args(argv)
     if a.workers > slack.MAX_WORKERS:
         ap.error(f"at most {slack.MAX_WORKERS} workers (shared machine)")
@@ -853,14 +898,15 @@ def main(argv=None) -> int:
         subsets.append(("without_weak_oracle", set(tasks) - weak))
     L = ["# CapacityBench v2 report (verdict lines are named placeholders; wording finalized later)",
          f"Inference unit: slot cluster ({len(set(clusters.values()))} clusters over {len(tasks)} tasks); "
-         "primary intervals are t-intervals over cluster means, task-bootstrap intervals are secondary.", ""]
+         "primary intervals are t-intervals over cluster means; V2-V5 secondary intervals are slot-cluster bootstraps "
+         "(task-bootstrap intervals only in the CSV boot_* columns).", ""]
     for r in rows:
         L.append(f"{r['model']} / {r['mode']}: n={r['n']} score={_fmt(r['mean_score'])} "
                  f"[{_fmt(r['score_ci_lo'])}, {_fmt(r['score_ci_hi'])}] pass={_fmt(r['pass_rate'])}")
     metrics, ranking, maxt, strata = [], [], [], []
     for name, keep in subsets:
         rec, bs, sr, se = _subset(records, base, srows, sens, keep)
-        h = build_headlines(rec, bs, sr, clusters, se, v1_reps=a.reps, maxt_reps=a.reps)
+        h = build_headlines(rec, bs, sr, clusters, se, v1_reps=a.reps, maxt_reps=a.reps, boot_reps=a.reps)
         L += ["", f"## Headlines: {name} ({len(keep)} tasks)" + ("" if name == "all" else
               f"; excluded {len(weak)} tasks whose oracle passes < 4 of 5 held-out traces: {', '.join(sorted(weak))}")] + h["lines"]
         metrics += metric_rows(rec, clusters, name)
