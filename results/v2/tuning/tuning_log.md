@@ -417,3 +417,36 @@ Off-template counts by scenario (of 32 each):
 - Round 6 was launched (16:50) before the coordinator's hold; it ran to completion on local CPU only.
 
 **Decision.** This is the last round under the cap; no further full rounds. The owner chose realism option 2 (generator fix) on 2026-12-23, so the round-6 generator becomes the labelled stress stratum (see the realism section below).
+
+## Realism fix (owner option 2, 2026-12-23)
+
+Source: `docs/research/2026-12-23-traffic-realism-validation/report.md`. No tuning rounds are run here: the latency profiles will be re-based on measured Modal curves (lane D), and targets are calibrated from them. Sim, grade, oracle, schema and traffic.py are unchanged; every change below is in the generator (`V2Params(realistic=True)`, the new `PARAMS`) or the v2 task text.
+
+- **Ruling 1: idle gaps ≥ 12 s only on low-rate on/off traffic** — realistic bursts are on/off traffic with peak log-U[1, 9] req/s; no real window at ≥ 10 req/s has a gap ≥ 12 s (0 of 293). The first burst starts in the warm-up and the reference is warm (arm B, kept because round 6 supported it). Gaps come from the keep-alive bands weighted 60/30/10 ([10, 10+C], [60, 60+C], [180+C, 260]), so gaps ≥ 12 s have a median of ~20–25 s (real 1–10 req/s: 25 s) — *cost if wrong:* every burst task becomes a single-container keep-alive task, which helps `template_probe`.
+- **Ruling 2: steady traffic at ≥ 10 req/s is a two-level modulated Poisson process** — the level sojourn is exponential with a 10 s mean, the contrast a = √(k/λ) with k ~ U[0.5, 0.9] (cap 0.6), and the peak equals the drawn top rate. TrafficSpec has no renewal or Cox kind and traffic.py and schema are frozen, so the process is encoded as `kind="burst"` windows (about 30 per trace) and rendered honestly as rate windows. Below 10 req/s steady stays Poisson (inside the real 1–10 envelope) — *cost if wrong:* inter-arrival CV stays ~1.0, below the real p5 of 1.11, because sub-second clustering cannot be expressed with integer-second windows; IDC at 1, 10 and 60 s, peak and min ratios and lag-1 are inside. The scenario is still named "steady" while the rendered traffic kind is "burst".
+- **Ruling 3: diurnal keeps its cosine form, with the within-window swing limited** (option "limit the swing", not "rename to ramp") — at ≥ 10 req/s the amplitude is A = min(0.2, √(2(I − 1)/(60 × mean))) with a target IDC-60 of I ~ U[6, 16], so peak-60s/mean ≤ ~1.2 (real p95 1.21). Below 10 req/s the low-rate swing is unchanged. The rendered formula and the base and peak are exact — *cost if wrong:* the trough and scale-down mechanism of diurnal tasks is gone at realistic rates.
+- **Ruling 4: realistic peaks ≤ 90 req/s (`rate_cap_rps` 90); the round-6 generator is the labelled stress stratum (`STRESS`)** — size 0 in the confirmatory 96. An optional separate stress set (suggested namespace `v2s`, 12 tasks, one per scenario × profile at tightness 1.0) is reported separately and is not confirmatory. The label is the namespace in the task ID, so schema is untouched — *cost if wrong:* the stress results that show the high-rate decisions are not in the confirmatory set.
+- **Ruling 5: the v2 task text states "Cold-start times are for a deployment that uses no GPU memory snapshots."** under the GPU table. The v1 semantics text's "300 s horizon" now renders the task's own horizon (600 s for v2b) — *cost if wrong:* none known; v1 rendering is byte-identical (snapshot test).
+- **Ruling 6: Modal list prices; no spot multipliers** (`spot_frac` 0) — *cost if wrong:* GPU choice varies less, so T4's oracle share (already 0.03 in round 6) may stay below 0.15.
+- **Ruling 7: `capacitybench/realism.py` computes layers 1 and 5 on dev traces** against `data/v2/realism_reference.json`. That file holds the pooled real p5/median/p95 per rate class, parsed from the notes (600-s windows), with the notes' sha256 pinned by a test; derived numbers only. Layers 3 and 4 stay as documented scripts that need the downloaded traces, and are not in pytest — *cost if wrong:* the reference numbers are rounded to 2–3 significant figures, so a window on the band edge can flip.
+
+### Smoke draw (realism envelopes only; `devr1`, seed 903, 96 tasks = 48 cells × 2, no oracle)
+
+Rate classes: < 1: 14, 1–10: 30, 10–100: 52, > 100: 0. Layer-5 labels: 96/96 realistic.
+
+| class / shape | n | statistics with ≥ 0.80 of windows inside the real p5–p95 | below 0.80 |
+|---|---|---|---|
+| 10–100 steady | 28 | 13/14 | iat_cv 0.00 (the integer-second limit above) |
+| 10–100 diurnal | 24 | 13/14 | iat_cv 0.00 |
+| 1–10 burst | 20 | 11/14 | share_ge12 0.20, n_ge12 0.50, idle_ge12_frac 0.70 |
+| 1–10 diurnal | 6 | 14/14 | – |
+| 1–10 steady | 4 | 11/14 | peak1, peak60, trough60 0.75 |
+| < 1 burst | 12 | 9/14 | iat_cv 0.58, idc_10 0.33, idc_60 0.00, peak1 0.25, lag1 0.25 |
+| < 1 diurnal | 2 | 11/14 | peak1, peak10 0.00; trough60 0.50 |
+
+The stress generator for comparison (`devr2`, `STRESS`, 48 tasks): 28 extrapolated (> 87 req/s), 6 stress (gaps at ≥ 10 req/s), 2 time-compressed, 12 realistic. Its 10–100 bursts are inside on 0/14 statistics.
+
+**Reading.**
+- At 10–100 req/s, where all three shapes were outside, steady and diurnal are now inside on every statistic except inter-arrival CV.
+- The remaining misses are in the low-rate on/off bursts: they carry more long gaps than real 1–10 req/s windows, and their IDC at < 1 req/s is lower than real.
+- Both are calibration of the on/off gap and duration mix. Left for the profile re-base, since the targets depend on it.

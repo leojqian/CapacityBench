@@ -75,6 +75,13 @@ _RULES_NEW_LINE = ("- efficiency = min(1, oracle_cost / your_cost), where oracle
 assert _RULES_OLD_LINE in v1.RULES, "v1.RULES changed: the D2 replacement line no longer matches"
 RULES_V2 = v1.RULES.replace(_RULES_OLD_LINE, _RULES_NEW_LINE)
 
+# Realism ruling 5: cold starts are for a deployment without GPU memory snapshots; say so where they are shown.
+NO_SNAPSHOTS = "Cold-start times are for a deployment that uses no GPU memory snapshots."
+# v1.SEMANTICS hard-codes the 300 s horizon; v2b traces are 600 s, so v2 states the task's own horizon.
+_HORIZON_OLD = "the 300 s horizon"
+assert _HORIZON_OLD in v1.SEMANTICS, "v1.SEMANTICS changed: the horizon replacement no longer matches"
+SEMANTICS_V2 = v1.SEMANTICS.replace(_HORIZON_OLD, "the {horizon_s} s horizon")
+
 # Everything after the first line of v1's OUTPUT (the JSON template and the optional-fields note) is reused as is.
 _OUTPUT_TAIL = v1.OUTPUT.split("\n", 1)[1]
 
@@ -91,12 +98,12 @@ def render(
     parts = [
         _INTRO[variant],
         f"Endpoint profile: {task.profile}. Scenario: {task.scenario}.",
-        "GPU options:\n" + v1._gpu_table(task),
+        "GPU options:\n" + v1._gpu_table(task) + "\n" + NO_SNAPSHOTS,
         v1._traffic(task),
         f"Targets (per trace): p95 latency <= {tg.p95_ms:g} ms; served fraction >= {tg.served_frac:g}; "
         f"idle spend <= ${tg.idle_budget_usd:g}.",
         "Allowed values (the grid; anything else is invalid):\n" + v1._grid(task),
-        v1.SEMANTICS.format(timeout_ms=task.timeout_ms),
+        SEMANTICS_V2.format(timeout_ms=task.timeout_ms, horizon_s=task.traffic.horizon_s),
         RULES_V2,
         tools,
         _OUTPUT_HEAD[variant] + "\n" + _OUTPUT_TAIL,
