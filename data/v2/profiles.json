@@ -7,15 +7,7 @@
       "embed-large",
       "rerank-xl"
     ],
-    "price_multipliers": [
-      0.5,
-      0.6,
-      0.7,
-      0.8,
-      0.9,
-      1.0
-    ],
-    "price_note": "price_per_s values here are base prices; each v2b task multiplies each GPU's base price by a factor drawn from price_multipliers (spot-style) and stores round(base x m, 6)",
+    "price_note": "price_per_s values are Modal list prices; v2b tasks use them unchanged (no price multipliers: Modal has no counterpart)",
     "profiles_note": "embed-small and rerank-large are copied unchanged from data/profiles.json (latency tables synthetic in both; only embed-small cold starts were measured on Modal). embed-large and rerank-xl are synthetic: every latency and cold start is a source value times the recorded scale factor, nothing is measured"
   },
   "embed-small": {

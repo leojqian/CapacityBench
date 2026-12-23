@@ -450,3 +450,18 @@ The stress generator for comparison (`devr2`, `STRESS`, 48 tasks): 28 extrapolat
 - At 10–100 req/s, where all three shapes were outside, steady and diurnal are now inside on every statistic except inter-arrival CV.
 - The remaining misses are in the low-rate on/off bursts: they carry more long gaps than real 1–10 req/s windows, and their IDC at < 1 req/s is lower than real.
 - Both are calibration of the on/off gap and duration mix. Left for the profile re-base, since the targets depend on it.
+
+### Profile design hooks (owner-approved design, 2026-12-23)
+
+This is generator plumbing only. The measured profiles (rerank-std, rerank-deep, six GPUs) come from lane D, so `PROFILES_V2` and `data/v2/profiles.json` keep the four current profiles until then. Tests use stub six-GPU profiles.
+
+- **max_containers grid** `V2_MAX_CONTAINERS = (4, 8, 16, 32)`. It is set per task via `ConfigSpace(max_containers=...)`; schema is untouched.
+- **GPU menu**: whatever GPUs the profile lists. The sampler, reference family and render code have no hard-coded GPU names.
+- **Spot multipliers removed entirely**: `price_multipliers`, `apply_price_multipliers` and `V2Params.spot_frac`, plus the `_meta` entries in `data/v2/profiles.json`. The sampler draws no price numbers any more, so its RNG stream differs from the one rounds 1–6 used. Those rounds' outputs stay committed with their git heads.
+- **`PROFILE_SETTINGS`**:
+  - embed-small: `label: easy`.
+  - rerank-std: rates 5–40 req/s; p95 menu 200/350/500 ms.
+  - rerank-deep: rates 2–10 req/s; p95 menu 500/750/1000 ms.
+  - `nonblocking_overhead_ms` is 0 until measured.
+- **Ruling: the rate range bounds the top (peak) rate of every draw.** The high branch is log-uniform on [lo, hi]. The low-rate branch is clipped into [lo, hi]. Burst peaks are log-uniform on the overlap with the on/off range [1, 9] — *why:* traffic stays inside the stated qps — *cost if wrong:* if the range was meant as the mean rate, steady and diurnal means sit up to ~20% below it.
+- **Ruling: the p95 target is the menu value nearest the reference-calibrated end-to-end target** (tightness × reference p95, plus the non-blocking overhead), with ties going to the looser value. The stored (simulated) target is that value minus the overhead; render() shows the end-to-end value — *why:* tightness keeps its order while the agent sees round, realistic SLOs — *cost if wrong:* 4 tightness levels fall onto 3 menu values, and a calibrated target that snaps down can be infeasible. Acceptance rejects those, which costs substitutions.

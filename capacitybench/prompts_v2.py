@@ -87,20 +87,26 @@ _OUTPUT_TAIL = v1.OUTPUT.split("\n", 1)[1]
 
 
 def render(
-    task: TaskSpec, mode: Literal["oneshot", "loadtest"], budget: int, variant: int = 0
+    task: TaskSpec, mode: Literal["oneshot", "loadtest"], budget: int, variant: int = 0, *, settings: dict | None = None
 ) -> str:
+    """`settings` defaults to the profile's generator settings; the p95 target shown is end-to-end (the simulated
+    target plus the profile's non-blocking per-call overhead, 0 when it has none)."""
     if variant not in VARIANTS:
         raise ValueError(f"variant must be one of {VARIANTS}, got {variant!r}")
     if mode not in ("oneshot", "loadtest"):
         raise ValueError(f"mode must be 'oneshot' or 'loadtest', got {mode!r}")
     tg = task.targets
+    from capacitybench import generate_v2 as g2  # lazy: generate_v2 is the generator, not a prompt dependency
+
+    over = float((g2.profile_settings(task.profile) if settings is None else settings).get("nonblocking_overhead_ms", 0))
+    p95_shown = round(tg.p95_ms + over, 1) if over else tg.p95_ms
     tools = (_TOOLS_LOADTEST if mode == "loadtest" else _TOOLS_ONESHOT)[variant].format(budget=budget)
     parts = [
         _INTRO[variant],
         f"Endpoint profile: {task.profile}. Scenario: {task.scenario}.",
         "GPU options:\n" + v1._gpu_table(task) + "\n" + NO_SNAPSHOTS,
         v1._traffic(task),
-        f"Targets (per trace): p95 latency <= {tg.p95_ms:g} ms; served fraction >= {tg.served_frac:g}; "
+        f"Targets (per trace): p95 latency <= {p95_shown:g} ms; served fraction >= {tg.served_frac:g}; "
         f"idle spend <= ${tg.idle_budget_usd:g}.",
         "Allowed values (the grid; anything else is invalid):\n" + v1._grid(task),
         SEMANTICS_V2.format(timeout_ms=task.timeout_ms, horizon_s=task.traffic.horizon_s),

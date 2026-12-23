@@ -63,5 +63,7 @@ def test_v2_profiles_satisfy_lower_bound_precondition():
             assert float(f"{g.price_per_s:.6f}") == g.price_per_s
 
 
-def test_price_multipliers():
-    assert g2.price_multipliers() == (0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
+def test_no_price_multipliers_in_profiles():
+    import json
+    meta = json.loads(g2.V2_PROFILES_PATH.read_text())["_meta"]
+    assert "price_multipliers" not in meta and "spot" not in meta.get("price_note", "")

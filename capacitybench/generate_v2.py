@@ -37,13 +37,35 @@ PROFILES_V2 = ("embed-small", "rerank-large", "embed-large", "rerank-xl")
 
 @functools.lru_cache(maxsize=1)
 def load_v2_profiles() -> dict[str, dict[str, GpuOption]]:
-    """profile -> gpu -> GpuOption from data/v2/profiles.json (base prices, before any task multiplier)."""
+    """profile -> gpu -> GpuOption from data/v2/profiles.json (Modal list prices; tasks use them as is)."""
     return load_profiles(V2_PROFILES_PATH)
 
 
-@functools.lru_cache(maxsize=1)
-def price_multipliers() -> tuple[float, ...]:
-    return tuple(float(m) for m in json.loads(V2_PROFILES_PATH.read_text())["_meta"]["price_multipliers"])
+# Profile design (owner, 2026-12-23). Per-profile generator settings; the measured latency tables land in
+# data/v2/profiles.json from lane D. rate_rps bounds the drawn top (peak) rate; p95_targets_ms is the menu of
+# end-to-end p95 targets; nonblocking_overhead_ms is the per-call overhead that does not block a container (the
+# blocking part is in the latency tables): the simulated target is the end-to-end target minus it.
+PROFILE_SETTINGS: dict[str, dict] = {
+    "embed-small": {"label": "easy"},
+    "rerank-std": {"workload": "k=20 x 256 tokens", "rate_rps": (5.0, 40.0), "p95_targets_ms": (200, 350, 500),
+                   "nonblocking_overhead_ms": 0.0},  # overhead: placeholder until lane D measures it
+    "rerank-deep": {"workload": "k=50 x 512 tokens", "rate_rps": (2.0, 10.0), "p95_targets_ms": (500, 750, 1000),
+                    "nonblocking_overhead_ms": 0.0},
+}
+
+
+def profile_settings(profile: str) -> dict:
+    return PROFILE_SETTINGS.get(profile, {})
+
+
+def snap_target(target_ms: float, menu) -> float:
+    """The menu value nearest `target_ms` (ties to the looser, larger value); inf stays inf."""
+    if not math.isfinite(target_ms):
+        return target_ms
+    return float(min(sorted(menu), key=lambda m: (abs(m - target_ms), -m)))
+
+
+V2_MAX_CONTAINERS = (4, 8, 16, 32)  # profile design 1: the max_containers grid adds 32
 
 
 # ---------------------------------------------------------------- cells and slots (48 cells x 2 replicates)
@@ -91,7 +113,6 @@ class V2Params:
     gap_s: tuple[float, float] = (5, 98)  # idle gap between bursts, log-uniform (round 4: 10-200 -> 5-140; round 5: -> 5-98)
     burst_base_rps: tuple[float, float] = (0.0, 0.2)
     trough_s: tuple[float, float] = (5, 98)  # diurnal: s per period below one container's rate (rounds 4-5: 10-200 -> 5-140 -> 5-98)
-    spot_frac: float = 0.0  # realism ruling 6: Modal list prices (rounds 1-6 drew spot multipliers; r5: 0.65)
     idle_mult: tuple[float, float] = (0.5, 1.5)  # idle budget = mult x the reference's idle spend
     # Probe arms (literature-review adjustment, 2026-12-23). B: bursts start warm (first burst inside the
     # warm-up) and burst targets and idle budgets come from a warm (scaledown 180) reference. C: B, plus gaps
@@ -108,9 +129,8 @@ class V2Params:
             lo, hi = getattr(self, name)
             if not 0 <= lo <= hi:
                 raise ValueError(f"V2Params.{name}={(lo, hi)}: need 0 <= lo <= hi")
-        for name in ("low_rate_frac", "spot_frac"):
-            if not 0 <= getattr(self, name) <= 1:
-                raise ValueError(f"V2Params.{name}={getattr(self, name)} is not in [0, 1]")
+        if not 0 <= self.low_rate_frac <= 1:
+            raise ValueError(f"V2Params.low_rate_frac={self.low_rate_frac} is not in [0, 1]")
         if self.rate_cap_rps <= 0 or self.peak_mult[0] <= 0 or self.low_rate_mult[0] <= 0 or self.gap_s[0] <= 0:
             raise ValueError("V2Params: rate_cap_rps and the lower ends of peak_mult, low_rate_mult, gap_s must be > 0")
         if self.gap_bands and not self.warm_start:
@@ -158,19 +178,6 @@ def peak_scale(gpus: dict[str, GpuOption], params: V2Params = PARAMS) -> float:
 def trough_theta(gpus: dict[str, GpuOption], params: V2Params = PARAMS) -> float:
     """The diurnal trough level: one (scaled) container's throughput, so theta / peak = 1 / mult."""
     return unit_rps(gpus) * peak_scale(gpus, params)
-
-
-def apply_price_multipliers(gpus: dict[str, GpuOption], rng: np.random.Generator,
-                            params: V2Params = PARAMS) -> dict[str, GpuOption]:
-    """Each GPU, independently: with probability spot_frac its base price times a uniform draw from
-    price_multipliers(), else times 1.0. Stored as round(base x m, 6), so the prompt renders it exactly."""
-    ms = price_multipliers()
-    out: dict[str, GpuOption] = {}
-    for name, g in gpus.items():
-        spot = float(rng.uniform()) < params.spot_frac
-        m = ms[int(rng.integers(len(ms)))] if spot else 1.0
-        out[name] = g.model_copy(update={"price_per_s": round(g.price_per_s * m, 6)})
-    return out
 
 
 WARM_LEAD_S = (30, 55)  # arm B: the first burst starts this many s before t = 0 (> every cold start, < warm-up)
@@ -317,18 +324,26 @@ def _mean_for_peak(top: float, c: float) -> float:
 
 
 def _draw_realistic(rng: np.random.Generator, scenario: str, gpus: dict[str, GpuOption], params: V2Params,
-                    low: bool | None) -> tuple[TrafficSpec, str]:
+                    low: bool | None, settings: dict | None = None) -> tuple[TrafficSpec, str]:
     """Realism rulings 1-4. Steady and diurnal draw their top rate as the high-rate path (low-rate branch near the
     batch-1 rate, else peak_mult x unit, scaled to the 90 req/s cap). At >= 10 req/s steady becomes a two-level
     modulated Poisson process (rendered as burst windows) and diurnal keeps a swing of <= +-20%. Bursts are low-rate
-    on/off traffic (peak <= 9 req/s) with realistic gaps; high-rate bursts exist only in the stress stratum."""
+    on/off traffic (peak <= 9 req/s) with realistic gaps; high-rate bursts exist only in the stress stratum.
+    A profile's `rate_rps` (lo, hi) bounds every top rate: the high branch is log-uniform on [lo, hi], the
+    low-rate branch is clipped into it, and burst peaks are log-uniform on [lo, hi] within ONOFF_PEAK_RPS."""
     H = HORIZON_S
     cap = params.rate_cap_rps
+    rr = (settings or {}).get("rate_rps")
+    if rr is not None:
+        cap = min(cap, rr[1])
     if scenario in ("steady", "diurnal"):
         u = float(rng.uniform())
         is_low = (u < params.low_rate_frac) if low is None else low
         branch = "low_rate" if is_low else "high"
-        if is_low:
+        if rr is not None:
+            top = (min(max(gen._log_uniform(rng, *params.low_rate_mult) * batch1_rps(gpus), rr[0]), cap) if is_low
+                   else gen._log_uniform(rng, rr[0], cap))
+        elif is_low:
             top = min(gen._log_uniform(rng, *params.low_rate_mult) * batch1_rps(gpus), cap)
         else:
             top = min(gen._log_uniform(rng, *params.peak_mult) * trough_theta(gpus, params), cap)
@@ -351,7 +366,8 @@ def _draw_realistic(rng: np.random.Generator, scenario: str, gpus: dict[str, Gpu
                            peak_rps=round(top, 2)), branch
     if scenario == "burst":
         base = round(float(rng.uniform(*params.burst_base_rps)), 3)
-        peak = round(gen._log_uniform(rng, *ONOFF_PEAK_RPS), 2)
+        lo, hi = ONOFF_PEAK_RPS if rr is None else (max(ONOFF_PEAK_RPS[0], rr[0]), min(ONOFF_PEAK_RPS[1], rr[1]))
+        peak = round(gen._log_uniform(rng, min(lo, hi), hi), 2)
         return TrafficSpec(kind="burst", horizon_s=H, base_rps=base, peak_rps=peak,
                            bursts=_onoff_bursts(rng, params, H, _cold_start_s(gpus))), "high"
     raise ValueError(f"unknown scenario {scenario!r}")
@@ -365,12 +381,13 @@ def slot_is_low_rate(task_id: str, params: V2Params = PARAMS) -> bool:
 
 
 def draw_traffic_v2(rng: np.random.Generator, scenario: str, gpus: dict[str, GpuOption],
-                    params: V2Params = PARAMS, low: bool | None = None) -> tuple[TrafficSpec, str]:
+                    params: V2Params = PARAMS, low: bool | None = None,
+                    settings: dict | None = None) -> tuple[TrafficSpec, str]:
     """(traffic, branch). branch is "low_rate" (steady and diurnal, share low_rate_frac) or "high"; burst is
     always "high". `low` (from slot_is_low_rate) fixes the branch; None draws it from rng. High rates are peak_mult x unit_rps x peak_scale (<= rate_cap_rps). Rates round to 2 decimals and
     the burst base to 3, so the rendered prompt shows the exact values. `params.realistic` -> _draw_realistic."""
     if params.realistic:
-        return _draw_realistic(rng, scenario, gpus, params, low)
+        return _draw_realistic(rng, scenario, gpus, params, low, settings)
     cap = params.rate_cap_rps
     unit = trough_theta(gpus, params)  # unit_rps x peak_scale: one (scaled) container's throughput
     if scenario in ("steady", "diurnal"):
@@ -451,17 +468,19 @@ def p95_target(tightness: float, ref_p95: float) -> float:
 
 def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightness: float, *,
                    task_id: str | None = None, gpus: dict[str, GpuOption] | None = None,
-                   params: V2Params = PARAMS) -> TaskSpec:
-    """Draw order is fixed: prices, traffic, reference index (always drawn, from the wait-0 members; low-rate
+                   params: V2Params = PARAMS, settings: dict | None = None) -> TaskSpec:
+    """Prices are the profile's list prices. `settings` defaults to profile_settings(profile) (rate range, target
+    menu, non-blocking overhead). Draw order is fixed: traffic, reference index (always drawn, from the wait-0 members; low-rate
     tasks then use the waiting member), idle multiplier. Targets come from the chosen reference's dev trace."""
-    base = gpus if gpus is not None else load_v2_profiles()[profile]
+    gp = dict(gpus if gpus is not None else load_v2_profiles()[profile])
+    st = profile_settings(profile) if settings is None else settings
     tid = task_id or gen.make_task_id(scenario, profile, tightness, 0)
-    gp = apply_price_multipliers(base, rng, params)
-    traffic, branch = draw_traffic_v2(rng, scenario, gp, params, low=slot_is_low_rate(tid, params))
+    traffic, branch = draw_traffic_v2(rng, scenario, gp, params, low=slot_is_low_rate(tid, params), settings=st)
     seeds = gen.task_seeds(tid)
     provisional = TaskSpec(
         task_id=tid, scenario=scenario, profile=profile, gpus=gp, traffic=traffic,
-        targets=Targets(p95_ms=math.inf, idle_budget_usd=math.inf), space=ConfigSpace(gpus=list(gp)),
+        targets=Targets(p95_ms=math.inf, idle_budget_usd=math.inf),
+        space=ConfigSpace(gpus=list(gp), max_containers=list(V2_MAX_CONTAINERS)),
         **seeds, trace_sha256=gen.trace_hashes(traffic, seeds),
     )
     family = reference_configs_v2(provisional)
@@ -473,5 +492,12 @@ def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightn
     if params.warm_start and scenario == "burst":  # arm B: no cold restart after every gap in the target
         ref_cfg = ref_cfg.model_copy(update={"scaledown_window_s": WARM_REFERENCE_SCALEDOWN_S})
     (ref,) = gen._evaluate(provisional, ref_cfg, [seeds["dev_seed"]])
-    targets = Targets(p95_ms=p95_target(tightness, ref.p95_ms), idle_budget_usd=round(idle_mult * ref.idle_usd, 5))
+    p95 = p95_target(tightness, ref.p95_ms)
+    if st.get("p95_targets_ms") and math.isfinite(p95):
+        # The calibrated target, made end-to-end, snapped to the profile's menu, then simulated again.
+        over = float(st.get("nonblocking_overhead_ms", 0.0))
+        p95 = round(snap_target(p95 + over, st["p95_targets_ms"]) - over, 1)
+        if p95 <= 0:
+            raise ValueError(f"{profile}: non-blocking overhead {over} ms >= the p95 target")
+    targets = Targets(p95_ms=p95, idle_budget_usd=round(idle_mult * ref.idle_usd, 5))
     return provisional.model_copy(update={"targets": targets})

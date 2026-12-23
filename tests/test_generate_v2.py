@@ -271,21 +271,6 @@ def test_diurnal_trough_width_in_range():  # w recovered from base, peak and the
     assert max(widths) - min(widths) >= 30  # widths spread over the range
 
 
-def test_prices_multiplied_from_grid_and_render_exactly():
-    base = g2.load_v2_profiles()["embed-small"]
-    rng = np.random.default_rng(3)
-    seen = set()
-    for _ in range(300):
-        gp = g2.apply_price_multipliers(base, rng, g2.V2Params(spot_frac=0.5))  # the function; PARAMS uses list prices
-        assert list(gp) == list(base)
-        for n, g in gp.items():
-            assert float(f"{g.price_per_s:.6f}") == g.price_per_s
-            assert any(g.price_per_s == round(base[n].price_per_s * m, 6) for m in g2.price_multipliers())
-            assert g.model_copy(update={"price_per_s": base[n].price_per_s}) == base[n]
-            seen.add(g.price_per_s != base[n].price_per_s)
-    assert seen == {True, False}
-
-
 def test_reference_family_not_only_wait20(fakes):
     t = g2.sample_task_v2(np.random.default_rng(4), "steady", "embed-small", 1.0, task_id="dev9-y")
     fam = g2.reference_configs_v2(t)
@@ -375,7 +360,7 @@ def test_sample_task_v2_real_reference():
     pytest.importorskip("capacitybench.sim")
     t = g2.sample_task_v2(np.random.default_rng([7, 401, 0]), "steady", "rerank-xl", 1.0, task_id="dev9-real")
     assert math.isfinite(t.targets.p95_ms) and t.targets.idle_budget_usd >= 0 and len(t.trace_sha256) == 15
-    assert t.space == ConfigSpace(gpus=list(t.gpus)) and t.task_id == "dev9-real"
+    assert t.space == ConfigSpace(gpus=list(t.gpus), max_containers=[4, 8, 16, 32]) and t.task_id == "dev9-real"
     assert any(gen._evaluate(t, c, [t.dev_seed])[0].p95_ms <= t.targets.p95_ms for c in g2.reference_configs_v2(t))
 
 
@@ -568,14 +553,14 @@ def test_diurnal_swing_limited_to_real_levels():
     assert np.mean([rl.plausibility({**r, "scenario": "diurnal"}) == "realistic" for r in rows]) >= 0.8
 
 
-def test_prices_are_modal_list_prices():
-    """Ruling 6: no spot multipliers."""
+def test_prices_are_modal_list_prices(fakes):
+    """Ruling 6 / profile design 2: no spot multipliers anywhere; task prices are the profile's list prices."""
+    assert not hasattr(g2, "apply_price_multipliers") and not hasattr(g2, "price_multipliers")
+    assert "spot_frac" not in g2.V2Params.__dataclass_fields__
     base = g2.load_v2_profiles()["rerank-large"]
-    rng = np.random.default_rng(3)
-    for _ in range(50):
-        gp = g2.apply_price_multipliers(base, rng, g2.PARAMS)
-        assert all(gp[n].price_per_s == base[n].price_per_s for n in base)
-
+    for i in range(10):
+        t = g2.sample_task_v2(np.random.default_rng([45, i]), "steady", "rerank-large", 1.0, task_id=f"dev9-p{i}")
+        assert t.gpus == base
 
 def test_stress_params_keep_the_high_rate_arm():
     """Ruling 4: the stress stratum keeps round 6's arm B (high rates, gaps at high rate); it is not realistic."""
@@ -592,3 +577,73 @@ def test_realistic_sample_is_labelled_realistic_by_layer5(fakes):
             t = g2.sample_task_v2(np.random.default_rng([44, len(sc), len(prof)]), sc, prof, 1.0,
                                   task_id=f"devr9-{sc}-{prof}-t1.0-k0-a0")
             assert rl.plausibility(rl.dev_window(t)) == "realistic", t.traffic
+
+
+# ---------------------------------------------------------------- profile design (owner, 2026-12-23); stub profiles
+
+
+def _stub_gpus():
+    """Six GPUs (the new menu adds A10, L40S, H100); numbers are stubs, the measured ones come from lane D."""
+    from capacitybench.schema import GpuOption
+    spec = {"T4": (0.000164, 3.0), "L4": (0.000222, 2.0), "A10": (0.000306, 1.6), "L40S": (0.000542, 1.0),
+            "A100-40GB": (0.000583, 0.9), "H100": (0.001097, 0.5)}
+    return {n: GpuOption(name=n, price_per_s=p, cold_start_ms=15000, max_batch=32,
+                         latency_ms={b: round(f * (60 + 6 * b), 3) for b in (1, 2, 4, 8, 16, 32)})
+            for n, (p, f) in spec.items()}
+
+
+STD = {"rate_rps": [5, 40], "p95_targets_ms": [200, 350, 500], "nonblocking_overhead_ms": 12.5}
+DEEP = {"rate_rps": [2, 10], "p95_targets_ms": [500, 750, 1000], "nonblocking_overhead_ms": 0}
+
+
+def test_max_containers_grid_adds_32(fakes):
+    t = g2.sample_task_v2(np.random.default_rng(46), "steady", "rerank-large", 1.0, task_id="dev9-g0")
+    assert t.space.max_containers == sorted(set(ConfigSpace().max_containers) | {32})
+    assert g2.V2_MAX_CONTAINERS[-1] == 32
+
+
+def test_six_gpu_stub_profile_samples(fakes):
+    gp = _stub_gpus()
+    for sc in g2.SCENARIOS:
+        t = g2.sample_task_v2(np.random.default_rng([47, len(sc)]), sc, "rerank-std", 1.0,
+                              task_id=f"dev9-{sc}-rerank-std-t1.0-k0-a0", gpus=gp, settings=STD)
+        assert list(t.gpus) == list(gp) and t.space.gpus == list(gp)
+
+
+def test_profile_rate_range_bounds_the_draw():
+    gp = _stub_gpus()
+    rng = np.random.default_rng(48)
+    for settings in (STD, DEEP):
+        lo, hi = settings["rate_rps"]
+        for sc in g2.SCENARIOS:
+            for i in range(60):
+                tr, _ = g2.draw_traffic_v2(rng, sc, gp, g2.PARAMS, low=(i % 4 == 0) if sc != "burst" else None,
+                                           settings=settings)
+                top = max(tr.base_rps, tr.peak_rps)
+                assert top <= hi + 1e-9
+                if sc == "burst":
+                    assert max(lo, g2.ONOFF_PEAK_RPS[0]) - 1e-9 <= tr.peak_rps <= min(hi, g2.ONOFF_PEAK_RPS[1]) + 1e-9
+                else:  # low-rate slots too: the low branch is clipped into the profile's range
+                    assert top >= lo - 1e-9
+
+
+def test_profile_target_menu_and_nonblocking_overhead(fakes):
+    """The p95 target is the menu value nearest the reference-calibrated target (ties to the looser); the stored
+    (simulated) target is end-to-end minus the non-blocking overhead, and render() shows the end-to-end value."""
+    from capacitybench import prompts_v2 as v2
+    gp = _stub_gpus()
+    for tight in (0.6, 0.8, 1.0, 1.5):
+        for settings in (STD, DEEP):
+            t = g2.sample_task_v2(np.random.default_rng([49, int(tight * 10)]), "steady", "rerank-std", tight,
+                                  task_id=f"dev9-steady-rerank-std-t{tight}-k0-a0", gpus=gp, settings=settings)
+            e2e = round(t.targets.p95_ms + settings["nonblocking_overhead_ms"], 1)
+            assert e2e in settings["p95_targets_ms"]
+            s = v2.render(t, "oneshot", 8, 0, settings=settings)
+            assert f"p95 latency <= {e2e:g} ms" in s
+    assert g2.snap_target(270.0, [200, 350, 500]) == 200 and g2.snap_target(275.0, [200, 350, 500]) == 350
+    assert g2.snap_target(5000.0, [200, 350, 500]) == 500 and g2.snap_target(math.inf, [200, 350, 500]) == math.inf
+
+
+def test_profile_settings_default_empty_and_label():
+    assert g2.profile_settings("embed-large") == {} or "label" in g2.profile_settings("embed-large")
+    assert g2.profile_settings("no-such-profile") == {}
