@@ -138,3 +138,51 @@ template_probe mean by stratum:
 | M-B reference draw | high branch: uniform over 4 members (two with wait > 0) | the family is the 3 plan members (mid,16,0,1,0); (cheapest,32,50,0,1) waiting; (fastest,4,0,2,1). High-branch tasks draw from the two wait-0 members; low-rate tasks use the waiting member. The (mid,32,20,1,1) member is dropped. |
 
 **Ruling on the step size.** The plan table's A100 step is ±0.1 on the latency factor. Round 2's measurement showed that a 0.1 step cannot move the four-A100 coverage (~300 rps) below the peak range, so this round sets the ratio directly to 2.0. Recorded as a deviation from the table's step size.
+
+**Result.** `dev3` (seed 1003, fingerprint `793faadb94a0`, head `1280afb`). Wall 717 s, 323 attempts: 207 rejected at the screen, 7 at validation, 4 at baselines. 96/96 slots were filled, with 1 substitution.
+
+| R5 metric | value | threshold | verdict |
+|---|---|---|---|
+| template_probe mean | 0.756 (pass 0.833) | ≤ 0.60 | FAIL |
+| fixed template mean | 0.340 | ≤ 0.30 | FAIL |
+| wait_ms ≠ 0 | 0.208 | ≥ 0.25 | FAIL |
+| buffer_containers ≠ 0 | 0.135 | ≥ 0.25 | FAIL |
+| max_containers ≠ 4 | 0.208 | ≥ 0.25 | FAIL |
+| scaledown_window_s ≠ 10 | 0.073 | ≥ 0.25 | FAIL |
+| GPU T4 / L4 / A100 | 0.135 / 0.521 / 0.344 | ≥ 0.15 each | FAIL (T4) |
+| distinct oracle configs | 56 | ≥ 40 | PASS |
+| generate --check | 0 | 0 | PASS |
+
+template_probe mean by stratum:
+- scenario: burst 0.792, diurnal 0.792, steady 0.683;
+- profile: embed-large 0.680, embed-small 0.951, rerank-large 0.845, rerank-xl 0.547;
+- tightness: 0.6 0.747, 0.8 0.946, 1.0 0.763, 1.5 0.559.
+
+Off-template counts by scenario (of 32 each):
+
+| scenario | wait | buffer | max | scaledown |
+|---|---|---|---|---|
+| steady | 4 | 9 | 7 | 0 |
+| diurnal | 4 | 2 | 3 | 1 |
+| burst | 12 | 2 | 10 | 6 |
+
+**Reading.**
+- M-A worked: max_containers ≠ 4 rose from 0.135 to 0.208, and the slow profiles' template means fell to 0.68 and 0.55.
+- M-B tightened high-branch targets, but it also exposed a selection effect. The traffic branch is redrawn on every attempt, and the screen rejects most tight high-rate draws (207 screen rejects, mostly at grid pass fraction 0). A slot therefore tends to end on a low-rate draw: 6 of 8 steady rerank-large tasks are low-rate, against a design share of 0.25.
+- Low-rate tasks are single-container tasks. Their oracle is one L4 or T4 container, which the template matches or nearly matches (template mean ≈ 0.85–1.0).
+- wait (0.26 → 0.21) and buffer (0.20 → 0.14) fell with M-B.
+
+**Decision.** Not frozen; continue.
+
+## Round 4
+
+**Hypothesis.**
+- If the branch is fixed per slot, the accepted set keeps the design's low-rate share, and high-rate slots must find a feasible high-rate task (or substitute to a looser tightness). That lowers template_probe.
+- Shorter gaps and troughs plus one more burst let a 60 s or 180 s window keep containers warm across the gaps more often, so scaledown ≠ 10 rises.
+
+**Changes, old → new (2 mechanisms).**
+
+| Mechanism | Old | New |
+|---|---|---|
+| M-C branch assignment | low-rate vs high drawn from the attempt's rng (the screen can select the branch) | decided per slot: `low` iff a uniform hashed from the slot ID (the task ID without `-a<attempt>`, via `schema.derive_seed(…, "branch", 0)`) is below `low_rate_frac`; the attempt rng still consumes one uniform, so the draw order is unchanged |
+| M-D scaledown (plan table: gaps and troughs shorter, one more burst) | `gap_s` (10, 200), `trough_s` (10, 200), `burst_n` (2, 4) | `gap_s` (5, 140), `trough_s` (5, 140), `burst_n` (3, 5) |
