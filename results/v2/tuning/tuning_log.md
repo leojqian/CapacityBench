@@ -57,3 +57,42 @@ The cold-start factors are unchanged (embed-large 1.5, rerank-xl 1.25). `low_rat
 - **Oracle GPUs.** A100 4, L4 10, T4 4.
 - **Compute.** Attempts that reached the oracle took 20–635 s of wall time each, ~280 s on average. The longest oracle solves were steady tasks at 200–380 rps (~530 s). Projected round time is about 1 h on 14 workers, under the 3 h rule.
 - **Observation.** Burst p95 targets are 7–13 s on the slow profiles. With burst peaks of 3–12 container units, every reference config waits out a cold start, so the target reflects cold-start time. Round 1 will show (in `by_stratum`) whether this makes bursts easy for the template.
+
+**Result.** `dev1` (seed 1001, fingerprint `ce3b76052e5a`, head `af93f7b`). Wall 1177 s on 14 workers, 156 attempts: 42 rejected at the screen, 5 at validation and 2 at the reference step. 96/96 slots were filled, with 0 substitutions and 0 empty slots.
+
+| R5 metric | value | threshold | verdict |
+|---|---|---|---|
+| template_probe mean | 0.869 (pass 0.948) | ≤ 0.60 | FAIL |
+| fixed template mean | 0.454 | ≤ 0.30 | FAIL |
+| wait_ms ≠ 0 | 0.250 | ≥ 0.25 | PASS |
+| buffer_containers ≠ 0 | 0.125 | ≥ 0.25 | FAIL |
+| max_containers ≠ 4 | 0.146 | ≥ 0.25 | FAIL |
+| scaledown_window_s ≠ 10 | 0.0625 | ≥ 0.25 | FAIL |
+| GPU T4 / L4 / A100 | 0.146 / 0.531 / 0.323 | ≥ 0.15 each | FAIL (T4) |
+| distinct oracle configs | 46 | ≥ 40 | PASS |
+| generate --check | 0 | 0 | PASS |
+
+template_probe mean by stratum:
+- scenario: burst 0.763, diurnal 0.932, steady 0.912;
+- profile: embed-large 0.832, embed-small 0.892, rerank-large 0.950, rerank-xl 0.804;
+- tightness: 0.6 0.920, 0.8 0.876, 1.0 0.856, 1.5 0.825.
+
+Low-rate-branch tasks (19) score 0.942; high-branch tasks (77) score 0.851.
+
+**Reading.**
+1. Most oracles are template configs (A100 or L4, batch 32, wait 0, buffer 0, max 4, scaledown 10), so the template finds them.
+2. Many slow-profile targets are loose: steady rerank-xl has p95 targets of 7.8–24.6 s, and bursts have 4–47 s. The cause is reference members that cannot serve the peak even at 16 containers. The b4 "fastest" member and the T4 waiting member at 300+ rps saturate, because max sizing stops at the grid maximum. A saturated reference gives a loose target, and then four A100 containers at batch 32 (about 350 rps on the slow profiles) pass. That keeps `max_containers` at 4.
+3. Burst targets are dominated by the first burst's cold start (the trace starts with only min_containers warm). Scaledown and buffer therefore rarely decide a burst.
+
+**Decision.** Not frozen; continue. Round 2 changes the two mechanisms behind max_containers and the loose targets.
+
+## Round 2
+
+**Hypothesis.** With references that never saturate, high-load targets reflect service at about 0.7 utilisation. Four template containers then fail on peaks above about 4 × 0.7 of a container. Raising the top multiple puts a real share of slow-profile peaks above four A100 containers. Both effects should raise max_containers ≠ 4 and lower template_probe.
+
+**Changes, old → new (2 mechanisms).**
+
+| Mechanism | Old | New |
+|---|---|---|
+| M1 reference family (completes lever b) | a member keeps its GPU and batch even when 16 containers cannot serve the peak | if `peak / (0.7 μ) > 16` at the member's batch, the member moves to batch 32; if still > 16, to the fastest GPU at batch 32 |
+| M2 max_containers (plan table: raise the upper `peak_mult`; slow the synthetic profiles instead of raising the cap) | `peak_mult` (3, 12); embed-large latency T4 21.0, L4 17.5, A100 12.6; rerank-xl T4 4.06, L4 4.64, A100 3.77 | `peak_mult` (3, 15); synthetic latency factors × 1.25 (embed-large T4 26.25, L4 21.875, A100 15.75; rerank-xl T4 5.075, L4 5.8, A100 4.7125). One L4 container is then ~26 rps, and 15× stays under the 400 rps cap. |
