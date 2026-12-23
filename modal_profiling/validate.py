@@ -9,7 +9,10 @@ import bisect
 
 import numpy as np
 
-from modal_profiling import specs as S
+try:
+    from modal_profiling import specs as S
+except ImportError:  # inside the Modal container the module sits next to specs.py
+    import specs as S
 
 
 def poisson_arrivals(rate_rps: float, duration_s: float, seed: int) -> list[float]:

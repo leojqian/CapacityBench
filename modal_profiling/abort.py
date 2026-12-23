@@ -63,7 +63,7 @@ def check_apps_stopped(app_list_json: str) -> None:
     for a in apps:
         name = a.get("description") or a.get("Description") or a.get("name") or ""
         state = str(a.get("State") or a.get("state") or "")
-        if name.startswith("capacitybench") and "stopped" not in state.lower():
+        if name.startswith("capacitybench") and not any(w in state.lower() for w in ("stopped", "stopping")):  # stopping = going down
             live.append(f"{name} ({state})")
     if live:
         raise AbortRule(f"apps still running after teardown: {live}; stop them with `modal app stop`")

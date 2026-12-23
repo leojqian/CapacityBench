@@ -38,21 +38,22 @@ python -m modal_profiling.run_plan --pilot --budget-usd 6 --dry-run     # prints
 python -m modal_profiling.run_plan --budget-usd 15 --dry-run            # lists the packed sessions
 
 # 1. pilot: T4 + A100-40GB, primary model, 2 containers each (first with the dense pass), 5 cold starts, O1-O3,
-#    validation. Estimate $4.92; run it with --budget-usd 6 (a cap, not the estimate)
+#    validation. O3 runs first for each GPU. Estimate $5.07; run it with --budget-usd 6 (a cap, not the estimate)
 python -m modal_profiling.run_plan --pilot --budget-usd 6
 
-# 2. full run: estimate $36.0, packed into 3 sessions of <= $15 (the $50 total leaves little room for retries)
-python -m modal_profiling.run_plan --budget-usd 15 --session 1          # T4, L4, A10 ($11.4)
-python -m modal_profiling.run_plan --budget-usd 15 --session 2          # L40S ($11.6)
-python -m modal_profiling.run_plan --budget-usd 15 --session 3          # A100-40GB ($12.9)
+# 2. full run: estimate $36.35, packed into 3 sessions of <= $15 (the $50 total leaves little room for retries)
+python -m modal_profiling.run_plan --budget-usd 15 --session 1          # T4, L4, A10, start of L40S ($11.95)
+python -m modal_profiling.run_plan --budget-usd 15 --session 2          # rest of L40S, start of A100-40GB ($11.74)
+python -m modal_profiling.run_plan --budget-usd 15 --session 3          # rest of A100-40GB ($12.67)
 
 # optional extras (off by default)
-python -m modal_profiling.run_plan --budget-usd 15 --h100 --session 4   # adds H100, about +$14 (over the $50 total with the full plan)
-python -m modal_profiling.run_plan --budget-usd 15 --pinned-control     # one us-east control (T4 sweep + O1/O3, 1.75x), about +$1
+python -m modal_profiling.run_plan --budget-usd 15 --h100 --session 4   # adds H100, about +$14.2 (over the $50 total with the full plan)
+python -m modal_profiling.run_plan --budget-usd 15 --pinned-control     # one us-east control (T4 sweep + O1/O3, 1.75x), about +$1.0
 ```
 
-Before each `validate` step the driver builds the profile file in-process from the measured records (and fails with the
-reason if the GPU has no `rerank-std` table), so nothing depends on a stale file.
+Before each `validate` step the driver builds the profile file in-process from the measured records. If that cannot be
+built (for example an unsaturated O3 left no blocking estimate), the step is skipped, the reason is appended to
+`data/measured/skipped_steps.json`, and the run continues so the next GPU still gets measured.
 
 Each plan item is one `modal run` process. You may run one by hand (it logs its own spend to the ledger); do not run two
 sessions in parallel, because `scripts/modal_teardown.sh` stops every `capacitybench*` app:
@@ -84,7 +85,7 @@ Qwen3-Reranker, and `embed-bge-m3` (one 512-token passage per call). `data/profi
 - Latency is a function of pairs per forward pass P = B x k, measured at 256 and 512 padded tokens (20-token query). Container 1: powers of two to 256 plus every B x k, plus the dense B=1..32 at k=20, 256 tokens (primary model; matches rerank-std so interpolation error is checked). Other containers: only the B x k points behind the table keys. Points are shuffled per container; an ascent probe stops at OOM or a 90 s median. bge-m3 is swept at 512 tokens, P <= 64.
 - Containers: 5 on A100-40GB and L40S (likely oracle GPUs), 3 elsewhere; `nvidia-smi` identity, clocks, power limit before and after.
 - Cold start: `min_containers=0`, `scaledown_window=2`, 30 s wait before each sample, new container id asserted, snapshots off; `cold_ms = t_loaded - t0`.
-- O1: no-op round trip with realistic payloads (0, 40 KB, 100 KB). O2: per-request overhead at batch 1, 4, 16, 32. O3: `max_containers=1`, batch 32, 128 threads, 60 s, k=1 (Ruling: at k=20 the handler is seconds long and 90 ms of overhead is below the noise), each call carrying a realistic 40 KB request body. Throughput counts only completions inside the window (first 5 s and the drain tail excluded); `blocking_ms` is the median idle gap between consecutive full batches measured inside the container (needs >= 90% full batches, else verdict `unsaturated` and no table).
+- O1: no-op round trip with realistic payloads (0, 40 KB, 100 KB), 50 warm-up + 500 calls each, from the local client (sequential, under 1 Mbit/s; the client location is recorded as `client_o1`). O2 (per-request overhead at batch 1, 4, 16, 32) and the O3 saturation phase need 30-130 Mbit/s of upload with 40 KB bodies, so they run inside Modal: a CPU-only function (`o2_o3_driver`, 4 cores, 4 GiB, `timeout=1800`, `min_containers=0`) calls the GPU classes of the same app and returns the measurements (`client_o2_o3` provenance: Modal region/cloud). The tier-1 validation load runs the same way (`validation_driver`). The CPU function's cost is booked in the ledger (CPU price x duration) and included in the estimate. The achieved `upload_mbit_s` is stored with O3. O3: `max_containers=1`, batch 32, 128 threads, 60 s, k=1 (Ruling: at k=20 the handler is seconds long and 90 ms of overhead is below the noise), each call carrying a realistic 40 KB request body. Throughput counts only completions inside the window (first 5 s and the drain tail excluded); `blocking_ms` is the median idle gap between consecutive full batches measured inside the container (needs >= 90% full batches, else verdict `unsaturated` and no table).
 - Converter: median across containers per P (only P measured by all containers), PAV to non-decreasing, linear interpolation in P at B x k, `overhead_blocking_ms` added to the table, `overhead_nonblocking_ms` NOT added but exposed on each GPU entry and in provenance (render and generator are unchanged here; a later change subtracts it from the graded p95 target). Price = GPU + 2 cores + 8 GiB. p90 and slowest-container tables in `sensitivity`. Interpolation error from the dense pass in provenance.
 - Tier-1 validation (not run): one fixed container, `max_batch_size=16`, `wait_ms=10`, rerank-std shape, open-loop Poisson at 50% and 80% of capacity for 120 s each; simulated p95 (this folder's one-container simulation over the built table) must be within +-10% of the measured client p95.
 
@@ -98,15 +99,15 @@ Estimator inputs: 60 s boot per container, analytic forward time at 22% of fp16 
 
 | GPU | containers | billed $/s | sweeps | cold starts (10 x 3 models) | O1-O3 | validation | total |
 |---|---|---|---|---|---|---|---|
-| T4 | 3 | 0.00019396 | $2.69 | $0.15 | $0.09 | $0.07 | $2.98 |
-| L4 | 3 | 0.00024996 | $3.33 | $0.19 | $0.11 | $0.08 | $3.72 |
-| A10 | 3 | 0.00031896 | $4.24 | $0.24 | $0.14 | $0.11 | $4.73 |
-| L40S | 5 | 0.00059696 | $10.70 | $0.45 | $0.27 | $0.20 | $11.62 |
-| A100-40GB | 5 | 0.00065196 | $11.94 | $0.49 | $0.29 | $0.22 | $12.94 |
-| **Full plan** | | | $32.90 | $1.51 | $0.91 | $0.68 | **$36.00** (3 sessions: $11.4 + $11.6 + $12.9) |
-| **Pilot (T4 + A100-40GB, 2 containers each)** | | | | | | | **$4.92** (run with `--budget-usd 6`) |
-| H100 (optional `--h100`) | 3 | 0.00123596 | | | | | +$14.0 |
-| Pinned us-east control (optional) | 1 | 1.75x | | | | | +$0.96 |
+| T4 | 3 | 0.00019396 | $2.69 | $0.15 | $0.12 | $0.09 | $3.04 |
+| L4 | 3 | 0.00024996 | $3.33 | $0.19 | $0.15 | $0.11 | $3.78 |
+| A10 | 3 | 0.00031896 | $4.24 | $0.24 | $0.19 | $0.13 | $4.80 |
+| L40S | 5 | 0.00059696 | $10.70 | $0.45 | $0.33 | $0.22 | $11.71 |
+| A100-40GB | 5 | 0.00065196 | $11.94 | $0.49 | $0.36 | $0.24 | $13.03 |
+| **Full plan** | | | $32.90 | $1.51 | $1.16 | $0.79 | **$36.35** (3 sessions: $11.95 + $11.74 + $12.67) |
+| **Pilot (T4 + A100-40GB, 2 containers each)** | | | | | | | **$5.07** (run with `--budget-usd 6`) |
+| H100 (optional `--h100`) | 3 | 0.00123596 | | | | | +$14.2 |
+| Pinned us-east control (optional) | 1 | 1.75x | | | | | +$1.02 |
 
 Ways to bring the full plan down if needed: 3 instead of 5 containers on L40S/A100 (about -$7), or fewer models on the non-primary sweeps.
 

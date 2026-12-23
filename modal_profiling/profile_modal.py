@@ -51,7 +51,7 @@ def _download(hf_id, revision):
 image = (
     modal.Image.debian_slim(python_version="3.11")
     .pip_install(*[f"{k}=={v}" for k, v in specs.SOFTWARE.items()])
-    .add_local_python_source("specs", copy=True)  # before run_function: the build step imports this module
+    .add_local_python_source("specs", "validate", copy=True)  # before run_function: the build step imports this module
     .run_function(_download, args=(MODEL["hf_id"], MODEL["revision"]), timeout=1800)
 )
 
@@ -294,7 +294,7 @@ class Cold:
 _ONE = dict(image=image, gpu=GPU, cpu=CPU, memory=MEMORY, max_containers=1, min_containers=0, secrets=SECRETS)
 
 
-@app.cls(timeout=900, scaledown_window=60, **_ONE, **REGION_KW)
+@app.cls(timeout=900, scaledown_window=2, **_ONE, **REGION_KW)
 class O1Noop:
     @modal.batched(max_batch_size=1, wait_ms=0)
     def noop(self, payloads: list[str]) -> list[dict]:
@@ -303,7 +303,7 @@ class O1Noop:
         return [{"handler_ms": (time.perf_counter() - t) * 1000, "echo_bytes": len(p), **container_meta()} for p in payloads]
 
 
-@app.cls(timeout=900, scaledown_window=60, **_ONE, **REGION_KW)
+@app.cls(timeout=900, scaledown_window=2, **_ONE, **REGION_KW)
 class O2Noop:
     @modal.batched(max_batch_size=32, wait_ms=50)
     def noop(self, payloads: list[str]) -> list[dict]:
@@ -312,7 +312,7 @@ class O2Noop:
         return [{"handler_ms": (time.perf_counter() - t) * 1000, "n": len(payloads), **container_meta()} for _ in payloads]
 
 
-@app.cls(timeout=900, scaledown_window=60, **_ONE, **REGION_KW)
+@app.cls(timeout=900, scaledown_window=5, **_ONE, **REGION_KW)
 class O3Score:
     """O3: real model, batch 32. Ruling: k=1 (handler time comparable to the overhead), declared in the commit."""
 
@@ -349,10 +349,104 @@ class Fixed:
             self.sc.handler(qs, ps, self.tokens)
 
     @modal.batched(max_batch_size=specs.VALIDATION_BATCH, wait_ms=specs.VALIDATION_WAIT_MS)
-    def score(self, xs: list[int]) -> list[int]:
+    def score(self, xs: list[int]) -> list[dict]:
         qs, ps = self.sc.texts(len(xs) * self.k, self.tokens)
         self.sc.handler(qs, ps, self.tokens)
-        return xs
+        return [{"x": x, **self.sc.meta()} for x in xs]
+
+
+# Load generators run inside Modal on a small CPU function: O2/O3 with 40 KB bodies need 30-130 Mbit/s of upload,
+# which a home client cannot sustain, and validation needs open-loop arrivals without client jitter. The GPU classes
+# are in the same app, so the function calls them directly (docs: "Refer to a Cls on the same App").
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=1800, min_containers=0,
+              secrets=SECRETS, **REGION_KW)
+def o2_o3_driver(spec: dict) -> dict:
+    import threading as th
+
+    where = container_meta()
+    body = "x" * specs.PAYLOAD_BYTES["std"]
+    out = {"client": {"where": "modal cpu function", **where, "cpu": specs.DRIVER_CPU}}
+    t_all = time.time()
+    # O2: b closed-loop threads firing together into the batched no-op; per-request overhead vs b
+    o2c, o2 = O2Noop(), {}
+    t = time.time()
+    for b in specs.O2_BATCHES:
+        per = []
+        for _ in range(specs.O2_ROUNDS):
+            res = [None] * b
+
+            def one(i, res=res):
+                t1 = time.perf_counter()
+                r = o2c.noop.remote(body)
+                res[i] = (time.perf_counter() - t1) * 1000 - r["handler_ms"]
+            ths = [th.Thread(target=one, args=(i,)) for i in range(b)]
+            [x.start() for x in ths]
+            [x.join() for x in ths]
+            per += res
+        q = statistics.quantiles(per, n=4) if len(per) > 3 else [0, 0, 0]
+        o2[str(b)] = {"median_ms": statistics.median(per), "iqr_ms": q[2] - q[0],
+                      "note": "includes the 50 ms batch wait_ms when the batch is not full"}
+    out["o2"], out["o2_wall_s"] = o2, time.time() - t
+    # O3: saturate one container with realistic request bodies; count only completions inside the window
+    o3c = O3Score()
+    results, lock = [], th.Lock()
+    t_start = time.time()
+    t_win0, stop = t_start + specs.O3_SKIP_S, t_start + specs.O3_DURATION_S
+
+    def worker():
+        while time.time() < stop:
+            r = o3c.score.remote(body)
+            with lock:
+                results.append((time.time(), r))
+
+    ths = [th.Thread(target=worker) for _ in range(specs.O3_THREADS)]
+    [x.start() for x in ths]
+    [x.join() for x in ths]
+    done = [r for tt, r in results if t_win0 <= tt <= stop]  # drain tail after `stop` is excluded
+    out["o3"] = {"window_s": stop - t_win0, "requests": len(done),
+                 "upload_mbit_s": len(done) * specs.PAYLOAD_BYTES["std"] * 8 / 1e6 / (stop - t_win0),
+                 "batches": list({r["batch_id"]: {"start": r["start"], "end": r["end"], "n": r["n"]} for r in done}.values()),
+                 "first_meta": {k: done[0][k] for k in ("model_key", "hf_id", "revision")} if done else None}
+    out["o3_wall_s"], out["driver_s"] = time.time() - t_start, time.time() - t_all
+    return out
+
+
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=1800, min_containers=0,
+              secrets=SECRETS, **REGION_KW)
+def validation_driver(spec: dict) -> dict:
+    """Tier 1: open-loop Poisson arrivals at 50% and 80% of capacity against the fixed GPU container."""
+    import threading as th
+    from concurrent.futures import ThreadPoolExecutor
+
+    import validate as V
+
+    table = {int(b): v for b, v in spec["table"].items()}
+    cap = V.capacity_rps(table, specs.VALIDATION_BATCH)
+    fx = Fixed()
+    first = fx.score.remote(0)  # make sure the one container is up; also carries the model identity
+    t_all, out = time.time(), []
+    for load in specs.VALIDATION_LOADS:
+        arr = V.poisson_arrivals(load * cap, specs.VALIDATION_S, spec["seed"])
+        lat, lock = [], th.Lock()
+
+        def fire(t_sched):
+            wait = t_sched - (time.time() - t0)
+            if wait > 0:
+                time.sleep(wait)
+            t1 = time.perf_counter()
+            fx.score.remote(0)
+            with lock:
+                lat.append((time.perf_counter() - t1) * 1000)
+
+        t0 = time.time()
+        with ThreadPoolExecutor(max_workers=512) as ex:
+            list(ex.map(fire, arr))
+        sim = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, spec["nonblock"]))
+        out.append({"load": load, "rate_rps": load * cap, "n": len(arr), "seed": spec["seed"],
+                    **V.compare(sim, V.p95(lat))})
+    return {"results": out, "client": {"where": "modal cpu function", **container_meta()},
+            "model": {k: first[k] for k in ("model_key", "hf_id", "revision")},
+            "driver_s": time.time() - t_all}
 
 
 # ---------------------------------------------------------------------------------------------- entrypoints
@@ -468,13 +562,18 @@ def _iqr(xs):
 
 @app.local_entrypoint()
 def o3(budget_usd: float, noop_calls: int = specs.NOOP_CALLS, out_dir: str = "data/measured"):
-    """O1 (no-op round trip per payload size), O2 (overhead vs batch size), O3 (does overhead block the GPU)."""
+    """O1 (no-op round trip per payload size, from this machine), then O2 and O3 from a Modal CPU function.
+
+    O1 stays local: it is sequential (about 0.4 Mbit/s) and the overhead as seen by a real client is what the
+    task cares about; the client location is recorded. O2/O3 need far more upload, so they run inside Modal.
+    """
     plan, runner = _plan()
     guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.path.join(out_dir, "spend_ledger.json")))
     mult = specs.REGION_MULT_PINNED if REGION_KW else 1.0
     path = runner.measurement_path(MODEL_KEY, out_dir)
     try:
         o1c = O1Noop()
+        t_o1 = time.time()
         for _ in range(specs.NOOP_WARMUP):  # warm up the container and the client path
             o1c.noop.remote("x")
         o1 = {}
@@ -487,58 +586,33 @@ def o3(budget_usd: float, noop_calls: int = specs.NOOP_CALLS, out_dir: str = "da
                 oh.append((time.perf_counter() - t) * 1000 - r["handler_ms"])
             o1[name] = {"bytes": nbytes, "median_ms": statistics.median(oh), "iqr_ms": _iqr(oh),
                         "p90_ms": sorted(oh)[int(0.9 * (len(oh) - 1))], "samples_ms": [round(x, 3) for x in oh]}
+        guard.charge(GPU, plan.BOOT_S + (time.time() - t_o1) + 2, mult, enforce=False)  # container idles scaledown_window=2
         std = o1["std"]
-        # O2: b closed-loop threads firing together into the batched no-op; per-request overhead vs b
-        o2c, o2 = O2Noop(), {}
-        for b in specs.O2_BATCHES:
-            per = []
-            for _ in range(specs.O2_ROUNDS):
-                res = [None] * b
-
-                def one(i, res=res):
-                    t = time.perf_counter()
-                    r = o2c.noop.remote("x" * specs.PAYLOAD_BYTES["std"])
-                    res[i] = (time.perf_counter() - t) * 1000 - r["handler_ms"]
-                ths = [threading.Thread(target=one, args=(i,)) for i in range(b)]
-                [t.start() for t in ths]
-                [t.join() for t in ths]
-                per += res
-            o2[str(b)] = {"median_ms": statistics.median(per), "iqr_ms": _iqr(per) if len(per) > 3 else 0.0,
-                          "note": "includes the 50 ms batch wait_ms when the batch is not full"}
-        guard.charge(GPU, plan.O3_BILLED_S / 2, mult, enforce=False)
-        # save O1/O2 first: O3 can fail without losing them
-        runner.merge_measurement(path, MODEL_KEY, GPU, "overhead", {
-            "o1_median_ms": std["median_ms"], "o1_iqr_ms": std["iqr_ms"], "o1": o1, "o2": o2})
-        # O3: saturate one container with realistic request bodies; count only completions inside the window
-        o3c = O3Score()
-        body = "x" * specs.PAYLOAD_BYTES["std"]
-        results, lock = [], threading.Lock()
-        t_start = time.time()
-        t_win0, stop = t_start + specs.O3_SKIP_S, t_start + specs.O3_DURATION_S
-
-        def worker():
-            while time.time() < stop:
-                r = o3c.score.remote(body)
-                with lock:
-                    results.append((time.time(), r))
-
-        ths = [threading.Thread(target=worker) for _ in range(specs.O3_THREADS)]
-        [t.start() for t in ths]
-        [t.join() for t in ths]
-        done = [r for t, r in results if t_win0 <= t <= stop]  # drain tail after `stop` is excluded
-        throughput = len(done) / (stop - t_win0)
-        batches = list({r["batch_id"]: {"start": r["start"], "end": r["end"], "n": r["n"]} for r in done}.values())
+        client_o1 = {"where": "local machine (modal run client)", "pinned_region": False}
+        runner.merge_measurement(path, MODEL_KEY, GPU, "overhead", {  # save O1 before the long phase
+            "o1_median_ms": std["median_ms"], "o1_iqr_ms": std["iqr_ms"], "o1": o1, "client_o1": client_o1})
+        d = o2_o3_driver.remote({})
+        guard.charge(GPU, 2 * plan.BOOT_S + d["o2_wall_s"] + d["o3_wall_s"] + 12, mult, enforce=False)  # two GPU containers
+        guard.charge_usd(d["driver_s"] * plan.driver_price_per_s() * mult)  # the CPU load generator
+        first = d["o3"]["first_meta"]
+        if first is None:
+            raise RuntimeError("O3 produced no completions inside the window")
+        runner.check_model_record({"model_key": first["model_key"], "hf_id": first["hf_id"], "revision": first["revision"]},
+                                  MODEL_KEY)
+        o3d = d["o3"]
+        batches = o3d["batches"]
         full = [b for b in batches if b["n"] == specs.O3_BATCH]
-        handler_ms = statistics.median((b["end"] - b["start"]) * 1000 for b in full)
+        handler_ms = statistics.median((b["end"] - b["start"]) * 1000 for b in full) if full else float("nan")
+        throughput = o3d["requests"] / o3d["window_s"]
         gaps = plan.blocking_from_gaps(batches, std["median_ms"])
-        guard.charge(GPU, plan.O3_BILLED_S / 2, mult, enforce=False)
         verdict = plan.o3_verdict(throughput, handler_ms, std["median_ms"], gaps=gaps)
-        verdict.update({"threads": specs.O3_THREADS, "window_s": stop - t_win0, "requests": len(done),
+        verdict.update({"threads": specs.O3_THREADS, "window_s": o3d["window_s"], "requests": o3d["requests"],
                         "full_batches": len(full), "k": specs.O3_K, "tokens": specs.O3_TOKENS,
-                        "payload_bytes": specs.PAYLOAD_BYTES["std"],
-                        "client_note": "client location not pinned; overhead is for this client"})
+                        "payload_bytes": specs.PAYLOAD_BYTES["std"], "upload_mbit_s": o3d["upload_mbit_s"],
+                        "client": d["client"]})
         runner.merge_measurement(path, MODEL_KEY, GPU, "overhead", {
-            "o1_median_ms": std["median_ms"], "o1_iqr_ms": std["iqr_ms"], "o1": o1, "o2": o2, "o3": verdict})
+            "o1_median_ms": std["median_ms"], "o1_iqr_ms": std["iqr_ms"], "o1": o1, "o2": d["o2"], "o3": verdict,
+            "client_o1": client_o1, "client_o2_o3": d["client"]})
         print(verdict)
     finally:
         _finish("o3", guard, out_dir)
@@ -547,48 +621,24 @@ def o3(budget_usd: float, noop_calls: int = specs.NOOP_CALLS, out_dir: str = "da
 @app.local_entrypoint()
 def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = "data/v2/profiles_measured.json",
              seed: int = 7):
-    """Tier 1: one fixed container at 50% and 80% load, open-loop Poisson arrivals. Compares measured client p95 with
-    the p95 simulated from the `rerank-std` table; the driver builds `profiles` from the measured records first."""
+    """Tier 1: one fixed container at 50% and 80% load. The load generator runs in a Modal CPU function; the
+    driver builds `profiles` from the measured records first."""
     import json
-    from concurrent.futures import ThreadPoolExecutor
-
-    from modal_profiling import validate as V
 
     plan, runner = _plan()
     guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.path.join(out_dir, "spend_ledger.json")))
-    out = []
     try:
         gpus = json.load(open(profiles))["rerank-std"]["gpus"]
         if GPU not in gpus:
             raise RuntimeError(f"{profiles} has no rerank-std table for {GPU}; build it from the measured records first")
         raw = gpus[GPU]
-        table = {int(b): v for b, v in raw["latency_ms"].items()}
-        nonblock = float(raw.get("overhead_nonblocking_ms", 0.0))
-        cap = V.capacity_rps(table, specs.VALIDATION_BATCH)
-        fx = Fixed()
-        fx.score.remote(0)  # make sure the one container is up
-        guard.charge(GPU, plan.BOOT_S, enforce=False)
-        for load in specs.VALIDATION_LOADS:
-            arr = V.poisson_arrivals(load * cap, specs.VALIDATION_S, seed)
-            lat, lock = [], threading.Lock()
-
-            def fire(t_sched):
-                wait = t_sched - (time.time() - t0)
-                if wait > 0:
-                    time.sleep(wait)
-                t = time.perf_counter()
-                fx.score.remote(0)
-                with lock:
-                    lat.append((time.perf_counter() - t) * 1000)
-
-            t0 = time.time()
-            with ThreadPoolExecutor(max_workers=512) as ex:
-                list(ex.map(fire, arr))
-            sim = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
-            out.append({"load": load, "rate_rps": load * cap, "n": len(arr), "seed": seed,
-                        **V.compare(sim, V.p95(lat))})
-            guard.charge(GPU, specs.VALIDATION_S + 20, enforce=False)
-        runner.merge_measurement(runner.measurement_path(MODEL_KEY, out_dir), MODEL_KEY, GPU, "validation", out)
-        print(out)
+        d = validation_driver.remote({"table": raw["latency_ms"], "nonblock": float(raw.get("overhead_nonblocking_ms", 0.0)),
+                                      "seed": seed})
+        guard.charge(GPU, plan.BOOT_S + d["driver_s"], enforce=False)
+        guard.charge_usd(d["driver_s"] * plan.driver_price_per_s())
+        runner.check_model_record(d["model"], MODEL_KEY)
+        runner.merge_measurement(runner.measurement_path(MODEL_KEY, out_dir), MODEL_KEY, GPU, "validation",
+                                 [{**r, "client": d["client"]} for r in d["results"]])
+        print(d["results"])
     finally:
         _finish("validate", guard, out_dir)

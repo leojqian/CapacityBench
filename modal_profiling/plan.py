@@ -9,8 +9,16 @@ from modal_profiling import specs as S
 
 BOOT_S = 60.0  # container boot + weight load, billed
 COLD_SAMPLE_BILLED_S = 25.0  # ~15-20 s start-up + ~5 s call + scaledown_window
-O3_BILLED_S = 450.0  # boot + O1 (3 payloads x 500) + O2 (4 sizes x 200) + 60 s saturation
+# O1-O3 boot three GPU containers (no-op x2, scorer); no-ops use scaledown_window=2 so their idle time is 2 s each.
+O3_BILLED_S = 3 * BOOT_S + 150 + 120 + (S.O3_DURATION_S + 10) + 2 * 2  # boots + O1 (3 x 500) + O2 (4 x 200) + saturation
 VALIDATE_BILLED_S = BOOT_S + len(S.VALIDATION_LOADS) * (S.VALIDATION_S + 20)
+# Load generators for O2/O3/validation run in a small Modal CPU function (no home-uplink limit); its cost is booked.
+DRIVER_CPU, DRIVER_MEM_MIB = S.DRIVER_CPU, S.DRIVER_MEM_MIB
+DRIVER_S = {"o3": 3 * 60 + 150, "validate": VALIDATE_BILLED_S}  # wall seconds the CPU function stays up
+
+
+def driver_price_per_s() -> float:
+    return DRIVER_CPU * S.CPU_PRICE_PER_CORE_S + (DRIVER_MEM_MIB / 1024) * S.MEM_PRICE_PER_GIB_S
 TOKENISE_MS_PER_PAIR = 0.03
 
 
@@ -102,7 +110,7 @@ class Item:
         raise ValueError(self.kind)
 
     def cost_usd(self) -> float:
-        return self.seconds() * price_per_s(self.gpu, self.region_mult)
+        return self.seconds() * price_per_s(self.gpu, self.region_mult) + DRIVER_S.get(self.kind, 0.0) * driver_price_per_s() * self.region_mult
 
 
 @dataclass
@@ -155,16 +163,16 @@ def build_plan(
     plan = Plan(name)
     for gpu in gpus:
         n = containers or S.CONTAINERS_BY_GPU.get(gpu, S.CONTAINERS_DEFAULT)
+        if o3:  # O3 first: the overhead abort rules fire before any sweep money is spent on this GPU
+            plan.items.append(Item("o3", gpu, S.PRIMARY_MODEL))
         for m in models:
             plan.items.append(Item("sweep", gpu, m, n, dense=(m == S.PRIMARY_MODEL)))
             plan.items.append(Item("cold", gpu, m, cold_samples))
-        if o3:
-            plan.items.append(Item("o3", gpu, S.PRIMARY_MODEL))
         if validate:
             plan.items.append(Item("validate", gpu, S.PRIMARY_MODEL))
     if pinned_control:  # optional: one us-east control (sweep + O1/O3) on the cheapest GPU
-        plan.items.append(Item("sweep", "T4", S.PRIMARY_MODEL, 1, region="us-east"))
         plan.items.append(Item("o3", "T4", S.PRIMARY_MODEL, region="us-east"))
+        plan.items.append(Item("sweep", "T4", S.PRIMARY_MODEL, 1, region="us-east"))
     return plan
 
 
@@ -172,8 +180,8 @@ def pilot_plan() -> Plan:
     """T4 and A100-40GB, primary model, 2 containers each (the first with the dense pass), 3 cold starts, O1-O3."""
     items = []
     for gpu in ("T4", "A100-40GB"):  # 2 containers so the spread abort rule can fire (the second is keys-only)
-        items += [Item("sweep", gpu, S.PRIMARY_MODEL, 2, dense=True), Item("cold", gpu, S.PRIMARY_MODEL, 5),
-                  Item("o3", gpu, S.PRIMARY_MODEL), Item("validate", gpu, S.PRIMARY_MODEL)]
+        items += [Item("o3", gpu, S.PRIMARY_MODEL), Item("sweep", gpu, S.PRIMARY_MODEL, 2, dense=True),
+                  Item("cold", gpu, S.PRIMARY_MODEL, 5), Item("validate", gpu, S.PRIMARY_MODEL)]
     return Plan("pilot", items)
 
 
@@ -209,6 +217,13 @@ class BudgetGuard:
             raise BudgetExceeded(f"spent ${self.spent_usd:.4f} exceeds budget ${self.budget_usd:.2f}")
         if self.prior_total_usd + self.spent_usd > S.TOTAL_CAP_USD:
             raise BudgetExceeded("total spend passed the $50 cap")
+        return self.spent_usd
+
+    def charge_usd(self, usd: float, enforce: bool = False) -> float:
+        """Book a cost that is not GPU-seconds (the CPU load-generator function)."""
+        self.spent_usd += usd
+        if enforce and self.spent_usd > self.budget_usd:
+            raise BudgetExceeded(f"spent ${self.spent_usd:.4f} exceeds budget ${self.budget_usd:.2f}")
         return self.spent_usd
 
     def remaining_usd(self) -> float:

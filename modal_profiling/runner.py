@@ -146,6 +146,14 @@ def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
         A.check_validation(failed)
 
 
+def record_skip(out_dir: Path | str, it: P.Item, reason: str) -> None:
+    path = Path(out_dir) / "skipped_steps.json"
+    doc = json.loads(path.read_text()) if path.exists() else []
+    doc.append({"kind": it.kind, "gpu": it.gpu, "model": it.model, "reason": reason, "date": time.strftime("%Y-%m-%d")})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, indent=1))
+
+
 def _tail(text: str, n: int = 600) -> str:
     return text.strip()[-n:]
 
@@ -169,10 +177,19 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
             if guard.remaining_usd() <= 0:
                 raise P.BudgetExceeded("budget exhausted")
             if it.kind == "validate":
-                build_validation_profiles(it.gpu, out_dir, profiles_path)
+                try:
+                    build_validation_profiles(it.gpu, out_dir, profiles_path)
+                except (RuntimeError, ValueError) as e:  # not fatal: record why, go on so the next GPU still gets measured
+                    log(f"SKIP validate {it.gpu}: {e}")
+                    record_skip(out_dir, it, str(e))
+                    continue
             c = item_command(it, item_budget(it, budget_usd, guard.remaining_usd()), profiles_path, out_dir)
             log(f"run {it.kind} {it.gpu} {it.model} (budget ${c['argv'][c['argv'].index('--budget-usd') + 1]})")
-            res = run(c["argv"], env={**os.environ, **c["env"]}, capture_output=True, text=True, cwd=ROOT)
+            try:
+                res = run(c["argv"], env={**os.environ, **c["env"]}, capture_output=True, text=True, cwd=ROOT)
+            except BaseException:  # Ctrl-C etc.: the child's spend is unknown, book the item's budget (worst case)
+                guard.charge_usd(float(c["argv"][c["argv"].index("--budget-usd") + 1]))
+                raise
             out = (res.stdout or "") + (res.stderr or "")
             m = COST_RE.findall(out)
             reported = float(m[-1]) if m else it.cost_usd()  # unknown cost: book the estimate

@@ -93,6 +93,9 @@ O3_K, O3_TOKENS = 1, 256  # Ruling: handler time must be comparable to the ~90 m
 O3_SKIP_S = 5.0  # warm-up of the saturation run excluded from throughput
 O3_MIN_FULL_FRAC = 0.9
 
+# Modal CPU function that generates O2/O3/validation load from inside Modal (no GPU, no home-uplink limit).
+DRIVER_CPU, DRIVER_MEM_MIB = 4, 4096
+
 # O1/O2 payloads (bytes of passage text per call) and the O2 batch sizes.
 PAYLOAD_BYTES = {"tiny": 0, "std": 20 * 2000, "deep": 50 * 2000}
 O2_BATCHES = (1, 4, 16, 32)

@@ -28,7 +28,7 @@ def test_price_formula_exact():
 def test_cost_estimator_small_plan_exact():
     plan = P.Plan("tiny", [P.Item("cold", "T4", S.PRIMARY_MODEL, 4), P.Item("o3", "L4", S.PRIMARY_MODEL)])
     t4 = 4 * P.COLD_SAMPLE_BILLED_S * 0.00019396  # 100 s
-    l4 = P.O3_BILLED_S * (0.000206 + 0.00004396)  # 150 s
+    l4 = P.O3_BILLED_S * (0.000206 + 0.00004396) + P.DRIVER_S["o3"] * P.driver_price_per_s()  # + CPU load generator
     assert t4 == pytest.approx(0.019396)
     assert plan.cost_usd() == pytest.approx(t4 + l4)
     assert plan.breakdown() == {"cold": pytest.approx(t4), "o3": pytest.approx(l4)}
@@ -69,8 +69,8 @@ def test_h100_and_pinned_control_are_optional_extras():
     assert 10.0 <= h100 <= 18.0  # +$9.5 in the design report at its looser timing
     pinned = P.build_plan(pinned_control=True)
     ctrl = [i for i in pinned.items if i.region]
-    assert [i.kind for i in ctrl] == ["sweep", "o3"] and all(i.gpu == "T4" for i in ctrl)
-    assert ctrl[0].cost_usd() == pytest.approx(ctrl[0].seconds() * P.price_per_s("T4") * 1.75)
+    assert [i.kind for i in ctrl] == ["o3", "sweep"] and all(i.gpu == "T4" for i in ctrl)
+    assert ctrl[1].cost_usd() == pytest.approx(ctrl[1].seconds() * P.price_per_s("T4") * 1.75)
     assert P.price_per_s("T4", 1.75) == pytest.approx(0.00019396 * 1.75)
 
 
@@ -78,7 +78,7 @@ def test_pilot_plan_t4_and_a100():
     plan = P.pilot_plan()
     assert {i.gpu for i in plan.items} == {"T4", "A100-40GB"}
     assert {i.model for i in plan.items} == {S.PRIMARY_MODEL}
-    assert [i.kind for i in plan.items if i.gpu == "T4"] == ["sweep", "cold", "o3", "validate"]
+    assert [i.kind for i in plan.items if i.gpu == "T4"] == ["o3", "sweep", "cold", "validate"]  # O3 first
     assert all(i.count == 2 and i.dense for i in plan.items if i.kind == "sweep")  # 2 containers: spread rule can fire
     assert 3.5 <= plan.cost_usd() <= 6.0
 
@@ -243,22 +243,23 @@ def test_validate_builds_profiles_in_process_before_running(tmp_path):
     assert seen["existed"] and seen["profiles_arg"] == str(prof)
     out = json.loads(prof.read_text())
     assert out["rerank-std"]["gpus"]["T4"]["latency_ms"]["1"] > 0
-    # no measured data for the GPU: fail before spending, with the reason
+    # no measured data for the GPU: not fatal; the reason is recorded and nothing is spent on that step
     calls = []
-    with pytest.raises(RuntimeError, match="cannot validate"):
-        _run_plan(P.Plan("v", [P.Item("validate", "L4", S.PRIMARY_MODEL)]), 1.0, _fake(calls=calls), tmp_path)
+    _run_plan(P.Plan("v", [P.Item("validate", "L4", S.PRIMARY_MODEL)]), 1.0, _fake(calls=calls), tmp_path)
     assert not any(c[:2] == ["modal", "run"] for c in calls)
+    skipped = json.loads((tmp_path / "skipped_steps.json").read_text())
+    assert skipped[-1]["gpu"] == "L4" and "cannot validate" in skipped[-1]["reason"]
 
 
 def test_combo_commands_set_env_budget_region():
     cmds = runner.combo_commands(P.pilot_plan(), 3.0)
     assert all(c["env"]["CB_MODEL"] == S.PRIMARY_MODEL and c["env"]["CB_DRIVER"] == "1" for c in cmds)
     assert {c["env"]["CB_GPU"] for c in cmds} == {"T4", "A100-40GB"}
-    assert "--dense" in cmds[0]["argv"] and "--budget-usd" in cmds[0]["argv"]
-    assert [c["argv"][2].split("::")[1] for c in cmds[:4]] == ["sweep", "cold", "o3", "validate"]
-    assert "--profiles" in cmds[3]["argv"]
+    assert "--budget-usd" in cmds[0]["argv"]
+    assert [c["argv"][2].split("::")[1] for c in cmds[:4]] == ["o3", "sweep", "cold", "validate"]
+    assert "--profiles" in cmds[3]["argv"] and "--dense" in cmds[1]["argv"]
     pinned = runner.combo_commands(P.build_plan(gpus=("T4",), pinned_control=True), 15.0)[-1]
-    assert pinned["env"]["CB_REGION"] == "us-east" and pinned["argv"][-1].endswith("pinned")
+    assert pinned["env"]["CB_REGION"] == "us-east" and pinned["argv"][pinned["argv"].index("--out-dir") + 1].endswith("pinned")
 
 
 def test_run_plan_cli_dry_run_runs_nothing(capsys):
@@ -680,7 +681,7 @@ def test_i5_blocking_from_container_gaps_and_saturation():
     oh = {"o1_median_ms": 90.0, "o3": P.o3_verdict(280.0, 100.0, 90.0, gaps=unsat)}
     with pytest.raises(ValueError, match="not saturated"):
         bp.build_profile(_meas(oh), 256, 20, "auto")
-    assert S.O3_K == 1 and S.O3_SKIP_S > 0 and "t_win0 <= t <= stop" in SRC  # drain tail excluded
+    assert S.O3_K == 1 and S.O3_SKIP_S > 0 and "t_win0 <= tt <= stop" in SRC  # drain tail excluded
     assert 'body = "x" * specs.PAYLOAD_BYTES["std"]' in SRC
 
 
@@ -707,9 +708,101 @@ def test_i9_dense_pass_matches_rerank_std_and_interp_error_runs():
 
 
 def test_i11_specs_source_is_copied_into_the_image_before_the_weight_download():
-    assert 'add_local_python_source("specs", copy=True)' in SRC
+    assert 'add_local_python_source("specs", "validate", copy=True)' in SRC
     assert SRC.index("add_local_python_source") < SRC.index(".run_function(_download")
 
 
 def test_pinned_control_and_validation_use_the_same_budget_rules():
     assert "BudgetGuard(budget_usd, runner.ledger_total" in SRC  # entrypoints see the ledger total too
+
+
+# ------------------------------------------------------------------ round 2
+def test_failed_validate_build_does_not_stop_the_next_gpu(tmp_path):
+    """T4's O3 was unsaturated (no blocking estimate): validate T4 is skipped with the reason, the A100 still runs."""
+    oh = {"o1_median_ms": 90.0, "o1_iqr_ms": 5.0, "o3": {"verdict": "unsaturated", "blocking_ms": None}}
+    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(_meas(oh)))
+    calls = []
+    plan = P.Plan("p", [P.Item("validate", "T4", S.PRIMARY_MODEL), P.Item("cold", "A100-40GB", S.PRIMARY_MODEL, 3)])
+    _run_plan(plan, 3.0, _fake(calls=calls), tmp_path)
+    runs = [c[2].split("::")[1] for c in calls if c[:2] == ["modal", "run"]]
+    assert runs == ["cold"]
+    assert "not saturated" in json.loads((tmp_path / "skipped_steps.json").read_text())[0]["reason"]
+
+
+def test_o3_runs_before_the_sweep_for_every_gpu():
+    for plan in (P.pilot_plan(), P.build_plan(), P.build_plan(pinned_control=True)):
+        for gpu in {i.gpu for i in plan.items}:
+            kinds = [i.kind for i in plan.items if i.gpu == gpu and not i.region]
+            assert kinds.index("o3") < kinds.index("sweep")
+
+
+def test_stopping_apps_count_as_stopped():
+    A.check_apps_stopped(json.dumps([{"Description": "capacitybench-x", "State": "stopping"},
+                                     {"Description": "capacitybench-y", "State": "stopped"}]))
+    with pytest.raises(A.AbortRule):
+        A.check_apps_stopped(json.dumps([{"Description": "capacitybench-x", "State": "ephemeral"}]))
+
+
+def test_ctrl_c_books_the_items_budget(tmp_path):
+    def run(argv, **kw):
+        if argv[:2] == ["modal", "run"]:
+            raise KeyboardInterrupt
+        return _fake()(argv, **kw)
+
+    plan = P.Plan("c", [P.Item("cold", "T4", S.PRIMARY_MODEL, 3)])
+    with pytest.raises(KeyboardInterrupt):
+        _run_plan(plan, 3.0, run, tmp_path)
+    assert runner.ledger_total(tmp_path / "spend_ledger.json") > 0.0
+
+
+def test_n1_load_generators_run_in_a_modal_cpu_function():
+    tree = ast.parse(SRC)
+    funcs = {}
+    for n in tree.body:
+        if isinstance(n, ast.FunctionDef):
+            for d in n.decorator_list:
+                if isinstance(d, ast.Call) and _is_deco(d, "function"):
+                    funcs[n.name] = {k.arg for k in d.keywords}
+    assert set(funcs) == {"o2_o3_driver", "validation_driver"}
+    for kws in funcs.values():
+        assert {"timeout", "min_containers", "cpu", "memory"} <= kws and "gpu" not in kws
+    assert "O3Score()" in SRC[SRC.index("def o2_o3_driver"):SRC.index("def validation_driver")]  # same-app Cls reference
+    assert "Fixed()" in SRC[SRC.index("def validation_driver"):SRC.index("class ScheduleTimeout")]
+    # the local entrypoints no longer generate O2/O3/validation load themselves
+    ent = SRC[SRC.index("def o3("):]
+    assert "o2_o3_driver.remote" in ent and "validation_driver.remote" in ent
+    assert "threading.Thread" not in ent and "ThreadPoolExecutor" not in ent
+    assert "upload_mbit_s" in SRC  # printed so an unsaturated run can be explained
+
+
+def test_n1_cpu_function_cost_is_booked_and_in_the_estimate():
+    g = P.BudgetGuard(15.0)
+    g.charge_usd(0.25)
+    assert g.spent_usd == 0.25
+    assert "guard.charge_usd(d[\"driver_s\"]" in SRC
+    plain = P.Item("o3", "T4", S.PRIMARY_MODEL).seconds() * P.price_per_s("T4")
+    assert P.Item("o3", "T4", S.PRIMARY_MODEL).cost_usd() == pytest.approx(plain + P.DRIVER_S["o3"] * P.driver_price_per_s())
+    assert P.driver_price_per_s() == pytest.approx(4 * 0.0000131 + 4 * 0.00000222)
+
+
+def test_n1_client_location_is_recorded():
+    assert "client_o1" in SRC and "local machine" in SRC and '"client_o2_o3"' in SRC
+    assert "**where" in SRC[SRC.index("def o2_o3_driver"):SRC.index("def validation_driver")]
+
+
+def test_noop_classes_scale_down_in_2_s_and_o3_booking_counts_three_boots():
+    tree = ast.parse(SRC)
+    sd = {n.name: {k.arg: ast.unparse(k.value) for k in d.keywords}
+          for n in tree.body if isinstance(n, ast.ClassDef) for d in n.decorator_list if isinstance(d, ast.Call)}
+    assert sd["O1Noop"]["scaledown_window"] == "2" and sd["O2Noop"]["scaledown_window"] == "2"
+    assert P.O3_BILLED_S >= 3 * P.BOOT_S + S.O3_DURATION_S
+
+
+def test_o3_and_validation_records_are_model_checked():
+    o3_src = SRC[SRC.index("def o3("):SRC.index("def validate(")]
+    val_src = SRC[SRC.index("def validate("):]
+    assert "check_model_record" in o3_src and "check_model_record" in val_src
+    assert "**self.sc.meta()" in SRC[SRC.index("class Fixed"):SRC.index("def o2_o3_driver")]  # Fixed responses carry it
+    wrong = {"model_key": S.PRIMARY_MODEL, "hf_id": "x", "revision": "y"}
+    with pytest.raises(ValueError):
+        runner.check_model_record(wrong, S.PRIMARY_MODEL)
