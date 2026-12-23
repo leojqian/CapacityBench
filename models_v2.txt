@@ -1,13 +1,38 @@
 # CapacityBench v2 models — frozen with data/v2/tasks.jsonl at tag frozen-v2.
 # One model per line: <Inspect model string> <generation flags passed to `inspect eval`>.
-# The four lines of models.txt plus the Sonnet 5.5 and gpt-oss-120b lines of models_extra.txt, identical flags.
+# The four lines of models.txt plus the Sonnet 5.5 and gpt-oss-120b lines of models_extra.txt.
 #
 # H5 pair, named before the freeze (A - B is the reported difference):
 # H5: anthropic/claude-opus-5-5 vs anthropic/claude-haiku-5-5
 #
-anthropic/claude-opus-5-5 --max-tokens 16000
-anthropic/claude-haiku-5-5 --max-tokens 16000
-openai-api/cbgptoss/gpt-oss-20b --max-tokens 8192
-openai-api/cbqwen/qwen3-30b-a3b --max-tokens 8192
-anthropic/claude-sonnet-5-5 --max-tokens 16000
-openai-api/cbgptoss120/gpt-oss-120b --max-tokens 8192
+# Generation settings are explicit on every line: --temperature, --max-tokens and, where the model
+# honours it, --reasoning-effort. No provider default is left implicit for these three.
+# v1 (models.txt) passed only --max-tokens; every other setting was a provider default. The v1 logs'
+# recorded generate config shows temperature, top_p and reasoning_effort all unset.
+#
+# Anthropic (Opus, Haiku, Sonnet), identical flags: --max-tokens 16000 (as v1), --temperature 1.0 and
+# --reasoning-effort high. The v1 logs show these models thinking by default (reasoning blocks and
+# reasoning tokens in the usage), so v1 ran with the API's default adaptive thinking; high is that
+# default effort, now stated. Anthropic requires temperature 1 while thinking is on, so 1.0 is the
+# only valid explicit value and equals v1's effective one. No --reasoning-tokens: Inspect documents it
+# as a fixed thinking budget, which the adaptive-thinking Claude 5 models do not take, and the budget
+# must also stay under max_tokens.
+#
+# gpt-oss-20b and gpt-oss-120b, identical flags: --max-tokens 8192 (as v1; at least 4096 or content
+# can come back empty), --temperature 1.0 and --reasoning-effort medium. Both are served by vLLM, which
+# forwards reasoning_effort to the gpt-oss chat template; medium is that template's default, so it keeps
+# v1's behaviour. 1.0 is the temperature in the model's published generation_config, which vLLM applies
+# when a request sets none.
+#
+# qwen3-30b-a3b: --max-tokens 8192 (as v1), --temperature 0.6 and --top-p 0.95 (Qwen's published
+# sampling for its thinking mode, which is also the model's generation_config default that vLLM applied
+# in v1). No --reasoning-effort: Qwen3 has no effort levels, and the v1 server returned no separate
+# reasoning field (no reasoning blocks in the v1 logs), so the flag has nothing to act on. Its thinking
+# mode stays the chat template's default (on), the same as v1; Inspect has no flag for it.
+#
+anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high
+anthropic/claude-haiku-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high
+openai-api/cbgptoss/gpt-oss-20b --max-tokens 8192 --temperature 1.0 --reasoning-effort medium
+openai-api/cbqwen/qwen3-30b-a3b --max-tokens 8192 --temperature 0.6 --top-p 0.95
+anthropic/claude-sonnet-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high
+openai-api/cbgptoss120/gpt-oss-120b --max-tokens 8192 --temperature 1.0 --reasoning-effort medium
