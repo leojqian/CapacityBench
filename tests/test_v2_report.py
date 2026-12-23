@@ -229,3 +229,38 @@ def test_baseline_records_and_dev_percentile_rows(tiny_task_with_oracle):
     assert len(out) == 1 and 0.0 <= out[0]["dev_percentile"] <= 1.0 and out[0]["model"] == "baseline:random"
     assert v2.dev_percentile_rows([dict(b, errored=True)], {t.task_id: t}) == []
     assert v2.dev_percentile_rows([dict(b, task_id="nope")], {t.task_id: t}) == []
+
+
+def test_v1_bootstrap_uses_fixed_stratum_set_and_reports_skips():
+    rng = np.random.default_rng(7)
+    rows, clusters = [], {}
+    for model in ("big1", "big2"):
+        for i in range(288):
+            t = f"{model}_t{i % 24}"
+            clusters[t] = f"s{i % 24}"
+            e = float(rng.uniform(0.5, 1))
+            rows.append(dict(model=model, mode="oneshot", task_id=t, efficiency=e,
+                             slack_ms=float(rng.integers(0, 3)) * 15 if model == "big2" else -e * 10 + float(rng.normal(0, 1))))
+    for i in range(3):  # tiny single-cluster stratum
+        rows.append(dict(model="tiny", mode="oneshot", task_id="tiny_t", efficiency=0.5 + 0.1 * i, slack_ms=30.0 - 10 * i))
+    clusters["tiny_t"] = "sT"
+    v = v2.v1_stats(rows, clusters, reps=200, seed=0)
+    assert v["fixed_strata"] == ["big1|oneshot", "big2|oneshot"]
+    assert v["excluded_small"] == ["tiny|oneshot"]
+    pt = {s["stratum"]: s["rho"] for s in v["strata"]}
+    assert v["mean_rho"] == pytest.approx((pt["big1|oneshot"] + pt["big2|oneshot"]) / 2)
+    assert 0 <= v["skipped"] <= v["reps"] and v["reps"] == 200
+    # the interval brackets a quantity of the same two-stratum average, not a mixture with a third stratum
+    assert v["ci"][0] < v["mean_rho"] < v["ci"][1]
+    assert v["ci"][1] - v["ci"][0] < 0.3
+
+
+def test_v1_skips_replicates_with_undefined_fixed_stratum():
+    # one stratum whose slack is non-constant only in one cluster: most resamples without it are undefined
+    rows, clusters = [], {}
+    for i in range(30):
+        t = f"a{i}"
+        clusters[t] = f"s{i}"
+        rows.append(dict(model="m", mode="oneshot", task_id=t, efficiency=0.5 + i / 100, slack_ms=15.0 if i == 0 else 0.0))
+    v = v2.v1_stats(rows, clusters, reps=300, seed=1)
+    assert v["fixed_strata"] == ["m|oneshot"] and v["skipped"] > 100

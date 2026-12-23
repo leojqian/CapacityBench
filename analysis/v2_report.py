@@ -526,14 +526,18 @@ def filter_baseline_delta(rows: list[dict], delta_star: float) -> list[dict]:
 
 # ------------------------------------------------------------------ V1: slack vs efficiency
 
+MIN_STRATUM = 20  # minimum answers-with-slack for a (model, mode) stratum to enter the V1 mean
+
+
 def _bin(eff: float) -> str:
     return "=1" if eff >= 1 - 1e-9 else ("[0.8,1)" if eff >= 0.8 else "<0.8")
 
 
 def v1_stats(slack_rows: list[dict], clusters: dict[str, str], reps: int = report.N_BOOT, seed: int = report.SEED) -> dict:
     """V1 (exploratory). Per (model, mode) Spearman(efficiency, slack_ms) over answers with a slack value,
-    their mean, and a slot-cluster bootstrap CI for that mean (resample clusters, each carries all its
-    answers). Also the pooled Spearman (secondary) and P(slack_ms > 0) by efficiency bin."""
+    their mean over a FIXED set of strata (>= MIN_STRATUM answers, defined rho), and a slot-cluster bootstrap
+    CI for that mean (resample clusters, each carries all its answers; replicates in which any fixed stratum
+    is undefined are skipped and counted in `skipped`). Also the pooled Spearman (secondary) and P(slack_ms > 0) by efficiency bin."""
     rs = [r for r in slack_rows if r.get("slack_ms") is not None and r.get("efficiency") is not None]
     out = dict(n=len(rs), strata=[], mean_rho=float("nan"), ci=(float("nan"),) * 2, pooled=float("nan"), bins=[])
     if not rs:
@@ -548,29 +552,38 @@ def v1_stats(slack_rows: list[dict], clusters: dict[str, str], reps: int = repor
     strata = sorted(set(key))
     rows_of = {k: np.flatnonzero(key == k) for k in strata}
 
-    def mean_rho(sel_counts=None):
-        rhos = []
+    def rhos_of(sel_counts=None):
+        res = {}
         for k in strata:
             idx = rows_of[k]
             if sel_counts is not None:  # bootstrap: replicate rows by their cluster's draw count
                 idx = np.repeat(idx, sel_counts[ci[idx]])
-            rhos.append(report.spearman(eff[idx], sl[idx]))
-        v = [x for x in rhos if not math.isnan(x)]
-        return (float(np.mean(v)) if v else float("nan")), rhos
+            res[k] = report.spearman(eff[idx], sl[idx])
+        return res
 
-    mr, rhos = mean_rho()
-    out["strata"] = [dict(stratum=k, n=len(rows_of[k]), rho=r) for k, r in zip(strata, rhos)]
-    out["mean_rho"] = mr
+    point = rhos_of()
+    # fixed stratum set: strata with >= MIN_STRATUM answers and a defined point-estimate rho
+    small = [k for k in strata if len(rows_of[k]) < MIN_STRATUM]
+    fixed = [k for k in strata if k not in small and not math.isnan(point[k])]
+    out["strata"] = [dict(stratum=k, n=len(rows_of[k]), rho=point[k], used=k in fixed) for k in strata]
+    out["excluded_small"] = small
+    out["fixed_strata"] = fixed
     out["pooled"] = report.spearman(eff, sl)
-    rng = np.random.default_rng(seed)
-    boots = []
-    for _ in range(reps):
-        counts = np.bincount(rng.integers(0, len(labels), size=len(labels)), minlength=len(labels))
-        b, _ = mean_rho(counts)
-        if not math.isnan(b):
-            boots.append(b)
-    if boots:
-        out["ci"] = (float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5)))
+    out["skipped"] = 0
+    out["reps"] = reps
+    if fixed:
+        out["mean_rho"] = float(np.mean([point[k] for k in fixed]))
+        rng = np.random.default_rng(seed)
+        boots = []
+        for _ in range(reps):
+            counts = np.bincount(rng.integers(0, len(labels), size=len(labels)), minlength=len(labels))
+            rb = rhos_of(counts)
+            if any(math.isnan(rb[k]) for k in fixed):  # undefined stratum: skip, never average over fewer
+                out["skipped"] += 1
+                continue
+            boots.append(float(np.mean([rb[k] for k in fixed])))
+        if boots:
+            out["ci"] = (float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5)))
     for name in ("=1", "[0.8,1)", "<0.8"):
         sel = np.array([_bin(e) == name for e in eff])
         out["bins"].append(dict(bin=name, n=int(sel.sum()), p_slack_positive=float((sl[sel] > 0).mean()) if sel.any() else float("nan")))
@@ -615,10 +628,11 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     if v1["n"] < 3 or math.isnan(v1["mean_rho"]):
         L.append("V1 (exploratory) mean within-(model, mode) Spearman(efficiency, slack_ms): n/a (fewer than 3 answers with slack)")
     else:
-        used = [s for s in v1["strata"] if not math.isnan(s["rho"])]
-        L.append(f"V1 (exploratory) mean within-(model, mode) Spearman(efficiency, slack_ms) over {len(used)} strata "
+        L.append(f"V1 (exploratory) mean within-(model, mode) Spearman(efficiency, slack_ms) over {len(v1['fixed_strata'])} fixed strata "
                  f"({v1['n']} answers): rho={v1['mean_rho']:+.3f} slot-cluster bootstrap CI "
-                 f"[{v1['ci'][0]:+.3f}, {v1['ci'][1]:+.3f}]; pooled (secondary) rho={_fmt3(v1['pooled'])}")
+                 f"[{v1['ci'][0]:+.3f}, {v1['ci'][1]:+.3f}] ({v1['skipped']} of {v1['reps']} replicates skipped for an undefined stratum); "
+                 f"pooled (secondary) rho={_fmt3(v1['pooled'])}; strata below {MIN_STRATUM} answers excluded: "
+                 + (", ".join(v1["excluded_small"]) or "none"))
         L.append("V1 P(slack_ms > 0) by efficiency bin: " + "; ".join(
             f"{b['bin']} {b['p_slack_positive']:.3f} (n={b['n']})" for b in v1["bins"]))
 
@@ -858,7 +872,7 @@ def main(argv=None) -> int:
     _write(out / "metrics.csv", ["subset", "model", "mode", "metric", "n_tasks", "n_clusters", "value", "ci_lo", "ci_hi"], metrics)
     _write(out / "ranking.csv", ["subset", "mode", "model", "mean_score", "rank", "rank_lo", "rank_hi", "n_clusters"], ranking)
     _write(out / "maxt.csv", ["subset", "arm", "mode", "model", "n_clusters", "diff", "ci_lo", "ci_hi", "crit", "single_lo", "single_hi"], maxt)
-    _write(out / "v1_strata.csv", ["subset", "stratum", "n", "rho"], strata)
+    _write(out / "v1_strata.csv", ["subset", "stratum", "n", "rho", "used"], strata)
     (out / "report_output.txt").write_text("\n".join(L) + "\n")
     print("\n".join(L))
     return 0
