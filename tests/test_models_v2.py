@@ -64,3 +64,15 @@ def test_every_open_weight_app_serves_65536_tokens_and_sets_timeouts():
         for name, kws in found:
             # `**_cls_kwargs()` shows as a None keyword: that helper must set the timeout itself
             assert "timeout" in kws or (None in kws and "timeout=" in src), (p.name, name)
+
+
+def test_deepseek_image_has_nvcc_for_deepgemm_and_persists_jit_caches():
+    """DSV4.1's Hopper indexer calls DeepGEMM, whose JIT aborts the engine on nvcc < 12.9 (2026-12-23 restart loop)."""
+    src = (ROOT / "modal_serving" / "vllm_app_deepseek.py").read_text()
+    major, minor = map(int, re.search(r'nvidia/cuda:(\d+)\.(\d+)\.\d+-devel', src).groups())
+    assert (major, minor) >= (12, 9)
+    # JIT caches live on the mounted vllm-cache Volume, so a restart does not recompile
+    assert '"/root/.cache/vllm": vllm_cache' in src
+    for env in ("TILELANG_CACHE_DIR", "FLASHINFER_WORKSPACE_BASE", "VLLM_FLASHINFER_AUTOTUNE_CACHE_DIR"):
+        assert re.search(rf'"{env}":\s*"/root/\.cache/vllm/', src), env
+    assert '"--language-model-only"' in src  # text-only workload: skip the vision encoder
