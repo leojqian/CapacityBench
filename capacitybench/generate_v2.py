@@ -9,10 +9,15 @@ from __future__ import annotations
 
 import functools
 import json
+import math
+from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+
+from capacitybench import generate as gen
 from capacitybench.generate import SCENARIOS, SLOT_TIGHTNESS_ORDER, Slot
-from capacitybench.schema import GpuOption
+from capacitybench.schema import Config, ConfigSpace, GpuOption, Targets, TaskSpec, TrafficSpec
 from capacitybench.traffic import load_profiles
 
 REPO = Path(__file__).resolve().parent.parent
@@ -48,3 +53,150 @@ def main_slots_v2b(replicates: int = REPLICATES, namespace: str = "v2b") -> list
     cs = cells()
     return [Slot(V2B_SLOT_BASE + k * len(cs) + j, sc, pr, t, replicate=k, namespace=namespace)
             for k in range(replicates) for j, (sc, pr, t) in enumerate(cs)]
+
+
+# ---------------------------------------------------------------- the v2 sampler
+
+@dataclass(frozen=True)
+class V2Params:
+    """Tunable sampler parameters (Task 6 tunes them on development namespaces only). Ranges are inclusive."""
+
+    peak_mult: tuple[float, float] = (3.0, 12.0)  # peak = mult x one container's throughput, log-uniform
+    rate_cap_rps: float = 1200.0  # compute cap on any rate
+    low_rate_frac: float = 0.25  # steady and diurnal: share of low-rate, loose-latency tasks
+    low_rate_rps: tuple[float, float] = (0.5, 5.0)  # low-rate top rate, log-uniform
+    burst_n: tuple[int, int] = (2, 4)
+    burst_dur_s: tuple[int, int] = (15, 45)
+    gap_s: tuple[float, float] = (10, 200)  # idle gap between bursts, log-uniform
+    burst_base_rps: tuple[float, float] = (0.0, 0.2)
+    trough_s: tuple[float, float] = (10, 200)  # diurnal: seconds per period below one container's batch-1 rate
+    spot_frac: float = 0.5  # probability that a GPU's price is multiplied
+    idle_mult: tuple[float, float] = (0.5, 1.5)  # idle budget = mult x the reference's idle spend
+
+
+PARAMS = V2Params()
+BURST_FIRST_START_S = (5, 60)
+LOW_RATE_DIURNAL_BASE_FRAC = (0.1, 0.5)  # low-rate diurnal: base = peak x U[0.1, 0.5]
+
+
+def _median_gpu(gpus: dict[str, GpuOption]) -> GpuOption:
+    gs = sorted(gpus.values(), key=lambda g: g.latency_ms[32])
+    return gs[len(gs) // 2]
+
+
+def unit_rps(gpus: dict[str, GpuOption]) -> float:
+    """One container's throughput (rps at batch 32) on the GPU with the median batch-32 latency."""
+    return 32000.0 / _median_gpu(gpus).latency_ms[32]
+
+
+def batch1_rps(gpus: dict[str, GpuOption]) -> float:
+    """One container's batch-1 rate (rps) on the same GPU as unit_rps."""
+    return 1000.0 / _median_gpu(gpus).latency_ms[1]
+
+
+def apply_price_multipliers(gpus: dict[str, GpuOption], rng: np.random.Generator,
+                            params: V2Params = PARAMS) -> dict[str, GpuOption]:
+    """Each GPU, independently: with probability spot_frac its base price times a uniform draw from
+    price_multipliers(), else times 1.0. Stored as round(base x m, 6), so the prompt renders it exactly."""
+    ms = price_multipliers()
+    out: dict[str, GpuOption] = {}
+    for name, g in gpus.items():
+        spot = float(rng.uniform()) < params.spot_frac
+        m = ms[int(rng.integers(len(ms)))] if spot else 1.0
+        out[name] = g.model_copy(update={"price_per_s": round(g.price_per_s * m, 6)})
+    return out
+
+
+def _bursts(rng: np.random.Generator, params: V2Params, horizon: int) -> list[tuple[int, int]]:
+    """2..burst_n[1] bursts: first start U[5, 60]; each next start = previous end + gap. The second burst's gap
+    is capped so it ends inside the horizon (at least 2 bursts); later bursts stop at the first that would not."""
+    n = int(rng.integers(params.burst_n[0], params.burst_n[1] + 1))
+    start = int(rng.integers(BURST_FIRST_START_S[0], BURST_FIRST_START_S[1] + 1))
+    out: list[tuple[int, int]] = []
+    for i in range(n):
+        dur = int(rng.integers(params.burst_dur_s[0], params.burst_dur_s[1] + 1))
+        if i > 0:
+            end = out[-1][0] + out[-1][1]
+            hi = min(params.gap_s[1], horizon - end - dur) if i == 1 else params.gap_s[1]
+            start = end + int(round(gen._log_uniform(rng, params.gap_s[0], hi)))
+        if start + dur > horizon:
+            break
+        out.append((start, dur))
+    assert len(out) >= 2, out
+    return out
+
+
+def draw_traffic_v2(rng: np.random.Generator, scenario: str, gpus: dict[str, GpuOption],
+                    params: V2Params = PARAMS) -> tuple[TrafficSpec, str]:
+    """(traffic, branch). branch is "low_rate" (steady and diurnal, share low_rate_frac) or "high"; burst is
+    always "high". High rates are peak_mult x unit_rps, capped at rate_cap_rps. Rates round to 2 decimals and
+    the burst base to 3, so the rendered prompt shows the exact values."""
+    cap = params.rate_cap_rps
+    if scenario in ("steady", "diurnal"):
+        if float(rng.uniform()) < params.low_rate_frac:
+            top = round(gen._log_uniform(rng, *params.low_rate_rps), 2)
+            if scenario == "steady":
+                return TrafficSpec(kind="steady", base_rps=top), "low_rate"
+            base = round(top * float(rng.uniform(*LOW_RATE_DIURNAL_BASE_FRAC)), 2)
+            return TrafficSpec(kind="diurnal", base_rps=base, peak_rps=top), "low_rate"
+        top = round(min(gen._log_uniform(rng, *params.peak_mult) * unit_rps(gpus), cap), 2)
+        if scenario == "steady":
+            return TrafficSpec(kind="steady", base_rps=top), "high"
+        # Trough width w: the rate is below theta (one container's batch-1 rate) for w seconds per period.
+        h = TrafficSpec.model_fields["horizon_s"].default
+        w = float(rng.uniform(*params.trough_s))
+        theta = batch1_rps(gpus)
+        q = (1 - math.cos(math.pi * w / h)) / 2
+        base = round(max(0.0, (theta - q * top) / (1 - q)), 2)
+        return TrafficSpec(kind="diurnal", base_rps=base, peak_rps=top), "high"
+    if scenario == "burst":
+        h = TrafficSpec.model_fields["horizon_s"].default
+        base = round(float(rng.uniform(*params.burst_base_rps)), 3)
+        peak = round(min(gen._log_uniform(rng, *params.peak_mult) * unit_rps(gpus), cap), 2)
+        return TrafficSpec(kind="burst", base_rps=base, peak_rps=peak, bursts=_bursts(rng, params, h)), "high"
+    raise ValueError(f"unknown scenario {scenario!r}")
+
+
+def reference_configs_v2(task: TaskSpec) -> tuple[Config, ...]:
+    """The reference family that sets targets. Index 1 is the "waiting" member that low-rate tasks use."""
+    mid, cheap, fast = gen.mid_gpu(task), gen.cheapest_gpu(task), gen.fastest_gpu(task)
+    knobs = ("gpu", "max_batch_size", "wait_ms", "min_containers", "buffer_containers", "max_containers",
+             "scaledown_window_s")
+    rows = ((mid, 16, 0, 1, 0, 8, 60), (cheap, 32, 50, 0, 1, 16, 180), (fast, 4, 0, 2, 1, 16, 10),
+            (mid, 32, 20, 1, 1, 8, 60))
+    return tuple(Config(**dict(zip(knobs, r))) for r in rows)
+
+
+LOW_RATE_REFERENCE = 1
+
+
+def p95_target(tightness: float, ref_p95: float) -> float:
+    """tightness x reference p95, rounded UP to 0.1 ms (N2: never below the reference's dev p95 at 1.0)."""
+    if not math.isfinite(ref_p95):
+        return math.inf
+    return math.ceil(round(tightness * ref_p95 * 10, 6)) / 10
+
+
+def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightness: float, *,
+                   task_id: str | None = None, gpus: dict[str, GpuOption] | None = None,
+                   params: V2Params = PARAMS) -> TaskSpec:
+    """Draw order is fixed: prices, traffic, reference index (always drawn; low-rate tasks then use the
+    waiting member), idle multiplier. Targets come from the chosen reference's dev trace."""
+    base = gpus if gpus is not None else load_v2_profiles()[profile]
+    tid = task_id or gen.make_task_id(scenario, profile, tightness, 0)
+    gp = apply_price_multipliers(base, rng, params)
+    traffic, branch = draw_traffic_v2(rng, scenario, gp, params)
+    seeds = gen.task_seeds(tid)
+    provisional = TaskSpec(
+        task_id=tid, scenario=scenario, profile=profile, gpus=gp, traffic=traffic,
+        targets=Targets(p95_ms=math.inf, idle_budget_usd=math.inf), space=ConfigSpace(gpus=list(gp)),
+        **seeds, trace_sha256=gen.trace_hashes(traffic, seeds),
+    )
+    family = reference_configs_v2(provisional)
+    ref_i = int(rng.integers(len(family)))
+    if branch == "low_rate":
+        ref_i = LOW_RATE_REFERENCE
+    idle_mult = float(rng.uniform(*params.idle_mult))
+    (ref,) = gen._evaluate(provisional, family[ref_i], [seeds["dev_seed"]])
+    targets = Targets(p95_ms=p95_target(tightness, ref.p95_ms), idle_budget_usd=round(idle_mult * ref.idle_usd, 5))
+    return provisional.model_copy(update={"targets": targets})

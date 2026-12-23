@@ -6,8 +6,12 @@ Structural tests replace the simulator, grader and oracle with in-process fakes 
 from __future__ import annotations
 
 import itertools
+import math
+import subprocess
+import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from capacitybench import generate as gen
@@ -130,3 +134,131 @@ def test_injected_sampler_is_used(fakes, tmp_path):
                  workers=1, sampler=_fake_sample_task)
     assert [t.task_id for t in gen.read_jsonl(tmp_path / "o.jsonl")] == [
         "dev9-steady-embed-small-t0.8-k0-a0", "dev9-steady-rerank-large-t0.8-k0-a0"]
+
+
+# ---------------------------------------------------------------- Task 3: the v2 sampler
+
+def test_v2_sample_deterministic(fakes):
+    a = g2.sample_task_v2(np.random.default_rng([5, 400, 0]), "burst", "embed-large", 0.8, task_id="dev9-x")
+    assert a == g2.sample_task_v2(np.random.default_rng([5, 400, 0]), "burst", "embed-large", 0.8, task_id="dev9-x")
+
+
+@pytest.mark.parametrize("scenario", ["steady", "diurnal", "burst"])
+def test_peak_is_multiple_of_container_throughput(scenario):
+    for prof in g2.PROFILES_V2:
+        gp = g2.load_v2_profiles()[prof]
+        rng = np.random.default_rng(1)
+        for _ in range(200):
+            tr, branch = g2.draw_traffic_v2(rng, scenario, gp, g2.PARAMS)
+            top = tr.base_rps if scenario == "steady" else tr.peak_rps
+            assert top <= g2.PARAMS.rate_cap_rps
+            if branch == "high" and top < g2.PARAMS.rate_cap_rps:
+                assert 3.0 - 0.01 <= top / g2.unit_rps(gp) <= 12.0 + 0.01
+
+
+def test_unit_and_batch1_rps_use_the_median_gpu():
+    gp = g2.load_v2_profiles()["rerank-large"]  # batch-32 latencies: A100 96.8 < L4 213.0 < T4 348.5
+    assert g2.unit_rps(gp) == 32000 / gp["L4"].latency_ms[32] and g2.batch1_rps(gp) == 1000 / gp["L4"].latency_ms[1]
+
+
+def test_burst_gaps_in_range_and_inside_horizon():
+    gp = g2.load_v2_profiles()["rerank-large"]
+    rng = np.random.default_rng(2)
+    n_seen = set()
+    for _ in range(300):
+        tr, branch = g2.draw_traffic_v2(rng, "burst", gp, g2.PARAMS)
+        b = tr.bursts
+        assert branch == "high" and tr.kind == "burst"
+        assert 2 <= len(b) <= 4 and all(15 <= d <= 45 for _, d in b) and b[-1][0] + b[-1][1] <= 300
+        assert 5 <= b[0][0] <= 60 and 0.0 <= tr.base_rps <= 0.2
+        assert all(10 <= s2 - (s1 + d1) <= 200 for (s1, d1), (s2, _) in zip(b, b[1:]))
+        n_seen.add(len(b))
+    assert n_seen == {2, 3, 4}
+
+
+def test_diurnal_trough_width_in_range():  # w recovered from base, peak and theta by the trough formula
+    widths = []
+    for prof in g2.PROFILES_V2:
+        gp = g2.load_v2_profiles()[prof]
+        theta = g2.batch1_rps(gp)
+        rng = np.random.default_rng(5)
+        for _ in range(200):
+            tr, branch = g2.draw_traffic_v2(rng, "diurnal", gp, g2.PARAMS)
+            if branch != "high":
+                continue
+            assert tr.peak_rps > theta and 0.0 <= tr.base_rps < tr.peak_rps
+            if tr.base_rps <= 0:
+                widths.append(None)  # base clamped to 0: w is not recoverable
+                continue
+            q = (theta - tr.base_rps) / (tr.peak_rps - tr.base_rps)
+            widths.append(tr.horizon_s / math.pi * math.acos(1 - 2 * q))
+    assert sum(w is not None for w in widths) >= 20
+    assert all(10 - 1.0 <= w <= 200 + 1.0 for w in widths if w is not None)  # None when base clamps to 0
+
+
+def test_prices_multiplied_from_grid_and_render_exactly():
+    base = g2.load_v2_profiles()["embed-small"]
+    rng = np.random.default_rng(3)
+    seen = set()
+    for _ in range(300):
+        gp = g2.apply_price_multipliers(base, rng, g2.PARAMS)
+        assert list(gp) == list(base)
+        for n, g in gp.items():
+            assert float(f"{g.price_per_s:.6f}") == g.price_per_s
+            assert any(g.price_per_s == round(base[n].price_per_s * m, 6) for m in g2.price_multipliers())
+            assert g.model_copy(update={"price_per_s": base[n].price_per_s}) == base[n]
+            seen.add(g.price_per_s != base[n].price_per_s)
+    assert seen == {True, False}
+
+
+def test_reference_family_not_only_wait20(fakes):
+    t = g2.sample_task_v2(np.random.default_rng(4), "steady", "embed-small", 1.0, task_id="dev9-y")
+    fam = g2.reference_configs_v2(t)
+    assert len(fam) >= 3 and any(c.wait_ms == 0 for c in fam) and any(c.wait_ms > 0 for c in fam)
+    assert all(t.space.validate_config(c, t.gpus) is None for c in fam)
+    assert fam[1].gpu == gen.cheapest_gpu(t) and fam[1].wait_ms > 0  # the "waiting" member low-rate tasks use
+
+
+def test_low_rate_tasks_use_the_waiting_reference(fakes, monkeypatch):
+    used = []
+
+    def spy(task, config, seeds, *, fail_fast=False):
+        used.append((task.traffic, config))
+        return _fake_evaluate(task, config, seeds, fail_fast=fail_fast)
+
+    monkeypatch.setattr(gen, "_evaluate", spy)
+    for i in range(40):
+        g2.sample_task_v2(np.random.default_rng([8, i]), "steady", "embed-small", 1.0, task_id=f"dev9-l{i}")
+    low = [(tr, c) for tr, c in used if tr.base_rps <= g2.PARAMS.low_rate_rps[1]]
+    assert low and all(c.wait_ms == 50 and c.max_batch_size == 32 and c.min_containers == 0 for _, c in low)
+
+
+def test_p95_target_never_below_reference_at_t1():
+    for ref in (48.04, 48.05, 48.06, 61.140245, 100.0):
+        p = g2.p95_target(1.0, ref)
+        assert ref <= p < ref + 0.1 + 1e-9 and round(p, 1) == p
+    assert g2.p95_target(0.6, 100.0) == 60.0 and g2.p95_target(1.5, 40.0) == 60.0
+    assert g2.p95_target(1.0, math.inf) == math.inf
+
+
+def test_low_rate_branch_share():
+    gp = g2.load_v2_profiles()["embed-small"]
+    rng = np.random.default_rng(6)
+    br = [g2.draw_traffic_v2(rng, sc, gp, g2.PARAMS) for sc in ("steady", "diurnal") for _ in range(300)]
+    low = [tr for tr, b in br if b == "low_rate"]
+    assert 0.18 <= len(low) / len(br) <= 0.32
+    assert all(0.5 <= max(tr.base_rps, tr.peak_rps) <= 5.0 for tr in low)
+
+
+def test_sample_task_v2_real_reference():
+    pytest.importorskip("capacitybench.sim")
+    t = g2.sample_task_v2(np.random.default_rng([7, 401, 0]), "steady", "rerank-xl", 1.0, task_id="dev9-real")
+    assert math.isfinite(t.targets.p95_ms) and t.targets.idle_budget_usd >= 0 and len(t.trace_sha256) == 15
+    assert t.space == ConfigSpace(gpus=list(t.gpus)) and t.task_id == "dev9-real"
+    assert any(gen._evaluate(t, c, [t.dev_seed])[0].p95_ms <= t.targets.p95_ms for c in g2.reference_configs_v2(t))
+
+
+def test_generate_v2_never_imports_baselines():
+    code = ("import sys, capacitybench.generate_v2; "
+            "assert not {'capacitybench.search','capacitybench.set_diagnostics','capacitybench.analytic'} & set(sys.modules)")
+    assert subprocess.run([sys.executable, "-c", code], cwd=ROOT).returncode == 0
