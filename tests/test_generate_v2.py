@@ -245,8 +245,25 @@ def test_low_rate_tasks_use_the_waiting_reference(fakes, monkeypatch):
     monkeypatch.setattr(gen, "_evaluate", spy)
     for i in range(40):
         g2.sample_task_v2(np.random.default_rng([8, i]), "steady", "embed-small", 1.0, task_id=f"dev9-l{i}")
-    low = [(tr, c) for tr, c in used if tr.base_rps <= g2.PARAMS.low_rate_rps[1]]
+    top_low = g2.PARAMS.low_rate_mult[1] * g2.batch1_rps(g2.load_v2_profiles()["embed-small"]) + 0.01
+    low = [(tr, c) for tr, c in used if tr.base_rps <= top_low]
     assert low and all(c.wait_ms == 50 and c.max_batch_size == 32 and c.min_containers == 0 for _, c in low)
+
+
+def test_reference_max_containers_sized_to_peak(fakes):
+    """Each member's max_containers = smallest grid value >= max(min, peak / (0.7 mu)), mu = its GPU's
+    throughput at its batch (as heuristic_config); the grid maximum when none is large enough."""
+    from capacitybench.schema import interp_latency
+
+    for i, (sc, pr) in enumerate([("steady", "rerank-xl"), ("burst", "embed-large"), ("diurnal", "rerank-large"),
+                                  ("steady", "embed-small"), ("burst", "rerank-xl")]):
+        t = g2.sample_task_v2(np.random.default_rng([11, i]), sc, pr, 1.0, task_id=f"dev9-m{i}")
+        peak = gen.traffic_rates(t.traffic)[1]
+        maxs = sorted(t.space.max_containers)
+        for c in g2.reference_configs_v2(t):
+            mu = c.max_batch_size * 1000.0 / interp_latency(t.gpus[c.gpu], c.max_batch_size)
+            need = max(c.min_containers, peak / (0.7 * mu))
+            assert c.max_containers == next((m for m in maxs if m >= need), maxs[-1])
 
 
 def test_p95_target_never_below_reference_at_t1():
@@ -263,7 +280,8 @@ def test_low_rate_branch_share():
     br = [g2.draw_traffic_v2(rng, sc, gp, g2.PARAMS) for sc in ("steady", "diurnal") for _ in range(300)]
     low = [tr for tr, b in br if b == "low_rate"]
     assert 0.18 <= len(low) / len(br) <= 0.32
-    assert all(0.5 <= max(tr.base_rps, tr.peak_rps) <= 5.0 for tr in low)
+    b1 = g2.batch1_rps(gp)  # low-rate tops are a multiple of one container's batch-1 rate
+    assert all(0.5 * b1 - 0.01 <= max(tr.base_rps, tr.peak_rps) <= 2.0 * b1 + 0.01 for tr in low)
 
 
 def test_sample_task_v2_real_reference():
@@ -285,6 +303,8 @@ def test_v2params_validation():
         g2.V2Params(peak_mult=(12.0, 3.0))
     with pytest.raises(ValueError):
         g2.V2Params(low_rate_frac=1.5)
+    with pytest.raises(ValueError):
+        g2.V2Params(low_rate_mult=(0.0, 2.0))
     with pytest.raises(ValueError):
         g2.V2Params(burst_dur_s=(15, 200))  # no room for 2 bursts inside 300 s
     with pytest.raises(ValueError):

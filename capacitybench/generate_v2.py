@@ -17,7 +17,7 @@ import numpy as np
 
 from capacitybench import generate as gen
 from capacitybench.generate import SCENARIOS, SLOT_TIGHTNESS_ORDER, Slot
-from capacitybench.schema import Config, ConfigSpace, GpuOption, Targets, TaskSpec, TrafficSpec
+from capacitybench.schema import Config, ConfigSpace, GpuOption, Targets, TaskSpec, TrafficSpec, interp_latency
 from capacitybench.traffic import load_profiles
 
 REPO = Path(__file__).resolve().parent.parent
@@ -71,9 +71,9 @@ class V2Params:
     """Tunable sampler parameters (Task 6 tunes them on development namespaces only). Ranges are inclusive."""
 
     peak_mult: tuple[float, float] = (3.0, 12.0)  # peak = mult x one container's throughput, log-uniform
-    rate_cap_rps: float = 1200.0  # compute cap on any rate
+    rate_cap_rps: float = 400.0  # compute cap: top of the scaled peak range (round 1: 1200 -> 400)
     low_rate_frac: float = 0.25  # steady and diurnal: share of low-rate, loose-latency tasks
-    low_rate_rps: tuple[float, float] = (0.5, 5.0)  # low-rate top rate, log-uniform
+    low_rate_mult: tuple[float, float] = (0.5, 2.0)  # low-rate top = mult x batch1_rps, log-uniform (round 1)
     burst_n: tuple[int, int] = (2, 4)
     burst_dur_s: tuple[int, int] = (15, 45)
     gap_s: tuple[float, float] = (10, 200)  # idle gap between bursts, log-uniform
@@ -83,7 +83,7 @@ class V2Params:
     idle_mult: tuple[float, float] = (0.5, 1.5)  # idle budget = mult x the reference's idle spend
 
     def __post_init__(self) -> None:
-        for name in ("peak_mult", "low_rate_rps", "burst_n", "burst_dur_s", "gap_s", "burst_base_rps", "trough_s",
+        for name in ("peak_mult", "low_rate_mult", "burst_n", "burst_dur_s", "gap_s", "burst_base_rps", "trough_s",
                      "idle_mult"):
             lo, hi = getattr(self, name)
             if not 0 <= lo <= hi:
@@ -91,8 +91,8 @@ class V2Params:
         for name in ("low_rate_frac", "spot_frac"):
             if not 0 <= getattr(self, name) <= 1:
                 raise ValueError(f"V2Params.{name}={getattr(self, name)} is not in [0, 1]")
-        if self.rate_cap_rps <= 0 or self.peak_mult[0] <= 0 or self.low_rate_rps[0] <= 0 or self.gap_s[0] <= 0:
-            raise ValueError("V2Params: rate_cap_rps and the lower ends of peak_mult, low_rate_rps, gap_s must be > 0")
+        if self.rate_cap_rps <= 0 or self.peak_mult[0] <= 0 or self.low_rate_mult[0] <= 0 or self.gap_s[0] <= 0:
+            raise ValueError("V2Params: rate_cap_rps and the lower ends of peak_mult, low_rate_mult, gap_s must be > 0")
         if self.burst_n[0] < 2:
             raise ValueError("V2Params.burst_n: at least 2 bursts")
         # The second burst must always fit: latest first end + gap_s[0] + longest burst <= horizon.
@@ -176,7 +176,9 @@ def draw_traffic_v2(rng: np.random.Generator, scenario: str, gpus: dict[str, Gpu
     unit = trough_theta(gpus, params)  # unit_rps x peak_scale: one (scaled) container's throughput
     if scenario in ("steady", "diurnal"):
         if float(rng.uniform()) < params.low_rate_frac:
-            top = round(gen._log_uniform(rng, *params.low_rate_rps), 2)
+            # Near one container's batch-1 rate: waiting to fill a batch can make the cheapest container count
+            # meet p95 (tuning probe, round 1). Capped like the high branch.
+            top = round(min(gen._log_uniform(rng, *params.low_rate_mult) * batch1_rps(gpus), cap), 2)
             if scenario == "steady":
                 return TrafficSpec(kind="steady", base_rps=top), "low_rate"
             base = round(top * float(rng.uniform(*LOW_RATE_DIURNAL_BASE_FRAC)), 2)
@@ -198,14 +200,24 @@ def draw_traffic_v2(rng: np.random.Generator, scenario: str, gpus: dict[str, Gpu
     raise ValueError(f"unknown scenario {scenario!r}")
 
 
+def _sized_max(task: TaskSpec, gpu: str, batch: int, min_c: int) -> int:
+    """Smallest grid max_containers >= max(min_c, peak / (0.7 mu)), mu = the GPU's throughput at `batch`
+    (as generate.heuristic_config); the grid maximum when none is large enough."""
+    mu = batch * 1000.0 / interp_latency(task.gpus[gpu], batch)
+    need = max(min_c, gen.traffic_rates(task.traffic)[1] / (0.7 * mu))
+    maxs = sorted(task.space.max_containers)
+    return next((m for m in maxs if m >= need), maxs[-1])
+
+
 def reference_configs_v2(task: TaskSpec) -> tuple[Config, ...]:
-    """The reference family that sets targets. Index 1 is the "waiting" member that low-rate tasks use."""
+    """The reference family that sets targets. Index 1 is the "waiting" member that low-rate tasks use.
+    Each member's max_containers is sized to the task's peak (round 1), so a tightness-1.0 target is not
+    loose from queueing behind a too-small cap."""
     mid, cheap, fast = gen.mid_gpu(task), gen.cheapest_gpu(task), gen.fastest_gpu(task)
-    knobs = ("gpu", "max_batch_size", "wait_ms", "min_containers", "buffer_containers", "max_containers",
-             "scaledown_window_s")
-    rows = ((mid, 16, 0, 1, 0, 8, 60), (cheap, 32, 50, 0, 1, 16, 180), (fast, 4, 0, 2, 1, 16, 10),
-            (mid, 32, 20, 1, 1, 8, 60))
-    return tuple(Config(**dict(zip(knobs, r))) for r in rows)
+    rows = ((mid, 16, 0, 1, 0, 60), (cheap, 32, 50, 0, 1, 180), (fast, 4, 0, 2, 1, 10), (mid, 32, 20, 1, 1, 60))
+    return tuple(Config(gpu=g, max_batch_size=b, wait_ms=w, min_containers=mn, buffer_containers=bf,
+                        max_containers=_sized_max(task, g, b, mn), scaledown_window_s=sd)
+                 for g, b, w, mn, bf, sd in rows)
 
 
 LOW_RATE_REFERENCE = 1
