@@ -39,7 +39,7 @@ def test_main_refuses_a_subset_that_is_not_24_cells(tmp_path):
     log = _v2b_log(tmp_path / "log.jsonl", accepted=[i for i in range(400, 496) if i != 400])  # cell 0, rep 0 missing
     with pytest.raises(SystemExit) as e:
         vc.main([str(tmp_path), "--variant-logs", f"1={tmp_path}", "--slots", str(log), "--out", str(tmp_path / "o")])
-    assert "24 tasks in 24 clusters" in str(e.value.code)
+    assert "must be 24 tasks" in str(e.value.code)
 
 
 def _recs(model, mode, scores):

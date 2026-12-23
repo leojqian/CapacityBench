@@ -113,8 +113,11 @@ def main(argv=None) -> int:
     from capacitybench import generate_v2 as g2
     from capacitybench import slots as S
 
-    ids = subset_ids(a.slots)
-    sl = S.load_slots(a.slots, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS)  # the v2b cell map (section 6.2)
+    try:
+        ids = subset_ids(a.slots)
+        sl = S.load_slots(a.slots, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS)  # the v2b cell map (section 6.2)
+    except ValueError as e:  # a log from another design, or not exactly 24 subset tasks
+        raise SystemExit(f"refusing --slots: {e}")
     clusters = {t: S.cluster_of(t, sl) for t in ids}
     if len(ids) != 24 or len(set(clusters.values())) != 24:
         raise SystemExit(f"the variant subset must be 24 tasks in 24 clusters (section 6.2 rule); found {len(ids)} "

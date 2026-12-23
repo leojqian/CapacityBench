@@ -780,7 +780,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     """The V1-V8 lines plus the tables behind them (ranking, max-T, V1 strata, stability) for one task subset.
     `v3_arm` is the V3 comparator main chose on the whole --tasks set and passes to every subset (`v3_full_set`:
     that set is the full scored set); None chooses it with `v3_comparator(base_records)`."""
-    from capacitybench import slots as S
+    from capacitybench import generate_v2 as g2
 
     llm = [r for r in records if not r["model"].startswith("baseline:")]
     models = sorted({r["model"] for r in llm})
@@ -883,8 +883,8 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     # V7: descriptive stability plus slot-bootstrap ranks and split-half tau
     stab = stability_rows(llm)
     tables["stability"] = stab
-    sk = [s for s in stab if s["k"] == S.N_SLOTS]
-    L.append(f"V7 ranking_stability at k={S.N_SLOTS} (descriptive): "
+    sk = [s for s in stab if s["k"] == g2.N_CELLS]
+    L.append(f"V7 ranking_stability at k={g2.N_CELLS} (descriptive): "
              + (", ".join(f"{s['mode']}={s['stability']:.3f}" for s in sk) if sk else "n/a (no v2 logs)"))
     for mode in sorted({r["mode"] for r in llm}):
         ts = {m: report.task_means(llm, m, mode, "score") for m in sorted({r["model"] for r in llm if r["mode"] == mode})}
@@ -1277,8 +1277,8 @@ def subset_ids_v2(generation_log=None) -> list[str]:
 
     path = Path(generation_log or _ROOT / V2_TASKS_DIR / "generation_log.jsonl")
     cells = g2.cells()
-    pairs = sorted({(sc, pr) for sc, pr, _t in cells})
-    want = {pr: ({0.6, 1.0} if i % 2 == 0 else {0.8, 1.5}) for i, pr in enumerate(pairs)}
+    pairs = sorted({(shape, profile) for shape, profile, _t in cells})
+    want = {pair: ({0.6, 1.0} if i % 2 == 0 else {0.8, 1.5}) for i, pair in enumerate(pairs)}
     keep = []
     for r in (json.loads(ln) for ln in path.read_text().splitlines() if ln.strip()):
         if not r.get("accepted"):
@@ -1287,9 +1287,11 @@ def subset_ids_v2(generation_log=None) -> list[str]:
         if k < 0:
             raise ValueError(f"{path}: accepted row {r['task_id']!r} has slot_index {r['slot_index']} < "
                              f"{g2.V2B_SLOT_BASE}; this log is from another design")
-        sc, pr, t = cells[k % g2.N_CELLS]
-        if k // g2.N_CELLS == 0 and t in want[(sc, pr)]:
+        shape, profile, tight = cells[k % g2.N_CELLS]
+        if k // g2.N_CELLS == 0 and tight in want[(shape, profile)]:
             keep.append((k, r["task_id"]))
+    if len(keep) != 24:
+        raise ValueError(f"{path}: the variant subset must be 24 tasks (section 6.2 rule); found {len(keep)}")
     return [t for _k, t in sorted(keep)]
 
 
@@ -1331,6 +1333,31 @@ def cluster_design_problems(task_ids, slots: dict[str, int], full_set: bool) -> 
             probs.append(f"the scored set must be {n_cells * reps} tasks in {n_cells} clusters of {reps} tasks each; "
                          f"found {len(ids)} tasks in {len(sizes)} clusters of sizes {sorted(set(sizes.values()))}")
     return probs
+
+
+def v2_cluster_map(slots_path, tasks, tasks_path) -> tuple[dict[str, int], dict[str, str], bool]:
+    """(cell map, task -> cluster, full_set). The cell map is the v2b design's, (slot_index - 400) % 48, so cells
+    j and j + 24 never merge. For v2 task content the log must cover all 48 cells (full set or subset) and pass
+    `cluster_design_problems`; full_set means --tasks is the whole committed scored set. Refusals are SystemExit."""
+    from capacitybench import generate_v2 as g2
+    from capacitybench import slots as S
+
+    try:
+        sl = S.load_slots(slots_path, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS)
+    except ValueError as e:
+        raise SystemExit(f"refusing --slots: {e}")
+    clusters = {t: S.cluster_of(t, sl) for t in tasks}
+    full_set = False
+    if is_v2_tasks(tasks_path):
+        committed = set(_task_lines(_ROOT / V2_TASKS_DIR / "tasks.jsonl"))
+        full_set = set(tasks) == committed
+        probs = cluster_design_problems(tasks, sl, full_set=full_set)
+        if len(set(sl.values())) != g2.N_CELLS:
+            probs.insert(0, f"the generation log (--slots) must cover all {g2.N_CELLS} cells; it covers "
+                            f"{len(set(sl.values()))}")
+        if probs:
+            raise SystemExit("refusing: the v2 cluster design does not hold:\n  " + "\n  ".join(probs))
+    return sl, clusters, full_set
 
 
 def require_v2_logs(log_dirs, tasks, variant: int = 0, allow_extra=(), models_file=None) -> bool:
@@ -1413,17 +1440,7 @@ def main(argv=None) -> int:
 
     tasks = {t.task_id: t for t in (TaskSpec.model_validate_json(ln)
                                     for ln in Path(a.tasks).read_text().splitlines() if ln.strip())}
-    from capacitybench import slots as S
-
-    sl = S.load_slots(a.slots)
-    clusters = {t: S.cluster_of(t, sl) for t in tasks}
-    full_set = False
-    if is_v2_tasks(a.tasks):
-        committed = set(_task_lines(_ROOT / V2_TASKS_DIR / "tasks.jsonl"))
-        full_set = set(tasks) == committed
-        probs = cluster_design_problems(tasks, sl, full_set=full_set)
-        if probs:
-            raise SystemExit("refusing: the v2 cluster design does not hold:\n  " + "\n  ".join(probs))
+    sl, clusters, full_set = v2_cluster_map(a.slots, tasks, a.tasks)
     skipped: list = []
     try:
         records = merge_log_dirs([load_samples(d, skipped_logs=skipped) for d in a.logs])

@@ -282,3 +282,20 @@ def test_fixed_template_config():
 def test_template_probe_on_single_gpu_tiny_task(tiny_task_with_oracle):
     t = tiny_task_with_oracle
     assert [c.min_containers for c, _ in search.template_probe_search(t, search.dev_probe(t), 8)] == [0, 1]
+
+
+def test_main_loads_the_v2b_cell_map(tmp_path, monkeypatch):
+    """--slots is a v2 path (leave-slot-out constant, sibling): cells are (slot_index - 400) % 48, never 200/24."""
+    from capacitybench import generate_v2 as g2
+
+    seen = {}
+
+    def fake_load(path, **kw):
+        seen.update(kw)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(search, "load_slots", fake_load)
+    monkeypatch.setattr(search, "read_jsonl", lambda p: iter(()))
+    with pytest.raises(SystemExit):
+        search.main(["--tasks", "x.jsonl", "--slots", "log.jsonl", "--out", str(tmp_path / "o.csv")])
+    assert seen == dict(base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS) == dict(base=400, n_slots=48)

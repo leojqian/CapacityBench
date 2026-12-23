@@ -398,9 +398,9 @@ def test_main_lists_skipped_incomplete_logs(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(load_samples=fake_load))
     out = tmp_path / "out"
     sub = tmp_path / "sub.jsonl"  # a subset of the committed tasks: the full-set design check does not apply
-    sub.write_text("".join(ln + "\n" for ln in (ROOT / "data/v2/tasks.jsonl").read_text().splitlines()[:2]))
-    assert v2.main(["logs-v2", "--slots", str(ROOT / "data/v2/generation_log.jsonl"),
-                    "--tasks", str(sub), "--out", str(out), "--reps", "10"]) == 0
+    sub.write_text("".join(ln + "\n" for ln in _COMMITTED_LINES()[:2]))
+    log = _v2b_log_for(_committed_ids(), tmp_path / "log.jsonl")
+    assert v2.main(["logs-v2", "--slots", str(log), "--tasks", str(sub), "--out", str(out), "--reps", "10"]) == 0
     text = (out / "report_output.txt").read_text()
     assert "Incomplete logs skipped (model, mode, status): anthropic/claude-opus-5-5 loadtest error" in text
     assert "placeholder" not in text and "computed in code by the registered decision rule" in text
@@ -744,22 +744,105 @@ def _v2b_log(path, accepted=range(400, 496), extra=()):
     return path
 
 
-def test_subset_ids_v2_is_the_balanced_24_task_rule(tmp_path):
+# §6.2, written out by hand: the 12 (shape, profile) pairs in lexicographic order, even index {0.6, 1.0},
+# odd index {0.8, 1.5}. Independent of generate_v2.cells() ordering.
+SUBSET_6_2 = {
+    ("burst", "embed-large", 0.6), ("burst", "embed-large", 1.0),
+    ("burst", "embed-small", 0.8), ("burst", "embed-small", 1.5),
+    ("burst", "rerank-large", 0.6), ("burst", "rerank-large", 1.0),
+    ("burst", "rerank-xl", 0.8), ("burst", "rerank-xl", 1.5),
+    ("diurnal", "embed-large", 0.6), ("diurnal", "embed-large", 1.0),
+    ("diurnal", "embed-small", 0.8), ("diurnal", "embed-small", 1.5),
+    ("diurnal", "rerank-large", 0.6), ("diurnal", "rerank-large", 1.0),
+    ("diurnal", "rerank-xl", 0.8), ("diurnal", "rerank-xl", 1.5),
+    ("steady", "embed-large", 0.6), ("steady", "embed-large", 1.0),
+    ("steady", "embed-small", 0.8), ("steady", "embed-small", 1.5),
+    ("steady", "rerank-large", 0.6), ("steady", "rerank-large", 1.0),
+    ("steady", "rerank-xl", 0.8), ("steady", "rerank-xl", 1.5),
+}
+_V2B_ID = __import__("re").compile(r"^v2b-(steady|diurnal|burst)-(.+)-t([\d.]+)-k(\d+)-a\d+$")
+
+
+def _registered_v2b_log(path):
+    """A v2b log built from the generator's own slots (main_slots_v2b): accepted attempt 1 of every slot."""
     from capacitybench import generate_v2 as g2
 
-    ids = v2.subset_ids_v2(_v2b_log(tmp_path / "log.jsonl"))
+    rows = []
+    for sl in g2.main_slots_v2b():
+        rows += [dict(task_id=sl.task_id(0), slot_index=sl.index, attempt=0, accepted=False),
+                 dict(task_id=sl.task_id(1), slot_index=sl.index, attempt=1, accepted=True)]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return path
+
+
+def test_subset_ids_v2_is_the_balanced_24_task_rule(tmp_path):
+    ids = v2.subset_ids_v2(_registered_v2b_log(tmp_path / "log.jsonl"))
     assert len(ids) == 24 == len(set(ids))
-    idx = [int(t[1:].split("-")[0]) for t in ids]
-    assert all(400 <= i < 448 for i in idx) and idx == sorted(idx)  # replicate 0, in cell order
-    got = [g2.cells()[i - 400] for i in idx]
-    pairs = sorted({(sc, pr) for sc, pr, _ in g2.cells()})
-    assert len(pairs) == 12
-    for n, pair in enumerate(pairs):
-        want = {0.6, 1.0} if n % 2 == 0 else {0.8, 1.5}
-        assert {t for sc, pr, t in got if (sc, pr) == pair} == want, pair
-    assert Counter(t for *_, t in got) == {0.6: 6, 0.8: 6, 1.0: 6, 1.5: 6}
-    assert Counter(sc for sc, *_ in got) == {sc: 8 for sc in g2.SCENARIOS}
-    assert Counter(pr for _, pr, _ in got) == {pr: 6 for pr in g2.PROFILES_V2}
+    parsed = [_V2B_ID.match(t).groups() for t in ids]
+    assert {k for *_, k in parsed} == {"0"}  # replicate 0 only
+    assert {(sc, prof, float(t)) for sc, prof, t, _k in parsed} == SUBSET_6_2
+    assert Counter(float(t) for _s, _p, t, _k in parsed) == {0.6: 6, 0.8: 6, 1.0: 6, 1.5: 6}
+
+
+def test_subset_ids_v2_refuses_anything_but_24(tmp_path):
+    p = _v2b_log(tmp_path / "log.jsonl", accepted=[i for i in range(400, 496) if i != 400])
+    with pytest.raises(ValueError, match="must be 24 tasks"):
+        v2.subset_ids_v2(p)
+
+
+def _COMMITTED_LINES():
+    return [ln for ln in (ROOT / "data/v2/tasks.jsonl").read_text().splitlines() if ln.strip()]
+
+
+def _committed_ids():
+    return [json.loads(ln)["task_id"] for ln in _COMMITTED_LINES()]
+
+
+def _v2b_log_for(ids, path, n=96):
+    """A v2b log that puts task ids[i] at slot index 400 + i (cell i % 48) for the first n ids."""
+    path.write_text("".join(json.dumps(dict(task_id=t, slot_index=400 + i, attempt=0, accepted=True)) + "\n"
+                            for i, t in enumerate(ids[:n])))
+    return path
+
+
+def test_v2_cluster_map_uses_the_48_cells_full_and_subset(tmp_path):
+    ids = _committed_ids()
+    log = _v2b_log_for(ids, tmp_path / "log.jsonl")
+    tasks = {t: None for t in ids}
+    sl, clusters, full = v2.v2_cluster_map(log, tasks, ROOT / "data/v2/tasks.jsonl")
+    assert full and len(set(clusters.values())) == 48
+    assert all(clusters[t] == f"s{i % 48}" for i, t in enumerate(ids))  # j and j + 24 never merge
+    assert clusters[ids[0]] != clusters[ids[24]] and clusters[ids[0]] == clusters[ids[48]]
+    sub = tmp_path / "sub.jsonl"
+    sub.write_text("".join(ln + "\n" for ln in (_COMMITTED_LINES()[0], _COMMITTED_LINES()[24])))
+    sl2, c2, full2 = v2.v2_cluster_map(log, {ids[0]: None, ids[24]: None}, sub)
+    assert not full2 and c2 == {ids[0]: "s0", ids[24]: "s24"} and len(set(sl2.values())) == 48
+
+
+def test_v2_cluster_map_refuses_a_log_without_48_cells_even_for_a_subset(tmp_path):
+    ids = _committed_ids()
+    sub = tmp_path / "sub.jsonl"
+    sub.write_text(_COMMITTED_LINES()[0] + "\n")
+    with pytest.raises(SystemExit) as e:  # cells 0..23 only
+        v2.v2_cluster_map(_v2b_log_for(ids, tmp_path / "log.jsonl", n=24), {ids[0]: None}, sub)
+    assert "48 cells" in str(e.value.code)
+    stale = tmp_path / "stale.jsonl"  # an Amendment-A style log (slot index 200+)
+    stale.write_text(json.dumps(dict(task_id=ids[0], slot_index=203, attempt=0, accepted=True)) + "\n")
+    with pytest.raises(SystemExit) as e:
+        v2.v2_cluster_map(stale, {ids[0]: None}, sub)
+    assert "203" in str(e.value.code)
+
+
+def test_main_on_a_v2b_log_reports_48_clusters(tmp_path, monkeypatch):
+    import types
+    monkeypatch.setattr(v2, "check_logs", lambda *a, **k: [])
+    monkeypatch.setattr(v2, "load_token_rows", lambda *a, **k: [])
+    monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(load_samples=lambda d, skipped_logs=None, **k: []))
+    log = _v2b_log_for(_committed_ids(), tmp_path / "log.jsonl")
+    out = tmp_path / "out"
+    assert v2.main(["logs-v2", "--slots", str(log), "--tasks", str(ROOT / "data/v2/tasks.jsonl"), "--out", str(out),
+                    "--reps", "10"]) == 0
+    assert "Inference unit: slot cluster (48 clusters over 96 tasks)" in (out / "report_output.txt").read_text()
 
 
 def test_subset_ids_v2_refuses_a_log_from_another_design(tmp_path):
@@ -881,10 +964,10 @@ def test_v7_stability_line_is_at_k_equal_to_the_number_of_cells(monkeypatch):
     for m, s in (("p/a", 0.9), ("p/b", 0.4)):
         recs += [dict(model=m, mode="oneshot", task_id=f"t{i}", epoch=1, score=s, passed=True, valid=True,
                       errored=False, tightness=1.0, efficiency=1.0) for i in range(96)]
-    for k in (24, 48):
-        monkeypatch.setattr(S, "N_SLOTS", k)
+    for legacy in (24, 48):  # the slots.py default (24 until Task 7) must not matter: k is the 48-cell design
+        monkeypatch.setattr(S, "N_SLOTS", legacy)
         out = v2.build_headlines(recs, [], [], {}, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10)
-        assert f"V7 ranking_stability at k={k} (descriptive): oneshot=1.000" in out["lines"]
+        assert "V7 ranking_stability at k=48 (descriptive): oneshot=1.000" in out["lines"]
 
 
 def test_sign_flip_exact_at_48_clusters():
