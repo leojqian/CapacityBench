@@ -14,18 +14,32 @@ vc = importlib.util.module_from_spec(_spec)
 sys.modules["variant_compare"] = vc
 _spec.loader.exec_module(vc)
 
-PREREG_SUBSET_S0_S1 = ("steady-embed-small-t0.8-k0-a0", "steady-rerank-large-t0.8-k0-a11")
+def _v2b_log(path, accepted=range(400, 496)):
+    """A synthetic v2b generation log: one accepted row per slot index (plus a rejected attempt before each)."""
+    rows = []
+    for i in accepted:
+        rows += [dict(task_id=f"x{i}-a0", slot_index=i, attempt=0, accepted=False),
+                 dict(task_id=f"x{i}-a1", slot_index=i, attempt=1, accepted=True)]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return path
 
 
-def test_subset_is_the_24_registered_tasks_one_per_cluster():
-    ids = vc.subset_ids(ROOT / "data/v2/generation_log.jsonl")
-    assert len(ids) == 24
+def test_subset_is_24_tasks_in_24_distinct_cells_by_the_balanced_rule(tmp_path):
+    from capacitybench import generate_v2 as g2
     from capacitybench import slots as S
-    sl = S.load_slots(ROOT / "data/v2/generation_log.jsonl")
-    assert sorted(sl[t] for t in ids) == list(range(24))
-    assert set(PREREG_SUBSET_S0_S1) <= set(ids)
-    text = (ROOT / "docs/v2/preregistration.md").read_text()
-    assert all(f"`{t}`" in text for t in ids)  # the table in section 6.2 lists exactly these
+
+    log = _v2b_log(tmp_path / "log.jsonl")
+    ids = vc.subset_ids(log)
+    assert ids == vc.V.subset_ids_v2(log) and len(ids) == 24
+    sl = S.load_slots(log, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS)
+    assert len({sl[t] for t in ids}) == 24 and all(sl[t] == int(t[1:].split("-")[0]) - 400 for t in ids)
+
+
+def test_main_refuses_a_subset_that_is_not_24_cells(tmp_path):
+    log = _v2b_log(tmp_path / "log.jsonl", accepted=[i for i in range(400, 496) if i != 400])  # cell 0, rep 0 missing
+    with pytest.raises(SystemExit) as e:
+        vc.main([str(tmp_path), "--variant-logs", f"1={tmp_path}", "--slots", str(log), "--out", str(tmp_path / "o")])
+    assert "24 tasks in 24 clusters" in str(e.value.code)
 
 
 def _recs(model, mode, scores):
@@ -68,18 +82,21 @@ def test_main_writes_subset_file_and_refuses_bad_variant_spec(tmp_path):
     with pytest.raises(SystemExit):
         vc.main([str(tmp_path), "--variant-logs", "x", "--out", str(tmp_path / "o")])
     out = tmp_path / "o"
-    assert vc.write_subset(ROOT / "data/v2/tasks.jsonl", ROOT / "data/v2/generation_log.jsonl", out / "s.jsonl") == 24
+    log = _v2b_log(tmp_path / "log.jsonl")
+    tasks = tmp_path / "tasks.jsonl"  # write_subset copies the --tasks lines of the subset, unchanged
+    tasks.write_text("".join(json.dumps({"task_id": f"x{i}-a1", "n": i}) + "\n" for i in range(400, 496)))
+    assert vc.write_subset(tasks, log, out / "s.jsonl") == 24
     lines = (out / "s.jsonl").read_text().splitlines()
-    full = (ROOT / "data/v2/tasks.jsonl").read_text().splitlines()
+    full = tasks.read_text().splitlines()
     assert len(lines) == 24 and all(ln in full for ln in lines)
-    assert {json.loads(ln)["task_id"] for ln in lines} == set(vc.subset_ids(ROOT / "data/v2/generation_log.jsonl"))
+    assert {json.loads(ln)["task_id"] for ln in lines} == set(vc.subset_ids(log))
 
 
 def test_base_admission_comes_from_the_full_run(monkeypatch):
     """2 infra errors on subset tasks: excluded if judged on 72 subset samples, admitted on the 288 of the run."""
     import types
-    ids = vc.subset_ids(ROOT / "data/v2/generation_log.jsonl")
     full = sorted(vc.V._task_lines(ROOT / "data/v2/tasks.jsonl"))
+    ids = full[::4]  # any 24 tasks of the run: admission does not depend on which subset
     recs = [dict(model="m/x", mode="oneshot", task_id=t, epoch=e, score=1.0, errored=False, error=None)
             for t in full for e in (1, 2, 3)]
     for r in recs:

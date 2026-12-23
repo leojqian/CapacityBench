@@ -1,6 +1,8 @@
 """v2 analysis (analysis/v2_report.py)."""
 import importlib.util
+import json
 import math
+from collections import Counter
 import sys
 from types import SimpleNamespace
 from pathlib import Path
@@ -395,8 +397,10 @@ def test_main_lists_skipped_incomplete_logs(tmp_path, monkeypatch):
 
     monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(load_samples=fake_load))
     out = tmp_path / "out"
+    sub = tmp_path / "sub.jsonl"  # a subset of the committed tasks: the full-set design check does not apply
+    sub.write_text("".join(ln + "\n" for ln in (ROOT / "data/v2/tasks.jsonl").read_text().splitlines()[:2]))
     assert v2.main(["logs-v2", "--slots", str(ROOT / "data/v2/generation_log.jsonl"),
-                    "--tasks", str(ROOT / "data/v2/tasks.jsonl"), "--out", str(out), "--reps", "10"]) == 0
+                    "--tasks", str(sub), "--out", str(out), "--reps", "10"]) == 0
     text = (out / "report_output.txt").read_text()
     assert "Incomplete logs skipped (model, mode, status): anthropic/claude-opus-5-5 loadtest error" in text
     assert "placeholder" not in text and "computed in code by the registered decision rule" in text
@@ -708,16 +712,60 @@ def test_admission_coverage_and_infrastructure_error_cap():
 
 
 def test_cluster_design_problems():
-    slots = {f"t{c}_{k}": c for c in range(24) for k in range(4)}
+    slots = {f"t{c}_{k}": c for c in range(48) for k in range(2)}
     ids = sorted(slots)
     assert v2.cluster_design_problems(ids, slots, full_set=True) == []
     assert v2.cluster_design_problems(ids[:24], slots, full_set=False) == []
     (p,) = v2.cluster_design_problems(ids + ["stray"], slots, full_set=False)
     assert "stray" in p and "generation log" in p
-    bad = dict(slots, t0_3=1)  # cluster s0 has 3 tasks, s1 has 5
+    bad = dict(slots, t0_1=1)  # cluster s0 has 1 task, s1 has 3
     probs = v2.cluster_design_problems(ids, bad, full_set=True)
-    assert probs and any("4 tasks" in x for x in probs)
+    assert probs and any("48 clusters of 2" in x for x in probs)
     assert v2.cluster_design_problems(ids[:95], slots, full_set=True)  # 95 tasks: not the registered design
+
+
+def test_cluster_design_48_by_2():
+    ids = [f"t{i}" for i in range(96)]
+    sl = {t: i % 48 for i, t in enumerate(ids)}
+    assert v2.cluster_design_problems(ids, sl, full_set=True) == []
+    bad = {t: i % 24 for i, t in enumerate(ids)}  # the Amendment-A shape: 24 clusters of 4
+    (p,) = v2.cluster_design_problems(ids, bad, full_set=True)
+    assert "96 tasks in 48 clusters of 2" in p and "found 96 tasks in 24 clusters of sizes [4]" in p
+
+
+def _v2b_log(path, accepted=range(400, 496), extra=()):
+    """A synthetic v2b generation log: one accepted row per slot index (plus a rejected attempt before each)."""
+    rows = []
+    for i in accepted:
+        rows.append(dict(task_id=f"x{i}-a0", slot_index=i, attempt=0, accepted=False))
+        rows.append(dict(task_id=f"x{i}-a1", slot_index=i, attempt=1, accepted=True))
+    rows += list(extra)
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return path
+
+
+def test_subset_ids_v2_is_the_balanced_24_task_rule(tmp_path):
+    from capacitybench import generate_v2 as g2
+
+    ids = v2.subset_ids_v2(_v2b_log(tmp_path / "log.jsonl"))
+    assert len(ids) == 24 == len(set(ids))
+    idx = [int(t[1:].split("-")[0]) for t in ids]
+    assert all(400 <= i < 448 for i in idx) and idx == sorted(idx)  # replicate 0, in cell order
+    got = [g2.cells()[i - 400] for i in idx]
+    pairs = sorted({(sc, pr) for sc, pr, _ in g2.cells()})
+    assert len(pairs) == 12
+    for n, pair in enumerate(pairs):
+        want = {0.6, 1.0} if n % 2 == 0 else {0.8, 1.5}
+        assert {t for sc, pr, t in got if (sc, pr) == pair} == want, pair
+    assert Counter(t for *_, t in got) == {0.6: 6, 0.8: 6, 1.0: 6, 1.5: 6}
+    assert Counter(sc for sc, *_ in got) == {sc: 8 for sc in g2.SCENARIOS}
+    assert Counter(pr for _, pr, _ in got) == {pr: 6 for pr in g2.PROFILES_V2}
+
+
+def test_subset_ids_v2_refuses_a_log_from_another_design(tmp_path):
+    p = _v2b_log(tmp_path / "log.jsonl", extra=[dict(task_id="old", slot_index=203, accepted=True)])
+    with pytest.raises(ValueError, match="203"):
+        v2.subset_ids_v2(p)
 
 
 def test_v2_with_too_few_feasible_clusters_is_not_testable_and_outside_the_family():
@@ -789,10 +837,14 @@ def test_v3_uses_the_comparator_arm_and_prints_both_means():
     assert f"diff={m:+.3f}" in line
     assert {r["arm"] for r in out["maxt"] if r["mode"] == "loadtest"} == {"template_probe"}
     assert any(x.startswith("V3 secondary:") and "vs template_probe (loadtest)" in x for x in out["lines"])
-    # an explicit arm (the full-set comparator) overrides the subset's own choice
-    out2 = v2.build_headlines(recs, base, [], clusters, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10,
-                              v3_arm="plan_probe")
-    assert any(x.startswith(f"V3 {opus} loadtest - plan_probe at delta*=") for x in out2["lines"])
+    assert "chosen on" not in cl
+    # an explicit arm (chosen in main on the --tasks set) overrides the subset's own choice; the label says where
+    for full, where in ((True, "chosen on the full scored set"), (False, "chosen on the --tasks set")):
+        out2 = v2.build_headlines(recs, base, [], clusters, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10,
+                                  v3_arm="plan_probe", v3_full_set=full)
+        assert any(x.startswith(f"V3 {opus} loadtest - plan_probe at delta*=") for x in out2["lines"])
+        (c2,) = [x for x in out2["lines"] if x.startswith("V3 comparator:")]
+        assert where in c2 and c2.count("chosen on") == 1
 
 
 def test_v4_fixed_template_reference_is_descriptive_and_outside_the_family():
@@ -987,7 +1039,7 @@ def test_variant0_admission_uses_the_full_run_even_for_a_subset():
     """2 infra errors on subset tasks: 2/72 = 2.8% on the 24-task subset, 2/288 = 0.7% on the full run. The base
     (variant 0) is admitted on the full run in every analysis; a variant run is judged on its own subset."""
     full = sorted(v2._task_lines(ROOT / "data/v2/tasks.jsonl"))
-    sub = sorted(v2.subset_ids_v2())
+    sub = full[::4]  # any 24 tasks of the run: admission does not depend on which subset
     assert len(full) == 96 and len(sub) == 24
     recs = _full_records("m/x", "oneshot", full, infra_on={(sub[0], 1), (sub[1], 1)})
     assert v2.admission_task_ids(sub, variant=0, v2_content=True) == full

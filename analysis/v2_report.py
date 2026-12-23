@@ -21,7 +21,7 @@ Without `--sens-pertask` V2 has no input and is reported n/a; a `--sens-pertask`
 Run forks are closed in code: a second successful log of a (model, mode) is refused by name unless it is named with
 `--allow-extra-log`; a (model, mode) enters the analysis only if it covers every task x epoch and loses at most
 INFRA_ERROR_CAP of its samples to infrastructure errors (admission.csv); v2 task content must map every task to a
-slot cluster, and the full scored set must be 96 tasks in 24 clusters of 4. V2 with fewer than V2_MIN_CLUSTERS
+slot cluster, and the full scored set must be 96 tasks in 48 clusters (cells) of 2. V2 with fewer than V2_MIN_CLUSTERS
 feasible clusters is reported as "not testable".
 
 Every `capacitybench` log must come from `capacitybench/inspect_task_v2.py` with task arg `variant` equal to
@@ -297,7 +297,7 @@ def cluster_t_ci(diffs_by_task: dict[str, float], clusters: dict[str, str], alph
     return m, lo, hi
 
 
-SIGN_FLIP_EXACT_MAX = 48  # exact enumeration (meet in the middle, 2 x 2**24 sums: ~1.3 s, < 1 GB) up to this many clusters
+SIGN_FLIP_EXACT_MAX = 48  # exact enumeration (meet in the middle, 2 x 2**24 sums: ~1 GB; seconds per call unloaded, slower under load) up to this many clusters
 SIGN_FLIP_MC_REPS = 200_000  # seeded Monte Carlo beyond it (never reached by the registered 48-cluster design)
 
 
@@ -775,10 +775,11 @@ def _model_series(llm, model, mode):
 
 def build_headlines(records: list[dict], base_records: list[dict], slack_rows: list[dict],
                     clusters: dict[str, str], sens: list[dict] | None, v1_reps: int = report.N_BOOT,
-                    maxt_reps: int = report.N_BOOT, boot_reps: int = report.N_BOOT, v3_arm: str | None = None) -> dict:
+                    maxt_reps: int = report.N_BOOT, boot_reps: int = report.N_BOOT, v3_arm: str | None = None,
+                    v3_full_set: bool = False) -> dict:
     """The V1-V8 lines plus the tables behind them (ranking, max-T, V1 strata, stability) for one task subset.
-    `v3_arm` is the V3 comparator chosen on the full scored set (main passes it to every subset); None chooses it
-    with `v3_comparator(base_records)`."""
+    `v3_arm` is the V3 comparator main chose on the whole --tasks set and passes to every subset (`v3_full_set`:
+    that set is the full scored set); None chooses it with `v3_comparator(base_records)`."""
     from capacitybench import slots as S
 
     llm = [r for r in records if not r["model"].startswith("baseline:")]
@@ -833,7 +834,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     tp_m, pp_m, n_sh = _v3_means(base_records)
     arm3 = v3_arm or v3_comparator(base_records)
     L.append(f"V3 comparator: {arm3} (registered rule: the stronger of template_probe and plan_probe on the scored set"
-             + (", chosen on the full scored set" if v3_arm else "")
+             + ((", chosen on the full scored set" if v3_full_set else ", chosen on the --tasks set") if v3_arm else "")
              + f"); this subset's means of task means over {n_sh} shared tasks: template_probe={tp_m:.3f} "
              f"plan_probe={pp_m:.3f}")
     for tag, mode, arm, extra in (("V3", "loadtest", arm3, f" at delta*={delta_star:g}" if arm3 == "plan_probe" else ""),
@@ -1267,11 +1268,29 @@ def admit(records: list[dict], rows: list[dict]) -> list[dict]:
 
 
 def subset_ids_v2(generation_log=None) -> list[str]:
-    """The prompt-variant subset: accepted tasks with replicate index (slot_index - 200) // 24 == 0, by cluster."""
-    rows = [json.loads(ln) for ln in Path(generation_log or _ROOT / V2_TASKS_DIR / "generation_log.jsonl")
-            .read_text().splitlines() if ln.strip()]
-    keep = [(int(r["slot_index"]) - 200, r["task_id"]) for r in rows if r.get("accepted")]
-    return [t for k, t in sorted(keep) if k // 24 == 0]
+    """The prompt-variant subset (prereg section 6.2): 24 accepted replicate-0 tasks, in cell order. Order the 12
+    (traffic shape, profile) pairs lexicographically; pair index i keeps its tightness levels {0.6, 1.0} when i is
+    even and {0.8, 1.5} when i is odd, so each level appears 6 times and every pair twice. The cell and replicate
+    come from the slot index: cell (slot_index - 400) % 48, replicate (slot_index - 400) // 48. An accepted row
+    below slot index 400 is from another design and raises ValueError."""
+    from capacitybench import generate_v2 as g2
+
+    path = Path(generation_log or _ROOT / V2_TASKS_DIR / "generation_log.jsonl")
+    cells = g2.cells()
+    pairs = sorted({(sc, pr) for sc, pr, _t in cells})
+    want = {pr: ({0.6, 1.0} if i % 2 == 0 else {0.8, 1.5}) for i, pr in enumerate(pairs)}
+    keep = []
+    for r in (json.loads(ln) for ln in path.read_text().splitlines() if ln.strip()):
+        if not r.get("accepted"):
+            continue
+        k = int(r["slot_index"]) - g2.V2B_SLOT_BASE
+        if k < 0:
+            raise ValueError(f"{path}: accepted row {r['task_id']!r} has slot_index {r['slot_index']} < "
+                             f"{g2.V2B_SLOT_BASE}; this log is from another design")
+        sc, pr, t = cells[k % g2.N_CELLS]
+        if k // g2.N_CELLS == 0 and t in want[(sc, pr)]:
+            keep.append((k, r["task_id"]))
+    return [t for _k, t in sorted(keep)]
 
 
 def admission_task_ids(task_ids, variant: int, v2_content: bool) -> list[str]:
@@ -1293,9 +1312,11 @@ def admit_v2(records: list[dict], task_ids, variant: int, v2_content: bool, epoc
 
 def cluster_design_problems(task_ids, slots: dict[str, int], full_set: bool) -> list[str]:
     """For v2 task content: every task must be in the generation log (never its own cluster); the full scored set
-    must be exactly 96 tasks in 24 clusters of 4."""
+    must be exactly 96 tasks in 48 clusters (cells) of 2 (generate_v2.N_CELLS x generate_v2.REPLICATES)."""
+    from capacitybench import generate_v2 as g2
     from capacitybench import slots as S
 
+    n_cells, reps = g2.N_CELLS, g2.REPLICATES
     ids = sorted(task_ids)
     probs = []
     missing = [t for t in ids if t not in slots]
@@ -1306,9 +1327,9 @@ def cluster_design_problems(task_ids, slots: dict[str, int], full_set: bool) -> 
         for t in ids:
             c = S.cluster_of(t, slots)
             sizes[c] = sizes.get(c, 0) + 1
-        if len(ids) != 96 or len(sizes) != 24 or set(sizes.values()) != {4}:
-            probs.append(f"the scored set must be 96 tasks in 24 clusters of 4 tasks each; found {len(ids)} tasks in "
-                         f"{len(sizes)} clusters of sizes {sorted(set(sizes.values()))}")
+        if len(ids) != n_cells * reps or len(sizes) != n_cells or set(sizes.values()) != {reps}:
+            probs.append(f"the scored set must be {n_cells * reps} tasks in {n_cells} clusters of {reps} tasks each; "
+                         f"found {len(ids)} tasks in {len(sizes)} clusters of sizes {sorted(set(sizes.values()))}")
     return probs
 
 
@@ -1396,9 +1417,11 @@ def main(argv=None) -> int:
 
     sl = S.load_slots(a.slots)
     clusters = {t: S.cluster_of(t, sl) for t in tasks}
+    full_set = False
     if is_v2_tasks(a.tasks):
         committed = set(_task_lines(_ROOT / V2_TASKS_DIR / "tasks.jsonl"))
-        probs = cluster_design_problems(tasks, sl, full_set=set(tasks) == committed)
+        full_set = set(tasks) == committed
+        probs = cluster_design_problems(tasks, sl, full_set=full_set)
         if probs:
             raise SystemExit("refusing: the v2 cluster design does not hold:\n  " + "\n  ".join(probs))
     skipped: list = []
@@ -1468,10 +1491,11 @@ def main(argv=None) -> int:
         L.append(f"{r['model']} / {r['mode']}: n={r['n']} score={_fmt(r['mean_score'])} "
                  f"[{_fmt(r['score_ci_lo'])}, {_fmt(r['score_ci_hi'])}] pass={_fmt(r['pass_rate'])}")
     metrics, ranking, maxt, strata, pmaxt = [], [], [], [], []
-    arm3 = v3_comparator(base)  # registered: chosen once, on the full scored set, from baseline rows only
+    arm3 = v3_comparator(base)  # registered: chosen once, on the whole --tasks set, from baseline rows only
     for name, keep in subsets:
         rec, bs, sr, se = _subset(records, base, srows, sens, keep)
-        h = build_headlines(rec, bs, sr, clusters, se, v1_reps=a.reps, maxt_reps=a.reps, boot_reps=a.reps, v3_arm=arm3)
+        h = build_headlines(rec, bs, sr, clusters, se, v1_reps=a.reps, maxt_reps=a.reps, boot_reps=a.reps, v3_arm=arm3,
+                            v3_full_set=full_set)
         L += ["", f"## Headlines: {name} ({len(keep)} tasks)" + ("" if name == "all" else
               f"; excluded {len(weak)} tasks whose oracle passes < 4 of 5 held-out traces: {', '.join(sorted(weak))}")] + h["lines"]
         metrics += metric_rows(rec, clusters, name)
