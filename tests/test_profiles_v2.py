@@ -1,0 +1,67 @@
+"""v2b profiles file (data/v2/profiles.json): measured profiles copied, two synthetic profiles, price multipliers."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+from capacitybench import generate_v2 as g2
+from capacitybench.traffic import load_profiles
+
+ROOT = Path(__file__).resolve().parent.parent
+V1_PROFILES_SHA256 = "44c8f0ff5b341beba824c937ead92e0d5a3df6df6ec970eb06c6754ed6efde05"
+
+
+def test_v1_profiles_file_unchanged():
+    assert hashlib.sha256((ROOT / "data/profiles.json").read_bytes()).hexdigest() == V1_PROFILES_SHA256
+
+
+def test_v2_profile_names_and_gpus():
+    p = g2.load_v2_profiles()
+    assert tuple(p) == g2.PROFILES_V2 == ("embed-small", "rerank-large", "embed-large", "rerank-xl")
+    assert all(list(gp) == ["T4", "L4", "A100-40GB"] for gp in p.values())
+
+
+def test_measured_profiles_copied_exactly():
+    v1 = load_profiles(ROOT / "data/profiles.json")
+    p = g2.load_v2_profiles()
+    assert p["embed-small"] == v1["embed-small"] and p["rerank-large"] == v1["rerank-large"]
+    raw1 = json.loads((ROOT / "data/profiles.json").read_text())
+    raw2 = json.loads(g2.V2_PROFILES_PATH.read_text())
+    assert raw2["embed-small"] == raw1["embed-small"] and raw2["rerank-large"] == raw1["rerank-large"]
+
+
+def test_synthetic_profiles_marked_and_follow_recorded_scale():
+    raw = json.loads(g2.V2_PROFILES_PATH.read_text())
+    assert set(raw["_meta"]["synthetic_profiles"]) == {"embed-large", "rerank-xl"}
+    for name, src in (("embed-large", "embed-small"), ("rerank-xl", "rerank-large")):
+        assert raw[name]["synthetic"] is True and raw[name]["derived_from"] == src
+        for g, o in raw[name]["gpus"].items():
+            s = raw[src]["gpus"][g]
+            assert o["provenance"].startswith(f"synthetic: scaled from {src}")
+            assert o["latency_ms"] == {b: round(v * raw[name]["scale"]["latency"][g], 3)
+                                       for b, v in s["latency_ms"].items()}
+            assert o["cold_start_ms"] == round(s["cold_start_ms"] * raw[name]["scale"]["cold_start"])
+            assert o["price_per_s"] == s["price_per_s"] and o["max_batch"] == s["max_batch"]
+    assert not raw["embed-small"].get("synthetic") and not raw["rerank-large"].get("synthetic")
+
+
+def test_profile_names_safe_for_task_ids():
+    for n in g2.PROFILES_V2:
+        assert not re.search(r"\d", n) and "-t" not in n  # inspect_task._tightness and generate.check parse IDs
+
+
+def test_v2_profiles_satisfy_lower_bound_precondition():
+    for prof in g2.load_v2_profiles().values():
+        for g in prof.values():
+            sizes = sorted(g.latency_ms)
+            assert sizes == [1, 2, 4, 8, 16, 32] and g.max_batch == 32
+            lat = [g.latency_ms[b] for b in sizes]
+            per = [g.latency_ms[b] / b for b in sizes]
+            assert all(a < b for a, b in zip(lat, lat[1:])) and all(a >= b for a, b in zip(per, per[1:]))
+            assert float(f"{g.price_per_s:.6f}") == g.price_per_s
+
+
+def test_price_multipliers():
+    assert g2.price_multipliers() == (0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
