@@ -369,6 +369,7 @@ def o2_o3_driver(spec: dict) -> dict:
     t_all = time.time()
     # O2: b closed-loop threads firing together into the batched no-op; per-request overhead vs b
     o2c, o2 = O2Noop(), {}
+    o2c.noop.remote(body)  # warm: the cold start must not land inside the rounds
     t = time.time()
     for b in specs.O2_BATCHES:
         per = []
@@ -389,6 +390,8 @@ def o2_o3_driver(spec: dict) -> dict:
     out["o2"], out["o2_wall_s"] = o2, time.time() - t
     # O3: saturate one container with realistic request bodies; count only completions inside the window
     o3c = O3Score()
+    warm = o3c.score.remote(body)  # warm and wait: boot + image + model load must not land inside the 60 s window
+    out["warm_meta"] = {k: warm[k] for k in ("model_key", "hf_id", "revision")}
     results, lock = [], th.Lock()
     t_start = time.time()
     t_win0, stop = t_start + specs.O3_SKIP_S, t_start + specs.O3_DURATION_S
@@ -425,6 +428,15 @@ def validation_driver(spec: dict) -> dict:
     fx = Fixed()
     first = fx.score.remote(0)  # make sure the one container is up; also carries the model identity
     t_all, out = time.time(), []
+    # this client sits inside Modal, so measure its own no-op overhead instead of using the home client's O1
+    o1c, body, oh = O1Noop(), "x" * specs.PAYLOAD_BYTES["std"], []
+    o1c.noop.remote(body)
+    for _ in range(specs.NOOP_CALLS // 2 + 100):  # 200 sequential calls
+        t1 = time.perf_counter()
+        r = o1c.noop.remote(body)
+        oh.append((time.perf_counter() - t1) * 1000 - r["handler_ms"])
+    o1_driver = statistics.median(oh)
+    nonblock = max(0.0, o1_driver - spec["blocking_ms"])  # blocking part is already in the table
     for load in specs.VALIDATION_LOADS:
         arr = V.poisson_arrivals(load * cap, specs.VALIDATION_S, spec["seed"])
         lat, lock = [], th.Lock()
@@ -441,10 +453,12 @@ def validation_driver(spec: dict) -> dict:
         t0 = time.time()
         with ThreadPoolExecutor(max_workers=512) as ex:
             list(ex.map(fire, arr))
-        sim = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, spec["nonblock"]))
+        sim = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
         out.append({"load": load, "rate_rps": load * cap, "n": len(arr), "seed": spec["seed"],
                     **V.compare(sim, V.p95(lat))})
     return {"results": out, "client": {"where": "modal cpu function", **container_meta()},
+            "overheads": {"o1_home_ms": spec["o1_home_ms"], "o1_driver_ms": o1_driver, "blocking_ms": spec["blocking_ms"],
+                          "nonblocking_used_ms": nonblock},
             "model": {k: first[k] for k in ("model_key", "hf_id", "revision")},
             "driver_s": time.time() - t_all}
 
@@ -591,9 +605,15 @@ def o3(budget_usd: float, noop_calls: int = specs.NOOP_CALLS, out_dir: str = "da
         client_o1 = {"where": "local machine (modal run client)", "pinned_region": False}
         runner.merge_measurement(path, MODEL_KEY, GPU, "overhead", {  # save O1 before the long phase
             "o1_median_ms": std["median_ms"], "o1_iqr_ms": std["iqr_ms"], "o1": o1, "client_o1": client_o1})
-        d = o2_o3_driver.remote({})
+        try:
+            d = o2_o3_driver.remote({})
+        except Exception:  # driver time is unknown: book the rest of the step's estimate (O1 part is already booked)
+            guard.charge(GPU, plan.O3_BILLED_S - (plan.BOOT_S + 2), mult, enforce=False)
+            guard.charge_usd(plan.DRIVER_S["o3"] * plan.driver_price_per_s() * mult)
+            raise
         guard.charge(GPU, 2 * plan.BOOT_S + d["o2_wall_s"] + d["o3_wall_s"] + 12, mult, enforce=False)  # two GPU containers
         guard.charge_usd(d["driver_s"] * plan.driver_price_per_s() * mult)  # the CPU load generator
+        runner.check_model_record(d["warm_meta"], MODEL_KEY)
         first = d["o3"]["first_meta"]
         if first is None:
             raise RuntimeError("O3 produced no completions inside the window")
@@ -632,13 +652,20 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
         if GPU not in gpus:
             raise RuntimeError(f"{profiles} has no rerank-std table for {GPU}; build it from the measured records first")
         raw = gpus[GPU]
-        d = validation_driver.remote({"table": raw["latency_ms"], "nonblock": float(raw.get("overhead_nonblocking_ms", 0.0)),
-                                      "seed": seed})
-        guard.charge(GPU, plan.BOOT_S + d["driver_s"], enforce=False)
+        blk = float(raw.get("overhead_blocking_ms", 0.0))
+        spec = {"table": raw["latency_ms"], "blocking_ms": blk, "o1_home_ms": blk + float(raw.get("overhead_nonblocking_ms", 0.0)),
+                "seed": seed}
+        try:
+            d = validation_driver.remote(spec)
+        except Exception:  # driver time is unknown: book the whole step's estimate
+            guard.charge(GPU, plan.VALIDATE_BILLED_S, enforce=False)
+            guard.charge_usd(plan.DRIVER_S["validate"] * plan.driver_price_per_s())
+            raise
+        guard.charge(GPU, 2 * plan.BOOT_S + d["driver_s"], enforce=False)  # Fixed and O1Noop containers
         guard.charge_usd(d["driver_s"] * plan.driver_price_per_s())
         runner.check_model_record(d["model"], MODEL_KEY)
         runner.merge_measurement(runner.measurement_path(MODEL_KEY, out_dir), MODEL_KEY, GPU, "validation",
-                                 [{**r, "client": d["client"]} for r in d["results"]])
+                                 [{**r, "client": d["client"], "overheads": d["overheads"]} for r in d["results"]])
         print(d["results"])
     finally:
         _finish("validate", guard, out_dir)

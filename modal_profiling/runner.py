@@ -196,6 +196,10 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
             guard.charge(it.gpu, reported / P.price_per_s(it.gpu, it.region_mult), it.region_mult, enforce=False)
             if SCHEDULE_MARKER in out:
                 A.check_scheduled(it.gpu, False)
+            if res.returncode != 0 and it.kind == "validate":  # not fatal: record why, keep measuring
+                log(f"SKIP validate {it.gpu}: failed at runtime (rc={res.returncode})")
+                record_skip(out_dir, it, f"failed at runtime (rc={res.returncode}): {_tail(out)}")
+                continue
             if res.returncode != 0:
                 raise RuntimeError(f"{it.kind} {it.gpu} {it.model} failed (rc={res.returncode}): {_tail(out)}")
             if guard.spent_usd > guard.budget_usd:

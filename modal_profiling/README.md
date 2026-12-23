@@ -38,10 +38,10 @@ python -m modal_profiling.run_plan --pilot --budget-usd 6 --dry-run     # prints
 python -m modal_profiling.run_plan --budget-usd 15 --dry-run            # lists the packed sessions
 
 # 1. pilot: T4 + A100-40GB, primary model, 2 containers each (first with the dense pass), 5 cold starts, O1-O3,
-#    validation. O3 runs first for each GPU. Estimate $5.07; run it with --budget-usd 6 (a cap, not the estimate)
+#    validation. O3 runs first for each GPU. Estimate $5.15; run it with --budget-usd 6 (a cap, not the estimate)
 python -m modal_profiling.run_plan --pilot --budget-usd 6
 
-# 2. full run: estimate $36.35, packed into 3 sessions of <= $15 (the $50 total leaves little room for retries)
+# 2. full run: estimate $36.55, packed into 3 sessions of <= $15 (the $50 total leaves little room for retries)
 python -m modal_profiling.run_plan --budget-usd 15 --session 1          # T4, L4, A10, start of L40S ($11.95)
 python -m modal_profiling.run_plan --budget-usd 15 --session 2          # rest of L40S, start of A100-40GB ($11.74)
 python -m modal_profiling.run_plan --budget-usd 15 --session 3          # rest of A100-40GB ($12.67)
@@ -105,7 +105,7 @@ Estimator inputs: 60 s boot per container, analytic forward time at 22% of fp16 
 | L40S | 5 | 0.00059696 | $10.70 | $0.45 | $0.33 | $0.22 | $11.71 |
 | A100-40GB | 5 | 0.00065196 | $11.94 | $0.49 | $0.36 | $0.24 | $13.03 |
 | **Full plan** | | | $32.90 | $1.51 | $1.16 | $0.79 | **$36.35** (3 sessions: $11.95 + $11.74 + $12.67) |
-| **Pilot (T4 + A100-40GB, 2 containers each)** | | | | | | | **$5.07** (run with `--budget-usd 6`) |
+| **Pilot (T4 + A100-40GB, 2 containers each)** | | | | | | | **$5.15** (run with `--budget-usd 6`) |
 | H100 (optional `--h100`) | 3 | 0.00123596 | | | | | +$14.2 |
 | Pinned us-east control (optional) | 1 | 1.75x | | | | | +$1.02 |
 

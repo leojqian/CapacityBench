@@ -11,7 +11,7 @@ BOOT_S = 60.0  # container boot + weight load, billed
 COLD_SAMPLE_BILLED_S = 25.0  # ~15-20 s start-up + ~5 s call + scaledown_window
 # O1-O3 boot three GPU containers (no-op x2, scorer); no-ops use scaledown_window=2 so their idle time is 2 s each.
 O3_BILLED_S = 3 * BOOT_S + 150 + 120 + (S.O3_DURATION_S + 10) + 2 * 2  # boots + O1 (3 x 500) + O2 (4 x 200) + saturation
-VALIDATE_BILLED_S = BOOT_S + len(S.VALIDATION_LOADS) * (S.VALIDATION_S + 20)
+VALIDATE_BILLED_S = 2 * BOOT_S + 25 + len(S.VALIDATION_LOADS) * (S.VALIDATION_S + 20)
 # Load generators for O2/O3/validation run in a small Modal CPU function (no home-uplink limit); its cost is booked.
 DRIVER_CPU, DRIVER_MEM_MIB = S.DRIVER_CPU, S.DRIVER_MEM_MIB
 DRIVER_S = {"o3": 3 * 60 + 150, "validate": VALIDATE_BILLED_S}  # wall seconds the CPU function stays up
@@ -168,8 +168,8 @@ def build_plan(
         for m in models:
             plan.items.append(Item("sweep", gpu, m, n, dense=(m == S.PRIMARY_MODEL)))
             plan.items.append(Item("cold", gpu, m, cold_samples))
-        if validate:
-            plan.items.append(Item("validate", gpu, S.PRIMARY_MODEL))
+    if validate:  # after every GPU's O3/sweep: a failing validate can never keep a later GPU from being measured
+        plan.items += [Item("validate", gpu, S.PRIMARY_MODEL) for gpu in gpus]
     if pinned_control:  # optional: one us-east control (sweep + O1/O3) on the cheapest GPU
         plan.items.append(Item("o3", "T4", S.PRIMARY_MODEL, region="us-east"))
         plan.items.append(Item("sweep", "T4", S.PRIMARY_MODEL, 1, region="us-east"))
@@ -181,7 +181,8 @@ def pilot_plan() -> Plan:
     items = []
     for gpu in ("T4", "A100-40GB"):  # 2 containers so the spread abort rule can fire (the second is keys-only)
         items += [Item("o3", gpu, S.PRIMARY_MODEL), Item("sweep", gpu, S.PRIMARY_MODEL, 2, dense=True),
-                  Item("cold", gpu, S.PRIMARY_MODEL, 5), Item("validate", gpu, S.PRIMARY_MODEL)]
+                  Item("cold", gpu, S.PRIMARY_MODEL, 5)]
+    items += [Item("validate", gpu, S.PRIMARY_MODEL) for gpu in ("T4", "A100-40GB")]  # last: cannot block the A100
     return Plan("pilot", items)
 
 

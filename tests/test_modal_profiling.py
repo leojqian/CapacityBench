@@ -256,8 +256,8 @@ def test_combo_commands_set_env_budget_region():
     assert all(c["env"]["CB_MODEL"] == S.PRIMARY_MODEL and c["env"]["CB_DRIVER"] == "1" for c in cmds)
     assert {c["env"]["CB_GPU"] for c in cmds} == {"T4", "A100-40GB"}
     assert "--budget-usd" in cmds[0]["argv"]
-    assert [c["argv"][2].split("::")[1] for c in cmds[:4]] == ["o3", "sweep", "cold", "validate"]
-    assert "--profiles" in cmds[3]["argv"] and "--dense" in cmds[1]["argv"]
+    assert [c["argv"][2].split("::")[1] for c in cmds[:3]] == ["o3", "sweep", "cold"]
+    assert "--profiles" in cmds[-1]["argv"] and "--dense" in cmds[1]["argv"]
     pinned = runner.combo_commands(P.build_plan(gpus=("T4",), pinned_control=True), 15.0)[-1]
     assert pinned["env"]["CB_REGION"] == "us-east" and pinned["argv"][pinned["argv"].index("--out-dir") + 1].endswith("pinned")
 
@@ -600,9 +600,11 @@ def test_c2_text_is_about_tokens_plus_16_not_4096_words():
     assert "specs.fit_text" in SRC  # Scorer asserts the tokenised length through it
 
 
-def test_c3_validate_has_no_stale_file_dependency_in_pilot_order():
-    kinds = [(i.gpu, i.kind) for i in P.pilot_plan().items]
-    assert kinds.index(("T4", "o3")) < kinds.index(("T4", "validate")) < kinds.index(("A100-40GB", "sweep"))
+def test_c3_validate_steps_come_last_so_they_cannot_block_a_gpu():
+    for plan in (P.pilot_plan(), P.build_plan()):
+        kinds = [i.kind for i in plan.items]
+        first_v = kinds.index("validate")
+        assert all(k == "validate" for k in kinds[first_v:]) and "validate" not in kinds[:first_v]
 
 
 def test_i1_save_before_charge_and_failure_cost_is_booked():
@@ -806,3 +808,43 @@ def test_o3_and_validation_records_are_model_checked():
     wrong = {"model_key": S.PRIMARY_MODEL, "hf_id": "x", "revision": "y"}
     with pytest.raises(ValueError):
         runner.check_model_record(wrong, S.PRIMARY_MODEL)
+
+
+# ------------------------------------------------------------------ round 3
+def test_n2_o3_and_o2_are_warmed_before_the_window_and_checked():
+    drv = SRC[SRC.index("def o2_o3_driver"):SRC.index("def validation_driver")]
+    assert drv.index("o3c.score.remote(body)  # warm") < drv.index("t_start = time.time()")
+    assert drv.index("o2c.noop.remote(body)  # warm") < drv.index("for b in specs.O2_BATCHES")
+    assert "warm_meta" in drv and "check_model_record(d[\"warm_meta\"]" in SRC
+
+
+def test_n3_validation_simulates_with_the_drivers_own_overhead():
+    drv = SRC[SRC.index("def validation_driver"):SRC.index("class ScheduleTimeout")]
+    assert "O1Noop()" in drv and "o1_driver" in drv
+    assert 'nonblock = max(0.0, o1_driver - spec["blocking_ms"])' in drv
+    assert '"o1_home_ms"' in drv and '"o1_driver_ms"' in drv and '"nonblocking_used_ms"' in drv  # both recorded
+    assert '"overheads": d["overheads"]' in SRC
+
+
+def test_s1_driver_failure_books_the_steps_estimate():
+    o3_src = SRC[SRC.index("def o3("):SRC.index("def validate(")]
+    assert "except Exception:" in o3_src and "plan.O3_BILLED_S" in o3_src and "plan.DRIVER_S[\"o3\"]" in o3_src
+    val_src = SRC[SRC.index("def validate("):]
+    assert "plan.VALIDATE_BILLED_S" in val_src and "plan.DRIVER_S[\"validate\"]" in val_src
+
+
+def test_s2_validate_runtime_failure_is_not_fatal(tmp_path):
+    oh = {"o1_median_ms": 90.0, "o1_iqr_ms": 5.0, "o3": {"verdict": "blocks", "blocking_ms": 90.0}}
+    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(_meas(oh)))
+    calls = []
+
+    def run(argv, **kw):
+        if argv[:2] == ["modal", "run"] and "::validate" in argv[2]:
+            calls.append(argv)
+            return _Done("", 1, "Traceback: boom")
+        return _fake()(argv, **kw)
+
+    plan = P.Plan("p", [P.Item("validate", "T4", S.PRIMARY_MODEL), P.Item("cold", "A100-40GB", S.PRIMARY_MODEL, 3)])
+    _run_plan(plan, 3.0, run, tmp_path)  # does not raise; the cold step after it still runs
+    assert len(calls) == 1
+    assert "failed at runtime" in json.loads((tmp_path / "skipped_steps.json").read_text())[0]["reason"]
