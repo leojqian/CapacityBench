@@ -29,7 +29,8 @@
 - **Seeds for baselines:** stochastic baselines use `np.random.default_rng(derive_seed(task_id, f"search:{name}", rep))` for `rep in range(10)`.
 - **v2 task set:** 96 main tasks, which is 4 replicates × the 24 v1 slot combinations. There are no reserves. Generator seed `--seed 1`. Output goes to `data/v2/tasks.jsonl`.
 - **v2 model set:**
-  - The 4 frozen models plus Sonnet 5.5 and gpt-oss-120b, with the same generation flags as `models.txt` and `models_extra.txt`.
+  - The 4 frozen models plus Sonnet 5.5, gpt-oss-120b and DeepSeek-V4.1-Flash-1214 (7 models). The first six use the same generation flags as `models.txt` and `models_extra.txt`; DeepSeek's are in `models_v2.txt`.
+  - Ruling: DeepSeek-V4.1-Flash-1214 was added on 2026-12-23, before the `frozen-v2` tag and after the Claude-only pilot, as a larger open-weight model; no v2 score informed the choice.
   - 3 epochs.
   - Both modes, `oneshot` and `loadtest`.
 - **Spend gates.** Any API or Modal spend, any `git tag` push, any arXiv or venue submission, and any Hugging Face upload needs the user's explicit go-ahead in conversation. State a cost estimate first.
@@ -632,7 +633,7 @@ git commit -m "feat: v2 analysis (headroom gain, ranking stability, dev-trace po
 - [ ] **Step 1: Write `docs/v2/preregistration.md`.** It must contain the following.
   - **Scope:**
     - `data/v2/tasks.jsonl` (sha256 recorded);
-    - the 6 models in `models_v2.txt`;
+    - the 7 models in `models_v2.txt`;
     - 3 epochs;
     - both modes;
     - the grader at the commit to be tagged;
@@ -690,7 +691,7 @@ After the user merges, ask for the go-ahead to create and push the tag: `git tag
 
 ```bash
 git add results/v2 docs/v2/preregistration.md
-git commit -m "results: v2 scored run (96 tasks x 6 models x 2 modes x 3 epochs)"
+git commit -m "results: v2 scored run (96 tasks x 7 models x 2 modes x 3 epochs)"
 ```
 
 ---

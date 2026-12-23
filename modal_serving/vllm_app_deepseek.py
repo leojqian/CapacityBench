@@ -1,0 +1,101 @@
+"""CapacityBench: DeepSeek-V4.1-Flash-1214 (added 2026-12-23, before frozen-v2) served with vLLM on Modal (OpenAI-compatible, tool calling on).
+
+Deploy:  modal deploy modal_serving/vllm_app_deepseek.py
+Prefetch (CPU only, once, ~511 GB): modal run modal_serving/vllm_app_deepseek.py::prefetch
+Stop:    modal app stop capacitybench-vllm-deepseek
+
+Auth: vLLM `--api-key` read from Modal Secret `capacitybench-vllm-key` (env var VLLM_API_KEY).
+Create it with: modal secret create capacitybench-vllm-key VLLM_API_KEY=<random>
+
+Serve flags follow the official vLLM recipe for DeepSeek-V4.1-Flash-1214 (fp8_1214 variant), with
+tensor parallel 4 on H200 and the engram weights offloaded to CPU (about 23.6 GiB of host RAM per rank).
+"""
+import subprocess
+
+import modal
+
+APP_NAME = "capacitybench-vllm-deepseek"
+VLLM_VERSION = "0.35.0"  # recipe needs >= 0.31.0; the deepseek_v41 tool and reasoning parsers are in 0.34.0 and 0.35.0
+VLLM_PORT = 8000
+MINUTES = 60
+MAX_CONTAINERS = 1  # 4 H200 per container: keep fan-out cost minimal
+SCALEDOWN = 5 * MINUTES
+GPU = "H200:4"
+TP = 4
+MEMORY_MIB = 256 * 1024  # recipe offloads ~23.6 GiB per rank (4 ranks) to host RAM; leave headroom
+
+SHORT = "deepseek-v4.1-flash"
+REPO = "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+REVISION = "1589ebaad349c28fa53ee02584ff0b48c1728522"  # main at 2026-12-23
+EXTRA = [
+    "--tokenizer-mode", "deepseek_v41",
+    "--tensor-parallel-size", str(TP),
+    "--engram-config", '{"cpu_offload":true}',
+    "--tool-call-parser", "deepseek_v41",
+    "--enable-auto-tool-choice",
+    "--reasoning-parser", "deepseek_v41",
+]
+
+image = (
+    modal.Image.from_registry("nvidia/cuda:12.8.1-devel-ubuntu22.04", add_python="3.12")
+    .entrypoint([])
+    .uv_pip_install(f"vllm=={VLLM_VERSION}", "huggingface_hub[hf_transfer]")
+    .env({
+        "HF_HUB_ENABLE_HF_TRANSFER": "1",
+        "VLLM_USE_RUST_FRONTEND": "1",
+        "VLLM_ENGINE_READY_TIMEOUT_S": "3600",  # first load of the 511 GB checkpoint is long
+    })
+)
+
+hf_cache = modal.Volume.from_name("capacitybench-hf-cache", create_if_missing=True)
+vllm_cache = modal.Volume.from_name("capacitybench-vllm-cache", create_if_missing=True)
+secret = modal.Secret.from_name("capacitybench-vllm-key")
+
+app = modal.App(APP_NAME)
+
+
+@app.cls(
+    image=image,
+    gpu=GPU,
+    memory=MEMORY_MIB,
+    volumes={"/root/.cache/huggingface": hf_cache, "/root/.cache/vllm": vllm_cache},
+    secrets=[secret],
+    min_containers=0,
+    max_containers=MAX_CONTAINERS,
+    scaledown_window=SCALEDOWN,
+    timeout=60 * MINUTES,
+)
+@modal.concurrent(max_inputs=32)
+class Flash:
+    @modal.enter()
+    def start(self):
+        import os
+
+        key = os.environ["VLLM_API_KEY"]
+        cmd = [
+            "vllm", "serve", REPO, "--revision", REVISION,
+            "--served-model-name", SHORT,
+            "--host", "0.0.0.0", "--port", str(VLLM_PORT),
+            "--api-key", key,
+            "--max-model-len", "32768",
+            *EXTRA,
+        ]
+        print("starting:", " ".join("***" if c == key else c for c in cmd))
+        self.proc = subprocess.Popen(cmd)
+
+    @modal.web_server(port=VLLM_PORT, startup_timeout=60 * MINUTES)
+    def serve(self):
+        pass
+
+    @modal.exit()
+    def stop(self):
+        self.proc.terminate()
+
+
+@app.function(image=image, volumes={"/root/.cache/huggingface": hf_cache}, timeout=4 * 60 * MINUTES)
+def prefetch():
+    """Download pinned weights (CPU only, ~511 GB): modal run modal_serving/vllm_app_deepseek.py::prefetch"""
+    from huggingface_hub import snapshot_download
+
+    snapshot_download(REPO, revision=REVISION)
+    hf_cache.commit()

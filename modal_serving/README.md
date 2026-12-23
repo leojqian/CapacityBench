@@ -71,3 +71,26 @@ Deploy: `modal run modal_serving/vllm_app_big.py::prefetch` (about 18 min, once)
 Stop: `modal app stop capacitybench-vllm-big`. Inspect: `openai-api/cbgptoss120/gpt-oss-120b` with
 `CBGPTOSS120_BASE_URL` (`https://<workspace>--capacitybench-vllm-big-gptoss120-serve.us-east.modal.run/v1`) and `CBGPTOSS120_API_KEY`.
 While the container is cold Modal answers 303; use a client that follows redirects.
+
+## DeepSeek-V4.1-Flash-1214 (separate app `capacitybench-vllm-deepseek`, added 2026-12-23 before `frozen-v2`)
+
+`modal_serving/vllm_app_deepseek.py`: `deepseek-ai/DeepSeek-V4.1-Flash-1214` (MIT) @ `1589ebaad349c28fa53ee02584ff0b48c1728522`,
+served as `deepseek-v4.1-flash`. Four H200 (`gpu="H200:4"`, `--tensor-parallel-size 4`), 256 GiB container RAM (the recipe offloads
+about 23.6 GiB per rank to the CPU with `--engram-config '{"cpu_offload":true}'`), vLLM 0.35.0, `--max-model-len 32768`,
+`--tokenizer-mode deepseek_v41 --tool-call-parser deepseek_v41 --enable-auto-tool-choice --reasoning-parser deepseek_v41`,
+env `VLLM_USE_RUST_FRONTEND=1` and `VLLM_ENGINE_READY_TIMEOUT_S=3600`. `min_containers=0`, `max_containers=1`,
+`scaledown_window=300 s`, container `timeout=3600 s`, `web_server` startup timeout 3600 s (the first load of the ~511 GB checkpoint is long).
+
+```bash
+modal run modal_serving/vllm_app_deepseek.py::prefetch   # once, CPU only, up to 4 h: pins weights into Volume capacitybench-hf-cache
+modal deploy modal_serving/vllm_app_deepseek.py
+modal app stop capacitybench-vllm-deepseek               # or scripts/modal_teardown.sh
+```
+
+Endpoint (class `Flash`, method `serve`): `https://<workspace>--capacitybench-vllm-deepseek-flash-serve.us-east.modal.run/v1`.
+Inspect: `openai-api/cbdeepseek/deepseek-v4.1-flash` with `CBDEEPSEEK_BASE_URL` and `CBDEEPSEEK_API_KEY`
+(the same Modal Secret key, `capacitybench-vllm-key`). While the container is cold Modal answers 303; use a client that follows redirects.
+
+Cost: 4 H200 at about $5 per GPU-hour (modal.com/pricing), so about $20 per hour of container time, billed while it is up
+(including the scaledown window and the first load). Run `scripts/modal_teardown.sh` and check `modal app list` afterwards.
+The prefetch runs on CPU and bills no GPU time.
