@@ -186,3 +186,53 @@ Off-template counts by scenario (of 32 each):
 |---|---|---|
 | M-C branch assignment | low-rate vs high drawn from the attempt's rng (the screen can select the branch) | decided per slot: `low` iff a uniform hashed from the slot ID (the task ID without `-a<attempt>`, via `schema.derive_seed(…, "branch", 0)`) is below `low_rate_frac`; the attempt rng still consumes one uniform, so the draw order is unchanged |
 | M-D scaledown (plan table: gaps and troughs shorter, one more burst) | `gap_s` (10, 200), `trough_s` (10, 200), `burst_n` (2, 4) | `gap_s` (5, 140), `trough_s` (5, 140), `burst_n` (3, 5) |
+
+**Result.** `dev4` (seed 1004, fingerprint `e14f3ffb8d92`, head `f54acf1`). Wall 1094 s, 401 attempts: 390 rejected at the screen, 7 at validation, 2 at oracle, 2 at baselines. 96/96 slots were filled, with 9 substitutions. No tightness level is degenerate.
+
+| R5 metric | value | threshold | verdict |
+|---|---|---|---|
+| template_probe mean | 0.747 (pass 0.823) | ≤ 0.60 | FAIL |
+| fixed template mean | 0.325 | ≤ 0.30 | FAIL |
+| wait_ms ≠ 0 | 0.260 | ≥ 0.25 | PASS |
+| buffer_containers ≠ 0 | 0.240 | ≥ 0.25 | FAIL |
+| max_containers ≠ 4 | 0.198 | ≥ 0.25 | FAIL |
+| scaledown_window_s ≠ 10 | 0.0625 | ≥ 0.25 | FAIL |
+| GPU T4 / L4 / A100 | 0.094 / 0.531 / 0.375 | ≥ 0.15 each | FAIL (T4) |
+| distinct oracle configs | 53 | ≥ 40 | PASS |
+| generate --check | 0 | 0 | PASS |
+
+template_probe mean by stratum:
+- scenario: burst 0.721, diurnal 0.766, steady 0.754;
+- profile: embed-large 0.633, embed-small 0.839, rerank-large 0.794, rerank-xl 0.723;
+- tightness: 0.6 0.677, 0.8 0.959, 1.0 0.568, 1.5 0.808.
+
+Off-template counts by scenario (of 32 each):
+
+| scenario | wait | buffer | max | scaledown |
+|---|---|---|---|---|
+| steady | 4 | 13 | 7 | 0 |
+| diurnal | 5 | 9 | 4 | 1 |
+| burst | 16 | 1 | 8 | 5 |
+
+**Reading.**
+- M-C held the low-rate share at 20/96 (design 0.25 of the 64 steady and diurnal slots = 16). Buffer rose (0.135 → 0.240) and wait recovered (0.208 → 0.260).
+- M-D was targeted at scaledown, and scaledown moved the wrong way (0.073 → 0.0625).
+- The burst p95 targets are 4–30 s on most tasks. Cold starts are 12–27 s on every profile, so whichever reference sets a target, its first cold burst sets the target near the cold-start time.
+- At such targets a config with scaledown 10, where every burst starts cold, passes. Waiting for the scaledown window costs idle money and buys nothing.
+- For a long window to be necessary, the cold part of the first burst would need to be under 5% of the measured requests: cold start / (bursts × burst duration) < 0.05. With cold starts of 12–27 s, that needs 240–540 s of burst time inside a 300 s horizon.
+- This is the structural reason scaledown ≠ 10 stays at 0.06–0.11 in all four rounds.
+
+**Decision.** Not frozen. Round 5 applies the remaining plan-table scaledown lever, plus the T4 lever. If scaledown does not move again, the stop rule "two consecutive rounds where a targeted metric moves the wrong way" fires.
+
+## Round 5
+
+**Hypothesis.**
+- Shorter gaps and troughs, plus a sixth burst where it fits, raise the share of tasks where a 60 s or 180 s window bridges every gap.
+- A higher spot share makes T4 the cheapest per request more often, so T4's oracle share rises above 0.15.
+
+**Changes, old → new (2 mechanisms).**
+
+| Mechanism | Old | New |
+|---|---|---|
+| M-E scaledown (plan table: gap/trough upper × 0.7, one more burst) | `gap_s` (5, 140), `trough_s` (5, 140), `burst_n` (3, 5) | `gap_s` (5, 98), `trough_s` (5, 98), `burst_n` (3, 6) |
+| M-F T4 share (plan table: spot_frac +0.15) | `spot_frac` 0.5 | 0.65 |
