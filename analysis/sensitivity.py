@@ -1,4 +1,5 @@
-"""Post-hoc latency-overhead sensitivity (NOT pre-registered).
+"""Latency-overhead sensitivity: post hoc and NOT pre-registered in v1; in v2 the `--shift-target` run is V2
+of docs/v2/preregistration.md.
 
 The Modal calibration (thesis A6) found each batched call adds about 75-105 ms beyond the no-op
 round trip, which the simulator does not model. This script adds a fixed per-batch overhead
@@ -10,6 +11,7 @@ exactly; the CLI stops otherwise.
 
 Usage:
   python analysis/sensitivity.py LOGS [--extra-logs DIR] [--extra-model M] [--tasks data/tasks.jsonl]
+                                 [--models-file models.txt]
                                  [--deltas 0 90 45] [--workers 8] [--out results/sensitivity]
 """
 from __future__ import annotations
@@ -35,6 +37,17 @@ EXTRA_MODEL = "anthropic/claude-sonnet-5-5"
 ORDER = ("anthropic/claude-opus-5-5", "anthropic/claude-haiku-5-5",
          "openai-api/cbgptoss/gpt-oss-20b", "openai-api/cbqwen/qwen3-30b-a3b")
 TOL = 1e-9
+
+
+def load_models_file(path) -> tuple[tuple[str, ...], tuple[str, str]]:
+    """(model order, H5 pair) from a models file: first token of each non-comment, non-blank line,
+    as scripts/run_all.sh parses it; the pair from the `# H5:` header via report.read_h5_pair."""
+    order = []
+    for line in Path(path).read_text().splitlines():
+        t = line.split()
+        if t and not t[0].startswith("#"):
+            order.append(t[0])
+    return tuple(order), _report().read_h5_pair(path)
 
 
 # ---------------------------------------------------------------- perturbation
@@ -202,14 +215,17 @@ def paired_h5(graded: list[dict], delta: float, h5=ORDER[:2]) -> list[dict]:
     return rows
 
 
-def order_holds(summary: list[dict], mode: str, delta: float) -> tuple[bool, list[str]]:
+def order_holds(summary: list[dict], mode: str, delta: float, order=ORDER) -> tuple[bool, list[str]]:
     m = {r["model"]: r["mean_score"] for r in summary
          if r["mode"] == mode and r["delta_ms"] == delta and r["block"] == "pre-registered"}
-    got = sorted([x for x in ORDER if x in m], key=lambda x: -m[x])
-    return got == [x for x in ORDER if x in m], got
+    got = sorted([x for x in order if x in m], key=lambda x: -m[x])
+    return got == [x for x in order if x in m], got
 
 
 # ---------------------------------------------------------------- output
+
+PERTASK_COLS = ["block", "model", "mode", "delta_ms", "task_id", "score", "n_epochs"]
+
 
 def _fmt(v):
     if v is None:
@@ -264,15 +280,40 @@ SHIFTED_INTRO = (
     "fraction, seeds, traffic, grid and prices unchanged). This asks whether the ranking survives a slower world "
     "whose targets were set with the overhead in mind. 0 ms is identical to the first section (same tasks, the "
     "24 frozen oracles and 720 logged scores reproduced there) and is not re-solved; \"still pass\" uses the "
-    "logged 0 ms passes.")
+    "logged 0 ms passes.")  # the v1 run's text: shifted_intro(24, 720, zero_resolved=False) returns it unchanged
 
 
-def write_md(path: Path, summary, paired, orows, deltas, wall, notes, shifted: bool = False):
+def shifted_intro(n_tasks: int, n_answers: int, zero_resolved: bool) -> str:
+    """Intro of the targets-shifted section, from the actual run: task and answer counts, and whether 0 ms is
+    among the shifted deltas (then it is re-solved and checked here, not taken from a first section)."""
+    if not zero_resolved:
+        return SHIFTED_INTRO.replace("the 24 frozen oracles and 720 logged scores",
+                                     f"the {n_tasks} frozen oracles and {n_answers} logged scores")
+    return ("Each overhead is added to every entry of every GPU's batch latency table and to the task's p95 target "
+            "(idle budget, served fraction, seeds, traffic, grid and prices unchanged); the oracle is re-solved on each "
+            "perturbed task and every logged answer is re-graded with `grade.grade` on the same 5 held-out traces (no "
+            "fail-fast). This asks whether the ranking survives a slower world whose targets were set with the overhead "
+            f"in mind. 0 ms is re-solved and re-graded like the other overheads: it reproduced the {n_tasks} frozen "
+            f"oracles and {n_answers} logged scores exactly (the run stops otherwise), and \"still pass\" uses its passes.")
+
+
+def repo_path(path) -> str:
+    """`path` relative to the repository root if it lies inside it, else its basename (no local paths in output)."""
+    p = Path(path).resolve()
+    root = Path(__file__).resolve().parents[1]
+    return str(p.relative_to(root)) if p.is_relative_to(root) else p.name
+
+
+def write_md(path: Path, summary, paired, orows, deltas, wall, notes, shifted: bool = False, order=ORDER, h5=ORDER[:2],
+             n_tasks: int = 24, n_answers: int = 720, zero_resolved: bool = False):
     pre = [r for r in summary if r["block"] == "pre-registered"]
     ext = [r for r in summary if r["block"] != "pre-registered"]
-    L_abs = ["# Latency-overhead sensitivity", "",
-         "**Post-hoc sensitivity analysis, not pre-registered.** It was designed after the full run and after the "
-         "Modal calibration, and it does not replace the pre-registered results in thesis A9.", "",
+    status = ("**Post-hoc sensitivity analysis, not pre-registered.** It was designed after the full run and after the "
+              "Modal calibration, and it does not replace the pre-registered results in thesis A9."
+              if order == ORDER else  # the v1 models; any other models file is a later (v2) run
+              "**Absolute-target sensitivity, not pre-registered.** Only the targets-shifted run (`--shift-target`) "
+              "is pre-registered (V2 in `docs/v2/preregistration.md`); this section is not part of it.")
+    L_abs = ["# Latency-overhead sensitivity", "", status, "",
          "## What we did", "",
          f"The Modal calibration (thesis A6) measured about 75-105 ms per batched call beyond the no-op round trip, "
          f"on CPU sleep containers; the simulator does not model it, and GPU containers may add a different amount. "
@@ -282,8 +323,9 @@ def write_md(path: Path, summary, paired, orows, deltas, wall, notes, shifted: b
          f"logged answer with the grader's own `grade.grade` on the same 5 held-out traces (no fail-fast). "
          f"Score = pass x min(1, new oracle held-out cost / answer held-out cost). Answers that were invalid, missing "
          f"or errored score 0, as in the logged run. 0 ms is the control: it reproduced the frozen oracle for all "
-         f"24 tasks and every logged score and pass exactly.", ""]
-    L = ["## Targets shifted by \u0394", "", SHIFTED_INTRO, ""] if shifted else L_abs
+         f"{n_tasks} tasks and every logged score and pass exactly.", ""]
+    L = (["## Targets shifted by \u0394", "", shifted_intro(n_tasks, n_answers, zero_resolved), ""]
+         if shifted else L_abs)
     h = "###" if shifted else "##"
     L += [f"{h} Oracles", ""]
     for d in deltas:
@@ -306,7 +348,7 @@ def write_md(path: Path, summary, paired, orows, deltas, wall, notes, shifted: b
 
     def tab(rows):
         out = []
-        for r in sorted(rows, key=lambda r: (r["mode"], ORDER.index(r["model"]) if r["model"] in ORDER else 9,
+        for r in sorted(rows, key=lambda r: (r["mode"], order.index(r["model"]) if r["model"] in order else 9,
                                               r["model"], r["delta_ms"])):
             sp = "-" if r["share_base_pass_still_pass"] is None else (
                 f"{100 * r['share_base_pass_still_pass']:.0f}% ({r['n_base_pass_still_pass']}/{r['n_base_pass']})")
@@ -316,14 +358,17 @@ def write_md(path: Path, summary, paired, orows, deltas, wall, notes, shifted: b
         return out
 
     L += tab(pre)
+    pre_order = ("Opus > Haiku > gpt-oss-20b > Qwen3-30B" if order == ORDER
+                 else " > ".join(_short(m) for m in order))
+    h5_label = "Opus - Haiku" if h5 == ORDER[:2] else f"{_short(h5[0])} - {_short(h5[1])}"
     L += ["", f"{h} Does the conclusion survive?", ""]
     for mode in sorted({r["mode"] for r in pre}):
         for d in deltas:
-            ok, got = order_holds(summary, mode, d)
+            ok, got = order_holds(summary, mode, d, order)
             L.append(f"- {mode}, {d:g} ms: model order by mean score is {' > '.join(_short(m) for m in got)}; "
-                     f"the pre-registered order Opus > Haiku > gpt-oss-20b > Qwen3-30B "
+                     f"the pre-registered order {pre_order} "
                      f"{'holds' if ok else 'does NOT hold'}.")
-    L += ["", "H5 (Opus - Haiku, paired over tasks, same bootstrap as `report.py`):", "",
+    L += ["", f"H5 ({h5_label}, paired over tasks, same bootstrap as `report.py`):", "",
           "| mode | overhead ms | tasks | diff | 95% CI | CI excludes 0 |", "|---|---|---|---|---|---|"]
     for r in sorted(paired, key=lambda r: (r["mode"], r["delta_ms"])):
         L.append(f"| {r['mode']} | {r['delta_ms']:g} | {r['n_tasks']} | {r['diff']:+.3f} | "
@@ -357,6 +402,8 @@ def main(argv=None) -> int:
     ap.add_argument("--deltas", type=float, nargs="+", default=[0.0, 90.0, 45.0])
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--out", default="results/sensitivity")
+    ap.add_argument("--models-file", default=None,
+                    help="model order (file order) and `# H5:` pair; default: the v1 ORDER and Opus vs Haiku")
     ap.add_argument("--shift-target", action="store_true", help="also add each overhead to the p95 target")
     a = ap.parse_args(argv)
     sfx = "_shifted" if a.shift_target else ""
@@ -365,6 +412,8 @@ def main(argv=None) -> int:
     if a.deltas[0] != 0.0 and not a.shift_target:
         ap.error("the first delta must be 0 (the reproduction check)")
     from _logs import load_samples
+
+    order, h5 = load_models_file(a.models_file) if a.models_file else (ORDER, ORDER[:2])
 
     tasks = [TaskSpec.model_validate_json(ln) for ln in Path(a.tasks).read_text().splitlines() if ln.strip()]
     by_id = {t.task_id: t for t in tasks}
@@ -387,7 +436,7 @@ def main(argv=None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     solved: dict[float, dict] = {}
     wall: dict[float, float] = {}
-    summary, paired = [], []
+    summary, paired, pertask = [], [], []
     # 0 ms with shifted targets is the identical task; the absolute run verified its passes equal the logged ones
     base_pass: dict = {(r["model"], r["mode"], r["task_id"], r["epoch"]): r["logged_passed"] for r in records}
     for d in a.deltas:
@@ -406,27 +455,37 @@ def main(argv=None) -> int:
             if bad_orc or bad or len(graded) != len(records):
                 raise SystemExit(f"Delta = 0 reproduction FAILED: oracles differ on {bad_orc}; "
                                  f"{len(bad)} answers differ, e.g. {bad[:3]}")
-            print(f"delta=0 reproduction OK: 24/24 oracles, {len(graded)}/{len(records)} answers", file=sys.stderr)
+            print(f"delta=0 reproduction OK: {len(tasks)}/{len(tasks)} oracles, {len(graded)}/{len(records)} answers",
+                  file=sys.stderr)
             base_pass = {(r["model"], r["mode"], r["task_id"], r["epoch"]): r["passed"] for r in graded}
+        acc: dict[tuple, list] = {}
+        for r in graded:
+            acc.setdefault((r["block"], r["model"], r["mode"], r["task_id"]), []).append(r["score"])
+        pertask += [dict(block=k[0], model=k[1], mode=k[2], delta_ms=d, task_id=k[3], score=sum(v) / len(v), n_epochs=len(v))
+                    for k, v in sorted(acc.items())]
         for block in ("pre-registered", "post-freeze"):
             g = [r for r in graded if r["block"] == block]
             if g:
                 summary += summarize(g, base_pass, d, block)
                 if block == "pre-registered":
-                    paired += paired_h5(g, d)
+                    paired += paired_h5(g, d, h5)
         # write after every delta so a time-out still leaves the finished deltas on disk
         orows = oracle_rows(tasks, solved)
         write_csv(out / f"sensitivity{sfx}.csv", SUMMARY_COLS, summary)
         write_csv(out / f"paired{sfx}.csv", PAIRED_COLS, paired)
         write_csv(out / f"oracles{sfx}.csv", ORACLE_COLS, orows)
-        notes = [f"Pre-registered logs: `{a.logs}` (later log wins per sample, as in report.py)."]
+        # per-task mean score (over epochs) on the tasks feasible at this delta; read by v2_report for V2
+        write_csv(out / f"pertask{sfx}.csv", PERTASK_COLS, pertask)
+        notes = [f"Pre-registered logs: `{repo_path(a.logs)}` (later log wins per sample, as in report.py)."]
         if a.extra_logs:
-            notes.append(f"Post-freeze logs: only `{a.extra_model}` from `{a.extra_logs}`; skipped: "
+            notes.append(f"Post-freeze logs: only `{a.extra_model}` from `{repo_path(a.extra_logs)}`; skipped: "
                          + ("; ".join(skipped_extra) or "none") + ".")
         done = [x for x in a.deltas if x in solved]
         if len(done) < len(a.deltas):
             notes.append(f"Partial: only overheads {done} ms finished.")
-        write_md(out / f"sensitivity{sfx}.md", summary, paired, orows, sorted(done), wall, notes, shifted=a.shift_target)
+        write_md(out / f"sensitivity{sfx}.md", summary, paired, orows, sorted(done), wall, notes, shifted=a.shift_target,
+                 order=order, h5=h5, n_tasks=len(tasks), n_answers=len(records),
+                 zero_resolved=a.shift_target and 0.0 in a.deltas)
     return 0
 
 

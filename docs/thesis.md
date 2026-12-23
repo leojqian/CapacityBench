@@ -414,7 +414,7 @@ Update this table at each gate, and keep the history.
   - **Oracle held-out passes:** all 24 tasks pass at least 4 of 5 traces (mean 4.96); 23 pass 5 of 5 and 1 passes 4 of 5. Three reserves pass exactly 4 of 5.
   - **Baselines on the held-out traces:** naive and over-provision pass 0 of 24 tasks. The heuristic passes 21% (mean score 0.118), and random passes 5% (mean score 0.027).
   - **16 distinct oracle configs.** GPU: L4 16, A100-40GB 7, T4 1.
-  - **Knob concentration:** of the 24 oracles, 23 use `max_containers` 4, 22 use `wait_ms` 0, 22 use `scaledown_window_s` 10, and 20 use `buffer_containers` 0. Ties on `max_containers` go to the smallest grid value, and the cap binds in only 3 tasks (scaling check below).
+  - **Knob concentration:** of the 24 oracles, 23 use `max_containers` 4, 22 use `wait_ms` 0, 22 use `scaledown_window_s` 10, and 20 use `buffer_containers` 0 (this describes the 24 tasks of the 15:08 generation, before the G2 reserve swaps; for the frozen set, `data/tasks.jsonl` at `frozen-v1`, the counts are 23, 22, 23 and 18, as in A9). Ties on `max_containers` go to the smallest grid value, and the cap binds in only 3 tasks (scaling check below).
   - **Acceptance screen:** 141 of 199 attempts were rejected; 31 of those had only 1 or 2 passing configs out of 300.
   - **Determinism:** output was byte-identical across worker counts in a dry run at the old ranges, before the final oracle commit. That check has not been repeated on the final run (plan Verification 2).
   - **Real API smoke:** `claude-haiku-5-5` in `loadtest` mode on the tiny task scored 1.0 in 24 s.
@@ -658,6 +658,7 @@ Update this table at each gate, and keep the history.
   - **Inspect's console means** for overclaim and efficiency are not used: they count a missing value as 0 and include failing and invalid answers. Every reported number comes from `analysis/report.py`;
   - **Determinism:** byte-identical generation across worker counts was checked at the old traffic ranges, not on the final generation run. Re-running `report.py` on the same logs reproduced `summary.csv`, `paired_diffs.csv` and `invalid_causes.csv` byte for byte (commit 7fc62dc);
   - **Modal spend:** about $8 of the $280 credit ($7.86 at 16:16, from `modal billing report`; the current hour may not be final). Open-weight serving cost $5.72 (gpt-oss-20b and Qwen3-30B) plus $2.09 (gpt-oss-120b); the GPU measurement cost about $0.04 and the calibration about $0.01. That is under the $120 stop rule and under every per-activity cap. The apps were stopped by app ID instead of with `scripts/modal_teardown.sh`, which has the same effect, and verified stopped with `modal app list` at 16:16.
+  - **`pyproject.toml` changed after `frozen-v1`, for the v2 study:** it gained an optional extra, `search = ["optuna==5.1.0"]`, which only the v2 search baselines use (`capacitybench/search.py`, which imports optuna lazily). No v1 dependency changed, so v1 scoring and its reproduction are unaffected. `requirements-lock.txt` gained optuna and the six packages it pulls in (alembic, colorlog, mako, markupsafe, sqlalchemy, tqdm); every other line is the v1 scored-run environment, and its header says so. AGENTS.md rule 10 requires the team's agreement for this change; it was approved on 2026-12-23, before the `frozen-v2` tag.
 
 **Limitations:**
 - Both latency tables are synthetic. `embed-small` was measured on real GPUs, but only its cold starts are used; its real batch latencies were 3–5× faster than the table. The calibration checks queueing, autoscaling and billing dynamics, not GPU speed.
@@ -668,6 +669,8 @@ Update this table at each gate, and keep the history.
 - There is one endpoint per task.
 - 24 tasks give wide confidence intervals.
 - Agents get no code execution in the main modes.
+
+**v2 follow-up.** The v2 study (96 tasks in 24 slot clusters, six models) is pre-registered in [`docs/v2/preregistration.md`](v2/preregistration.md), together with the v1 results it builds on. Its results will be reported against that document, not in this section.
 
 **Judging criteria map:**
 

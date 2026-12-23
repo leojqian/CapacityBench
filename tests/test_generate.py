@@ -467,3 +467,22 @@ def test_main_refuses_to_overwrite_existing_output(tmp_path, capsys):
     out.write_text("")
     assert gen.main(["--out", str(out), "--reserve-out", str(res)]) != 0
     assert res.read_text() == "x\n"
+
+
+def test_v1_task_id_unchanged():
+    assert gen.make_task_id("steady", "embed-small", 0.8, 3) == "steady-embed-small-t0.8-a3"
+
+
+def test_v2_task_id_format():
+    assert gen.make_task_id("burst", "rerank-large", 0.6, 2, replicate=1) == "burst-rerank-large-t0.6-k1-a2"
+
+
+def test_v2_ids_and_slot_indices_disjoint_from_v1():
+    v2 = gen.main_slots_v2(4)
+    assert len(v2) == 96 and len({s.index for s in v2}) == 96
+    v1_idx = {s.index for s in gen.main_slots(24)} | {s.index for s in gen.reserve_slots()}
+    assert not v1_idx & {s.index for s in v2}
+    v1_ids = {s.task_id(a) for s in gen.main_slots(24) for a in range(s.n_attempts)}
+    assert not v1_ids & {s.task_id(a) for s in v2 for a in range(s.n_attempts)}
+    combos = [(s.scenario, s.profile, s.tightness) for s in gen.main_slots(24)]
+    assert [(s.scenario, s.profile, s.tightness) for s in v2] == combos * 4

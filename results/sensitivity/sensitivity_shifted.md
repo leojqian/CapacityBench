@@ -59,5 +59,5 @@ H5 (Opus - Haiku, paired over tasks, same bootstrap as `report.py`):
 | claude-sonnet-5-5 | oneshot | 45 | 15 | 0.289 [0.089, 0.511] | 0.272 [0.079, 0.482] | 36% (13/36) |
 | claude-sonnet-5-5 | oneshot | 90 | 8 | 0.250 [0.000, 0.500] | 0.247 [0.000, 0.500] | 32% (6/19) |
 
-- Pre-registered logs: `/Users/leoqian/projects/dridteam/.claude/worktrees/impl/logs/` (later log wins per sample, as in report.py).
-- Post-freeze logs: only `anthropic/claude-sonnet-5-5` from `/Users/leoqian/projects/dridteam/.claude/worktrees/impl/logs-extra/`; skipped: 2026-12-05T21-05-20-00-00_capacitybench_kaCqCqEATnvpaMJDHGeAak.eval: model openai-api/cbgptoss120/gpt-oss-120b (filtered out); 2026-12-05T21-05-20-00-00_capacitybench_6EEwZwe4gustzszThwy36m.eval: model openai-api/cbgptoss120/gpt-oss-120b (filtered out).
+- Pre-registered logs: `logs` (later log wins per sample, as in report.py).
+- Post-freeze logs: only `anthropic/claude-sonnet-5-5` from `logs-extra`; skipped: 2026-12-05T21-05-20-00-00_capacitybench_kaCqCqEATnvpaMJDHGeAak.eval: model openai-api/cbgptoss120/gpt-oss-120b (filtered out); 2026-12-05T21-05-20-00-00_capacitybench_6EEwZwe4gustzszThwy36m.eval: model openai-api/cbgptoss120/gpt-oss-120b (filtered out).
