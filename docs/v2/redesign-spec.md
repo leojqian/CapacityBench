@@ -26,6 +26,11 @@ unprompted in oneshot. V2 is positive by construction for any pair where A is mo
   max_containers (≠4), scaledown_window_s (≠10); each GPU is the oracle GPU on ≥ 15% of tasks; ≥ 40 distinct
   oracle configs of 96; existing per-task acceptance checks unchanged (naive and over-provision fail or inefficient,
   oracle robust on validation seeds, etc.).
+  Amended 2026-12-23 (prereg Amendment C, F2–F4): the `template_probe` line is replaced by the shortcut-family gate
+  Γ = max over the pre-committed family S of each member's set-level mean ≤ 0.60 (the other R5 lines unchanged).
+  A failed gate, at the frozen development arm or on the scored set, is disclosed, not tuned away: a Deviations row
+  and a thesis A8 entry, and every development round's family table published. There is no re-tuning and no
+  re-draw after the scored draw for this line, no task is dropped and no family member is removed or redefined.
 - R6 Frozen-file changes approved by the owner: `data/v2/tasks.jsonl`, `data/profiles.json` (or a v2 profiles file —
   prefer a NEW `data/v2/profiles.json` so v1's frozen `data/profiles.json` stays byte-identical), `capacitybench/generate.py`
   (prefer new v2 functions/params so v1 generation still reproduces byte-for-byte), and one sentence in
@@ -47,7 +52,8 @@ unprompted in oneshot. V2 is positive by construction for any pair where A is mo
   `test_pruned_equals_exhaustive` / `test_lower_bound_valid` must still pass. AGENTS.md section 6 rules all hold.
 - Tuning protocol: tune only on development seeds (a disjoint seed namespace); when R5 holds on a development draw,
   freeze generator code + params, then draw the scored set ONCE with fresh seeds and verify R5 again on it (report,
-  do not re-draw unless a hard check fails; if it fails, record and re-tune on dev seeds only). No per-task selection
+  do not re-draw unless a hard check fails; if it fails, record and re-tune on dev seeds only; the gate line is
+  the exception: a failed gate is disclosed and never re-tuned, see R5). No per-task selection
   by any baseline score (beyond the existing per-task acceptance checks).
 - Trace hashes stored per seed as today; never regenerate hashes to fix mismatches.
 
