@@ -418,6 +418,8 @@ def main(argv=None) -> int:
         ap.error("at most 8 workers (shared machine)")
     if a.deltas[0] != 0.0 and not a.shift_target:
         ap.error("the first delta must be 0 (the reproduction check)")
+    if a.shift_target and 0.0 in a.deltas and a.deltas[0] != 0.0:
+        ap.error("with --shift-target, 0 must be the first delta when it is given (the intro text claims it)")
     from _logs import load_samples
 
     import v2_report  # refuses non-v2 logs when --tasks is a v2 task file; v1 usage is unchanged

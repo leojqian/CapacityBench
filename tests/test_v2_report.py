@@ -596,3 +596,38 @@ def test_require_v2_logs_subset_outside_data_v2_and_variant(tmp_path, monkeypatc
     with pytest.raises(SystemExit) as e:
         v2.require_v2_logs([tmp_path], sub)  # default variant 0
     assert "v.eval" in str(e.value.code) and "variant=1" in str(e.value.code)
+
+
+# ---- fix round 2
+
+def test_candidates_are_ordered_cwd_first(tmp_path, monkeypatch):
+    (tmp_path / "data/v2").mkdir(parents=True)
+    other = tmp_path / "data/v2/tasks.jsonl"
+    other.write_text('{"task_id": "zzz"}\n')
+    monkeypatch.chdir(tmp_path)
+    cs = v2._candidates("data/v2/tasks.jsonl")
+    assert cs == [other.resolve(), (v2._ROOT / "data/v2/tasks.jsonl").resolve()]
+    assert v2._locate("data/v2/tasks.jsonl") == other.resolve()  # cwd wins over the repo root
+
+
+def test_tasks_compat_requires_coverage(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    full = _subset(tmp_path, 10, "ten.jsonl")
+    big = _subset(tmp_path, 6, "six.jsonl")
+    a = {"variant": 0, "tasks_path": str(big)}
+    why = v2.log_refusal("s.eval", V2_HDR, a, 0, tasks=str(full))  # log file (6) lacks 4 of --tasks (10)
+    assert why.startswith("s.eval:") and "lacks 4 task id" in why
+    assert v2.log_refusal("s.eval", V2_HDR, dict(a, tasks_path=str(full)), 0, tasks=str(big)) is None  # superset ok
+
+
+def test_require_v2_logs_refuses_partial_overlap(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    lines = (ROOT / "data/v2/tasks.jsonl").read_text().splitlines()
+    mixed = tmp_path / "mixed.jsonl"
+    mixed.write_text(lines[0] + "\n" + '{"task_id": "foreign-1"}\n')
+    with pytest.raises(SystemExit) as e:
+        v2.require_v2_logs([tmp_path], str(mixed))
+    assert "neither the v2 task set" in str(e.value.code)
+    v1 = tmp_path / "v1.jsonl"
+    v1.write_text('{"task_id": "foreign-1"}\n')
+    v2.require_v2_logs([tmp_path], str(v1))  # disjoint: gate skipped

@@ -189,3 +189,9 @@ def test_main_refuses_wrong_harness_logs_on_v2_tasks(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         sensitivity.main([str(d), "--tasks", "data/v2/tasks.jsonl", "--shift-target", "--out", str(tmp_path / "o")])
     assert src.name in str(e.value.code)
+
+
+def test_shift_target_zero_not_first_is_an_error(tmp_path, capsys):
+    with pytest.raises(SystemExit) as e:
+        sensitivity.main([str(tmp_path), "--shift-target", "--deltas", "45", "0", "--out", str(tmp_path / "o")])
+    assert e.value.code == 2 and "0 must be the first delta" in capsys.readouterr().err

@@ -854,10 +854,12 @@ V2_TASKS_DIR = Path("data") / "v2"
 _ROOT = _HERE.parent
 
 
-def _candidates(p) -> set[Path]:
-    """Absolute readings of a path: itself, or, if relative, from the working directory and the repo root."""
+def _candidates(p) -> list[Path]:
+    """Absolute readings of a path, in priority order: itself, or, if relative, from the working directory and
+    then the repo root (deduplicated, order preserved)."""
     p = Path(str(p))
-    return {p.resolve()} if p.is_absolute() else {(Path.cwd() / p).resolve(), (_ROOT / p).resolve()}
+    cs = [p.resolve()] if p.is_absolute() else [(Path.cwd() / p).resolve(), (_ROOT / p).resolve()]
+    return list(dict.fromkeys(cs))
 
 
 def _locate(p) -> Path | None:
@@ -890,9 +892,11 @@ def _task_lines(path: Path, cache: dict | None = None) -> dict[str, str]:
 
 
 def tasks_compatible(recorded, tasks, cache: dict | None = None) -> str | None:
-    """None if the task file a log recorded (`recorded`) and the report's `tasks` file are compatible by content:
-    they share at least one task id and every shared id has an identical line (a subset file matches its full
-    file; the same content at another path matches). Else the reason."""
+    """None if the task file found here at a log's recorded `tasks_path` covers the report's `tasks` file: every
+    task id of `tasks` is in it with an identical line (it may hold more: a 24-line subset analysis of logs run
+    on the full file passes). Else the reason. Note this compares the CURRENT local file at that path, not the
+    file the log was scored on: it cannot detect an earlier version of the file (the v2 task file is frozen at
+    the tag, and the grader checks each task's trace hashes)."""
     rec = _locate(recorded)
     if rec is None:
         return f"task arg tasks_path={str(recorded)!r} was not found here"
@@ -900,13 +904,16 @@ def tasks_compatible(recorded, tasks, cache: dict | None = None) -> str | None:
     if mine is None:
         return f"the report's tasks file {str(tasks)!r} was not found"
     a, b = _task_lines(rec, cache), _task_lines(mine, cache)
-    shared = a.keys() & b.keys()
-    if not shared:
+    if not a.keys() & b.keys():
         return f"task arg tasks_path={str(recorded)!r} shares no task id with the report's tasks file {str(tasks)!r}"
-    diff = sorted(t for t in shared if a[t] != b[t])
+    diff = sorted(t for t in a.keys() & b.keys() if a[t] != b[t])
     if diff:
         return (f"task arg tasks_path={str(recorded)!r} differs from the report's tasks file {str(tasks)!r} "
                 f"on {len(diff)} shared task(s), e.g. {diff[0]}")
+    missing = sorted(b.keys() - a.keys())
+    if missing:
+        return (f"task arg tasks_path={str(recorded)!r} lacks {len(missing)} task id(s) of the report's tasks file "
+                f"{str(tasks)!r}, e.g. {', '.join(missing[:5])}")
     return None
 
 
@@ -927,7 +934,7 @@ def log_refusal(name: str, task_file, task_args, variant: int, allow_v1: bool = 
     it). A v1-harness log (inspect_task.py, no variant arg) passes only with `allow_v1` and variant 0. When
     `tasks` is given, the log's task arg `tasks_path` (absent: the harness default) must be that same file,
     for v1-harness logs too: a log scored on other tasks would show its task ids as missing data. The
-    comparison is by content (see `tasks_compatible`), not by path."""
+    comparison is by content (see `tasks_compatible`; it reads the current local file at the recorded path)."""
     tf = Path(str(task_file or "")).name
     args = task_args or {}
     if tf == V1_TASK_FILE and allow_v1 and variant == 0 and "variant" not in args:
@@ -967,9 +974,16 @@ def check_logs(log_dirs, variant: int, allow_v1: bool = False, tasks=None) -> li
 
 
 def require_v2_logs(log_dirs, tasks, variant: int = 0) -> None:
-    """Gate for the other analysis scripts: when `tasks` is v2 content (every line in data/v2/tasks.jsonl), exit naming every log that
-    v2_report would refuse. A v1 task file is not checked (the v1 scripts' own inputs)."""
+    """Gate for the other analysis scripts: when `tasks` is v2 content (every line in data/v2/tasks.jsonl), exit
+    naming every log that v2_report would refuse. A file disjoint from the v2 set (v1) is not checked (the v1
+    scripts' own inputs); one that overlaps it without being an exact line subset is refused outright."""
+    committed = _ROOT / V2_TASKS_DIR / "tasks.jsonl"
+    if not committed.is_file():
+        raise SystemExit(f"cannot decide whether {tasks} is a v2 task file: {V2_TASKS_DIR / 'tasks.jsonl'} is missing")
     if not is_v2_tasks(tasks):
+        p = _locate(tasks)
+        if p is not None and _task_lines(p).keys() & _task_lines(committed).keys():
+            raise SystemExit(f"{tasks} is neither the v2 task set (or a subset of its lines) nor disjoint from it")
         return
     refused = check_logs(log_dirs, variant, False, tasks)
     if refused:
