@@ -314,3 +314,61 @@ The arms run on the same `devx2` slots and seeds. Steady and diurnal draws are i
 - **Arm C:** B + designed gaps + sized bursts.
   - **Ruling: gaps come from a 40/30/30 mix of the bands [10, 10 + C] (a 60 s window bridges, 10 s doesn't), [60, 60 + C] (only 180 s bridges) and [180 + C, 260] (nothing bridges, so 10 s wins).** C is the median GPU's cold start in seconds — the review's ski-rental break-even; the long band keeps 180 from becoming a new constant — *cost if wrong:* gap lengths cluster on cold-start multiples, which is synthetic and disclosed.
   - **Ruling: every later burst has one sized duration, dur = C / (s × n) with s ~ log-U[1%, 8%], clipped to [20, 150] s** — the band where n_cold(10 s) × s > 5% ≥ n_cold(longer) × s, so the window decides — *cost if wrong:* bursts that bridge the horizon are cut and s rises above 8% on those tasks.
+
+### Probe result (`devx2`, seed 902; files `probes/devx2*.jsonl`)
+
+One attempt per cell, no retries, so each arm's accepted set is a different subset and n is small.
+- Arm A: all 12 cells at tightness 1.0 and 0.8, plus the 4 burst cells at 0.6 and 1.5.
+- Arms B and C: the same 16 burst slots and seeds. They reuse arm A's steady and diurnal results, which are identical by construction.
+
+| arm | accepted / attempts | template_probe (all / burst) | fixed (all / burst) | sd ≠ 10 (all / burst) | buffer ≠ 0 | max ≠ 4 | distinct |
+|---|---|---|---|---|---|---|---|
+| A | 16 / 32 | 0.622 / 0.495 | 0.297 / 0.272 | 0.125 / **0.20** (2/10) | 0.000 | 0.438 | 16 |
+| B | 11 / 32 | 0.691 / 0.521 | 0.275 / 0.200 | 0.273 / **0.60** (3/5) | 0.000 | 0.364 | 11 |
+| C | 14 / 32 | 0.785 / 0.749 | 0.258 / 0.198 | 0.214 / **0.375** (3/8) | 0.000 | 0.357 | 12 |
+
+template_probe by profile, A / B / C:
+
+| profile | A | B | C |
+|---|---|---|---|
+| embed-small | 1.000 (n 5) | 1.000 (4) | 0.990 (4) |
+| rerank-large | 0.461 (5) | 0.754 (2) | 0.851 (4) |
+| embed-large | 0.161 (4) | 0.247 (3) | 0.333 (3) |
+| rerank-xl | 1.000 (2) | 0.679 (2) | 0.877 (3) |
+
+Oracle scaledown and min_containers, all accepted tasks:
+
+| arm | scaledown 10 / 60 / 180 | min 0 / 1 / 2 / 4 |
+|---|---|---|
+| A | 14 / 2 / 0 | 4 / 5 / 3 / 4 |
+| B | 8 / 2 / 1 | 4 / 5 / 2 / 0 |
+| C | 11 / 1 / 2 | 2 / 6 / 4 / 2 |
+
+Burst tasks only:
+
+| arm | scaledown 10 / 60 / 180 |
+|---|---|
+| A | 8 / 2 / 0 |
+| B | 2 / 2 / 1 |
+| C | 5 / 1 / 2 |
+
+No new constant appears: 180 is chosen on 1 of 5 burst oracles in B and 2 of 8 in C.
+
+**Oracle wall time** (single-thread solve at 1200 rps × 600 s): the worst is 778 s (arm B, burst rerank-large t1.5) and the longest attempt took 855 s. A: 667 s, B: 778 s, C: 630 s. This is about 1.1× round 5's 705 s worst case, not the ~6× feared.
+
+**Reading.**
+- The 600 s horizon plus the cap (arm A) moves max ≠ 4 (0.44) and the slow-profile template scores. It barely moves scaledown (burst 0.20), as the review predicted.
+- The warm start with a warm reference (arm B) moves burst scaledown ≠ 10 from 0.20 to 0.60. It also tightens burst targets sharply (rerank-large 77–600 ms against 4–22 s in A), and the screen rejects 11 of 16 burst attempts.
+- The gap bands plus sizing (arm C) accept more burst tasks (8/16) but move scaledown less (0.375) and raise the burst template_probe score (0.75).
+- embed-small stays at template_probe 1.0 in every arm. The 1200 rps top peak is only ~2 L4 containers, so its oracles are 1–2 containers with max 4.
+- Buffer ≠ 0 is 0 in every arm, down from 0.13–0.24 at 300 s.
+- Set level: steady and diurnal give scaledown ≈ 0, so bursts would need ≥ 0.75 for the 96-task share to reach 0.25. Arm B's 0.60 (n = 5) projects to about 0.20.
+
+**Decision: run round 6, the last under the round cap, with arm B.** B moves scaledown ≠ 10 the most. A full 96-task round is the only way to measure it beyond n = 5.
+- **Ruling: round 6 uses arm B (PARAMS = V2Params(warm_start=True))** — the largest scaledown move in the probe — *cost if wrong:* B has the highest screen-reject rate, so more substitutions; with n = 5 its 0.60 may be noise.
+
+## Round 6
+
+**Hypothesis.** Arm B at full scale gives burst scaledown ≠ 10 ≥ 0.5 and max ≠ 4 ≥ 0.25. The set-level scaledown share is projected at ~0.2 (below 0.25), and embed-small keeps template_probe near 1.0. So round 6 measures the arm; it is not expected to reach all_pass.
+
+**Changes vs round 5:** horizon 600, cap 1200, burst durations (30, 90), warm start, warm reference (all recorded above as Rulings).

@@ -123,7 +123,8 @@ class V2Params:
                              f"{self.peak_mult[1]}")
 
 
-PARAMS = V2Params()
+# Round 6: arm B (warm start + warm reference) chosen from the devx2 probe; the dataclass default stays arm A.
+PARAMS = V2Params(warm_start=True)
 LOW_RATE_DIURNAL_BASE_FRAC = (0.1, 0.5)  # low-rate diurnal: base = peak x U[0.1, 0.5]
 
 

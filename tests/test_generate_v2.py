@@ -204,7 +204,7 @@ def test_unit_and_batch1_rps_use_the_median_gpu():
 def test_burst_gaps_in_range_and_inside_horizon():
     gp = g2.load_v2_profiles()["rerank-large"]
     rng = np.random.default_rng(2)
-    P = g2.PARAMS
+    P = g2.V2Params()  # arm A (cold) bursts; arm B/C bursts have their own tests
     n_seen = set()
     for _ in range(300):
         tr, branch = g2.draw_traffic_v2(rng, "burst", gp, P)
@@ -497,3 +497,8 @@ def test_warm_start_burst_targets_use_a_warm_reference(fakes, monkeypatch):
                           params=WARM)
     assert {sd for sc, sd in used if sc == "burst"} == {180}
     assert {sd for sc, sd in used if sc == "steady"} <= {60, 10, 180} and any(sd != 180 for sc, sd in used if sc == "steady")
+
+
+def test_round6_params_are_arm_b():
+    assert g2.PARAMS.warm_start and not g2.PARAMS.gap_bands and g2.PARAMS.rate_cap_rps == 1200
+    assert not g2.V2Params().warm_start  # the dataclass default stays arm A
