@@ -372,3 +372,48 @@ No new constant appears: 180 is chosen on 1 of 5 burst oracles in B and 2 of 8 i
 **Hypothesis.** Arm B at full scale gives burst scaledown ≠ 10 ≥ 0.5 and max ≠ 4 ≥ 0.25. The set-level scaledown share is projected at ~0.2 (below 0.25), and embed-small keeps template_probe near 1.0. So round 6 measures the arm; it is not expected to reach all_pass.
 
 **Changes vs round 5:** horizon 600, cap 1200, burst durations (30, 90), warm start, warm reference (all recorded above as Rulings).
+
+**Result.** `dev6` (seed 1006, fingerprint `9eb61d2432a4`, head `37c4d05`). Wall 5476 s, 398 attempts: 382 rejected at the screen, 3 at validation, 2 at oracle, 11 at baselines. 96/96 slots were filled, with 6 substitutions. The worst oracle solve was 3356 s (steady embed-small t1.5, at 1200 rps × 600 s), and the longest attempt took 3585 s.
+
+| R5 metric | value | threshold | verdict |
+|---|---|---|---|
+| template_probe mean | 0.696 (pass 0.802) | ≤ 0.60 | FAIL |
+| fixed template mean | 0.360 | ≤ 0.30 | FAIL |
+| wait_ms ≠ 0 | 0.354 | ≥ 0.25 | PASS |
+| buffer_containers ≠ 0 | 0.198 | ≥ 0.25 | FAIL |
+| max_containers ≠ 4 | 0.281 | ≥ 0.25 | PASS |
+| scaledown_window_s ≠ 10 | 0.229 | ≥ 0.25 | FAIL |
+| GPU T4 / L4 / A100 | 0.031 / 0.542 / 0.427 | ≥ 0.15 each | FAIL (T4) |
+| distinct oracle configs | 62 | ≥ 40 | PASS |
+| generate --check | 0 | 0 | PASS |
+
+template_probe mean by stratum:
+- scenario: burst 0.467, diurnal 0.789, steady 0.832;
+- profile: embed-large 0.563, embed-small 0.824, rerank-large 0.759, rerank-xl 0.638;
+- tightness: 0.6 0.651, 0.8 0.776, 1.0 0.719, 1.5 0.616.
+
+Off-template counts by scenario (of 32 each):
+
+| scenario | wait | buffer | max | scaledown | scaledown 10/60/180 |
+|---|---|---|---|---|---|
+| steady | 4 | 12 | 6 | 0 | 32/0/0 |
+| diurnal | 5 | 2 | 4 | 0 | 32/0/0 |
+| burst | 25 | 5 | 17 | 22 | 10/14/8 |
+
+**By peak rate.** The realism review's rate classes:
+
+| peak rate | tasks | scaledown ≠ 10 | max ≠ 4 |
+|---|---|---|---|
+| < 10 rps | 10 | 0 | 0 |
+| 10–90 rps | 14 | 1 | 2 |
+| > 90 rps | 72 | 21 | 25 |
+
+21 of the 22 off-10 windows and 25 of the 27 off-4 maxima come from tasks peaking above 90 rps. The realism review finds no real window above 87 req/s.
+
+**Reading.**
+- Arm B at full scale moves burst scaledown ≠ 10 to 22/32 (0.69), and the set share to 0.229, which is the best of all rounds.
+- Burst template_probe falls to 0.467.
+- Almost all of the gain sits in high-rate tasks with long gaps, a combination the realism review shows no public trace contains.
+- Round 6 was launched (16:50) before the coordinator's hold; it ran to completion on local CPU only.
+
+**Decision.** This is the last round under the cap; no further full rounds. The owner chose realism option 2 (generator fix) on 2026-12-23, so the round-6 generator becomes the labelled stress stratum (see the realism section below).

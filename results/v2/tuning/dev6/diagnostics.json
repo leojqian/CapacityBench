@@ -1,0 +1,90 @@
+{
+  "check": [
+    "96 tasks in results/v2/tuning/dev6/tasks.jsonl (0 reserve)",
+    "by scenario/profile/tightness: ('burst', 'embed-large', '0.6')=2, ('burst', 'embed-large', '0.8')=2, ('burst', 'embed-large', '1.0')=2, ('burst', 'embed-large', '1.5')=2, ('burst', 'embed-small', '0.6')=2, ('burst', 'embed-small', '0.8')=2, ('burst', 'embed-small', '1.0')=2, ('burst', 'embed-small', '1.5')=2, ('burst', 'rerank-large', '0.6')=2, ('burst', 'rerank-large', '0.8')=2, ('burst', 'rerank-large', '1.0')=2, ('burst', 'rerank-large', '1.5')=2, ('burst', 'rerank-xl', '0.6')=2, ('burst', 'rerank-xl', '0.8')=2, ('burst', 'rerank-xl', '1.0')=2, ('burst', 'rerank-xl', '1.5')=2, ('diurnal', 'embed-large', '0.6')=2, ('diurnal', 'embed-large', '0.8')=2, ('diurnal', 'embed-large', '1.0')=2, ('diurnal', 'embed-large', '1.5')=2, ('diurnal', 'embed-small', '0.6')=2, ('diurnal', 'embed-small', '0.8')=1, ('diurnal', 'embed-small', '1.0')=3, ('diurnal', 'embed-small', '1.5')=2, ('diurnal', 'rerank-large', '0.6')=2, ('diurnal', 'rerank-large', '0.8')=2, ('diurnal', 'rerank-large', '1.0')=2, ('diurnal', 'rerank-large', '1.5')=2, ('diurnal', 'rerank-xl', '0.8')=4, ('diurnal', 'rerank-xl', '1.0')=2, ('diurnal', 'rerank-xl', '1.5')=2, ('steady', 'embed-large', '0.6')=1, ('steady', 'embed-large', '0.8')=3, ('steady', 'embed-large', '1.0')=2, ('steady', 'embed-large', '1.5')=2, ('steady', 'embed-small', '0.6')=1, ('steady', 'embed-small', '0.8')=2, ('steady', 'embed-small', '1.0')=3, ('steady', 'embed-small', '1.5')=2, ('steady', 'rerank-large', '0.6')=2, ('steady', 'rerank-large', '0.8')=2, ('steady', 'rerank-large', '1.0')=2, ('steady', 'rerank-large', '1.5')=2, ('steady', 'rerank-xl', '0.6')=1, ('steady', 'rerank-xl', '0.8')=3, ('steady', 'rerank-xl', '1.0')=2, ('steady', 'rerank-xl', '1.5')=2",
+    "oracle GPU distribution: T4=3, L4=52, A100-40GB=41",
+    "distinct oracle configs: 62 of 96",
+    "  most common config (13x): {'gpu': 'A100-40GB', 'max_batch_size': 32, 'wait_ms': 0, 'min_containers': 1, 'buffer_containers': 0, 'max_containers': 4, 'scaledown_window_s': 10}",
+    "  gpu: L4=52, A100-40GB=41, T4=3",
+    "  max_batch_size: 32=63, 16=30, 4=3",
+    "  wait_ms: 0=62, 20=15, 100=12, 50=7",
+    "  min_containers: 1=45, 0=22, 2=16, 4=13",
+    "  buffer_containers: 0=77, 1=12, 2=7",
+    "  max_containers: 4=69, 8=20, 16=7",
+    "  scaledown_window_s: 10=74, 60=14, 180=8",
+    "substitutions: 6",
+    "  dev6-steady-embed-small-t0.6-k0 -> dev6-steady-embed-small-t1.0-k0-a30",
+    "  dev6-steady-embed-large-t0.6-k0 -> dev6-steady-embed-large-t0.8-k0-a16",
+    "  dev6-diurnal-rerank-xl-t0.6-k0 -> dev6-diurnal-rerank-xl-t0.8-k0-a18",
+    "  dev6-diurnal-embed-small-t0.8-k1 -> dev6-diurnal-embed-small-t1.0-k1-a19",
+    "  dev6-steady-rerank-xl-t0.6-k1 -> dev6-steady-rerank-xl-t0.8-k1-a15",
+    "  dev6-diurnal-rerank-xl-t0.6-k1 -> dev6-diurnal-rerank-xl-t0.8-k1-a15",
+    "trace-hash check: 1440 traces match; 0 missing or mismatched",
+    "oracle held-out pass rate: 92/96 tasks with >= 4 of 5; mean 4.82 of 5 traces; histogram {3: 4, 4: 9, 5: 83}",
+    "  below 4: dev6-diurnal-rerank-large-t0.8-k0-a8 heldout_passes=3",
+    "  below 4: dev6-diurnal-embed-small-t1.0-k0-a3 heldout_passes=3",
+    "  below 4: dev6-steady-rerank-xl-t1.5-k0-a1 heldout_passes=3",
+    "  below 4: dev6-burst-embed-small-t1.5-k0-a0 heldout_passes=3",
+    "baselines: naive pass 0.00 score 0.000; over pass 0.03 score 0.008; heuristic pass 0.18 score 0.104; random pass 0.05 score 0.026",
+    "problems: 0"
+  ],
+  "metrics": {
+    "by_stratum": {
+      "profile": {
+        "embed-large": 0.5631629458168913,
+        "embed-small": 0.8237286402009617,
+        "rerank-large": 0.7588898436908406,
+        "rerank-xl": 0.638319866876162
+      },
+      "scenario": {
+        "burst": 0.4671930276005833,
+        "diurnal": 0.7886465551812594,
+        "steady": 0.832236389656799
+      },
+      "tightness": {
+        "0.6": 0.6510444802869886,
+        "0.8": 0.7759869116682042,
+        "1.0": 0.7194526619382559,
+        "1.5": 0.6162987569644827
+      }
+    },
+    "check_rc": 0,
+    "distinct_oracle_configs": 62,
+    "fixed_template_mean": 0.3594625060872967,
+    "gpu_share": {
+      "A100-40GB": 0.4270833333333333,
+      "L4": 0.5416666666666666,
+      "T4": 0.03125
+    },
+    "n_tasks": 96,
+    "off_template_share": {
+      "buffer_containers": 0.19791666666666666,
+      "max_containers": 0.28125,
+      "scaledown_window_s": 0.22916666666666666,
+      "wait_ms": 0.3541666666666667
+    },
+    "substitutions": 6,
+    "template_probe_mean": 0.6960253241462139,
+    "template_probe_pass": 0.8020833333333334
+  },
+  "r5": {
+    "distinct_min": 40,
+    "fixed_template_max": 0.3,
+    "gpu_share_min": 0.15,
+    "off_template_min": 0.25,
+    "template_probe_max": 0.6
+  },
+  "verdict": {
+    "acceptance": true,
+    "distinct": true,
+    "fixed_template": false,
+    "gpu_A100-40GB": true,
+    "gpu_L4": true,
+    "gpu_T4": false,
+    "off_buffer_containers": false,
+    "off_max_containers": true,
+    "off_scaledown_window_s": false,
+    "off_wait_ms": true,
+    "template_probe": false
+  }
+}
