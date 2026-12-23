@@ -1,6 +1,7 @@
 # CapacityBench v2 models — frozen with data/v2/tasks.jsonl at tag frozen-v2.
 # One model per line: <Inspect model string> <generation flags passed to `inspect eval`>.
-# The four lines of models.txt plus the Sonnet 5.5 and gpt-oss-120b lines of models_extra.txt.
+# The four lines of models.txt, the Sonnet 5.5 and gpt-oss-120b lines of models_extra.txt, and DeepSeek-V4.1-Flash-1214
+# (7 models).
 #
 # H5 pair, named before the freeze (A - B is the reported difference):
 # H5: anthropic/claude-opus-5-5 vs anthropic/claude-haiku-5-5
@@ -30,9 +31,18 @@
 # reasoning field (no reasoning blocks in the v1 logs), so the flag has nothing to act on. Its thinking
 # mode stays the chat template's default (on), the same as v1; Inspect has no flag for it.
 #
+# deepseek-v4.1-flash (deepseek-ai/DeepSeek-V4.1-Flash-1214, MIT; added 2026-12-23 before the frozen-v2 tag,
+# after the Claude-only pilot): --temperature 1.0 and --top-p 1.0 are the sampling the 1214 model card
+# recommends. --reasoning-effort high is forwarded by vLLM as the top-level OpenAI reasoning_effort, which the
+# recipe maps to effort 50, the same as the chat template's default when it is unset, so the flag states the
+# default. --max-tokens 16000 matches the Claude lines rather than 8192, because this is a thinking model and the
+# card recommends very large outputs (256K or more), which is infeasible here. Served by vLLM on Modal
+# (modal_serving/vllm_app_deepseek.py), so Inspect reads CBDEEPSEEK_BASE_URL and CBDEEPSEEK_API_KEY.
+#
 anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high
 anthropic/claude-haiku-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high
 openai-api/cbgptoss/gpt-oss-20b --max-tokens 8192 --temperature 1.0 --reasoning-effort medium
 openai-api/cbqwen/qwen3-30b-a3b --max-tokens 8192 --temperature 0.6 --top-p 0.95
 anthropic/claude-sonnet-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high
 openai-api/cbgptoss120/gpt-oss-120b --max-tokens 8192 --temperature 1.0 --reasoning-effort medium
+openai-api/cbdeepseek/deepseek-v4.1-flash --max-tokens 16000 --temperature 1.0 --top-p 1.0 --reasoning-effort high
