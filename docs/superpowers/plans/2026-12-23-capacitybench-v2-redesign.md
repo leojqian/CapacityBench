@@ -18,7 +18,7 @@
 - v1 files stay byte-identical: `data/profiles.json` sha256 `44c8f0ff5b341beba824c937ead92e0d5a3df6df6ec970eb06c6754ed6efde05`; `data/tasks.jsonl` sha256 `ad88c3795b426be11faccf349192d7992cb4980ff0d9d655f11483dec503e9e5`; `capacitybench/{schema,traffic,sim,grade,prompts,inspect_task}.py` unchanged. v1 `sample_task`, `make_task_id` and `main_slots` behave exactly as now.
 - `sim.py`, `oracle.py`, `grade.py` and `traffic.py` do not change. A new traffic kind is allowed only if strictly needed: additive, with its own tests, and `test_pruned_equals_exhaustive` and `test_lower_bound_valid` must still pass.
 - R5 thresholds (set-level; all must hold; non-LLM code only):
-  - `template_probe` mean ≤ 0.60;
+  - Γ = max over the shortcut family S (prereg 3.1 F1) of each member's mean score ≤ 0.60 (replaces the `template_probe` ≤ 0.60 line; a missing member blocks a pass);
   - fixed template `(A100-40GB, 32, 0, 1, 0, 4, 10)` mean ≤ 0.30;
   - share of oracles off the template value ≥ 0.25 for each of `wait_ms ≠ 0`, `buffer_containers ≠ 0`, `max_containers ≠ 4` and `scaledown_window_s ≠ 10`;
   - each GPU is the oracle GPU on ≥ 0.15 of tasks;
