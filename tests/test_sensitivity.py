@@ -168,3 +168,30 @@ def test_write_md_v1_strings_kept_and_v2_strings_parametrised(tmp_path):
 def test_repo_path_is_relative_or_basename(tmp_path):
     assert sensitivity.repo_path(ROOT / "logs") == "logs"
     assert sensitivity.repo_path(tmp_path / "x" / "logs-v2") == "logs-v2"
+
+
+def test_zero_resolved_requires_zero_first():
+    f = sensitivity.zero_resolved
+    assert f(True, [0.0, 45.0, 90.0]) and f(True, [0.0])
+    assert not f(True, [45.0, 0.0])  # 0 present but not first: earlier deltas used logged passes
+    assert not f(True, [90.0, 45.0])
+    assert not f(False, [0.0, 45.0])
+
+
+def test_main_refuses_wrong_harness_logs_on_v2_tasks(tmp_path, monkeypatch):
+    import shutil
+    monkeypatch.chdir(ROOT)
+    monkeypatch.syspath_prepend(str(ROOT / "analysis"))
+    src = sorted((ROOT / "logs").glob("*.eval"))[0]
+    d = tmp_path / "l"
+    d.mkdir()
+    shutil.copy(src, d / src.name)
+    with pytest.raises(SystemExit) as e:
+        sensitivity.main([str(d), "--tasks", "data/v2/tasks.jsonl", "--shift-target", "--out", str(tmp_path / "o")])
+    assert src.name in str(e.value.code)
+
+
+def test_shift_target_zero_not_first_is_an_error(tmp_path, capsys):
+    with pytest.raises(SystemExit) as e:
+        sensitivity.main([str(tmp_path), "--shift-target", "--deltas", "45", "0", "--out", str(tmp_path / "o")])
+    assert e.value.code == 2 and "0 must be the first delta" in capsys.readouterr().err

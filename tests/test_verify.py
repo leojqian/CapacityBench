@@ -146,3 +146,50 @@ def test_baseline_reader_keeps_delta_and_skips_empty_config(tiny_task, tmp_path,
     text = capsys.readouterr().out
     assert "1 baseline rows without a config" in text and "(1 distinct task-config pairs)" in text
     assert "baseline: pass-flip rate" in text and "= 0.5000 (1 of 2)" in text
+
+
+def test_read_baselines_missing_passed_column_is_a_clear_error(tmp_path):
+    p = tmp_path / "b.csv"
+    p.write_text("task_id,gpu\nt1,A100\n")
+    with pytest.raises(ValueError, match=r"passed"):
+        robust_regrade.read_baselines(str(p))
+    ok = tmp_path / "ok.csv"
+    ok.write_text("task_id,passed\nt1,True\n")
+    assert robust_regrade.read_baselines(str(ok)) == [{"task_id": "t1", "passed": "True"}]
+
+
+def test_robust_regrade_refuses_wrong_harness_logs_on_v2_tasks(tmp_path, monkeypatch):
+    import shutil
+    root = _A.parent
+    monkeypatch.chdir(root)
+    monkeypatch.syspath_prepend(str(_A))
+    src = sorted((root / "logs").glob("*.eval"))[0]  # committed v1 log
+    d = tmp_path / "l"
+    d.mkdir()
+    shutil.copy(src, d / src.name)
+    with pytest.raises(SystemExit) as e:
+        robust_regrade.main(["--tasks", "data/v2/tasks.jsonl", "--logs", str(d), "--out", str(tmp_path / "o.csv")])
+    assert src.name in str(e.value.code)
+
+
+def test_regrade_and_sensitivity_gate_take_variant(tmp_path, monkeypatch):
+    import sys
+    import types
+    import inspect_ai.log as L
+    monkeypatch.chdir(_A.parent)
+    monkeypatch.syspath_prepend(str(_A))
+    hdr = types.SimpleNamespace(eval=types.SimpleNamespace(
+        task="capacitybench", task_file="capacitybench/inspect_task_v2.py",
+        task_args={"variant": 1, "tasks_path": "data/v2/tasks.jsonl"}))
+    monkeypatch.setattr(L, "list_eval_logs", lambda *a, **k: [types.SimpleNamespace(name="x/v1.eval")])
+    monkeypatch.setattr(L, "read_eval_log", lambda *a, **k: hdr)
+    import v2_report
+    v2_report.require_v2_logs([tmp_path], "data/v2/tasks.jsonl", 1)
+    with pytest.raises(SystemExit):
+        robust_regrade.main(["--tasks", "data/v2/tasks.jsonl", "--logs", str(tmp_path), "--out", str(tmp_path / "o.csv")])
+    # with --variant 1 the gate passes; stop right after it (no inspect samples to read)
+    monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(
+        load_samples=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("past the gate"))))
+    with pytest.raises(RuntimeError, match="past the gate"):
+        robust_regrade.main(["--tasks", "data/v2/tasks.jsonl", "--logs", str(tmp_path), "--variant", "1",
+                             "--out", str(tmp_path / "o.csv")])

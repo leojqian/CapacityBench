@@ -471,3 +471,163 @@ def test_merge_log_dirs_refuses_a_sample_in_two_directories():
     assert [r["task_id"] for r in v2.merge_log_dirs([a, b])] == ["t1", "t2"]
     with pytest.raises(ValueError, match="m oneshot t1 epoch 1"):
         v2.merge_log_dirs([a, [dict(a[0], score=0.5)]])
+
+
+# ---- hardening: the log's tasks_path must be the report's --tasks file
+
+V2_HDR = "capacitybench/inspect_task_v2.py"
+
+
+def test_log_refusal_checks_tasks_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    a = {"mode": "oneshot", "variant": 0, "tasks_path": "data/v2/tasks.jsonl"}
+    # relative, absolute and ./-prefixed spellings of the same file all match
+    for want in ("data/v2/tasks.jsonl", str(ROOT / "data/v2/tasks.jsonl"), "./data/v2/../v2/tasks.jsonl"):
+        assert v2.log_refusal("a.eval", V2_HDR, a, 0, tasks=want) is None
+    assert v2.log_refusal("a.eval", V2_HDR, dict(a, tasks_path=str(ROOT / "data/v2/tasks.jsonl")), 0,
+                          tasks="data/v2/tasks.jsonl") is None
+    # a v2-harness log scored on the default (v1) task file: refused by name
+    why = v2.log_refusal("b.eval", V2_HDR, dict(a, tasks_path="data/tasks.jsonl"), 0, tasks="data/v2/tasks.jsonl")
+    assert why.startswith("b.eval:") and "tasks_path" in why and "data/tasks.jsonl" in why
+    # arg absent: the harness default (data/tasks.jsonl) applies
+    no_arg = {"mode": "oneshot", "variant": 0}
+    assert v2.log_refusal("c.eval", V2_HDR, no_arg, 0, tasks="data/v2/tasks.jsonl") is not None
+    assert v2.log_refusal("c.eval", V2_HDR, no_arg, 0, tasks="data/tasks.jsonl") is None
+    # no tasks given: check skipped (old callers)
+    assert v2.log_refusal("d.eval", V2_HDR, dict(a, tasks_path="elsewhere.jsonl"), 0) is None
+
+
+def test_log_refusal_tasks_path_applies_to_allowed_v1_logs(monkeypatch):
+    monkeypatch.chdir(ROOT)
+    v1 = {"mode": "oneshot", "tasks_path": "data/tasks.jsonl"}
+    v1_hdr = "capacitybench/inspect_task.py"
+    assert v2.log_refusal("e.eval", v1_hdr, v1, 0, allow_v1=True, tasks="data/tasks.jsonl") is None
+    assert v2.log_refusal("e.eval", v1_hdr, v1, 0, allow_v1=True, tasks="data/v2/tasks.jsonl") is not None
+
+
+def test_main_refuses_log_with_wrong_tasks_path(tmp_path, monkeypatch):
+    import types
+    monkeypatch.chdir(ROOT)
+    hdr = types.SimpleNamespace(eval=types.SimpleNamespace(
+        task="capacitybench", task_file=V2_HDR,
+        task_args={"mode": "oneshot", "variant": 0, "tasks_path": "data/tasks.jsonl"}))
+    import inspect_ai.log as L
+    monkeypatch.setattr(L, "list_eval_logs", lambda *a, **k: [types.SimpleNamespace(name="x/forgot.eval")])
+    monkeypatch.setattr(L, "read_eval_log", lambda *a, **k: hdr)
+    with pytest.raises(SystemExit) as e:
+        v2.main([str(tmp_path), "--slots", str(ROOT / "data/v2/generation_log.jsonl"),
+                 "--tasks", "data/v2/tasks.jsonl", "--out", str(tmp_path / "o")])
+    assert "forgot.eval" in str(e.value.code) and "tasks_path" in str(e.value.code)
+
+
+def test_require_v2_logs_gate(tmp_path, monkeypatch):
+    import shutil
+    monkeypatch.chdir(ROOT)
+    src = sorted((ROOT / "logs").glob("*.eval"))[0]
+    d = tmp_path / "l"
+    d.mkdir()
+    shutil.copy(src, d / src.name)
+    assert v2.is_v2_tasks("data/v2/tasks.jsonl") and v2.is_v2_tasks(str(ROOT / "data/v2/tasks.jsonl"))
+    assert not v2.is_v2_tasks("data/tasks.jsonl")
+    v2.require_v2_logs([d], "data/tasks.jsonl")  # v1 task file: no check
+    with pytest.raises(SystemExit) as e:
+        v2.require_v2_logs([d], "data/v2/tasks.jsonl")
+    assert src.name in str(e.value.code)
+
+
+# ---- fix round 1: content-based task-file compatibility, content-based v2-ness, --variant
+
+def _subset(tmp_path, n=24, name="subset24.jsonl", edit=None):
+    lines = [ln for ln in (ROOT / "data/v2/tasks.jsonl").read_text().splitlines() if ln.strip()][:n]
+    if edit:
+        lines[0] = edit(lines[0])
+    p = tmp_path / name
+    p.write_text("\n".join(lines) + "\n")
+    return p
+
+
+def test_tasks_compat_subset_and_foreign_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    sub = _subset(tmp_path)
+    a = {"variant": 0, "tasks_path": "data/v2/tasks.jsonl"}
+    assert v2.log_refusal("a.eval", V2_HDR, a, 0, tasks=str(sub)) is None  # subset vs full
+    foreign = dict(a, tasks_path="/home/p2/CapacityBench/data/v2/tasks.jsonl")  # other checkout
+    assert v2.log_refusal("b.eval", V2_HDR, foreign, 0, tasks=str(sub)) is None
+    gone = dict(a, tasks_path="/nowhere/at/all.jsonl")
+    why = v2.log_refusal("c.eval", V2_HDR, gone, 0, tasks=str(sub))
+    assert why.startswith("c.eval:") and "/nowhere/at/all.jsonl" in why
+    v1 = dict(a, tasks_path="data/tasks.jsonl")  # no shared task ids
+    assert "shares no task id" in v2.log_refusal("d.eval", V2_HDR, v1, 0, tasks=str(sub))
+
+
+def test_tasks_compat_refuses_differing_shared_line(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    changed = _subset(tmp_path, name="changed.jsonl", edit=lambda ln: ln.replace("{", '{"x_extra": 1, ', 1))
+    a = {"variant": 0, "tasks_path": "data/v2/tasks.jsonl"}
+    why = v2.log_refusal("e.eval", V2_HDR, a, 0, tasks=str(changed))
+    assert why.startswith("e.eval:") and "differs" in why
+
+
+def test_is_v2_tasks_is_content_based(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    assert v2.is_v2_tasks(str(_subset(tmp_path)))  # outside data/v2
+    assert not v2.is_v2_tasks(str(_subset(tmp_path, name="chg.jsonl", edit=lambda ln: ln.replace("{", '{"x": 1, ', 1))))
+    assert not v2.is_v2_tasks("data/tasks.jsonl")
+    empty = tmp_path / "e.jsonl"
+    empty.write_text("\n")
+    assert not v2.is_v2_tasks(str(empty))
+
+
+def _fake_log_dir(monkeypatch, variant, tasks_path="data/v2/tasks.jsonl"):
+    import types
+    import inspect_ai.log as L
+    hdr = types.SimpleNamespace(eval=types.SimpleNamespace(
+        task="capacitybench", task_file=V2_HDR,
+        task_args={"mode": "oneshot", "variant": variant, "tasks_path": tasks_path}))
+    monkeypatch.setattr(L, "list_eval_logs", lambda *a, **k: [types.SimpleNamespace(name="x/v.eval")])
+    monkeypatch.setattr(L, "read_eval_log", lambda *a, **k: hdr)
+
+
+def test_require_v2_logs_subset_outside_data_v2_and_variant(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    sub = str(_subset(tmp_path))
+    _fake_log_dir(monkeypatch, 1)
+    v2.require_v2_logs([tmp_path], sub, variant=1)
+    with pytest.raises(SystemExit) as e:
+        v2.require_v2_logs([tmp_path], sub)  # default variant 0
+    assert "v.eval" in str(e.value.code) and "variant=1" in str(e.value.code)
+
+
+# ---- fix round 2
+
+def test_candidates_are_ordered_cwd_first(tmp_path, monkeypatch):
+    (tmp_path / "data/v2").mkdir(parents=True)
+    other = tmp_path / "data/v2/tasks.jsonl"
+    other.write_text('{"task_id": "zzz"}\n')
+    monkeypatch.chdir(tmp_path)
+    cs = v2._candidates("data/v2/tasks.jsonl")
+    assert cs == [other.resolve(), (v2._ROOT / "data/v2/tasks.jsonl").resolve()]
+    assert v2._locate("data/v2/tasks.jsonl") == other.resolve()  # cwd wins over the repo root
+
+
+def test_tasks_compat_requires_coverage(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    full = _subset(tmp_path, 10, "ten.jsonl")
+    big = _subset(tmp_path, 6, "six.jsonl")
+    a = {"variant": 0, "tasks_path": str(big)}
+    why = v2.log_refusal("s.eval", V2_HDR, a, 0, tasks=str(full))  # log file (6) lacks 4 of --tasks (10)
+    assert why.startswith("s.eval:") and "lacks 4 task id" in why
+    assert v2.log_refusal("s.eval", V2_HDR, dict(a, tasks_path=str(full)), 0, tasks=str(big)) is None  # superset ok
+
+
+def test_require_v2_logs_refuses_partial_overlap(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    lines = (ROOT / "data/v2/tasks.jsonl").read_text().splitlines()
+    mixed = tmp_path / "mixed.jsonl"
+    mixed.write_text(lines[0] + "\n" + '{"task_id": "foreign-1"}\n')
+    with pytest.raises(SystemExit) as e:
+        v2.require_v2_logs([tmp_path], str(mixed))
+    assert "neither the v2 task set" in str(e.value.code)
+    v1 = tmp_path / "v1.jsonl"
+    v1.write_text('{"task_id": "foreign-1"}\n')
+    v2.require_v2_logs([tmp_path], str(v1))  # disjoint: gate skipped

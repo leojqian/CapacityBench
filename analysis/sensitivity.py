@@ -297,6 +297,12 @@ def shifted_intro(n_tasks: int, n_answers: int, zero_resolved: bool) -> str:
             f"oracles and {n_answers} logged scores exactly (the run stops otherwise), and \"still pass\" uses its passes.")
 
 
+def zero_resolved(shift_target: bool, deltas) -> bool:
+    """Whether the targets-shifted run re-solved 0 ms and checked it before every other overhead: 0 must be the
+    first delta (membership is not enough: an earlier overhead would have used the logged passes)."""
+    return bool(shift_target) and len(deltas) > 0 and deltas[0] == 0.0
+
+
 def repo_path(path) -> str:
     """`path` relative to the repository root if it lies inside it, else its basename (no local paths in output)."""
     p = Path(path).resolve()
@@ -404,6 +410,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default="results/sensitivity")
     ap.add_argument("--models-file", default=None,
                     help="model order (file order) and `# H5:` pair; default: the v1 ORDER and Opus vs Haiku")
+    ap.add_argument("--variant", type=int, default=0, help="prompt variant the logs must carry when --tasks is v2 content")
     ap.add_argument("--shift-target", action="store_true", help="also add each overhead to the p95 target")
     a = ap.parse_args(argv)
     sfx = "_shifted" if a.shift_target else ""
@@ -411,7 +418,12 @@ def main(argv=None) -> int:
         ap.error("at most 8 workers (shared machine)")
     if a.deltas[0] != 0.0 and not a.shift_target:
         ap.error("the first delta must be 0 (the reproduction check)")
+    if a.shift_target and 0.0 in a.deltas and a.deltas[0] != 0.0:
+        ap.error("with --shift-target, 0 must be the first delta when it is given (the intro text claims it)")
     from _logs import load_samples
+
+    import v2_report  # refuses non-v2 logs when --tasks is a v2 task file; v1 usage is unchanged
+    v2_report.require_v2_logs([a.logs] + ([a.extra_logs] if a.extra_logs else []), a.tasks, a.variant)
 
     order, h5 = load_models_file(a.models_file) if a.models_file else (ORDER, ORDER[:2])
 
@@ -485,7 +497,7 @@ def main(argv=None) -> int:
             notes.append(f"Partial: only overheads {done} ms finished.")
         write_md(out / f"sensitivity{sfx}.md", summary, paired, orows, sorted(done), wall, notes, shifted=a.shift_target,
                  order=order, h5=h5, n_tasks=len(tasks), n_answers=len(records),
-                 zero_resolved=a.shift_target and 0.0 in a.deltas)
+                 zero_resolved=zero_resolved(a.shift_target, a.deltas))
     return 0
 
 
