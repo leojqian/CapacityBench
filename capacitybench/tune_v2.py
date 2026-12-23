@@ -22,6 +22,7 @@ from pathlib import Path
 from capacitybench import generate as gen
 from capacitybench import generate_v2 as g2
 from capacitybench import set_diagnostics as sd
+from capacitybench.slots import load_slots
 
 REPO = g2.REPO
 TUNING_DIR = Path("results") / "v2" / "tuning"
@@ -89,7 +90,10 @@ def run_round(n: int, note: str, confirm: bool = False, workers: int | None = No
     gen_s = time.perf_counter() - t0
     check_lines: list[str] = []
     rc = gen.check(out_dir / "tasks.jsonl", echo=check_lines.append)
-    metrics = sd.set_metrics(gen.read_jsonl(out_dir / "tasks.jsonl"), check_rc=rc, workers=workers)
+    # constant_loco (a shortcut-family member of Gamma) needs the cell map of this round's generation log.
+    slots = load_slots(out_dir / "generation_log.jsonl", base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS,
+                       replicates=g2.REPLICATES)
+    metrics = sd.set_metrics(gen.read_jsonl(out_dir / "tasks.jsonl"), check_rc=rc, workers=workers, slots=slots)
     verdict = sd.r5_verdict(metrics)
     row = {"round": n, "namespace": ns, "seed": seed, "confirm": confirm, "fingerprint": fp,
            "git_head": _git_head(root), "note": note, "metrics": metrics, "verdict": verdict,

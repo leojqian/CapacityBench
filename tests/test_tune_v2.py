@@ -71,13 +71,21 @@ def test_round_end_to_end_with_fakes(tmp_path, monkeypatch):
         Path(log_path).write_text("")
         return {"main": 0, "wall_s": 0.0}
 
-    m = dict(template_probe_mean=0.5, fixed_template_mean=0.2, distinct_oracle_configs=45, check_rc=0, n_tasks=96,
+    m = dict(gamma=0.5, fstar="template_probe", family_means={"template_probe": 0.5}, family_missing={},
+             template_probe_mean=0.5, fixed_template_mean=0.2, distinct_oracle_configs=45, check_rc=0, n_tasks=96,
              off_template_share={k: 0.3 for k in sd.TEMPLATE_VALUES},
              gpu_share={"T4": 0.2, "L4": 0.4, "A100-40GB": 0.4})
     monkeypatch.setattr(gen, "generate", fake_generate)
     monkeypatch.setattr(gen, "check", lambda *a, **k: 0)
     monkeypatch.setattr(gen, "read_jsonl", lambda p: [])
-    monkeypatch.setattr(sd, "set_metrics", lambda tasks, check_rc, workers=1: m)
+    seen = {}
+
+    def fake_metrics(tasks, check_rc, workers=1, *, slots=None):
+        seen["slots"] = slots
+        return m
+
+    monkeypatch.setattr(sd, "set_metrics", fake_metrics)
+    monkeypatch.setattr(tune, "load_slots", lambda path, **kw: {"dev2-x": 0, "_kw": kw})
     monkeypatch.setattr(tune, "_git_clean", lambda root: True)
     monkeypatch.setattr(tune, "_git_head", lambda root: "abc123")
     row = tune.run_round(2, "first", workers=3, root=root)
@@ -85,6 +93,8 @@ def test_round_end_to_end_with_fakes(tmp_path, monkeypatch):
     assert set(row) >= {"round", "namespace", "seed", "fingerprint", "git_head", "note", "metrics", "verdict",
                         "all_pass", "wall_s"}
     assert row["all_pass"] is True and row["git_head"] == "abc123" and row["namespace"] == "dev2"
+    # constant_loco (a Gamma member) needs the cell map: the round passes the v2b slot design to set_metrics
+    assert seen["slots"]["_kw"] == {"base": 400, "n_slots": 48, "replicates": 2}
     lines = (root / "results/v2/tuning/rounds.jsonl").read_text().splitlines()
     assert len(lines) == 2 and json.loads(lines[1])["round"] == 2
     diag = json.loads((root / "results/v2/tuning/dev2/diagnostics.json").read_text())
