@@ -2,6 +2,7 @@
 import importlib.util
 import math
 import sys
+from types import SimpleNamespace
 from pathlib import Path
 
 import numpy as np
@@ -42,8 +43,32 @@ def test_baseline_summary_averages_reps_within_task():
 def test_dev_percentile_in_unit_range(tiny_task_with_oracle):
     t = tiny_task_with_oracle
     c = t.oracle.config
-    p = v2.dev_percentile(t, c)
-    assert 0.0 <= p <= 1.0 and (p * 5) == pytest.approx(round(p * 5))
+    lt, eq = v2.dev_percentile(t, c)
+    assert 0.0 <= lt <= lt + eq <= 1.0
+    assert (lt * 5) == pytest.approx(round(lt * 5)) and (eq * 5) == pytest.approx(round(eq * 5))
+
+
+def _sr(p95):
+    return SimpleNamespace(p95_ms=p95)
+
+
+def test_dev_percentile_reports_ties(monkeypatch, tiny_task_with_oracle):
+    task, cfg = tiny_task_with_oracle, tiny_task_with_oracle.oracle.config
+    p95s = iter([50.0, 40.0, 50.0, 50.0, 60.0, 70.0])  # dev first, then the 5 held-out traces
+    monkeypatch.setattr(v2.G, "evaluate", lambda t, c, seeds, fail_fast=False: [_sr(next(p95s)) for _ in seeds])
+    assert v2.dev_percentile(task, cfg) == (0.2, 0.4)
+
+
+def test_v6_drops_undefined_headroom_and_names_the_models():
+    recs = []
+    for m, (o, lt) in {"p/a": (0.5, 0.75), "p/b": (0.6, 0.7), "p/c": (0.8, 0.9), "p/d": (1.0, 1.0)}.items():
+        for mode, s in (("oneshot", o), ("loadtest", lt)):
+            recs.append(dict(model=m, mode=mode, task_id="t1", epoch=0, score=s, passed=s > 0))
+    hr = v2.headroom_rows(recs)
+    line = v2.v6_line(hr)
+    assert "n_models=3" in line and "excluded (undefined headroom gain): p/d" in line
+    assert line.startswith("V6 Spearman(oneshot score, headroom gain) across models: rho=")
+    assert "n/a" in v2.v6_line(hr[:2] + hr[3:])  # 2 defined gains: fewer than 3
 
 
 # ------------------------------------------------------------------ slot-clustered inference (Task 12)
@@ -217,7 +242,9 @@ def test_baseline_records_and_dev_percentile_rows(tiny_task_with_oracle):
     (b,) = v2.baseline_records(rows)
     assert b["model"] == "baseline:random" and b["epoch"] == 1 and b["passed"] is True and b["valid"] is True
     out = v2.dev_percentile_rows([b], {t.task_id: t})
-    assert len(out) == 1 and 0.0 <= out[0]["dev_percentile"] <= 1.0 and out[0]["model"] == "baseline:random"
+    assert len(out) == 1 and out[0]["model"] == "baseline:random" and "dev_percentile" not in out[0]
+    r = out[0]
+    assert 0.0 <= r["dev_lt"] <= 1.0 and r["dev_midrank"] == pytest.approx(r["dev_lt"] + r["dev_eq"] / 2)
     assert v2.dev_percentile_rows([dict(b, errored=True)], {t.task_id: t}) == []
     assert v2.dev_percentile_rows([dict(b, task_id="nope")], {t.task_id: t}) == []
 
@@ -281,25 +308,34 @@ def test_v3_line_reports_exact_cluster_sign_flip_not_a_bootstrap():
 
 
 def test_confirmatory_block_verdicts_and_holm():
-    # raw p 0.001, 0.002, 0.04, 0.30 -> Holm 0.004, 0.006, 0.08, 0.30
-    entries = {"V2": (0.30, 0.001), "V3": (-0.20, 0.002), "V4": (0.10, 0.04), "V5": (0.05, 0.30)}
+    # raw p 0.002, 0.02, 0.30 -> Holm 0.006, 0.04, 0.30
+    entries = {"V3": (-0.20, 0.002), "V4": (0.10, 0.02), "V5": (0.05, 0.30)}
     text = "\n".join(v2.confirmatory_block(entries))
     assert "WARNING" not in text
-    assert "V2: estimate=+0.300 raw p=0.0010 (one-sided) Holm p=0.0040 predicted > 0 verdict=confirmed" in text
     assert "V3: estimate=-0.200 raw p=0.0020 (two-sided) Holm p=0.0060 predicted > 0 verdict=significant against prediction" in text
-    assert "V4: estimate=+0.100 raw p=0.0400 (two-sided) Holm p=0.0800 predicted > 0 verdict=not confirmed" in text
+    assert "V4: estimate=+0.100 raw p=0.0200 (two-sided) Holm p=0.0400 predicted > 0 verdict=confirmed" in text
     assert "V5: estimate=+0.050 raw p=0.3000 (two-sided) Holm p=0.3000 predicted > 0 verdict=not confirmed" in text
 
 
-def test_confirmatory_block_missing_input_never_runs_holm_on_fewer_than_four():
+def test_confirmatory_family_is_v3_v5():
+    assert v2.CONFIRMATORY == (("V3", "two-sided"), ("V4", "two-sided"), ("V5", "two-sided"))
+    L = v2.confirmatory_block({"V3": (0.2, 0.001), "V4": (0.1, 0.02), "V5": (0.3, 0.0001)})
+    assert L[0] == "Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):"
+    assert not any(l.strip().startswith("V2") for l in L)
+    assert "verdict=confirmed" in [l for l in L if "V4" in l][0]  # Holm p for V4 = 0.02 < 0.05
+    # a V2 entry, if one is ever passed, is ignored: it is not in the family
+    assert v2.confirmatory_block({"V2": (0.5, 0.0), "V3": (0.2, 0.001), "V4": (0.1, 0.02), "V5": (0.3, 0.0001)}) == L
+
+
+def test_confirmatory_block_missing_input_never_runs_holm_on_fewer_than_three():
     for missing in (None, (float("nan"), float("nan"))):
-        entries = {"V2": missing, "V3": (0.3, 0.001), "V4": (0.3, 0.001), "V5": (0.3, 0.001)}
+        entries = {"V3": missing, "V4": (0.3, 0.001), "V5": (0.3, 0.001)}
         text = "\n".join(v2.confirmatory_block(entries))
-        assert "WARNING: family incomplete (missing input: V2)" in text
-        assert "V2: missing input" in text
+        assert "WARNING: family incomplete (missing input: V3)" in text
+        assert "V3: missing input" in text
         assert "verdict=confirmed" not in text and "Holm p=0" not in text
-        assert text.count("not evaluated (family incomplete)") == 3
-    # build_headlines with no sensitivity CSV: V2 is missing and the warning is printed
+        assert text.count("not evaluated (family incomplete)") == 2
+    # build_headlines with no baselines: V3 and V4 are missing and the warning is printed
     recs = [dict(model="m", mode="oneshot", task_id="a", epoch=1, score=1.0, passed=True, valid=True, errored=False,
                  tightness=1.0, efficiency=1.0)]
     out = v2.build_headlines(recs, [], [], {"a": "s0"}, sens=None)
@@ -425,16 +461,19 @@ def test_build_headlines_feeds_registered_p_values_to_confirmatory_block():
     ser = lambda model, d: {r["task_id"]: float(r["score"]) for r in sens  # noqa: E731
                             if r["model"] == model and r["mode"] == "oneshot" and float(r["delta_ms"]) == d}
     iv = v2.interaction_v2(ser(opus, 0), ser(haiku, 0), ser(opus, 45), ser(haiku, 45), clusters)
-    want = {"V2": (iv["diff"], iv["p_one_sided"], "one-sided")}
+    want = {}
     tm = lambda recs_, m, mode: v2.report.task_means(recs_, m, mode, "score")  # noqa: E731
     for h, (a, b) in {"V3": (tm(recs, opus, "loadtest"), tm(base, "baseline:plan_probe", "n/a")),
                       "V4": (tm(recs, opus, "oneshot"), tm(base, "baseline:queueing_v2", "n/a")),
                       "V5": (tm(recs, opus, "oneshot"), tm(recs, haiku, "oneshot"))}.items():
         m, _lo, _hi, p, _g = v2._cluster_t(v2.paired_diff_dict(a, b), clusters)
         want[h] = (m, p, "two-sided")
-    assert "WARNING" not in block
+    assert "WARNING" not in block and "  V2:" not in block
     for h, (est, p, side) in want.items():
         assert f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p=" in block
+    (v2line,) = [x for x in out["lines"] if x.startswith("V2 (exploratory) oneshot (primary) interaction")]
+    assert f"diff={iv['diff']:+.3f}" in v2line
+    assert not any(x.startswith("V2 ") and not x.startswith("V2 (exploratory)") for x in out["lines"])
 
 
 def test_merge_log_dirs_refuses_a_sample_in_two_directories():
@@ -681,7 +720,7 @@ def test_cluster_design_problems():
     assert v2.cluster_design_problems(ids[:95], slots, full_set=True)  # 95 tasks: not the registered design
 
 
-def test_v2_with_too_few_feasible_clusters_enters_holm_as_not_testable():
+def test_v2_with_too_few_feasible_clusters_is_not_testable_and_outside_the_family():
     opus, haiku = v2.report.DEFAULT_H5
     clusters, recs, sens = {}, [], []
     for c in range(6):  # 6 feasible clusters < V2_MIN_CLUSTERS
@@ -695,13 +734,122 @@ def test_v2_with_too_few_feasible_clusters_enters_holm_as_not_testable():
     assert v2.V2_MIN_CLUSTERS == 7
     out = v2.build_headlines(recs, [], [], clusters, sens=sens, v1_reps=10, maxt_reps=10, boot_reps=10)
     text = "\n".join(out["lines"])
-    assert "WARNING: family incomplete (missing input: V3, V4)" in text  # no baselines here; V2 is not missing
-    assert "V2: missing input" not in text
-    block = v2.confirmatory_block({"V2": (0.0, 1.0), "V3": (0.3, 0.001), "V4": (0.3, 0.001), "V5": (0.3, 0.001)},
-                                  notes={"V2": "6 feasible clusters < 7"})
-    t2 = "\n".join(block)
-    assert "WARNING" not in t2 and "V2: estimate=+0.000 raw p=1.0000 (one-sided) Holm p=1.0000" in t2
-    assert "verdict=not testable (6 feasible clusters < 7)" in t2 and t2.count("verdict=confirmed") == 3
+    assert "WARNING: family incomplete (missing input: V3, V4)" in text  # no baselines here; V2 is never in it
+    assert "V2 (exploratory) oneshot (primary): not testable (6 feasible clusters < 7" in text
+    assert "  V2:" not in text
+
+
+# ---- v2b redesign (Task 10): V3 comparator, fixed-template reference, exact sign-flip at 48, power
+
+def _base(name, scores, prefix="t"):
+    return [dict(model=f"baseline:{name}", mode="n/a", task_id=f"{prefix}{i}", epoch=0, score=s)
+            for i, s in enumerate(scores)]
+
+
+def test_v3_comparator_picks_stronger_tie_plan_probe():
+    recs = _base("template_probe", [0.9, 0.7]) + _base("plan_probe", [0.5, 0.6])
+    assert v2.v3_comparator(recs) == "template_probe"
+    assert v2.v3_comparator(_base("template_probe", [0.5, 0.6]) + _base("plan_probe", [0.5, 0.6])) == "plan_probe"
+    assert v2.v3_comparator(_base("template_probe", [0.1, 0.2]) + _base("plan_probe", [0.5, 0.6])) == "plan_probe"
+    assert v2.v3_comparator(_base("plan_probe", [0.5, 0.6])) == "plan_probe"  # no template_probe rows
+    # only tasks both arms have count: t2 (template_probe 0.0) is not shared
+    recs = _base("template_probe", [0.6, 0.7, 0.0]) + _base("plan_probe", [0.5, 0.6])
+    assert v2.v3_comparator(recs) == "template_probe"
+
+
+def _v3_v4_fixture(arm_scores):
+    opus = v2.report.DEFAULT_H5[0]
+    rng = np.random.default_rng(5)
+    clusters, recs, base = {}, [], []
+    for c in range(8):
+        for k in range(2):
+            t = f"c{c}k{k}"
+            clusters[t] = f"s{c}"
+            for mode in ("oneshot", "loadtest"):
+                recs.append(dict(model=opus, mode=mode, task_id=t, epoch=1, score=float(rng.uniform(0.5, 1)),
+                                 passed=True, valid=True, errored=False, tightness=1.0, efficiency=1.0))
+            for arm, (lo, hi) in arm_scores.items():
+                base.append(dict(model=f"baseline:{arm}", mode="n/a", task_id=t, epoch=0, score=float(rng.uniform(lo, hi))))
+    return opus, clusters, recs, base
+
+
+def test_v3_uses_the_comparator_arm_and_prints_both_means():
+    arms = {"template_probe": (0.6, 0.9), "plan_probe": (0.0, 0.5), "queueing_v2": (0.0, 0.5), "fixed_template": (0.0, 0.4)}
+    opus, clusters, recs, base = _v3_v4_fixture(arms)
+    out = v2.build_headlines(recs, base, [], clusters, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10)
+    tm = lambda m: v2.report.task_means(base, f"baseline:{m}", "n/a", "score")  # noqa: E731
+    (cl,) = [x for x in out["lines"] if x.startswith("V3 comparator:")]
+    assert cl.startswith("V3 comparator: template_probe ")
+    assert f"template_probe={np.mean(list(tm('template_probe').values())):.3f}" in cl
+    assert f"plan_probe={np.mean(list(tm('plan_probe').values())):.3f}" in cl
+    (line,) = [x for x in out["lines"] if x.startswith(f"V3 {opus} loadtest - ")]
+    assert line.startswith(f"V3 {opus} loadtest - template_probe:")
+    m, *_ = v2._cluster_t(v2.paired_diff_dict(v2.report.task_means(recs, opus, "loadtest", "score"), tm("template_probe")),
+                          clusters)
+    assert f"diff={m:+.3f}" in line
+    assert {r["arm"] for r in out["maxt"] if r["mode"] == "loadtest"} == {"template_probe"}
+    assert any(x.startswith("V3 secondary:") and "vs template_probe (loadtest)" in x for x in out["lines"])
+    # an explicit arm (the full-set comparator) overrides the subset's own choice
+    out2 = v2.build_headlines(recs, base, [], clusters, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10,
+                              v3_arm="plan_probe")
+    assert any(x.startswith(f"V3 {opus} loadtest - plan_probe at delta*=") for x in out2["lines"])
+
+
+def test_v4_fixed_template_reference_is_descriptive_and_outside_the_family():
+    arms = {"plan_probe": (0.0, 0.5), "queueing_v2": (0.0, 0.5), "fixed_template": (0.0, 0.4)}
+    opus, clusters, recs, base = _v3_v4_fixture(arms)
+    out = v2.build_headlines(recs, base, [], clusters, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10)
+    (ref,) = [x for x in out["lines"] if x.startswith("V4 reference (descriptive):")]
+    assert ref.startswith(f"V4 reference (descriptive): {opus} oneshot - fixed_template: diff=")
+    block = out["lines"][out["lines"].index(next(x for x in out["lines"] if x.startswith("Confirmatory"))):]
+    assert sum("fixed_template" in x for x in block) == 0
+    (v4,) = [x for x in block if x.startswith("  V4:")]
+    m, *_ = v2._cluster_t(v2.paired_diff_dict(v2.report.task_means(recs, opus, "oneshot", "score"),
+                                              v2.report.task_means(base, "baseline:queueing_v2", "n/a", "score")), clusters)
+    assert f"estimate={m:+.3f}" in v4
+    out2 = v2.build_headlines(recs, [b for b in base if "fixed" not in b["model"]], [], clusters, sens=None,
+                              v1_reps=10, maxt_reps=10, boot_reps=10)
+    assert any(x.startswith("V4 reference (descriptive):") and "n/a" in x for x in out2["lines"])
+
+
+def test_v8_label_is_dev_trace_search_reference():
+    base = _base("dev_exhaustive", [1.0, 0.0])
+    for b in base:
+        b["passed"] = b["score"] > 0
+    out = v2.build_headlines([], base, [], {}, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10)
+    (line,) = [x for x in out["lines"] if x.startswith("V8")]
+    assert line == "V8 dev_exhaustive (dev-trace search reference) pass rate: 0.500 over 2 tasks"
+    assert not any("ceiling reference" in x for x in out["lines"])
+
+
+def test_v7_stability_line_is_at_k_equal_to_the_number_of_cells(monkeypatch):
+    from capacitybench import slots as S
+
+    recs = []
+    for m, s in (("p/a", 0.9), ("p/b", 0.4)):
+        recs += [dict(model=m, mode="oneshot", task_id=f"t{i}", epoch=1, score=s, passed=True, valid=True,
+                      errored=False, tightness=1.0, efficiency=1.0) for i in range(96)]
+    for k in (24, 48):
+        monkeypatch.setattr(S, "N_SLOTS", k)
+        out = v2.build_headlines(recs, [], [], {}, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10)
+        assert f"V7 ranking_stability at k={k} (descriptive): oneshot=1.000" in out["lines"]
+
+
+def test_sign_flip_exact_at_48_clusters():
+    assert v2.SIGN_FLIP_EXACT_MAX == 48
+    rng = np.random.default_rng(0)
+    d = {f"t{c}_{k}": float(rng.normal(0.1, 0.3)) for c in range(48) for k in range(2)}
+    cl = {t: t.split("_")[0] for t in d}
+    p1, p2 = v2.sign_flip_p(d, cl, seed=1), v2.sign_flip_p(d, cl, seed=2)
+    assert p1 == p2 and (p1 * 2.0**48) == round(p1 * 2.0**48)
+    pos = {f"t{i}": 0.1 + i for i in range(48)}
+    assert v2.sign_flip_p(pos, {t: t for t in pos}, "greater") == 2.0 ** -48
+
+
+def test_mde_reproduces_old_table_and_new_design():
+    assert [round(v2.mde(0.385, 24, 4, r, 0.0125), 3) for r in (0.05, 0.25, 0.5)] == [0.150, 0.185, 0.222]
+    assert [round(v2.mde(0.385, 48, 2, r, 0.05 / 3), 3) for r in (0.05, 0.25, 0.5)] == [0.134, 0.146, 0.160]
+    assert [round(v2.mde(0.44, 48, 2, r, 0.05 / 3), 3) for r in (0.05, 0.25, 0.5)] == [0.153, 0.167, 0.183]
 
 
 # ---- pre-tag rank 7: exact sign-flip, floor/ceiling rule, max-T tilt, rank sets
