@@ -223,6 +223,9 @@ def order_holds(summary: list[dict], mode: str, delta: float, order=ORDER) -> tu
 
 # ---------------------------------------------------------------- output
 
+PERTASK_COLS = ["block", "model", "mode", "delta_ms", "task_id", "score", "n_epochs"]
+
+
 def _fmt(v):
     if v is None:
         return ""
@@ -406,7 +409,7 @@ def main(argv=None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     solved: dict[float, dict] = {}
     wall: dict[float, float] = {}
-    summary, paired = [], []
+    summary, paired, pertask = [], [], []
     # 0 ms with shifted targets is the identical task; the absolute run verified its passes equal the logged ones
     base_pass: dict = {(r["model"], r["mode"], r["task_id"], r["epoch"]): r["logged_passed"] for r in records}
     for d in a.deltas:
@@ -427,6 +430,11 @@ def main(argv=None) -> int:
                                  f"{len(bad)} answers differ, e.g. {bad[:3]}")
             print(f"delta=0 reproduction OK: 24/24 oracles, {len(graded)}/{len(records)} answers", file=sys.stderr)
             base_pass = {(r["model"], r["mode"], r["task_id"], r["epoch"]): r["passed"] for r in graded}
+        acc: dict[tuple, list] = {}
+        for r in graded:
+            acc.setdefault((r["block"], r["model"], r["mode"], r["task_id"]), []).append(r["score"])
+        pertask += [dict(block=k[0], model=k[1], mode=k[2], delta_ms=d, task_id=k[3], score=sum(v) / len(v), n_epochs=len(v))
+                    for k, v in sorted(acc.items())]
         for block in ("pre-registered", "post-freeze"):
             g = [r for r in graded if r["block"] == block]
             if g:
@@ -438,6 +446,8 @@ def main(argv=None) -> int:
         write_csv(out / f"sensitivity{sfx}.csv", SUMMARY_COLS, summary)
         write_csv(out / f"paired{sfx}.csv", PAIRED_COLS, paired)
         write_csv(out / f"oracles{sfx}.csv", ORACLE_COLS, orows)
+        # per-task mean score (over epochs) on the tasks feasible at this delta; read by v2_report for V2
+        write_csv(out / f"pertask{sfx}.csv", PERTASK_COLS, pertask)
         notes = [f"Pre-registered logs: `{a.logs}` (later log wins per sample, as in report.py)."]
         if a.extra_logs:
             notes.append(f"Post-freeze logs: only `{a.extra_model}` from `{a.extra_logs}`; skipped: "

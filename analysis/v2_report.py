@@ -1,12 +1,19 @@
-"""CapacityBench v2 analysis: headroom gain, ranking stability, dev-trace position, baseline ladder.
+"""CapacityBench v2 analysis: slot-clustered inference, headroom gain, ranking, dev-trace position, baseline ladder.
 
 Usage:
   python analysis/v2_report.py LOGS [LOGS ...] --tasks data/v2/tasks.jsonl \
-      --baselines results/v2/search_baselines.csv --out results/v2 [--workers N]
+      --baselines results/v2/search_baselines.csv --out results/v2 [--workers N] \
+      [--slots data/v2/generation_log.jsonl] [--sens-pertask results/v2/sensitivity/pertask_shifted.csv] \
+      [--prices prices.json]
 
-Writes summary.csv, paired_diffs.csv, baselines.csv, headroom.csv, stability.csv, dev_percentile.csv,
-slack.csv and report_output.txt (named V1-V8 placeholders; the hypothesis wording is finalized later).
-Inference unit = task (epochs and baseline reps are averaged within a task first).
+Writes summary.csv, paired_diffs.csv, baselines.csv, headroom.csv, stability.csv, ranking.csv, metrics.csv,
+tokens.csv, maxt.csv, v1_strata.csv, dev_percentile.csv, slack.csv and report_output.txt (named V1-V8
+placeholders; the hypothesis wording is finalized later).
+
+Inference unit = slot cluster. Epochs, baseline reps and the replicate tasks of a slot are averaged
+(cluster means first) and the interval is a t-interval over the clusters (df = n_clusters - 1). Without
+--slots every task is its own cluster (the v1 design). The task-level percentile bootstrap is kept as a
+secondary column. A task missing from the cluster map is its own cluster; nothing is dropped.
 """
 from __future__ import annotations
 
@@ -17,6 +24,7 @@ import json
 import math
 import sys
 from itertools import combinations
+from math import comb
 from pathlib import Path
 from typing import Sequence
 
@@ -66,6 +74,9 @@ def ranking_stability(task_scores: dict[str, dict[str, float]], ks: Sequence[int
         if k > n or not pairs:
             out[k] = float("nan") if k > n else 1.0
             continue
+        if k == n:  # the full set is the reference by definition; a permuted float sum could flip a near-tie
+            out[k] = 1.0
+            continue
         ok = 0
         for _ in range(n_draws):
             idx = rng.choice(n, size=k, replace=False)
@@ -97,17 +108,20 @@ def baseline_records(rows: list[dict]) -> list[dict]:
                  **{f"viol_{k}": 0 for k in report.VIOLS}) for r in rows]
 
 
-def baseline_summary(rows: list[dict]) -> list[dict]:
-    """Per baseline: mean score with a task-bootstrap CI (reps averaged within each task first)."""
+def baseline_summary(rows: list[dict], clusters: dict[str, str] | None = None) -> list[dict]:
+    """Per baseline: mean score (reps averaged within each task first). ci_lo/ci_hi are the slot-cluster
+    t-interval (every task its own cluster if `clusters` is None); the task bootstrap is kept as boot_ci_*."""
     out = []
     for name in sorted({r["baseline"] for r in rows}):
         acc: dict[str, list] = {}
         for r in rows:
             if r["baseline"] == name:
                 acc.setdefault(str(r["task_id"]), []).append(float(r["score"]))
-        v = [float(np.mean(x)) for _, x in sorted(acc.items())]
-        m, lo, hi = report.bootstrap_ci(v)
-        out.append(dict(baseline=name, n_tasks=len(v), mean_score=m, ci_lo=lo, ci_hi=hi))
+        d = {t: float(np.mean(x)) for t, x in sorted(acc.items())}
+        _, blo, bhi = report.bootstrap_ci(list(d.values()))
+        m, lo, hi, _p, g = _cluster_t(d, clusters or {})
+        out.append(dict(baseline=name, n_tasks=len(d), n_clusters=g, mean_score=m, ci_lo=lo, ci_hi=hi,
+                        boot_ci_lo=blo, boot_ci_hi=bhi))
     return out
 
 
@@ -123,10 +137,11 @@ def headroom_rows(records: list[dict]) -> list[dict]:
     for m in sorted({r["model"] for r in llm}):
         o = report.task_means(llm, m, "oneshot", "score")
         lt = report.task_means(llm, m, "loadtest", "score")
-        if o and lt:
-            on, ln = _mean(o), _mean(lt)
+        shared = sorted(set(o) & set(lt))  # pair over tasks present in both modes (incomplete runs)
+        if shared:
+            on, ln = _mean({t: o[t] for t in shared}), _mean({t: lt[t] for t in shared})
             rows.append(dict(model=m, oneshot=on, loadtest=ln, gain=ln - on,
-                             headroom_gain=headroom_gain(on, ln)))
+                             headroom_gain=headroom_gain(on, ln), n_tasks=len(shared)))
     return rows
 
 
@@ -166,76 +181,493 @@ def dev_percentile_rows(records: list[dict], tasks: dict[str, TaskSpec]) -> list
     return rows
 
 
-# ------------------------------------------------------------------ verdict placeholders
+# ------------------------------------------------------------------ slot-clustered inference
+# Cluster means first (every cluster counts once, whatever its size), then a t-interval with
+# df = n_clusters - 1. No scipy: the Student-t CDF comes from the regularised incomplete beta.
 
-def _paired_line(label, a: dict, b: dict) -> str:
-    res = report._paired(a, b)
-    if res is None:
-        return f"{label}: n/a (no shared tasks)"
-    n, d, lo, hi, p = res
-    return f"{label}: diff={d:+.3f} CI [{lo:+.3f}, {hi:+.3f}] n_tasks={n} p={p:.3f}"
+def _betacf(a: float, b: float, x: float) -> float:
+    tiny = 1e-300
+    qab, qap, qam = a + b, a + 1.0, a - 1.0
+    c, d = 1.0, 1.0 - qab * x / qap
+    d = 1.0 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 300):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        d = 1.0 / (d if abs(d) > tiny else tiny)
+        c = 1.0 + aa / c
+        c = c if abs(c) > tiny else tiny
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        d = 1.0 / (d if abs(d) > tiny else tiny)
+        c = 1.0 + aa / c
+        c = c if abs(c) > tiny else tiny
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < 1e-14:
+            break
+    return h
 
 
-def _best(records, models, mode):
-    best = max(models, key=lambda m: _mean(report.task_means(records, m, mode, "score")))
-    return best, report.task_means(records, best, mode, "score")
+def _betainc(a: float, b: float, x: float) -> float:
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    lbeta = math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+    front = math.exp(lbeta + a * math.log(x) + b * math.log1p(-x))
+    if x < (a + 1.0) / (a + b + 2.0):
+        return front * _betacf(a, b, x) / a
+    return 1.0 - front * _betacf(b, a, 1.0 - x) / b
 
 
-def v1_line(slack_rows: list[dict], n_boot: int = report.N_BOOT) -> str:
-    rs = [r for r in slack_rows if r["slack_ms"] is not None and r.get("efficiency") is not None]
-    if len(rs) < 3:
-        return "V1 Spearman(efficiency, slack_ms), pooled: n/a (fewer than 3 answers with slack)"
+def t_two_sided_p(t: float, df: float) -> float:
+    """P(|T_df| >= |t|)."""
+    if math.isnan(t) or df <= 0:
+        return float("nan")
+    return float(_betainc(df / 2.0, 0.5, df / (df + t * t)))
+
+
+def t_crit(df: float, alpha: float = 0.05) -> float:
+    """Two-sided critical value of Student's t: P(|T_df| >= crit) = alpha (bisection)."""
+    lo, hi = 0.0, 1e4
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if t_two_sided_p(mid, df) > alpha:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def cluster_means(vals: dict[str, float], clusters: dict[str, str]) -> dict[str, float]:
+    """Per-cluster mean of per-task values. A task absent from `clusters` is its own cluster."""
+    acc: dict[str, list] = {}
+    for t in sorted(vals):
+        acc.setdefault(clusters.get(t, t), []).append(float(vals[t]))
+    return {c: float(np.mean(v)) for c, v in sorted(acc.items())}
+
+
+def _cluster_t(vals: dict[str, float], clusters: dict[str, str], alpha: float = 0.05):
+    """(mean, lo, hi, p_two_sided, n_clusters) from a t-interval over cluster means."""
+    cm = np.array(list(cluster_means(vals, clusters).values()), float)
+    g = len(cm)
+    if g == 0:
+        return (float("nan"),) * 4 + (0,)
+    m = float(cm.mean())
+    if g < 2:
+        return m, float("nan"), float("nan"), float("nan"), g
+    se = float(cm.std(ddof=1)) / math.sqrt(g)
+    crit = t_crit(g - 1, alpha)
+    p = (1.0 if m == 0 else 0.0) if se == 0 else t_two_sided_p(m / se, g - 1)
+    return m, m - crit * se, m + crit * se, p, g
+
+
+def cluster_t_ci(diffs_by_task: dict[str, float], clusters: dict[str, str], alpha: float = 0.05) -> tuple[float, float, float]:
+    """(mean, lo, hi): cluster means first, t-interval with df = n_clusters - 1."""
+    m, lo, hi, _p, _g = _cluster_t(diffs_by_task, clusters, alpha)
+    return m, lo, hi
+
+
+def cluster_bootstrap_ci(diffs_by_task: dict[str, float], clusters: dict[str, str], alpha: float = 0.05,
+                         reps: int = report.N_BOOT, seed: int = report.SEED) -> tuple[float, float, float]:
+    """Percentile bootstrap over cluster means (clusters resampled with replacement)."""
+    cm = np.array(list(cluster_means(diffs_by_task, clusters).values()), float)
+    if len(cm) == 0:
+        return (float("nan"),) * 3
+    rng = np.random.default_rng(seed)
+    b = cm[rng.integers(0, len(cm), size=(reps, len(cm)))].mean(axis=1)
+    return float(cm.mean()), float(np.percentile(b, 100 * alpha / 2)), float(np.percentile(b, 100 * (1 - alpha / 2)))
+
+
+def paired_diff_dict(a: dict[str, float], b: dict[str, float]) -> dict[str, float]:
+    """a - b over the tasks both have (incomplete runs are paired, never zero-filled)."""
+    return {t: a[t] - b[t] for t in sorted(set(a) & set(b))}
+
+
+def tost(diffs_by_task: dict[str, float], clusters: dict[str, str], margin: float = 0.10) -> tuple[float, bool]:
+    """Two one-sided t tests (cluster means) of H0: |mean| >= margin. Returns (p = max of the two
+    one-sided p-values, rejected at 0.05). Equivalent to the 90% t-interval lying inside +-margin."""
+    cm = np.array(list(cluster_means(diffs_by_task, clusters).values()), float)
+    g = len(cm)
+    if g < 2:
+        return float("nan"), False
+    m = float(cm.mean())
+    se = float(cm.std(ddof=1)) / math.sqrt(g)
+    if se == 0:
+        inside = abs(m) < margin
+        return (0.0 if inside else 1.0), inside
+    df = g - 1
+    p_lo = t_two_sided_p((m + margin) / se, df) / 2 if m + margin > 0 else 1 - t_two_sided_p((m + margin) / se, df) / 2
+    p_hi = t_two_sided_p((margin - m) / se, df) / 2 if margin - m > 0 else 1 - t_two_sided_p((margin - m) / se, df) / 2
+    p = float(max(p_lo, p_hi))
+    return p, bool(p < 0.05)
+
+
+def interaction_v2(a0: dict, b0: dict, a45: dict, b45: dict, clusters: dict[str, str], alpha: float = 0.05) -> dict:
+    """V2 interaction: gap(delta 0) - gap(delta 45) with gap = a - b (Opus - Haiku), over the tasks
+    that have all four scores (feasible at both deltas). Slot-cluster t-interval; the predicted sign is > 0."""
+    shared = sorted(set(a0) & set(b0) & set(a45) & set(b45))
+    g0 = {t: a0[t] - b0[t] for t in shared}
+    g45 = {t: a45[t] - b45[t] for t in shared}
+    d = {t: g0[t] - g45[t] for t in shared}
+    m, lo, hi, p, g = _cluster_t(d, clusters, alpha)
+    p1 = float("nan") if math.isnan(p) else (p / 2 if m > 0 else 1 - p / 2)
+    tp, tr = tost(g45, clusters) if shared else (float("nan"), False)
+    return dict(n_tasks=len(shared), n_clusters=g, gap0=_mean(g0), gap45=_mean(g45), diff=m, ci_lo=lo, ci_hi=hi,
+                p_two_sided=p, p_one_sided=p1, tost_p=tp, tost_equivalent=tr,
+                boot=cluster_bootstrap_ci(d, clusters, alpha) if shared else (float("nan"),) * 3,
+                gap45_ci=cluster_t_ci(g45, clusters, alpha) if shared else (float("nan"),) * 3)
+
+
+def _cluster_matrix(diffs_by_model: dict[str, dict[str, float]], clusters: dict[str, str]):
+    """(models, cluster labels, G x M matrix of cluster means) over clusters every model has."""
+    models = sorted(diffs_by_model)
+    cms = [cluster_means(diffs_by_model[m], clusters) for m in models]
+    labels = sorted(set.intersection(*(set(c) for c in cms))) if cms else []
+    return models, labels, np.array([[c[l] for c in cms] for l in labels], float).reshape(len(labels), len(models))
+
+
+def maxt_intervals(diffs_by_model: dict[str, dict[str, float]], clusters: dict[str, str], alpha: float = 0.05,
+                   reps: int = report.N_BOOT, seed: int = report.SEED) -> list[dict]:
+    """Simultaneous (max-T) intervals over clusters for several paired differences against a common
+    baseline: bootstrap the clusters jointly, studentise each model's mean, take the (1 - alpha) quantile
+    of max |t*| as the common critical value."""
+    models, labels, C = _cluster_matrix(diffs_by_model, clusters)
+    G = len(labels)
+    if G < 2 or not models:
+        return [dict(model=m, n_clusters=G, diff=float("nan"), ci_lo=float("nan"), ci_hi=float("nan"),
+                     crit=float("nan"), single_lo=float("nan"), single_hi=float("nan")) for m in models]
+    mean = C.mean(axis=0)
+    se = C.std(axis=0, ddof=1) / math.sqrt(G)
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, G, size=(reps, G))
+    Cb = C[idx]  # reps x G x M
+    mb = Cb.mean(axis=1)
+    sb = Cb.std(axis=1, ddof=1) / math.sqrt(G)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        tstar = np.abs(mb - mean) / sb
+    tstar = np.where(np.isfinite(tstar), tstar, 0.0)
+    crit = float(np.quantile(tstar.max(axis=1), 1 - alpha))
+    tc = t_crit(G - 1, alpha)
+    return [dict(model=m, n_clusters=G, diff=float(mean[j]), ci_lo=float(mean[j] - crit * se[j]),
+                 ci_hi=float(mean[j] + crit * se[j]), crit=crit, single_lo=float(mean[j] - tc * se[j]),
+                 single_hi=float(mean[j] + tc * se[j])) for j, m in enumerate(models)]
+
+
+# ------------------------------------------------------------------ ranking
+
+def _score_matrix(task_scores: dict[str, dict[str, float]], clusters: dict[str, str]):
+    models = sorted(task_scores)
+    tasks = sorted(set.intersection(*(set(task_scores[m]) for m in models))) if models else []
+    sub = {m: {t: task_scores[m][t] for t in tasks} for m in models}
+    return _cluster_matrix(sub, clusters)
+
+
+def _ranks(means: np.ndarray) -> np.ndarray:
+    """Rank 1 = highest mean; ties share the better rank."""
+    return np.array([1 + int((means > x).sum()) for x in means])
+
+
+def rank_intervals(task_scores: dict[str, dict[str, float]], clusters: dict[str, str],
+                   reps: int = report.N_BOOT, seed: int = report.SEED) -> list[dict]:
+    """Per model: point rank and 95% slot-bootstrap rank interval (clusters resampled)."""
+    models, labels, C = _score_matrix(task_scores, clusters)
+    G = len(labels)
+    if G < 1:
+        return []
+    rng = np.random.default_rng(seed)
+    mb = C[rng.integers(0, G, size=(reps, G))].mean(axis=1)  # reps x M
+    rb = np.array([_ranks(row) for row in mb])
+    pt = _ranks(C.mean(axis=0))
+    return [dict(model=m, mean_score=float(C[:, j].mean()), rank=int(pt[j]), rank_lo=int(np.percentile(rb[:, j], 2.5)),
+                 rank_hi=int(np.percentile(rb[:, j], 97.5)), n_clusters=G) for j, m in enumerate(models)]
+
+
+def kendall_tau(x: np.ndarray, y: np.ndarray) -> float:
+    n = len(x)
+    s = 0.0
+    for i in range(n):
+        for j in range(i + 1, n):
+            s += np.sign(x[i] - x[j]) * np.sign(y[i] - y[j])
+    return s / (n * (n - 1) / 2) if n > 1 else float("nan")
+
+
+def split_half_tau(task_scores: dict[str, dict[str, float]], clusters: dict[str, str], draws: int = 1000,
+                   seed: int = report.SEED) -> tuple[float, float, float]:
+    """Kendall tau between the model orderings of two random halves of the clusters: mean and 2.5/97.5."""
+    models, labels, C = _score_matrix(task_scores, clusters)
+    G = len(labels)
+    if len(models) < 2 or G < 2:
+        return (float("nan"),) * 3
+    rng = np.random.default_rng(seed)
+    taus = []
+    for _ in range(draws):
+        perm = rng.permutation(G)
+        h = G // 2
+        taus.append(kendall_tau(C[perm[:h]].mean(axis=0), C[perm[h:2 * h]].mean(axis=0)))
+    return float(np.mean(taus)), float(np.percentile(taus, 2.5)), float(np.percentile(taus, 97.5))
+
+
+# ------------------------------------------------------------------ metrics: pass^3, tiers, validity, tokens
+
+TIERS = (0.6, 0.8, 1.0, 1.5)
+HARD = (0.6, 0.8)
+
+
+def _pass_hat_k(passes: list[bool], k: int = 3) -> float | None:
+    """Unbiased pass^k estimator C(c, k) / C(n, k) (tau-bench); equals 'all k epochs pass' at n = k."""
+    n, c = len(passes), sum(passes)
+    return None if n < k else comb(c, k) / comb(n, k)
+
+
+def _tier(r: dict) -> float | None:
+    return None if r.get("tightness") is None else round(float(r["tightness"]), 2)
+
+
+def metric_rows(records: list[dict], clusters: dict[str, str], subset: str) -> list[dict]:
+    """Per (model, mode): pass^3, score by tightness tier and on the hard split, score conditional on a
+    valid answer, valid rate. Value = mean of task values; interval = slot-cluster t over cluster means."""
+    llm = [r for r in records if not r["model"].startswith("baseline:")]
+    rows = []
+
+    def add(model, mode, metric, vals):
+        if not vals:
+            return
+        m, lo, hi, _p, g = _cluster_t(vals, clusters)
+        rows.append(dict(subset=subset, model=model, mode=mode, metric=metric, n_tasks=len(vals), n_clusters=g,
+                         value=m, ci_lo=lo, ci_hi=hi))
+
+    for model, mode in sorted({(r["model"], r["mode"]) for r in llm}):
+        recs = [r for r in llm if r["model"] == model and r["mode"] == mode]
+        by_task: dict[str, list] = {}
+        for r in recs:
+            by_task.setdefault(r["task_id"], []).append(r)
+        add(model, mode, "pass^3", {t: v for t, rs in sorted(by_task.items())
+                                    if (v := _pass_hat_k([bool(x["passed"]) for x in sorted(rs, key=lambda x: x["epoch"])])) is not None})
+        for tier in TIERS:
+            add(model, mode, f"score@tightness={tier:g}", report.task_means([r for r in recs if _tier(r) == tier], model, mode, "score"))
+        add(model, mode, "score@hard(0.6+0.8)", report.task_means([r for r in recs if _tier(r) in HARD], model, mode, "score"))
+        ok = [r for r in recs if r.get("valid") and not r.get("errored")]
+        add(model, mode, "score|valid", report.task_means(ok, model, mode, "score"))
+        add(model, mode, "valid_rate", report.task_means([dict(r, v=float(bool(r.get("valid")) and not r.get("errored"))) for r in recs],
+                                                         model, mode, "v"))
+    return rows
+
+
+def token_rows(logs, prices: dict | None = None) -> list[dict]:
+    """Input/output/reasoning tokens per (model, mode), summed over each sample's `model_usage` in the
+    Inspect log (EvalSample.model_usage: model -> ModelUsage). Later logs overwrite earlier ones per
+    (model, mode, task, epoch). Dollars only if `prices` = {model: {input_per_mtok, output_per_mtok}}
+    is given (optional cache_read_per_mtok / cache_write_per_mtok, default the input price); Inspect's
+    input_tokens excludes cache reads/writes, which are reported in their own columns, and output_tokens
+    already includes reasoning tokens, so reasoning is not priced twice."""
+    acc: dict[tuple, dict] = {}
+    for lg in sorted(logs, key=lambda lg: lg.eval.created):
+        mode = str((lg.eval.task_args or {}).get("mode", "unknown"))
+        for s in lg.samples or []:
+            u = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0}
+            for mu in (getattr(s, "model_usage", None) or {}).values():
+                u["input"] += int(getattr(mu, "input_tokens", 0) or 0)
+                u["output"] += int(getattr(mu, "output_tokens", 0) or 0)
+                u["reasoning"] += int(getattr(mu, "reasoning_tokens", 0) or 0)
+                u["cache_read"] += int(getattr(mu, "input_tokens_cache_read", 0) or 0)
+                u["cache_write"] += int(getattr(mu, "input_tokens_cache_write", 0) or 0)
+            acc[(lg.eval.model, mode, str(s.id), s.epoch)] = u
+    rows = []
+    for model, mode in sorted({(k[0], k[1]) for k in acc}):
+        us = [u for k, u in acc.items() if k[0] == model and k[1] == mode]
+        tot = {k: sum(u[k] for u in us) for k in ("input", "output", "reasoning", "cache_read", "cache_write")}
+        pr = (prices or {}).get(model)
+        cost = None
+        if pr:
+            pin = float(pr["input_per_mtok"])
+            cost = (tot["input"] * pin + tot["output"] * float(pr["output_per_mtok"])
+                    + tot["cache_read"] * float(pr.get("cache_read_per_mtok", pin))
+                    + tot["cache_write"] * float(pr.get("cache_write_per_mtok", pin))) / 1e6
+        rows.append(dict(model=model, mode=mode, n_samples=len(us), input_tokens=tot["input"],
+                         output_tokens=tot["output"], reasoning_tokens=tot["reasoning"],
+                         cache_read_tokens=tot["cache_read"], cache_write_tokens=tot["cache_write"],
+                         mean_input_per_sample=tot["input"] / len(us), mean_output_per_sample=tot["output"] / len(us),
+                         cost_usd=cost))
+    return rows
+
+
+def load_token_rows(log_dirs, prices: dict | None = None) -> list[dict]:
+    """Read complete Inspect logs (as analysis/_logs.load_samples does) and return token_rows."""
+    from inspect_ai.log import list_eval_logs, read_eval_log
+
+    logs = []
+    for d in log_dirs:
+        for info in list_eval_logs(str(d), formats=["eval", "json"]):
+            lg = read_eval_log(info)
+            if lg.eval.task == "capacitybench" and lg.status == "success" and lg.samples:
+                logs.append(lg)
+    return token_rows(logs, prices)
+
+
+# ------------------------------------------------------------------ baselines by delta
+
+def filter_baseline_delta(rows: list[dict], delta_star: float) -> list[dict]:
+    """Keep each baseline's rows at its own delta: plan_probe at `delta_star`, every other baseline at 0.
+    A CSV without a `delta` column is all delta 0 (and then plan_probe is kept whatever delta_star is)."""
+    out = []
+    for r in rows:
+        if r.get("delta") in (None, ""):
+            out.append(r)
+            continue
+        want = delta_star if r["baseline"] == "plan_probe" else 0.0
+        if abs(float(r["delta"]) - want) < 1e-9:
+            out.append(r)
+    return out
+
+
+# ------------------------------------------------------------------ V1: slack vs efficiency
+
+def _bin(eff: float) -> str:
+    return "=1" if eff >= 1 - 1e-9 else ("[0.8,1)" if eff >= 0.8 else "<0.8")
+
+
+def v1_stats(slack_rows: list[dict], clusters: dict[str, str], reps: int = report.N_BOOT, seed: int = report.SEED) -> dict:
+    """V1 (exploratory). Per (model, mode) Spearman(efficiency, slack_ms) over answers with a slack value,
+    their mean, and a slot-cluster bootstrap CI for that mean (resample clusters, each carries all its
+    answers). Also the pooled Spearman (secondary) and P(slack_ms > 0) by efficiency bin."""
+    rs = [r for r in slack_rows if r.get("slack_ms") is not None and r.get("efficiency") is not None]
+    out = dict(n=len(rs), strata=[], mean_rho=float("nan"), ci=(float("nan"),) * 2, pooled=float("nan"), bins=[])
+    if not rs:
+        return out
+    cl = np.array([clusters.get(r["task_id"], r["task_id"]) for r in rs])
+    labels = sorted(set(cl))
+    pos = {l: i for i, l in enumerate(labels)}
+    ci = np.array([pos[c] for c in cl])
     eff = np.array([r["efficiency"] for r in rs], float)
     sl = np.array([r["slack_ms"] for r in rs], float)
-    tid = np.array([r["task_id"] for r in rs])
-    rho = report.spearman(eff, sl)
-    tasks = sorted(set(tid))
-    groups = [np.flatnonzero(tid == t) for t in tasks]
-    rng = np.random.default_rng(report.SEED)
+    key = np.array([f"{r['model']}|{r['mode']}" for r in rs])
+    strata = sorted(set(key))
+    rows_of = {k: np.flatnonzero(key == k) for k in strata}
+
+    def mean_rho(sel_counts=None):
+        rhos = []
+        for k in strata:
+            idx = rows_of[k]
+            if sel_counts is not None:  # bootstrap: replicate rows by their cluster's draw count
+                idx = np.repeat(idx, sel_counts[ci[idx]])
+            rhos.append(report.spearman(eff[idx], sl[idx]))
+        v = [x for x in rhos if not math.isnan(x)]
+        return (float(np.mean(v)) if v else float("nan")), rhos
+
+    mr, rhos = mean_rho()
+    out["strata"] = [dict(stratum=k, n=len(rows_of[k]), rho=r) for k, r in zip(strata, rhos)]
+    out["mean_rho"] = mr
+    out["pooled"] = report.spearman(eff, sl)
+    rng = np.random.default_rng(seed)
     boots = []
-    for _ in range(n_boot):
-        pick = rng.integers(0, len(tasks), size=len(tasks))
-        idx = np.concatenate([groups[i] for i in pick])
-        b = report.spearman(eff[idx], sl[idx])
+    for _ in range(reps):
+        counts = np.bincount(rng.integers(0, len(labels), size=len(labels)), minlength=len(labels))
+        b, _ = mean_rho(counts)
         if not math.isnan(b):
             boots.append(b)
-    ci = (f"CI [{np.percentile(boots, 2.5):+.3f}, {np.percentile(boots, 97.5):+.3f}] (task-cluster bootstrap)"
-          if boots else "CI n/a")
-    return f"V1 Spearman(efficiency, slack_ms), pooled over {len(rs)} answers: rho={rho:+.3f} {ci}"
+    if boots:
+        out["ci"] = (float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5)))
+    for name in ("=1", "[0.8,1)", "<0.8"):
+        sel = np.array([_bin(e) == name for e in eff])
+        out["bins"].append(dict(bin=name, n=int(sel.sum()), p_slack_positive=float((sl[sel] > 0).mean()) if sel.any() else float("nan")))
+    return out
 
 
-def verdict_lines(records: list[dict], slack_rows: list[dict], stab: list[dict], base_records: list[dict]) -> list[str]:
+# ------------------------------------------------------------------ verdict placeholders
+
+def _fmt3(x) -> str:
+    return "nan" if x is None or (isinstance(x, float) and math.isnan(x)) else f"{x:+.3f}"
+
+
+def _paired_line(label, a: dict, b: dict, clusters: dict[str, str]) -> str:
+    d = paired_diff_dict(a, b)
+    if not d:
+        return f"{label}: n/a (no shared tasks)"
+    m, lo, hi, p, g = _cluster_t(d, clusters)
+    _, blo, bhi = report.bootstrap_ci(list(d.values()))
+    return (f"{label}: diff={m:+.3f} slot-cluster t CI [{_fmt3(lo)}, {_fmt3(hi)}] p={p:.3f} (two-sided) "
+            f"n_tasks={len(d)} n_clusters={g}; secondary task-bootstrap CI [{blo:+.3f}, {bhi:+.3f}]")
+
+
+def _model_series(llm, model, mode):
+    return report.task_means(llm, model, mode, "score") if model else {}
+
+
+def build_headlines(records: list[dict], base_records: list[dict], slack_rows: list[dict],
+                    clusters: dict[str, str], sens: list[dict] | None, v1_reps: int = report.N_BOOT,
+                    maxt_reps: int = report.N_BOOT) -> dict:
+    """The V1-V8 lines plus the tables behind them (ranking, max-T, V1 strata, stability) for one task subset."""
     llm = [r for r in records if not r["model"].startswith("baseline:")]
     models = sorted({r["model"] for r in llm})
-    allr = llm + base_records
-    L = [v1_line(slack_rows), "V2 latency sensitivity: see results/v2/sensitivity"]
-    # V3
-    if "loadtest" in {r["mode"] for r in llm}:
-        lm = sorted({r["model"] for r in llm if r["mode"] == "loadtest"})
-        b = [x for x in RANDOM_LIKE if report.task_means(base_records, f"baseline:{x}", "n/a", "score")]
-        if lm and b:
-            bm, bs = _best(llm, lm, "loadtest")
-            bb, bbs = _best(base_records, [f"baseline:{x}" for x in b], "n/a")
-            L.append(_paired_line(f"V3 best loadtest model ({bm}) - best of random/local/tpe ({bb})", bs, bbs))
-        else:
-            L.append("V3 best loadtest model - best of random/local/tpe: n/a (no v2 logs or baselines)")
-    else:
-        L.append("V3 best loadtest model - best of random/local/tpe: n/a (no v2 logs)")
-    # V4
-    q = report.task_means(base_records, "baseline:queueing", "n/a", "score")
     om = sorted({r["model"] for r in llm if r["mode"] == "oneshot"})
-    if q and om:
-        bm, bs = _best(llm, om, "oneshot")
-        L.append(_paired_line(f"V4 best oneshot model ({bm}) - queueing", bs, q))
+    opus = report._match(models, report.DEFAULT_H5[0])
+    haiku = report._match(models, report.DEFAULT_H5[1])
+    L: list[str] = []
+    tables: dict = {}
+
+    # V1 (exploratory)
+    v1 = v1_stats(slack_rows, clusters, reps=v1_reps)
+    tables["v1_strata"] = v1["strata"]
+    if v1["n"] < 3 or math.isnan(v1["mean_rho"]):
+        L.append("V1 (exploratory) mean within-(model, mode) Spearman(efficiency, slack_ms): n/a (fewer than 3 answers with slack)")
     else:
-        L.append("V4 best oneshot model - queueing: n/a (no v2 logs or no queueing baseline)")
+        used = [s for s in v1["strata"] if not math.isnan(s["rho"])]
+        L.append(f"V1 (exploratory) mean within-(model, mode) Spearman(efficiency, slack_ms) over {len(used)} strata "
+                 f"({v1['n']} answers): rho={v1['mean_rho']:+.3f} slot-cluster bootstrap CI "
+                 f"[{v1['ci'][0]:+.3f}, {v1['ci'][1]:+.3f}]; pooled (secondary) rho={_fmt3(v1['pooled'])}")
+        L.append("V1 P(slack_ms > 0) by efficiency bin: " + "; ".join(
+            f"{b['bin']} {b['p_slack_positive']:.3f} (n={b['n']})" for b in v1["bins"]))
+
+    # V2 (confirmatory): interaction on tasks feasible at both deltas; TOST secondary
+    if sens and opus and haiku:
+        for mode in ("oneshot", "loadtest"):
+            def ser(model, d):
+                return {r["task_id"]: float(r["score"]) for r in sens
+                        if r["model"] == model and r["mode"] == mode and abs(float(r["delta_ms"]) - d) < 1e-9
+                        and r.get("block", "pre-registered") == "pre-registered"}
+            a0, b0, a45, b45 = ser(opus, 0.0), ser(haiku, 0.0), ser(opus, 45.0), ser(haiku, 45.0)
+            res = interaction_v2(a0, b0, a45, b45, clusters)
+            tag = "primary" if mode == "oneshot" else "secondary"
+            if res["n_tasks"] == 0:
+                L.append(f"V2 {mode} ({tag}): n/a (no tasks feasible at both deltas)")
+                continue
+            L.append(f"V2 {mode} ({tag}) interaction gap(0)-gap(45) [{opus} - {haiku}]: diff={res['diff']:+.3f} "
+                     f"slot-cluster t CI [{_fmt3(res['ci_lo'])}, {_fmt3(res['ci_hi'])}] one-sided p (predicted > 0)={res['p_one_sided']:.3f} "
+                     f"gap0={res['gap0']:+.3f} gap45={res['gap45']:+.3f} n_tasks={res['n_tasks']} n_clusters={res['n_clusters']}; "
+                     f"TOST gap45 within +-0.10: p={res['tost_p']:.3f} equivalent={res['tost_equivalent']}")
+    else:
+        L.append("V2 interaction gap(0)-gap(45): n/a (no per-task sensitivity CSV or Opus/Haiku not both present)")
+
+    # V3 / V4: the pre-named model against a named baseline arm
+    delta_star = _delta_star()
+    for tag, mode, arm, extra in (("V3", "loadtest", "plan_probe", f" at delta*={delta_star:g}"),
+                                  ("V4", "oneshot", "queueing_v2", "")):
+        bs = report.task_means(base_records, f"baseline:{arm}", "n/a", "score")
+        if opus and bs and report.task_means(llm, opus, mode, "score"):
+            L.append(_paired_line(f"{tag} {opus} {mode} - {arm}{extra}", _model_series(llm, opus, mode), bs, clusters))
+        else:
+            L.append(f"{tag} {opus or 'Opus 5.5'} {mode} - {arm}: n/a (no v2 logs or no {arm} baseline rows)")
+        mx_models = sorted({r["model"] for r in llm if r["mode"] == mode})
+        for_all = {m: paired_diff_dict(report.task_means(llm, m, mode, "score"), bs) for m in mx_models} if bs else {}
+        for_all = {m: d for m, d in for_all.items() if d}
+        if for_all:
+            mt = maxt_intervals(for_all, clusters, reps=maxt_reps)
+            tables.setdefault("maxt", []).extend(dict(arm=arm, mode=mode, **r) for r in mt)
+            L.append(f"{tag} secondary: {len(mt)} models vs {arm} ({mode}), max-T simultaneous 95% intervals over clusters, "
+                     f"crit={mt[0]['crit']:.2f}: " + "; ".join(
+                         f"{r['model'].split('/')[-1]} {r['diff']:+.3f} [{_fmt3(r['ci_lo'])}, {_fmt3(r['ci_hi'])}]" for r in mt))
+
     # V5
-    ma, mb = report._match(om, report.DEFAULT_H5[0]), report._match(om, report.DEFAULT_H5[1])
-    if ma and mb:
-        L.append(_paired_line(f"V5 oneshot {ma} - {mb}", report.task_means(llm, ma, "oneshot", "score"),
-                              report.task_means(llm, mb, "oneshot", "score")))
+    if opus and haiku and om and opus in om and haiku in om:
+        L.append(_paired_line(f"V5 oneshot {opus} - {haiku}", _model_series(llm, opus, "oneshot"),
+                              _model_series(llm, haiku, "oneshot"), clusters))
     else:
         L.append("V5 Opus - Haiku oneshot: n/a (no v2 logs)")
+
     # V6
     hr = headroom_rows(llm)
     if len(hr) >= 3:
@@ -243,15 +675,83 @@ def verdict_lines(records: list[dict], slack_rows: list[dict], stab: list[dict],
                  f"{report.spearman([h['oneshot'] for h in hr], [h['headroom_gain'] for h in hr]):+.3f} n_models={len(hr)}")
     else:
         L.append(f"V6 Spearman(oneshot score, headroom gain) across models: n/a ({len(hr)} models with both modes; need 3)")
-    # V7
+
+    # V7: descriptive stability plus slot-bootstrap ranks and split-half tau
+    stab = stability_rows(llm)
+    tables["stability"] = stab
     s24 = [s for s in stab if s["k"] == 24]
-    L.append("V7 ranking_stability at k=24: " + (", ".join(f"{s['mode']}={s['stability']:.3f}" for s in s24)
-                                                 if s24 else "n/a (no v2 logs)"))
+    L.append("V7 ranking_stability at k=24 (descriptive): " + (", ".join(f"{s['mode']}={s['stability']:.3f}" for s in s24)
+                                                              if s24 else "n/a (no v2 logs)"))
+    for mode in sorted({r["mode"] for r in llm}):
+        ts = {m: report.task_means(llm, m, mode, "score") for m in sorted({r["model"] for r in llm if r["mode"] == mode})}
+        if len(ts) < 2:
+            continue
+        ri = rank_intervals(ts, clusters, reps=maxt_reps)
+        tables.setdefault("ranking", []).extend(dict(mode=mode, **r) for r in ri)
+        tau, tlo, thi = split_half_tau(ts, clusters)
+        L.append(f"V7 {mode}: split-half Kendall tau over random halves of the clusters = {tau:.3f} [{tlo:.3f}, {thi:.3f}]; "
+                 "slot-bootstrap ranks " + ", ".join(f"{r['model'].split('/')[-1]} {r['rank']} [{r['rank_lo']}-{r['rank_hi']}]" for r in ri))
+
     # V8
     de = report.task_means(base_records, "baseline:dev_exhaustive", "n/a", "passed")
     L.append(f"V8 dev_exhaustive pass rate: {_mean(de):.3f} over {len(de)} tasks" if de else
              "V8 dev_exhaustive pass rate: n/a (no dev_exhaustive rows)")
-    return L
+    return dict(lines=L, **tables)
+
+
+def _delta_star() -> float:
+    try:
+        from capacitybench import search
+    except Exception:  # Task 11 not merged yet
+        return 0.0
+    return float(getattr(search, "DELTA_STAR", 0.0))
+
+
+def clustered_summary(rows: list[dict], allr: list[dict], clusters: dict[str, str]) -> list[dict]:
+    """report.summarize rows with the slot-cluster t-interval as the primary CI (score and pass rate);
+    the task-bootstrap interval moves to *_task_boot_* columns."""
+    out = []
+    for r in rows:
+        recs = [x for x in allr if x["model"] == r["model"] and x["mode"] == r["mode"]]
+        sc = report.task_means(allr, r["model"], r["mode"], "score")
+        pa = report.task_means([dict(x, p=float(x["passed"])) for x in recs], r["model"], r["mode"], "p")
+        _, slo, shi, _, g = _cluster_t(sc, clusters)
+        _, plo, phi, _, _ = _cluster_t(pa, clusters)
+        out.append(dict(r, score_task_boot_lo=r["score_ci_lo"], score_task_boot_hi=r["score_ci_hi"],
+                        pass_task_boot_lo=r["pass_ci_lo"], pass_task_boot_hi=r["pass_ci_hi"],
+                        score_ci_lo=slo, score_ci_hi=shi, pass_ci_lo=plo, pass_ci_hi=phi, n_clusters=g))
+    return out
+
+
+SUMMARY_COLS_V2 = report.SUMMARY_COLUMNS + ["score_task_boot_lo", "score_task_boot_hi", "pass_task_boot_lo",
+                                            "pass_task_boot_hi", "n_clusters"]
+DIFF_COLS_V2 = ["hypothesis", "mode", "model_a", "model_b", "n_tasks", "n_clusters", "diff", "ci_lo", "ci_hi",
+                "ci_excludes_0", "p_value", "p_holm", "boot_ci_lo", "boot_ci_hi", "boot_p_value"]
+
+
+def clustered_paired(records: list[dict], clusters: dict[str, str], h5=report.DEFAULT_H5) -> list[dict]:
+    """report.paired_diffs rows re-estimated with slot-cluster t-intervals and p-values (Holm re-applied
+    within each mode over the non-H5 model pairs); the task-bootstrap numbers stay as boot_* columns."""
+    rows = report.paired_diffs(records, h5=h5)
+    out = []
+    for r in rows:
+        if r["mode"] == "loadtest-oneshot":
+            a = report.task_means(records, r["model_a"], "loadtest", "score")
+            b = report.task_means(records, r["model_b"], "oneshot", "score")
+        else:
+            ma = "n/a" if r["model_a"].startswith("baseline:") else r["mode"]
+            mb = "n/a" if r["model_b"].startswith("baseline:") else r["mode"]
+            a = report.task_means(records, r["model_a"], ma, "score")
+            b = report.task_means(records, r["model_b"], mb, "score")
+        d = paired_diff_dict(a, b)
+        m, lo, hi, p, g = _cluster_t(d, clusters)
+        out.append(dict(r, n_clusters=g, diff=m, ci_lo=lo, ci_hi=hi, ci_excludes_0=bool(lo > 0 or hi < 0),
+                        p_value=p, boot_ci_lo=r["ci_lo"], boot_ci_hi=r["ci_hi"], boot_p_value=r["p_value"]))
+    for mode in {r["mode"] for r in out if r["hypothesis"] == "pairs"}:
+        grp = [r for r in out if r["hypothesis"] == "pairs" and r["mode"] == mode and not math.isnan(r["p_value"])]
+        for r, adj in zip(grp, report.holm([r["p_value"] for r in grp])):
+            r["p_holm"] = adj
+    return out
 
 
 # ------------------------------------------------------------------ output
@@ -272,13 +772,22 @@ def _write(path: Path, cols: list[str], rows: list[dict]):
             w.writerow([_fmt(r.get(c)) for c in cols])
 
 
+def _subset(records, base, srows, sens, keep: set[str]):
+    return ([r for r in records if r["task_id"] in keep], [r for r in base if r["task_id"] in keep],
+            [r for r in srows if r["task_id"] in keep], None if sens is None else [r for r in sens if r["task_id"] in keep])
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("logs", nargs="+")
     ap.add_argument("--tasks", default="data/v2/tasks.jsonl")
-    ap.add_argument("--baselines", default="results/v2/search_baselines.csv")
+    ap.add_argument("--baselines", default=None, help="search-baseline CSV (optional; no baseline rows if omitted)")
     ap.add_argument("--out", default="results/v2")
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--slots", default=None, help="data/v2/generation_log.jsonl: slot clusters (default: every task its own cluster)")
+    ap.add_argument("--sens-pertask", default=None, help="per-task sensitivity CSV written by sensitivity.py (pertask*.csv), for V2")
+    ap.add_argument("--prices", default=None, help='JSON {model: {"input_per_mtok": x, "output_per_mtok": y}}; dollars only if given')
+    ap.add_argument("--reps", type=int, default=report.N_BOOT, help="bootstrap replicates (V1 CI, max-T, rank intervals)")
     a = ap.parse_args(argv)
     if a.workers > slack.MAX_WORKERS:
         ap.error(f"at most {slack.MAX_WORKERS} workers (shared machine)")
@@ -286,35 +795,70 @@ def main(argv=None) -> int:
 
     tasks = {t.task_id: t for t in (TaskSpec.model_validate_json(ln)
                                     for ln in Path(a.tasks).read_text().splitlines() if ln.strip())}
+    if a.slots:
+        from capacitybench import slots as S  # Task 10; only needed when clustering by slot
+
+        sl = S.load_slots(a.slots)
+        clusters = {t: S.cluster_of(t, sl) for t in tasks}
+    else:
+        clusters = {t: t for t in tasks}
     records = []
     for d in a.logs:
         records += load_samples(d)
     records = [r for r in records if r["task_id"] in tasks]
-    with open(a.baselines, newline="") as f:
-        brows = [r for r in csv.DictReader(f) if r["task_id"] in tasks]
+    brows: list[dict] = []
+    if a.baselines:
+        with open(a.baselines, newline="") as f:
+            brows = filter_baseline_delta([r for r in csv.DictReader(f) if r["task_id"] in tasks], _delta_star())
     base = baseline_records(brows)
+    sens = None
+    if a.sens_pertask and Path(a.sens_pertask).exists():
+        with open(a.sens_pertask, newline="") as f:
+            sens = [r for r in csv.DictReader(f) if r["task_id"] in tasks]
+    prices = json.loads(Path(a.prices).read_text()) if a.prices else None
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
 
-    rows = report.summarize(records, base)
-    _write(out / "summary.csv", report.SUMMARY_COLUMNS, rows)
-    diffs = report.paired_diffs(records + base, h5=report.DEFAULT_H5)
-    _write(out / "paired_diffs.csv", report.DIFF_COLUMNS, diffs)
-    _write(out / "baselines.csv", ["baseline", "n_tasks", "mean_score", "ci_lo", "ci_hi"], baseline_summary(brows))
-    hr = headroom_rows(records)
-    _write(out / "headroom.csv", ["model", "oneshot", "loadtest", "gain", "headroom_gain"], hr)
-    stab = stability_rows(records)
-    _write(out / "stability.csv", ["mode", "k", "stability"], stab)
+    rows = clustered_summary(report.summarize(records, base), records + base, clusters)
+    _write(out / "summary.csv", SUMMARY_COLS_V2, rows)
+    _write(out / "paired_diffs.csv", DIFF_COLS_V2, clustered_paired(records + base, clusters))
+    _write(out / "baselines.csv", ["baseline", "n_tasks", "n_clusters", "mean_score", "ci_lo", "ci_hi", "boot_ci_lo", "boot_ci_hi"],
+           baseline_summary(brows, clusters))
+    _write(out / "headroom.csv", ["model", "oneshot", "loadtest", "gain", "headroom_gain", "n_tasks"], headroom_rows(records))
+    _write(out / "stability.csv", ["mode", "k", "stability"], stability_rows(records))
     _write(out / "dev_percentile.csv", ["model", "mode", "task_id", "epoch", "passed", "dev_percentile"],
            dev_percentile_rows(records + base, tasks))
     srows = slack.slack_rows(records, tasks, a.workers)
     _write(out / "slack.csv", slack.COLS, srows)
+    _write(out / "tokens.csv", ["model", "mode", "n_samples", "input_tokens", "output_tokens", "reasoning_tokens",
+                                "cache_read_tokens", "cache_write_tokens", "mean_input_per_sample", "mean_output_per_sample", "cost_usd"], load_token_rows(a.logs, prices))
 
-    L = ["# CapacityBench v2 report (verdict lines are named placeholders; wording finalized later)", ""]
+    weak = {t.task_id for t in tasks.values() if t.oracle is not None and t.oracle.heldout_passes < 4}
+    subsets = [("all", set(tasks))]
+    if weak:
+        subsets.append(("without_weak_oracle", set(tasks) - weak))
+    L = ["# CapacityBench v2 report (verdict lines are named placeholders; wording finalized later)",
+         f"Inference unit: slot cluster ({len(set(clusters.values()))} clusters over {len(tasks)} tasks); "
+         "primary intervals are t-intervals over cluster means, task-bootstrap intervals are secondary.", ""]
     for r in rows:
         L.append(f"{r['model']} / {r['mode']}: n={r['n']} score={_fmt(r['mean_score'])} "
                  f"[{_fmt(r['score_ci_lo'])}, {_fmt(r['score_ci_hi'])}] pass={_fmt(r['pass_rate'])}")
-    L += [""] + verdict_lines(records, srows, stab, base)
+    metrics, ranking, maxt, strata = [], [], [], []
+    for name, keep in subsets:
+        rec, bs, sr, se = _subset(records, base, srows, sens, keep)
+        h = build_headlines(rec, bs, sr, clusters, se, v1_reps=a.reps, maxt_reps=a.reps)
+        L += ["", f"## Headlines: {name} ({len(keep)} tasks)" + ("" if name == "all" else
+              f"; excluded {len(weak)} tasks whose oracle passes < 4 of 5 held-out traces: {', '.join(sorted(weak))}")] + h["lines"]
+        metrics += metric_rows(rec, clusters, name)
+        ranking += [dict(subset=name, **r) for r in h.get("ranking", [])]
+        maxt += [dict(subset=name, **r) for r in h.get("maxt", [])]
+        strata += [dict(subset=name, **r) for r in h.get("v1_strata", [])]
+    if not weak:
+        L += ["", "Every task's oracle passes >= 4 of 5 held-out traces: the without-weak-oracle headlines equal the full ones."]
+    _write(out / "metrics.csv", ["subset", "model", "mode", "metric", "n_tasks", "n_clusters", "value", "ci_lo", "ci_hi"], metrics)
+    _write(out / "ranking.csv", ["subset", "mode", "model", "mean_score", "rank", "rank_lo", "rank_hi", "n_clusters"], ranking)
+    _write(out / "maxt.csv", ["subset", "arm", "mode", "model", "n_clusters", "diff", "ci_lo", "ci_hi", "crit", "single_lo", "single_hi"], maxt)
+    _write(out / "v1_strata.csv", ["subset", "stratum", "n", "rho"], strata)
     (out / "report_output.txt").write_text("\n".join(L) + "\n")
     print("\n".join(L))
     return 0
