@@ -236,3 +236,60 @@ Off-template counts by scenario (of 32 each):
 |---|---|---|
 | M-E scaledown (plan table: gap/trough upper × 0.7, one more burst) | `gap_s` (5, 140), `trough_s` (5, 140), `burst_n` (3, 5) | `gap_s` (5, 98), `trough_s` (5, 98), `burst_n` (3, 6) |
 | M-F T4 share (plan table: spot_frac +0.15) | `spot_frac` 0.5 | 0.65 |
+
+**Result.** `dev5` (seed 1005, fingerprint `31b5ad1de9a0`, head `9770475`). Wall 1240 s, 432 attempts: 417 rejected at the screen, 8 at validation, 1 at oracle, 6 at baselines. 96/96 slots were filled, with 10 substitutions.
+
+| R5 metric | value | threshold | verdict |
+|---|---|---|---|
+| template_probe mean | 0.735 (pass 0.802) | ≤ 0.60 | FAIL |
+| fixed template mean | 0.324 | ≤ 0.30 | FAIL |
+| wait_ms ≠ 0 | 0.260 | ≥ 0.25 | PASS |
+| buffer_containers ≠ 0 | 0.125 | ≥ 0.25 | FAIL |
+| max_containers ≠ 4 | 0.229 | ≥ 0.25 | FAIL |
+| scaledown_window_s ≠ 10 | 0.0625 | ≥ 0.25 | FAIL |
+| GPU T4 / L4 / A100 | 0.125 / 0.531 / 0.344 | ≥ 0.15 each | FAIL (T4) |
+| distinct oracle configs | 49 | ≥ 40 | PASS |
+| generate --check | 0 | 0 | PASS |
+
+template_probe mean by stratum:
+- scenario: burst 0.657, diurnal 0.789, steady 0.758;
+- profile: embed-large 0.520, embed-small 0.853, rerank-large 0.865, rerank-xl 0.701;
+- tightness: 0.6 0.744, 0.8 0.781, 1.0 0.763, 1.5 0.652.
+
+Off-template counts by scenario (of 32 each):
+
+| scenario | wait | buffer | max | scaledown | T4 |
+|---|---|---|---|---|---|
+| steady | 5 | 7 | 8 | 0 | 3 |
+| diurnal | 3 | 3 | 6 | 1 | 4 |
+| burst | 17 | 2 | 8 | 5 | 5 |
+
+**Reading.**
+- Scaledown ≠ 10 was the targeted metric in rounds 4 and 5. It went 0.073 → 0.0625 → 0.0625: down, then flat.
+- All plan-table scaledown levers are now used up: gaps and troughs shortened twice (10–200 → 5–140 → 5–98), the lower bound at 5, and two extra bursts.
+- T4 rose (0.094 → 0.125) but stays below 0.15.
+- Buffer fell back to 0.125. It swings between 0.125 and 0.240 from round to round, which suggests the draw noise on a 96-task set is about ±0.05 to ±0.1 on these shares.
+
+## Stopped: BLOCKED after round 5
+
+No round reached all_pass. Tuning stops here, without a sixth round, for two reasons:
+
+1. **Stop rule: a fix needs more than the generator's levers.** Scaledown ≠ 10 has stayed at 0.06–0.11 through every lever the plan lists. The cause is structural (round 4 reading):
+   - cold starts are 12–27 s on every profile (embed-small's are measured);
+   - the horizon is 300 s;
+   - p95 is pooled over every request of a task.
+   
+   So a cold first burst makes the p95 target at least the cold-start time, and at that target, cold-starting every burst (scaledown 10) passes more cheaply than a long window. A long window is necessary only when the first burst's cold part is under 5% of the requests, which needs 240–540 s of burst time.
+
+   Each remaining fix is a design change, not a tuning lever:
+   - a longer horizon per v2 task (`TrafficSpec.horizon_s`; roughly doubles simulation time);
+   - shorter synthetic cold starts;
+   - measuring p95 after the first burst;
+   - lowering the R5 scaledown threshold.
+   
+   None of these is a Task 6 tuning lever, and R5 may not be loosened here.
+2. **Stop rule, in substance: the targeted metric moved wrong or not at all in 2 consecutive rounds.** Round 4 moved it the wrong way. Round 5 left it unchanged with the last table lever, and the reason is the one above.
+
+Best round by template_probe: `dev5` (0.735, 3 of 11 metrics passing: wait, distinct, check). Best by passing metrics: `dev1` (wait and distinct pass, 4 of 11 with check; template_probe 0.869). The table of every round is in `rounds.jsonl` and in the lane report.
+
+Not frozen: `V2B_SEED` is not set, and Tasks 7 (scored draw) and 8 (baselines and oracle verification) are not started, since both need a frozen generator.
