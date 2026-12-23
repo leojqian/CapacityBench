@@ -1,7 +1,9 @@
 """Prompt-variant comparison (docs/v2/preregistration.md section 6.2). No LLM; reads Inspect logs only.
 
-The subset is the 24 tasks with replicate index 0, `(slot_index - 200) // 24 == 0` in their accepted
-generation-log row: one task per slot cluster. Per variant V in --variant-logs and per (model, mode) present and
+The subset is 24 replicate-0 tasks chosen by the balanced rule of section 6.2 (`v2_report.subset_ids_v2`): order
+the 12 (traffic shape, profile) pairs lexicographically and keep tightness {0.6, 1.0} for an even pair index,
+{0.8, 1.5} for an odd one. Cell and replicate come from the accepted generation-log row: cell
+`(slot_index - 400) % 48`, replicate `(slot_index - 400) // 48`. One task per cell, so 24 distinct clusters. Per variant V in --variant-logs and per (model, mode) present and
 admitted in both the variant-0 logs and the variant-V logs:
   - variant_diffs.csv: variant-V minus variant-0 mean score over the subset (epochs averaged within each task),
     with a slot-cluster t interval (24 clusters of one task; `v2_report.paired_diff_dict`, `cluster_t_ci`);
@@ -40,7 +42,7 @@ report = V.report
 
 
 def subset_ids(generation_log) -> list[str]:
-    """Accepted tasks with replicate index 0, sorted by cluster (v2_report.subset_ids_v2)."""
+    """The 24-task balanced replicate-0 subset, in cell order (v2_report.subset_ids_v2)."""
     return V.subset_ids_v2(generation_log)
 
 
@@ -108,13 +110,18 @@ def main(argv=None) -> int:
         if not sep or not k.isdigit() or int(k) == 0:
             ap.error(f"--variant-logs takes V=DIR with V >= 1, got {s!r}")
         spec[int(k)] = d
+    from capacitybench import generate_v2 as g2
     from capacitybench import slots as S
 
-    ids = subset_ids(a.slots)
-    sl = S.load_slots(a.slots)
+    try:
+        ids = subset_ids(a.slots)
+        sl = S.load_slots(a.slots, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS)  # the v2b cell map (section 6.2)
+    except ValueError as e:  # a log from another design, or not exactly 24 subset tasks
+        raise SystemExit(f"refusing --slots: {e}")
     clusters = {t: S.cluster_of(t, sl) for t in ids}
     if len(ids) != 24 or len(set(clusters.values())) != 24:
-        raise SystemExit(f"the variant subset must be 24 tasks in 24 clusters; found {len(ids)}")
+        raise SystemExit(f"the variant subset must be 24 tasks in 24 clusters (section 6.2 rule); found {len(ids)} "
+                         f"tasks in {len(set(clusters.values()))} clusters")
     allow = set(a.allow_extra_log)
     models = V.load_models_file(a.models_file)
     base, adm = _load(a.base_logs, 0, a.tasks, allow, ids, a.epochs, models)
