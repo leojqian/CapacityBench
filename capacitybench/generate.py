@@ -104,8 +104,11 @@ def _trace_ok(task: TaskSpec, r: SimResult) -> bool:
 
 # ---------------------------------------------------------------- ids, seeds, hashes, io
 
-def make_task_id(scenario: str, profile: str, tightness: float, attempt: int, reserve_k: int | None = None) -> str:
+def make_task_id(scenario: str, profile: str, tightness: float, attempt: int, reserve_k: int | None = None,
+                 replicate: int | None = None) -> str:
     base = f"{scenario}-{profile}-t{tightness}"
+    if replicate is not None:
+        return f"{base}-k{replicate}-a{attempt}"
     return f"{base}-a{attempt}" if reserve_k is None else f"{base}-r{reserve_k}-a{attempt}"
 
 
@@ -378,10 +381,13 @@ class Slot:
     profile: str
     tightness: float  # the slot's own tightness; attempts may move looser
     reserve_k: int | None = None
+    replicate: int | None = None  # v2: replicate k of a v1 slot combination
 
     @property
     def name(self) -> str:
         base = f"{self.scenario}-{self.profile}-t{self.tightness}"
+        if self.replicate is not None:
+            base = f"{base}-k{self.replicate}"
         return base if self.reserve_k is None else f"{base}-r{self.reserve_k}"
 
     @property
@@ -396,7 +402,8 @@ class Slot:
         return self.levels[a // MAX_ATTEMPTS]
 
     def task_id(self, a: int) -> str:
-        return make_task_id(self.scenario, self.profile, self.attempt_tightness(a), a, self.reserve_k)
+        return make_task_id(self.scenario, self.profile, self.attempt_tightness(a), a, self.reserve_k,
+                            self.replicate)
 
 
 def main_slots(n: int = 24) -> list[Slot]:
@@ -404,6 +411,13 @@ def main_slots(n: int = 24) -> list[Slot]:
     if not 1 <= n <= len(combos):
         raise ValueError(f"n must be in 1..{len(combos)}")
     return [Slot(i, sc, pr, t) for i, (t, sc, pr) in enumerate(combos)][:n]
+
+
+def main_slots_v2(replicates: int = 4) -> list[Slot]:
+    """v2: `replicates` copies of the 24 v1 slot combinations; indices 200+ are disjoint from v1."""
+    base = main_slots(24)
+    return [Slot(200 + k * len(base) + j, b.scenario, b.profile, b.tightness, replicate=k)
+            for k in range(replicates) for j, b in enumerate(base)]
 
 
 def reserve_slots() -> list[Slot]:
@@ -697,6 +711,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default="data/tasks.jsonl")
     ap.add_argument("--reserve-out", default="data/reserve.jsonl")
     ap.add_argument("--no-reserve", action="store_true", help="skip the 8 reserve tasks")
+    ap.add_argument("--replicates", type=int, default=None,
+                    help="v2: K replicates of the 24 v1 slot combinations (implies --no-reserve)")
     ap.add_argument("--workers", type=int, default=None, help="default os.cpu_count()")
     ap.add_argument("--log", default=None, help="per-attempt JSONL log")
     ap.add_argument("--force", action="store_true",
@@ -710,6 +726,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.oracle_answers:
             write_oracle_answers(read_jsonl(args.check), args.oracle_answers)
         return rc
+    if args.replicates is not None:
+        args.no_reserve = True
     reserves = [] if args.no_reserve else reserve_slots()
     if not args.force:
         for f in [args.out] + ([] if args.no_reserve else [args.reserve_out]):
@@ -718,7 +736,8 @@ def main(argv: list[str] | None = None) -> int:
                       f"by its sha256 and `--check`, never by regenerating it. Pass --force only to "
                       f"deliberately replace the file.", file=sys.stderr)
                 return 2
-    summary = generate(main_slots(args.n), reserves, seed=args.seed, out=args.out,
+    slots = main_slots_v2(args.replicates) if args.replicates is not None else main_slots(args.n)
+    summary = generate(slots, reserves, seed=args.seed, out=args.out,
                        reserve_out=args.reserve_out, workers=args.workers, log_path=args.log)
     print(f"done in {summary['wall_s']} s: {summary['main']} main tasks, {summary['reserve']} reserve tasks",
           file=sys.stderr)
