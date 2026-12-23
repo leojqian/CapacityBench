@@ -82,3 +82,18 @@ def test_a_retried_model_error_stands_and_a_retried_infra_error_does_not():
     assert ra["error"] == "error:context_length" and ra["retried_errors"] == ["error:APIConnectionError", "error:context_length"]
     assert not rb["errored"] and rb["score"] == 0.8 and rb["retried_errors"] == ["error:APIConnectionError"]
     assert rc["retried_errors"] == []
+
+
+def test_a_model_error_stands_when_the_final_retry_errors_with_an_infra_cause():
+    ctx = NS(message="BadRequestError: This model's maximum context length is 65536 tokens", traceback="")
+    s = _sample(1, 0.0, None, errored=True)
+    s.error = NS(message="TimeoutError: request timed out", traceback="")
+    s.error_retries = [ctx]
+    lg = NS(eval=NS(model="m", task_args={"mode": "oneshot"}, created="x"), samples=[s])
+    (r,) = L.samples_from_logs([lg])
+    assert r["errored"] and r["error"] == "error:context_length" and r["score"] == 0.0
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
+    import v2_report
+    (row,) = v2_report.admission_rows([dict(r, task_id="t1", epoch=1)], ["t1"], 1)
+    assert row["n_infra_errors"] == 0 and row["n_model_errors"] == 1 and row["admitted"]
