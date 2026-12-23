@@ -4,6 +4,7 @@
 #   MODELS_FILTER=<regex on the model string>   MODELS_FILE=models.txt   LOG_DIR=logs
 #   MAX_SAMPLES=64 (tools are local CPU)         MAX_CONNECTIONS=16
 #   TASKS=data/tasks.jsonl (task file, passed to inspect as -T tasks_path=$TASKS)
+#   TASK_FILE=capacitybench/inspect_task.py (Inspect task file; v2 uses capacitybench/inspect_task_v2.py)
 # models.txt: "<inspect model string> <generation flags>"; '#' lines and blanks ignored.
 set -u
 cd "$(dirname "$0")/.."
@@ -14,6 +15,7 @@ EPOCHS="${EPOCHS:-3}"
 MAX_SAMPLES="${MAX_SAMPLES:-64}"
 MAX_CONNECTIONS="${MAX_CONNECTIONS:-16}"
 TASKS="${TASKS:-data/tasks.jsonl}"
+TASK_FILE="${TASK_FILE:-capacitybench/inspect_task.py}"
 mkdir -p "$LOG_DIR"
 if [ ! -r "$MODELS_FILE" ]; then
   echo "[run_all] cannot read MODELS_FILE=$MODELS_FILE" >&2
@@ -25,7 +27,7 @@ run_model() {
   local mode
   for mode in oneshot loadtest; do
     echo "[run_all] start $model $mode"
-    inspect eval capacitybench/inspect_task.py -T "mode=$mode" -T "tasks_path=$TASKS" --model "$model" "$@" \
+    inspect eval "$TASK_FILE" -T "mode=$mode" -T "tasks_path=$TASKS" --model "$model" "$@" \
       --epochs "$EPOCHS" --log-dir "$LOG_DIR" \
       --max-samples "$MAX_SAMPLES" --max-connections "$MAX_CONNECTIONS" \
       --no-fail-on-error ${LIMIT:+--limit "$LIMIT"} || return 1
