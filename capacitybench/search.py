@@ -12,9 +12,9 @@ from pathlib import Path
 
 import numpy as np
 
-from capacitybench.generate import heuristic_config, random_configs, read_jsonl
+from capacitybench.generate import fastest_gpu, heuristic_config, random_configs, read_jsonl
 from capacitybench.grade import grade
-from capacitybench.schema import KNOBS, Config, GradeResult, SimResult, TaskSpec, derive_seed
+from capacitybench.schema import KNOBS, Config, GradeResult, SimResult, TaskSpec, derive_seed, interp_latency
 from capacitybench.sim import meets, simulate
 from capacitybench.slots import load_slots
 from capacitybench.traffic import arrivals
@@ -255,6 +255,52 @@ def plan_probe_search(task, probe: Probe, budget: int, margin: float) -> History
     return [(c, probe(c)) for c in pick]
 
 
+def _largest_batch(task: TaskSpec, gpu: str) -> int:
+    return max(b for b in task.space.max_batch_size if b <= task.gpus[gpu].max_batch)
+
+
+def template_gpus(task: TaskSpec) -> tuple[str, ...]:
+    """Registered GPU rule of `template_probe` (prompt facts only): the fastest GPU (lowest batch-32
+    latency, `generate.fastest_gpu`), then among the others the lowest price_per_s * latency(b*) / b*,
+    b* = the largest grid batch the GPU allows (ties: space order). Length min(2, n_gpus)."""
+    first = fastest_gpu(task)
+    rest = [g for g in task.space.gpus if g in task.gpus and g != first]
+    if not rest:
+        return (first,)
+
+    def per_request(g: str) -> float:
+        b = _largest_batch(task, g)
+        return task.gpus[g].price_per_s * interp_latency(task.gpus[g], b) / b
+
+    return (first, min(rest, key=per_request))
+
+
+def template_config(task: TaskSpec, gpu: str, min_containers: int) -> Config:
+    """The cost-minimal template: largest allowed grid batch, smallest wait, buffer and scaledown,
+    and the smallest max_containers >= min_containers."""
+    sp = task.space
+    return Config(gpu=gpu, max_batch_size=_largest_batch(task, gpu), wait_ms=min(sp.wait_ms),
+                  min_containers=min_containers, buffer_containers=min(sp.buffer_containers),
+                  max_containers=min(v for v in sp.max_containers if v >= min_containers),
+                  scaledown_window_s=min(sp.scaledown_window_s))
+
+
+def template_probe_search(task, probe: Probe, budget: int = 8, rng=None) -> History:
+    """Red-team B1's 8-probe rule: `template_gpus` x min_containers ascending (GPU 1 first), each as
+    `template_config`, truncated to `budget`. Deterministic; `rng` is unused."""
+    cfgs = [template_config(task, g, m) for g in template_gpus(task) for m in sorted(task.space.min_containers)]
+    return [(c, probe(c)) for c in cfgs[:budget]]
+
+
+FIXED_TEMPLATE: dict = dict(gpu="A100-40GB", max_batch_size=32, wait_ms=0, min_containers=1, buffer_containers=0,
+                            max_containers=4, scaledown_window_s=10)
+
+
+def fixed_template_config(task: TaskSpec) -> Config:
+    """The single fixed v1-modal config, a oneshot reference beside V4 (the same on every task)."""
+    return Config(**FIXED_TEMPLATE)
+
+
 # tuned on v1 only (results/v2/calibration_v1.md, pass 2; at margin 1.1 all four deltas tie, the rule
 # takes the smallest), frozen before any v2 model run
 DELTA_STAR = 0.0
@@ -297,9 +343,11 @@ def run_task(task: TaskSpec, budget: int = 8, reps: int = 10, others: Sequence[T
     rows.append(_row(task, "dev_exhaustive", 0, dev_exhaustive(task, probe)))
     from capacitybench import analytic  # late import: analytic imports this module
     add("plan_probe", 0, plan_probe_search(task, probe, budget, analytic.PLANNER_MARGIN))
+    add("template_probe", 0, template_probe_search(task, probe, budget))
     guesses = [("queueing", analytic.queueing_planner(task)),
                ("queueing_v2", analytic.queueing_planner_v2(task, analytic.PLANNER_MARGIN)),
-               ("constant", analytic.constant_guess(task, others, slots))]
+               ("constant", analytic.constant_guess(task, others, slots)),
+               ("fixed_template", fixed_template_config(task))]
     sib = analytic.sibling_guess(task, others, slots) if slots is not None else None
     if sib is not None:
         guesses.append(("sibling", sib))
