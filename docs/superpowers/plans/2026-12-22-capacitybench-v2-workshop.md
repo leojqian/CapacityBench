@@ -29,7 +29,7 @@
 - **Seeds for baselines:** stochastic baselines use `np.random.default_rng(derive_seed(task_id, f"search:{name}", rep))` for `rep in range(10)`.
 - **v2 task set:** 96 main tasks, which is 4 replicates × the 24 v1 slot combinations. There are no reserves. Generator seed `--seed 1`. Output goes to `data/v2/tasks.jsonl`.
 - **v2 model set:**
-  - The 4 frozen models plus Sonnet 5.5, gpt-oss-120b and DeepSeek-V4.1-Flash-1214 (7 models). The first six use the same generation flags as `models.txt` and `models_extra.txt`; DeepSeek's are in `models_v2.txt`.
+  - The 4 frozen models plus Sonnet 5.5, gpt-oss-120b and DeepSeek-V4.1-Flash-1214 (7 models). Every generation flag is in `models_v2.txt`, with its source. Pre-tag fixes (2026-12-23) changed them from v1's: Claude effort at each model's documented default (medium for Opus and Haiku, high for Sonnet), Qwen3-30B-A3B-Instruct-2507-FP8 (non-thinking) at its generation_config sampling (0.7 / 0.8 / top_k 20), and 16,000 output tokens and a 65,536-token context for every open-weight model (prereg Deviations).
   - Ruling: DeepSeek-V4.1-Flash-1214 was added on 2026-12-23, before the `frozen-v2` tag and after the Claude-only pilot, as a larger open-weight model; no v2 score informed the choice.
   - 3 epochs.
   - Both modes, `oneshot` and `loadtest`.

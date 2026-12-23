@@ -1,7 +1,7 @@
 # CapacityBench v2 models — frozen with data/v2/tasks.jsonl at tag frozen-v2.
 # One model per line: <Inspect model string> <generation flags passed to `inspect eval`>.
-# The four lines of models.txt, the Sonnet 5.5 and gpt-oss-120b lines of models_extra.txt, and DeepSeek-V4.1-Flash-1214
-# (7 models).
+# The four models of models.txt, the Sonnet 5.5 and gpt-oss-120b models of models_extra.txt, and DeepSeek-V4.1-Flash-1214
+# (7 models). Their flags differ from v1's as described below.
 #
 # H5 pair, named before the freeze (A - B is the reported difference):
 # H5: anthropic/claude-opus-5-5 vs anthropic/claude-haiku-5-5
@@ -11,38 +11,45 @@
 # v1 (models.txt) passed only --max-tokens; every other setting was a provider default. The v1 logs'
 # recorded generate config shows temperature, top_p and reasoning_effort all unset.
 #
-# Anthropic (Opus, Haiku, Sonnet), identical flags: --max-tokens 16000 (as v1), --temperature 1.0 and
-# --reasoning-effort high. The v1 logs show these models thinking by default (reasoning blocks and
-# reasoning tokens in the usage), so v1 ran with the API's default adaptive thinking; high is that
-# default effort, now stated. Anthropic requires temperature 1 while thinking is on, so 1.0 is the
-# only valid explicit value and equals v1's effective one. No --reasoning-tokens: Inspect documents it
-# as a fixed thinking budget, which the adaptive-thinking Claude 5 models do not take, and the budget
-# must also stay under max_tokens.
+# Anthropic (Opus, Haiku, Sonnet): --max-tokens 16000 (as v1) and --temperature 1.0. --reasoning-effort is each
+# model's documented default effort, so v2 runs at the effort v1 ran at (v1 left it unset): medium for Opus 5.5
+# and Haiku 5.5, high for Sonnet 5.5. Anthropic's docs (checked 2026-12-23) give those defaults and say that
+# setting the effort to the model's default behaves exactly as omitting it. The Claude pilot ran all three at
+# high, which raised Haiku's thinking tokens to 16k-44k per sample against about 5.5-6k in v1 (Deviations,
+# docs/v2/preregistration.md). The v1 logs show these models thinking by default (reasoning blocks and
+# reasoning tokens in the usage). With thinking on, Inspect does not send temperature to Anthropic (the pilot
+# showed it), so the API default of 1.0 applies: the log's generate config records the flag's 1.0, the request
+# carries none. No --reasoning-tokens: Inspect documents it as a fixed thinking budget, which the
+# adaptive-thinking Claude 5 models do not take, and the budget must also stay under max_tokens.
 #
-# gpt-oss-20b and gpt-oss-120b, identical flags: --max-tokens 8192 (as v1; at least 4096 or content
-# can come back empty), --temperature 1.0 and --reasoning-effort medium. Both are served by vLLM, which
-# forwards reasoning_effort to the gpt-oss chat template; medium is that template's default, so it keeps
-# v1's behaviour. 1.0 is the temperature in the model's published generation_config, which vLLM applies
-# when a request sets none.
+# Open-weight models (gpt-oss-20b, Qwen, gpt-oss-120b, DeepSeek): --max-tokens 16000, the Claude budget, and every
+# vLLM app serves --max-model-len 65536 (modal_serving/), so no open-weight model gets a larger budget than
+# another. v1 gave gpt-oss-20b, Qwen and gpt-oss-120b 8192 tokens and 32768 of context; in the v1 logs at least
+# one generation stopped at max_tokens in 14 of 72 gpt-oss-20b oneshot samples, 2 of 72 loadtest, 3 of 72
+# gpt-oss-120b oneshot and 4 of 72 Qwen loadtest samples.
 #
-# qwen3-30b-a3b: --max-tokens 8192 (as v1), --temperature 0.6 and --top-p 0.95 (Qwen's published
-# sampling for its thinking mode, which is also the model's generation_config default that vLLM applied
-# in v1). No --reasoning-effort: Qwen3 has no effort levels, and the v1 server returned no separate
-# reasoning field (no reasoning blocks in the v1 logs), so the flag has nothing to act on. Its thinking
-# mode stays the chat template's default (on), the same as v1; Inspect has no flag for it.
+# gpt-oss-20b and gpt-oss-120b, identical flags: --temperature 1.0 and --reasoning-effort medium. Both are served
+# by vLLM, which forwards reasoning_effort to the gpt-oss chat template; medium is that template's default, so it
+# keeps v1's behaviour. The pinned generation_config.json sets no temperature, so v1 ran at vLLM's default of 1.0.
+#
+# qwen3-30b-a3b is the served name of Qwen/Qwen3-30B-A3B-Instruct-2507-FP8 (non-thinking): that checkpoint supports
+# only non-thinking mode. --temperature 0.7, --top-p 0.8 and top_k 20 are its pinned generation_config.json, which
+# vLLM applied in v1 when the request set none. Inspect's openai-api provider does not send --top-k, so top_k
+# goes in --extra-body (written without spaces: run_all.sh splits each line on whitespace). No --reasoning-effort:
+# the model has no effort levels or thinking mode for it to act on.
 #
 # deepseek-v4.1-flash (deepseek-ai/DeepSeek-V4.1-Flash-1214, MIT; added 2026-12-23 before the frozen-v2 tag,
 # after the Claude-only pilot): --temperature 1.0 and --top-p 1.0 are the sampling the 1214 model card
 # recommends. --reasoning-effort high is forwarded by vLLM as the top-level OpenAI reasoning_effort, which the
 # recipe maps to effort 50, the same as the chat template's default when it is unset, so the flag states the
-# default. --max-tokens 16000 matches the Claude lines rather than 8192, because this is a thinking model and the
-# card recommends very large outputs (256K or more), which is infeasible here. Served by vLLM on Modal
+# default. --max-tokens 16000 is the common budget above; the card recommends very large outputs (256K or more)
+# for this thinking model, which is infeasible here. Served by vLLM on Modal
 # (modal_serving/vllm_app_deepseek.py), so Inspect reads CBDEEPSEEK_BASE_URL and CBDEEPSEEK_API_KEY.
 #
-anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high
-anthropic/claude-haiku-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high
-openai-api/cbgptoss/gpt-oss-20b --max-tokens 8192 --temperature 1.0 --reasoning-effort medium
-openai-api/cbqwen/qwen3-30b-a3b --max-tokens 8192 --temperature 0.6 --top-p 0.95
+anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
+anthropic/claude-haiku-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
+openai-api/cbgptoss/gpt-oss-20b --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
+openai-api/cbqwen/qwen3-30b-a3b --max-tokens 16000 --temperature 0.7 --top-p 0.8 --extra-body {"top_k":20}
 anthropic/claude-sonnet-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high
-openai-api/cbgptoss120/gpt-oss-120b --max-tokens 8192 --temperature 1.0 --reasoning-effort medium
+openai-api/cbgptoss120/gpt-oss-120b --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
 openai-api/cbdeepseek/deepseek-v4.1-flash --max-tokens 16000 --temperature 1.0 --top-p 1.0 --reasoning-effort high

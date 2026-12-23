@@ -73,7 +73,7 @@ class _Base:
             "--served-model-name", self.SHORT,
             "--host", "0.0.0.0", "--port", str(VLLM_PORT),
             "--api-key", key,
-            "--max-model-len", "32768",
+            "--max-model-len", "65536",  # v2: the same context for every open-weight model
             "--gpu-memory-utilization", "0.90",
             *extra,
         ]

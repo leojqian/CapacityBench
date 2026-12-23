@@ -77,7 +77,7 @@ class Flash:
             "--served-model-name", SHORT,
             "--host", "0.0.0.0", "--port", str(VLLM_PORT),
             "--api-key", key,
-            "--max-model-len", "65536",  # 16000 output + long loadtest conversations; KV has room (recipe: ~38 GiB/GPU)
+            "--max-model-len", "65536",  # v2: the same context for every open-weight model; KV has room (recipe: ~38 GiB/GPU)
             *EXTRA,
         ]
         print("starting:", " ".join("***" if c == key else c for c in cmd))
