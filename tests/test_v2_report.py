@@ -936,7 +936,9 @@ def test_v4_fixed_template_reference_is_descriptive_and_outside_the_family():
     out = v2.build_headlines(recs, base, [], clusters, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10)
     (ref,) = [x for x in out["lines"] if x.startswith("V4 reference (descriptive):")]
     assert ref.startswith(f"V4 reference (descriptive): {opus} oneshot - fixed_template: diff=")
-    block = out["lines"][out["lines"].index(next(x for x in out["lines"] if x.startswith("Confirmatory"))):]
+    lines = out["lines"]
+    start = lines.index(next(x for x in lines if x.startswith("Confirmatory")))
+    block = lines[start:lines.index(next(x for x in lines if x.startswith("Family 2")))]  # the V3-V5 family only
     assert sum("fixed_template" in x for x in block) == 0
     (v4,) = [x for x in block if x.startswith("  V4:")]
     m, *_ = v2._cluster_t(v2.paired_diff_dict(v2.report.task_means(recs, opus, "oneshot", "score"),
