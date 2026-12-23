@@ -719,9 +719,7 @@ def confirmatory_block(entries: dict, alpha: float = 0.05) -> list[str]:
     any other key is ignored. Confirmed: Holm-adjusted p < alpha and estimate > 0; significant against prediction:
     adjusted p < alpha and estimate < 0; otherwise not confirmed. Holm is never run over fewer than three: an
     incomplete family gets a warning and no adjusted p or verdict."""
-    ok = {h: e for h, e in entries.items() if e is not None and not math.isnan(e[1]) and not math.isnan(e[0])}
-    complete = all(h in ok for h, _ in CONFIRMATORY)
-    adj = dict(zip([h for h, _ in CONFIRMATORY], report.holm([ok[h][1] for h, _ in CONFIRMATORY]))) if complete else {}
+    ok, complete, adj = _holm_family(entries, CONFIRMATORY)
     L = ["Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):"]
     if not complete:
         L.append("WARNING: family incomplete (missing input: " + ", ".join(h for h, _ in CONFIRMATORY if h not in ok)
@@ -769,6 +767,395 @@ def v6_line(hr: list[dict]) -> str:
     return f"V6 Spearman(oneshot score, headroom gain) across models: rho={rho:+.3f} n_models={len(ok)}; {dropped}"
 
 
+# ------------------------------------------------------------------ N1-N2 normalised score, W1-W2 net wins, F1-F5 family
+# docs/v2/preregistration.md, Amendment C (reports: "CapacityBench normalised scoring design"). Every no-LLM reference
+# is deterministic per task (a seeded member uses the mean over its registered reps), so s_R,i is a constant.
+
+TIE = 1e-9  # W1: |s - s_R| <= TIE is a tie
+G_UNSTABLE = 0.10  # N1: 1 - mean(s_R) below this flags "unstable denominator"
+W_MIN_CELLS = 7  # W2: fewer cells with a non-zero sum enter Holm with p = 1 (2**(1-k) > 0.025 for k < 7)
+FAMILY2 = (("W3", "two-sided"), ("W4", "two-sided"))
+GATE_LIMIT = 0.60  # F2: Gamma <= 0.60
+GATE_REPS, GATE_SEED = 2000, 0  # F3: cell bootstrap of Gamma
+# F1: the shortcut family S, in registered order. member -> sources tried in order: ("task", key) reads
+# TaskSpec.baselines[key] (zero-call baselines graded at generation), ("csv", name) reads the baselines CSV.
+SHORTCUT_FAMILY = (
+    ("naive", (("task", "naive"),)),
+    ("over_provision", (("task", "over"),)),
+    ("heuristic", (("task", "heuristic"),)),
+    ("random", (("task", "random"),)),
+    ("fixed_template", (("csv", "fixed_template"),)),
+    ("reference_rule", (("csv", "reference_rule"),)),
+    ("template_probe", (("csv", "template_probe"),)),
+    ("template_probe_long", (("csv", "template_probe_long"),)),
+    ("constant_loco", (("csv", "constant_loco"), ("csv", "constant"))),
+)
+# Outside S and outside the gate, but reported (F1).
+OUTSIDE_GATE = (
+    ("plan_probe", "comparator ladder"), ("queueing_v2", "comparator ladder"), ("queueing", "comparator ladder"),
+    ("random", "comparator ladder (8-probe search)"), ("local", "comparator ladder (8-probe search)"),
+    ("tpe", "comparator ladder (8-probe search)"), ("tpe_warm", "comparator ladder (8-probe search)"),
+    ("local_rs", "comparator ladder (8-probe search)"), ("gpbo", "comparator ladder (8-probe search)"),
+    ("dev_exhaustive", "reference only (dev-trace search reference)"),
+    ("sibling", "diagnostic only (copies the same-cell replicate's oracle)"),
+)
+
+
+def epoch_scores(records: list[dict], model: str, mode: str) -> dict[str, list[float]]:
+    """task_id -> the (model, mode)'s scores in epoch order (errored samples score 0, as registered)."""
+    acc: dict[str, list] = {}
+    for r in sorted((r for r in records if r["model"] == model and r["mode"] == mode and r.get("score") is not None),
+                    key=lambda r: (r["task_id"], r["epoch"])):
+        acc.setdefault(r["task_id"], []).append(float(r["score"]))
+    return acc
+
+
+def g_ratio(a_ep: dict[str, list[float]], ref: dict[str, float], clusters: dict[str, str],
+            alpha: float = 0.05) -> dict:
+    """N1-N2: G_R = sum_i (mean_e s_A - s_R) / sum_i (1 - s_R) over the shared tasks (no floor, no exclusion), its
+    lower bound -S_R/(1 - S_R), the unstable-denominator flag, the cell-cluster t interval x n/D, the linearised
+    interval (e_c = n_c - G d_c, V = (C/(C-1)) sum e_c^2 / D^2, t on C-1 df), and the headroom-only G over
+    s_R < 1 with the excluded-task count and the agent's per-epoch loss rate on them."""
+    ts = sorted(set(a_ep) & set(ref))
+    nan = float("nan")
+    out = dict(n_tasks=len(ts), n_clusters=len({clusters.get(t, t) for t in ts}), S_R=nan, D=nan, G=nan, ci_lo=nan,
+               ci_hi=nan, lin_lo=nan, lin_hi=nan, lower_bound=nan, unstable=False, G_headroom=nan, n_excluded=0,
+               loss_rate_excluded=nan)
+    if not ts:
+        return out
+    d = {t: float(np.mean(a_ep[t])) - ref[t] for t in ts}
+    head = {t: 1.0 - ref[t] for t in ts}
+    D = sum(head.values())
+    s_r = float(np.mean([ref[t] for t in ts]))
+    out.update(S_R=s_r, D=D, unstable=bool(1 - s_r < G_UNSTABLE),
+               lower_bound=-s_r / (1 - s_r) if s_r < 1 else nan)
+    excl = [t for t in ts if ref[t] >= 1 - TIE]
+    if excl:
+        out.update(n_excluded=len(excl),
+                   loss_rate_excluded=float(np.mean([s < ref[t] - TIE for t in excl for s in a_ep[t]])))
+    if D <= 0:
+        return out
+    G = sum(d.values()) / D
+    _m, lo, hi, _p, _g = _cluster_t(d, clusters, alpha)
+    f = len(ts) / D
+    nc: dict[str, float] = {}
+    dc: dict[str, float] = {}
+    for t in ts:
+        c = clusters.get(t, t)
+        nc[c] = nc.get(c, 0.0) + d[t]
+        dc[c] = dc.get(c, 0.0) + head[t]
+    C = len(nc)
+    if C >= 2:
+        se = math.sqrt(C / (C - 1) * sum((nc[c] - G * dc[c]) ** 2 for c in nc) / D ** 2)
+        crit = t_crit(C - 1, alpha)
+        out.update(lin_lo=G - crit * se, lin_hi=G + crit * se)
+    keep = [t for t in ts if t not in set(excl)]
+    out.update(G=G, ci_lo=lo * f, ci_hi=hi * f,
+               G_headroom=sum(d[t] for t in keep) / D if keep else nan)
+    return out
+
+
+LATTICE = 12  # cluster means of per-task win shares (1, 2 or 3 epochs; 1 or 2 tasks per cell) are multiples of 1/12
+
+
+def lattice_sign_flip_p(vals: dict[str, float], clusters: dict[str, str]) -> float:
+    """The registered two-sided exact cluster sign flip (`sign_flip_p`), computed by convolution when every
+    cluster mean lies on the 1/12 lattice (always true for net-win shares); otherwise it calls `sign_flip_p`."""
+    cm = np.array(list(cluster_means(vals, clusters).values()), float)
+    if len(cm) == 0:
+        return float("nan")
+    v = cm * LATTICE
+    if np.abs(v - np.round(v)).max() > 1e-6:
+        return sign_flip_p(vals, clusters)
+    k = np.abs(np.round(v).astype(np.int64))
+    obs = abs(int(np.round(v).sum()))
+    if obs == 0:
+        return 1.0
+    off = int(k.sum())
+    dist = np.zeros(2 * off + 1, dtype=np.int64)
+    dist[off] = 1
+    for x in k:
+        x = int(x)
+        if x == 0:
+            dist = dist * 2
+            continue
+        new = np.zeros_like(dist)
+        new[x:] += dist[:-x]
+        new[:-x] += dist[x:]
+        dist = new
+    s = np.arange(-off, off + 1)
+    return float(int(dist[np.abs(s) >= obs].sum()) / 2.0 ** len(cm))
+
+
+def net_wins(a_ep: dict[str, list[float]], ref: dict[str, float], clusters: dict[str, str],
+             alpha: float = 0.05) -> dict:
+    """W1: per epoch, win / tie (|diff| <= TIE) / loss against s_R; omega_i = mean_e (1[win] - 1[loss]);
+    NW = mean_i omega_i; PoI = (1 + NW)/2; W/T/L shares over all task x epoch comparisons and by reference stratum
+    (fail s_R = 0, partial, optimal s_R = 1) with task counts; the cell-cluster t interval of NW (not the basis of
+    any verdict); the exact cell sign-flip p on omega and the number of cells with a non-zero sum."""
+    ts = sorted(set(a_ep) & set(ref))
+    omega, cnt = {}, {"fail": [0, 0, 0, 0], "partial": [0, 0, 0, 0], "optimal": [0, 0, 0, 0]}
+    allc = [0, 0, 0]
+    for t in ts:
+        r = ref[t]
+        st = "fail" if r <= TIE else "optimal" if r >= 1 - TIE else "partial"
+        cnt[st][0] += 1
+        w = l = 0
+        for s in a_ep[t]:
+            k = 0 if s > r + TIE else 2 if s < r - TIE else 1
+            cnt[st][1 + k] += 1
+            allc[k] += 1
+            w += k == 0
+            l += k == 2
+        omega[t] = (w - l) / len(a_ep[t])
+    n = sum(allc)
+    share = (lambda c, tot: c / tot if tot else float("nan"))
+    strata = {k: (v[0], *(share(x, sum(v[1:])) for x in v[1:])) for k, v in cnt.items()}
+    nw = float(np.mean(list(omega.values()))) if omega else float("nan")
+    _m, lo, hi, _p, _g = _cluster_t(omega, clusters, alpha)
+    cm = cluster_means(omega, clusters)
+    return dict(n_tasks=len(ts), omega=omega, NW=nw, PoI=(1 + nw) / 2, W=share(allc[0], n), T=share(allc[1], n),
+                L=share(allc[2], n), strata=strata, ci_lo=lo, ci_hi=hi, poi_lo=(1 + lo) / 2, poi_hi=(1 + hi) / 2,
+                n_nonzero_cells=sum(abs(x) > TIE for x in cm.values()),
+                p=lattice_sign_flip_p(omega, clusters) if omega else float("nan"))
+
+
+def _wtl(w: dict) -> str:
+    s = w["strata"]
+    return (f"W/T/L={w['W']:.3f}/{w['T']:.3f}/{w['L']:.3f}; by reference status: "
+            + "; ".join(f"{k} (n={s[k][0]}) {_wtl3(s[k][1:])}" for k in ("fail", "partial", "optimal")))
+
+
+def _wtl3(x) -> str:
+    return "n/a" if any(math.isnan(v) for v in x) else "/".join(f"{v:.3f}" for v in x)
+
+
+def _holm_family(entries: dict, family) -> tuple[dict, bool, dict]:
+    ok = {h: e for h, e in entries.items() if e is not None and not math.isnan(e[1]) and not math.isnan(e[0])}
+    complete = all(h in ok for h, _ in family)
+    adj = dict(zip([h for h, _ in family], report.holm([ok[h][1] for h, _ in family]))) if complete else {}
+    return ok, complete, adj
+
+
+def family2_block(entries: dict, gate_open: bool, gate_note: str = "", alpha: float = 0.05) -> list[str]:
+    """W2: Holm across W3-W4 at alpha, tested only if the gate is open (V3, V4 and V5 all rejected by the
+    registered Holm). `entries` maps W3/W4 to a `net_wins` result (or None). A hypothesis with fewer than
+    W_MIN_CELLS non-zero cells enters Holm with p = 1."""
+    L = [f"Family 2 (net wins; serial gate: tested only if V3, V4 and V5 are all rejected; Holm across W3-W4 "
+         f"at {alpha:g}; exact cell sign-flip p on per-task net-win shares):"]
+    if not gate_open:
+        return L + [f"  {h}: not tested (gate closed: {gate_note})" for h, _ in FAMILY2]
+    p_in = {}
+    for h, _ in FAMILY2:
+        w = entries.get(h)
+        if w is not None:
+            low = w["n_nonzero_cells"] < W_MIN_CELLS
+            p_in[h] = (w["NW"], 1.0 if low else w["p"])
+    ok, complete, adj = _holm_family(p_in, FAMILY2)
+    if not complete:
+        L.append("WARNING: family 2 incomplete (missing input: " + ", ".join(h for h, _ in FAMILY2 if h not in ok)
+                 + "); Holm not computed and no verdicts issued.")
+    for h, side in FAMILY2:
+        if h not in ok:
+            L.append(f"  {h}: missing input")
+            continue
+        w = entries[h]
+        low = w["n_nonzero_cells"] < W_MIN_CELLS
+        praw = (f"raw p=1.0000 (minimum support: {w['n_nonzero_cells']} non-zero cells < {W_MIN_CELLS})" if low
+                else f"raw p={w['p']:.4f}")
+        head = (f"  {h}: NW={w['NW']:+.3f} PoI={(1 + w['NW']) / 2:.3f} {praw} ({side}) "
+                f"cell-cluster t CI for NW [{_fmt3(w['ci_lo'])}, {_fmt3(w['ci_hi'])}], PoI [{w['poi_lo']:.3f}, "
+                f"{w['poi_hi']:.3f}] (not the basis of the verdict); n_tasks={w['n_tasks']} "
+                f"non-zero cells={w['n_nonzero_cells']}")
+        if not complete:
+            L.append(head + " Holm p=n/a verdict=not evaluated (family incomplete)")
+            continue
+        a = adj[h]
+        verdict = ("confirmed" if a < alpha and w["NW"] > 0 else
+                   "significant against prediction" if a < alpha and w["NW"] < 0 else "not confirmed")
+        L.append(head + f" Holm p={a:.4f} predicted > 0 verdict={verdict}")
+    return L
+
+
+def taskfile_scores(tasks: dict) -> dict[str, dict[str, float]]:
+    """F1 zero-call members graded at generation (TaskSpec.baselines, held-out seeds, the task's oracle):
+    naive, over, heuristic (`score`) and random (`mean_score` over its registered draws)."""
+    out: dict[str, dict[str, float]] = {"naive": {}, "over": {}, "heuristic": {}, "random": {}}
+    for tid, t in tasks.items():
+        b = getattr(t, "baselines", None) or {}
+        for k in ("naive", "over", "heuristic"):
+            if k in b and b[k].get("score") is not None:
+                out[k][tid] = float(b[k]["score"])
+        if "random" in b and b["random"].get("mean_score") is not None:
+            out["random"][tid] = float(b["random"]["mean_score"])
+    return out
+
+
+def resolve_family(base_records: list[dict], task_refs: dict, task_ids) -> tuple[dict, dict, dict]:
+    """(member -> {task: score}, member -> source, member -> reason skipped) for SHORTCUT_FAMILY over `task_ids`.
+    A member must cover every task. `constant` counts as constant_loco only if the CSV has `sibling` rows, i.e. it
+    was made with --slots (leave-cell-out); without --slots it is leave-one-task-out."""
+    ids = sorted(task_ids)
+    names = {r["model"][len("baseline:"):] for r in base_records if r["model"].startswith("baseline:")}
+    scores, sources, missing = {}, {}, {}
+    for member, srcs in SHORTCUT_FAMILY:
+        why = []
+        for kind, name in srcs:
+            if kind == "task":
+                s, src = task_refs.get(name, {}), f"task file: baselines.{name}"
+            else:
+                if name not in names:
+                    why.append(f"`{name}` not in the baselines CSV")
+                    continue
+                if name == "constant" and "sibling" not in names:
+                    why.append("`constant` present but the CSV was made without --slots (leave-one-task-out)")
+                    continue
+                s, src = report.task_means(base_records, f"baseline:{name}", "n/a", "score"), f"baselines CSV: {name}"
+            have = [t for t in ids if t in s]
+            if len(have) == len(ids) and ids:
+                scores[member], sources[member] = {t: s[t] for t in ids}, src
+                break
+            why.append(f"{src} covers {len(have)} of {len(ids)} tasks")
+        else:
+            missing[member] = "; ".join(why)
+    return scores, sources, missing
+
+
+def outside_gate_rows(base_records: list[dict], task_ids) -> list[dict]:
+    """F1: the comparator ladder, the dev-trace search reference and the sibling diagnostic, reported only."""
+    ids = set(task_ids)
+    rows = []
+    for name, role in OUTSIDE_GATE:
+        s = {t: v for t, v in report.task_means(base_records, f"baseline:{name}", "n/a", "score").items() if t in ids}
+        rows.append(dict(member=name, role=role, source=f"baselines CSV: {name}", in_gate=False,
+                         status="ok" if s else "absent", n_tasks=len(s), mean_score=_mean(s)))
+    return rows
+
+
+def gate_report(scores: dict, missing: dict, clusters: dict[str, str], task_ids, reps: int = GATE_REPS,
+                seed: int = GATE_SEED, sources: dict | None = None) -> dict:
+    """F2-F4: Gamma = max over present members of the set-level mean, the arg-max F*, the portfolio VBS (mean of
+    the per-task max; a diagnostic), a selection-aware percentile interval (resample the cells, recompute every
+    member's mean and take the max inside each replicate), and the pass / disclosure lines."""
+    ids = sorted(task_ids)
+    sources = sources or {}
+    rows = [dict(member=m, role="shortcut family S", source=sources.get(m, ""), in_gate=True, status="ok",
+                 n_tasks=len(scores[m]), mean_score=_mean(scores[m])) for m, _ in SHORTCUT_FAMILY if m in scores]
+    rows += [dict(member=m, role="shortcut family S", source="", in_gate=True, status=f"skipped ({missing[m]})",
+                  n_tasks=0, mean_score=float("nan")) for m, _ in SHORTCUT_FAMILY if m in missing]
+    rows += [dict(member=m, role="shortcut family S", source=sources.get(m, ""), in_gate=True, status="ok",
+                  n_tasks=len(scores[m]), mean_score=_mean(scores[m]))
+             for m in sorted(scores) if m not in dict(SHORTCUT_FAMILY)]  # members added later: extra disclosed rows
+    out = dict(rows=rows, gamma=float("nan"), fstar=None, vbs=float("nan"), ci=(float("nan"), float("nan")))
+    L = [f"Shortcut family (F1-F3; gate Gamma <= {GATE_LIMIT:.2f}; members' set-level means over {len(ids)} tasks):"]
+    L += [f"  {r['member']}: {r['mean_score']:.3f} ({r['source']})" for r in rows if r["status"] == "ok"]
+    L += [f"  {m}: skipped ({missing[m]})" for m, _ in SHORTCUT_FAMILY if m in missing]
+    if not scores or not ids:
+        return dict(out, lines=L + ["Gamma = n/a (no family member present)"])
+    members = [m for m in scores]
+    M = np.array([[scores[m][t] for t in ids] for m in members], float)
+    means = M.mean(axis=1)
+    j = int(np.argmax(means))
+    gamma, fstar, vbs = float(means[j]), members[j], float(M.max(axis=0).mean())
+    cells = sorted({clusters.get(t, t) for t in ids})
+    cidx = np.array([cells.index(clusters.get(t, t)) for t in ids])
+    rng = np.random.default_rng(seed)
+    draws = rng.integers(0, len(cells), size=(reps, len(cells)))
+    gmax = np.empty(reps)
+    for b in range(reps):
+        w = np.bincount(draws[b], minlength=len(cells))[cidx].astype(float)
+        gmax[b] = (M @ w / w.sum()).max()
+    ci = (float(np.percentile(gmax, 2.5)), float(np.percentile(gmax, 97.5)))
+    L.append(f"Gamma = {gamma:.3f} (F* = {fstar}); selection-aware 95% cell-bootstrap interval "
+             f"[{ci[0]:.3f}, {ci[1]:.3f}] (B={reps}, seed {seed}; max redone inside each replicate; descriptive); "
+             f"portfolio VBS (per-task max over S; diagnostic, never a bar) = {vbs:.3f}")
+    if missing:
+        L.append("WARNING: family incomplete (skipped: " + ", ".join(m for m, _ in SHORTCUT_FAMILY if m in missing)
+                 + "); Gamma is over the present members only, so a pass cannot be claimed.")
+    if gamma > GATE_LIMIT:
+        L += [f"GATE FAILED: Gamma {gamma:.3f} > {GATE_LIMIT:.2f} (F4: no re-tuning, no re-draw, no task dropped; "
+              "Deviations row and thesis A8 entry required).",
+              f"Disclosure: a no-LLM shortcut ({fstar}) reaches {gamma:.3f} of the oracle score on this set; no claim may "
+              "state or imply that the set requires reasoning beyond that shortcut."]
+    elif not missing:
+        L.append(f"Gate passed: no member of this pre-registered family exceeds {GATE_LIMIT:.2f} "
+                 "(not a claim that the set has no shortcuts).")
+    return dict(out, gamma=gamma, fstar=fstar, vbs=vbs, ci=ci, lines=L)
+
+
+NORM_COLS = ["subset", "model", "mode", "reference", "role", "n_tasks", "n_clusters", "S_R", "D", "G", "ci_lo",
+             "ci_hi", "lin_lo", "lin_hi", "lower_bound", "unstable", "G_headroom", "n_excluded", "loss_rate_excluded"]
+NW_COLS = ["subset", "model", "mode", "reference", "role", "n_tasks", "NW", "PoI", "ci_lo", "ci_hi", "W", "T", "L",
+           "n_fail", "W_fail", "T_fail", "L_fail", "n_partial", "W_partial", "T_partial", "L_partial", "n_optimal",
+           "W_optimal", "T_optimal", "L_optimal", "n_nonzero_cells", "p_sign_flip"]
+
+
+def _g_effect(arm: str, a: dict, b: dict, clusters: dict[str, str]) -> str:
+    """N2: G against the V3/V4 comparator, printed on the V3/V4 line as that test's effect size: the registered
+    mean difference and t interval x n/D; its p-value is the registered one."""
+    d = paired_diff_dict(a, b)
+    D = sum(1 - b[t] for t in d)
+    if not d or D <= 0:
+        return "; effect size G: n/a (D = 0)"
+    m, lo, hi, _p, _g = _cluster_t(d, clusters)
+    f = len(d) / D
+    s_r = float(np.mean([b[t] for t in d]))
+    flag = "; UNSTABLE DENOMINATOR (1 - S_R < 0.10): the raw diff leads" if 1 - s_r < G_UNSTABLE else ""
+    lb = -s_r / (1 - s_r) if s_r < 1 else float("nan")
+    return (f"; effect size G_{arm}={m * f:+.3f} [{_fmt3(lo * f)}, {_fmt3(hi * f)}] (= diff x n/D, D={D:.2f}, "
+            f"lower bound {_fmt3(lb)}; p as registered above){flag}")
+
+
+def _normalised_rows(llm, models, base_records, clusters, arm3, family: dict, fstar):
+    """Descriptive N1/W1 rows: every (model, mode) against T_k, B*, Q, F* and each shortcut-family member."""
+    refs: dict[str, list[str]] = {}
+    for name, role in (("fixed_template", "T_oneshot"), ("template_probe", "T_loadtest"), (arm3, "B*"),
+                       ("queueing_v2", "Q"), (fstar, "F*")):
+        if name:
+            refs.setdefault(name, []).append(role)
+    for m in family:
+        refs.setdefault(m, []).append("member of S")
+    ref_scores = {n: family.get(n) or report.task_means(base_records, f"baseline:{n}", "n/a", "score") for n in refs}
+    norm_rows, nw_rows = [], []
+    for m in models:
+        for mode in ("oneshot", "loadtest"):
+            ep = epoch_scores(llm, m, mode)
+            for n, roles in refs.items():
+                rs = ref_scores[n]
+                if not ep or not rs or not set(rs) & set(ep):
+                    continue
+                g, w = g_ratio(ep, rs, clusters), net_wins(ep, rs, clusters)
+                row = dict(model=m, mode=mode, reference=n, role=";".join(roles))
+                norm_rows.append(dict(row, **{k: g[k] for k in NORM_COLS if k in g}))
+                st = w["strata"]
+                nw_rows.append(dict(row, n_tasks=w["n_tasks"], NW=w["NW"], PoI=w["PoI"], ci_lo=w["ci_lo"],
+                                    ci_hi=w["ci_hi"], W=w["W"], T=w["T"], L=w["L"], n_nonzero_cells=w["n_nonzero_cells"],
+                                    p_sign_flip=w["p"], **{f"{x}_{k}": v for k in ("fail", "partial", "optimal")
+                                                           for x, v in zip(("n", "W", "T", "L"), st[k])}))
+    return norm_rows, nw_rows
+
+
+def _n1w1_line(m, mode, llm, norm_rows, nw_rows, fstar) -> str | None:
+    """Headline row (F4): raw mean, TNS = G vs T_k with its bound, NW and W/T/L vs F*, the beats-every-member flag."""
+    ep = epoch_scores(llm, m, mode)
+    if not ep:
+        return None
+    tk = "fixed_template" if mode == "oneshot" else "template_probe"
+    pick = lambda rows, ref: next((r for r in rows if r["model"] == m and r["mode"] == mode  # noqa: E731
+                                   and r["reference"] == ref), None)
+    tns, fs = pick(norm_rows, tk), pick(nw_rows, fstar)
+    mem = [r for r in nw_rows if r["model"] == m and r["mode"] == mode and "member of S" in r["role"]]
+    raw = _mean({t: float(np.mean(v)) for t, v in ep.items()})
+    return (f"N1/W1 (descriptive) {m} {mode}: raw mean={raw:.3f}; "
+            + (f"TNS (G vs {tk})={tns['G']:+.3f} [{_fmt3(tns['ci_lo'])}, {_fmt3(tns['ci_hi'])}] lower bound "
+               f"{_fmt3(tns['lower_bound'])}" + (" UNSTABLE DENOMINATOR" if tns["unstable"] else "")
+               if tns else f"TNS n/a (no {tk} rows)")
+            + (f"; NW vs F* ({fstar})={fs['NW']:+.3f} W/T/L={fs['W']:.3f}/{fs['T']:.3f}/{fs['L']:.3f}"
+               if fs else "; NW vs F*: n/a")
+            + (f"; beats every member of S: {'yes' if all(r['NW'] > 0 and r['p_sign_flip'] < 0.05 for r in mem) else 'no'}"
+               f" ({len(mem)} members; each unadjusted sign-flip p < 0.05 with NW > 0)" if mem else ""))
+
+
 def _model_series(llm, model, mode):
     return report.task_means(llm, model, mode, "score") if model else {}
 
@@ -776,10 +1163,12 @@ def _model_series(llm, model, mode):
 def build_headlines(records: list[dict], base_records: list[dict], slack_rows: list[dict],
                     clusters: dict[str, str], sens: list[dict] | None, v1_reps: int = report.N_BOOT,
                     maxt_reps: int = report.N_BOOT, boot_reps: int = report.N_BOOT, v3_arm: str | None = None,
-                    v3_full_set: bool = False) -> dict:
+                    v3_full_set: bool = False, family: dict | None = None, fstar: str | None = None) -> dict:
     """The V1-V8 lines plus the tables behind them (ranking, max-T, V1 strata, stability) for one task subset.
     `v3_arm` is the V3 comparator main chose on the whole --tasks set and passes to every subset (`v3_full_set`:
-    that set is the full scored set); None chooses it with `v3_comparator(base_records)`."""
+    that set is the full scored set); None chooses it with `v3_comparator(base_records)`. `family` maps the
+    shortcut-family members to their per-task scores and `fstar` names F* (both from main, on the --tasks set);
+    they feed the descriptive N1/W1 rows."""
     from capacitybench import generate_v2 as g2
 
     llm = [r for r in records if not r["model"].startswith("baseline:")]
@@ -843,7 +1232,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
         if opus and bs and report.task_means(llm, opus, mode, "score"):
             line, est, p = _paired_line(f"{tag} {opus} {mode} - {arm}{extra}", _model_series(llm, opus, mode), bs, clusters,
                                         reps=boot_reps)
-            L.append(line)
+            L.append(line + _g_effect(arm, _model_series(llm, opus, mode), bs, clusters))
             confirm[tag] = (est, p)
         else:
             L.append(f"{tag} {opus or 'Opus 5.5'} {mode} - {arm}: n/a (no v2 logs or no {arm} baseline rows)")
@@ -876,6 +1265,30 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
         L.append("V5 Opus - Haiku oneshot: n/a (no v2 logs)")
 
     L += confirmatory_block(confirm)
+
+    # W2: Family 2 (net wins), serial gate behind V3-V5
+    _ok, complete, adj = _holm_family(confirm, CONFIRMATORY)
+    not_rej = [h for h, _ in CONFIRMATORY if not complete or adj[h] >= 0.05]
+    gate_note = "family 1 incomplete" if not complete else ", ".join(not_rej) + " not rejected"
+    w_entries: dict = {}
+    w_arms = (("W3", "loadtest", arm3), ("W4", "oneshot", "queueing_v2"))
+    for h, mode, arm in w_arms:
+        rs = report.task_means(base_records, f"baseline:{arm}", "n/a", "score")
+        ep = epoch_scores(llm, opus, mode) if opus else {}
+        if rs and ep and set(rs) & set(ep):
+            w = net_wins(ep, rs, clusters)
+            w_entries[h] = dict(w, p=sign_flip_p(w["omega"], clusters))  # the registered exact cell sign flip
+    L += family2_block(w_entries, gate_open=complete and not not_rej, gate_note=gate_note)
+    L += [f"  {h} ({opus} {mode} vs {arm}) {_wtl(w_entries[h])}" for h, mode, arm in w_arms if h in w_entries]
+
+    # N1 / W1 (descriptive): G and net wins against T_k, B*, Q, F* and every shortcut-family member
+    norm_rows, nw_rows = _normalised_rows(llm, models, base_records, clusters, arm3, family or {}, fstar)
+    for m in models:
+        for mode in ("oneshot", "loadtest"):
+            line = _n1w1_line(m, mode, llm, norm_rows, nw_rows, fstar)
+            if line:
+                L.append(line)
+    tables["normalised"], tables["net_wins"] = norm_rows, nw_rows
 
     # V6
     L.append(v6_line(headroom_rows(llm)))
@@ -1466,6 +1879,12 @@ def main(argv=None) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
 
+    # F1-F3: the shortcut-family table and Gamma, from baseline rows and the task file only (no model log)
+    fam_scores, fam_src, fam_missing = resolve_family(base, taskfile_scores(tasks), sorted(tasks))
+    gate = gate_report(fam_scores, fam_missing, clusters, sorted(tasks), sources=fam_src)
+    _write(out / "baseline_family.csv", ["member", "role", "source", "in_gate", "status", "n_tasks", "mean_score"],
+           gate["rows"] + outside_gate_rows(base, tasks))
+
     rows = clustered_summary(report.summarize(records, base), records + base, clusters)
     _write(out / "summary.csv", SUMMARY_COLS_V2, rows)
     _write(out / "paired_diffs.csv", DIFF_COLS_V2, clustered_paired(records + base, clusters))
@@ -1504,15 +1923,18 @@ def main(argv=None) -> int:
          + ("; ".join(f"{r['model']} {r['mode']} EXCLUDED ({r['reason']})" for r in adm if not r["admitted"]) or "all admitted")
          + "; " + (", ".join(f"{r['model']} {r['mode']} {r['n_infra_errors']} infra / {r['n_model_errors']} model errors"
                              for r in adm if r["n_infra_errors"] or r["n_model_errors"]) or "no errored samples"), ""]
+    L += gate["lines"] + ["Outside the gate (reported only): " + ("; ".join(
+        f"{r['member']} [{r['role']}] {r['mean_score']:.3f}" for r in outside_gate_rows(base, tasks) if r["n_tasks"])
+        or "no rows"), ""]
     for r in rows:
         L.append(f"{r['model']} / {r['mode']}: n={r['n']} score={_fmt(r['mean_score'])} "
                  f"[{_fmt(r['score_ci_lo'])}, {_fmt(r['score_ci_hi'])}] pass={_fmt(r['pass_rate'])}")
-    metrics, ranking, maxt, strata, pmaxt = [], [], [], [], []
+    metrics, ranking, maxt, strata, pmaxt, norm, nws = [], [], [], [], [], [], []
     arm3 = v3_comparator(base)  # registered: chosen once, on the whole --tasks set, from baseline rows only
     for name, keep in subsets:
         rec, bs, sr, se = _subset(records, base, srows, sens, keep)
         h = build_headlines(rec, bs, sr, clusters, se, v1_reps=a.reps, maxt_reps=a.reps, boot_reps=a.reps, v3_arm=arm3,
-                            v3_full_set=full_set)
+                            v3_full_set=full_set, family=fam_scores, fstar=gate["fstar"])
         L += ["", f"## Headlines: {name} ({len(keep)} tasks)" + ("" if name == "all" else
               f"; excluded {len(weak)} tasks whose oracle passes < 4 of 5 held-out traces: {', '.join(sorted(weak))}")] + h["lines"]
         metrics += metric_rows(rec, clusters, name)
@@ -1520,6 +1942,8 @@ def main(argv=None) -> int:
         maxt += [dict(subset=name, **r) for r in h.get("maxt", [])]
         pmaxt += [dict(subset=name, **r) for r in h.get("pairwise_maxt", [])]
         strata += [dict(subset=name, **r) for r in h.get("v1_strata", [])]
+        norm += [dict(subset=name, **r) for r in h.get("normalised", [])]
+        nws += [dict(subset=name, **r) for r in h.get("net_wins", [])]
     if not weak:
         L += ["", "Every task's oracle passes >= 4 of 5 held-out traces: the without-weak-oracle headlines equal the full ones."]
     _write(out / "metrics.csv", ["subset", "model", "mode", "metric", "n_tasks", "n_clusters", "value", "ci_lo", "ci_hi"], metrics)
@@ -1527,6 +1951,8 @@ def main(argv=None) -> int:
     _write(out / "maxt.csv", ["subset", "arm", "mode", "model", "n_clusters", "diff", "ci_lo", "ci_hi", "crit", "single_lo", "single_hi"], maxt)
     _write(out / "pairwise_maxt.csv", ["subset", "mode", "model_a", "model_b", "n_clusters", "diff", "ci_lo", "ci_hi", "crit"], pmaxt)
     _write(out / "v1_strata.csv", ["subset", "stratum", "n", "rho", "used"], strata)
+    _write(out / "normalised.csv", NORM_COLS, norm)
+    _write(out / "net_wins.csv", NW_COLS, nws)
     (out / "report_output.txt").write_text("\n".join(L) + "\n")
     print("\n".join(L))
     return 0
