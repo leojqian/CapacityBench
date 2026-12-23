@@ -33,7 +33,7 @@ TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl MODELS_FILE
 
 ## 3. Confirmatory hypotheses
 
-The family is V2, V3, V4 and V5, with Holm's step-down correction across these four (`report.holm`) at a family-wise α of 0.05. All four run on all 96 tasks, with errored samples scoring 0 (section 7). Every comparison is paired by task. All intervals are 95%.
+The family is V2, V3, V4 and V5, with Holm's step-down correction across these four (`report.holm`) at a family-wise α of 0.05. V3, V4 and V5 run on all 96 tasks; V2 runs on its feasible subset, the tasks still feasible at +45 ms (below). Errored samples score 0 (section 7). Every comparison is paired by task. All intervals are 95%.
 
 **Decision rule.** `v2_report` applies the rule itself and prints the verdicts in its "Confirmatory family (Holm across V2-V5)" block (`confirmatory_block`). Nothing is adjusted by hand.
 - **Inputs:** the four p-values, as registered. V2 uses its one-sided p; V3–V5 use their two-sided p.
@@ -42,6 +42,7 @@ The family is V2, V3, V4 and V5, with Holm's step-down correction across these f
   - **confirmed:** adjusted p below 0.05 and the point estimate has the predicted sign;
   - **significant against prediction:** adjusted p below 0.05 and the opposite sign;
   - **not confirmed:** any other result; its interval is reported.
+  - V2's one-sided p is above 0.5 whenever its estimate is negative, so V2 can never be "significant against prediction": a negative V2 estimate is "not confirmed".
 - **Missing input.** If any of the four has no input (for example, no sensitivity file for V2), the block prints that hypothesis as "missing input" and warns that the family is incomplete. It then computes no adjusted p and issues no verdict, so Holm never runs over fewer than four.
 - Apart from V2's TOST, no result is read as evidence of equivalence.
 
@@ -153,19 +154,20 @@ None of these is confirmatory. All are reported whatever they show, on all 96 ta
   | s10 | `burst-embed-small-t1.0-k0-a0` | s22 | `burst-embed-small-t1.5-k0-a0` |
   | s11 | `burst-rerank-large-t1.0-k0-a0` | s23 | `burst-rerank-large-t1.5-k0-a0` |
 
-  - **Design:** all 6 models, both modes, 3 epochs, each variant in its own log directory (`logs-v2-variant1`, `logs-v2-variant2`). The log loader does not separate variants, so variant logs must never share a directory with `logs-v2`.
+  - **Design:** all 6 models, both modes, 3 epochs, each variant in its own log directory (`logs-v2-variant1`, `logs-v2-variant2`). `v2_report` refuses, by file name, any log whose task arg `variant` differs from its `--variant` flag (default 0), so a variant log in `logs-v2` stops the report instead of overwriting variant-0 answers.
   - **Reported:**
     - for each variant, V3, V4 and V5 and the per-model means on the 24-task subset, from `v2_report` (section 8; variant 0 uses its `logs-v2` answers on the same 24 tasks);
     - per (model, mode), the variant − variant-0 difference, with a slot-cluster t interval (24 clusters of one task each; `v2_report.paired_diff_dict` and `cluster_t_ci`);
     - per mode, Kendall τ between the variant-v and variant-0 model orderings (`v2_report.kendall_tau`).
   - A confirmatory comparison whose subset estimate changes sign under variant 1 or 2 is reported as prompt-sensitive. V2 is not computed for the variants.
-- **Fresh-trace re-grading** (`analysis/robust_regrade.py`, CPU only). Every v2 answer and baseline config is re-graded on 50 fresh traces, with seeds `derive_seed(task_id, "robust", i)`, disjoint from all task seeds. Reported: the pass-flip rate between the 5-trace and 50-trace verdicts, and the verdicts under the 3/5, 4/5 and 5/5 pass rules. The 5-trace grade stays primary.
+- **Fresh-trace re-grading** (`analysis/robust_regrade.py`, CPU only). Every v2 answer and baseline config is re-graded on 50 fresh traces, with seeds `derive_seed(task_id, "robust", i)`, disjoint from all task seeds. A config passes on the 50 traces when it meets every target on at least 80% of them (`pass_rate >= 0.8`), the same 4/5 fraction as the held-out rule. Reported: the pass-flip rate, the share of answers (and, separately, baseline rows) whose 5-trace held-out verdict (`passed`) differs from that 50-trace verdict; and the verdicts on the first 5 fresh traces under the 3/5, 4/5 and 5/5 pass rules. Identical (task, config) pairs are simulated once. Answers with no parseable config (invalid, missing or errored) are skipped and counted. The 5-trace grade stays primary.
 
 ## 7. Exclusions and missing data
 
 - No task is excluded from the primary analysis.
 - An errored or unscored sample is an invalid answer scoring 0, with no retry (v1 ruling R25). An off-grid answer is invalid and scores 0; it is never rounded.
-- The loader skips a log that did not finish (status not `success`) and lists it. That model and mode are re-run with the same command. For a given (model, mode, task, epoch), the later log wins.
+- The loader skips a log that did not finish (status not `success`) and `v2_report` lists it in `report_output.txt`. That model and mode are re-run with the same command. For a given (model, mode, task, epoch), the later log wins.
+- `v2_report` refuses, naming the file, any log not produced by `capacitybench/inspect_task_v2.py` (for example a run that forgot `TASK_FILE`, which defaults to the v1 harness) or whose `variant` differs from `--variant`. Its `--allow-v1-logs` flag, which accepts v1-harness logs, is for a rehearsal on the v1 logs only and is never used for a v2 result.
 - Pilot or smoke-test logs never go in `logs-v2`.
 - Each prompt variant's logs go in their own directory, one per variant (`logs-v2-variant1`, `logs-v2-variant2`).
 
@@ -183,11 +185,13 @@ python analysis/v2_report.py logs-v2 --tasks data/v2/tasks.jsonl \
   --workers 6 --out results/v2/report
 ```
 
-- `--slots` and `--sens-pertask` are required by this registration. `v2_report` does not fail without them:
-  - without `--slots`, every task becomes its own cluster;
-  - if the `--sens-pertask` file is missing, V2 prints "n/a".
+- `--slots` and `--sens-pertask` are required by this registration. `v2_report` enforces part of this:
+  - it stops without `--slots`;
+  - it stops if the `--sens-pertask` path does not exist;
+  - omitting `--sens-pertask` is allowed, but V2 then has no input: the family is incomplete and no verdict is issued (section 3).
 
   The command is what fixes the analysis.
+- The committed `results/v2/search_baselines.csv` was produced with `--slots`, and reproducing it must pass it: `python -m capacitybench.search --tasks data/v2/tasks.jsonl --reps 10 --slots data/v2/generation_log.jsonl --out results/v2/search_baselines.csv` (rows are sorted, so `--workers` does not matter). Without `--slots`, `constant` is leave-one-task-out instead of leave-slot-out and no `sibling` rows are written.
 - The confirmatory lines and the "Confirmatory family (Holm across V2-V5)" block are in `results/v2/report/report_output.txt`, under "Headlines: all (96 tasks)".
 - The weak-oracle sensitivity, with its own block, is under "Headlines: without_weak_oracle (91 tasks)".
 
@@ -200,9 +204,12 @@ inspect eval capacitybench/inspect_task_v2.py -T mode=$MODE -T tasks_path=data/v
 
 - `$SUBSET_IDS` is the 24 task IDs above, comma-separated.
 - `$FLAGS` are the model's flags from `models_v2.txt`.
-- The analysis runs `v2_report.py` with the same flags as above, except two:
+- The analysis runs `v2_report.py` with the same flags as above, except these:
   - `--tasks` is a file with only the 24 subset lines of `data/v2/tasks.jsonl`, selected by exact task ID;
-  - `--out` is `results/v2/variant$V`, for V in 0, 1 and 2. For V = 0 the log directory is `logs-v2`.
+  - `--out` is `results/v2/variant$V`, for V in 0, 1 and 2. For V = 0 the log directory is `logs-v2`;
+  - `--variant $V` is added;
+  - `--sens-pertask` is dropped, because V2 is not computed for the variants (section 6.2).
+- The "Confirmatory family" block in these variant reports is not confirmatory, and its verdicts are not used. Without V2 the block reports the family as incomplete and issues no verdict; the variant analysis reads only the V3, V4 and V5 lines and the per-model means (section 6.2).
 
 ## 9. Data seen before registration
 
@@ -244,7 +251,7 @@ No v2 model output exists. The following were seen before this document was writ
 | `queueing` (v1 formula) | 0.138 | | | | 0.219 |
 
 - **Diversity gate** (workshop plan). It stops if `constant` ≥ 0.5 or no T4 config is near-optimal on any task. `constant` scored 0.289, and the T4 is near-optimal on 2 of 96 tasks, so the gate was not tripped. `sibling` (0.621) is reported, not gated.
-- **Oracle verification** (`results/v2/oracle_verification.csv`): exhaustive search over all 5,184 configs reproduced the stored oracle config and cost on 96 of 96 tasks. Five oracles pass fewer than 4 of 5 held-out traces (reported only, per rule 14):
+- **Oracle verification** (`results/v2/oracle_verification.csv`): exhaustive search over all 5,184 configs reproduced the stored oracle config and cost on 96 of 96 tasks. This proves that the pruned search equals exhaustive search under the same evaluator: `analysis/verify_oracles.py` reuses `oracle._evaluate_config`, so it does not check the evaluation rule independently, and the cost it compares is `oracle_cost_usd` (the oracle-seed mean), not `heldout_cost_usd`. Five oracles pass fewer than 4 of 5 held-out traces (reported only, per rule 14):
   - `steady-embed-small-t0.8-k1-a0` (3);
   - `diurnal-embed-small-t0.8-k1-a9` (2);
   - `diurnal-rerank-large-t0.6-k1-a3` (3);

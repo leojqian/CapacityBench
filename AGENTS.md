@@ -103,8 +103,10 @@ Each of these holds up the benchmark's validity. A "simplification" here quietly
     - `capacitybench/{schema,traffic,sim,grade,prompts,inspect_task}.py`
     - **v2:** after the `frozen-v2` tag, the following are frozen on the same terms: team agreement, a new tag, and a disclosure in A9. The confirmatory tests in `docs/v2/preregistration.md` depend on all of them.
       - `data/v2/tasks.jsonl`, `data/v2/generation_log.jsonl` (the slot clusters), `models_v2.txt`, `results/v2/search_baselines.csv`
-      - the same `capacitybench/` files above, plus `capacitybench/{prompts_v2,inspect_task_v2,slots,search,analytic,oracle}.py`
-      - `analysis/{v2_report,sensitivity}.py` and the modules they import: `analysis/{report,_logs,slack}.py`
+      - `docs/v2/preregistration.md` itself (later changes go in its Deviations table)
+      - the same `capacitybench/` files above, plus `capacitybench/{prompts_v2,inspect_task_v2,slots,search,analytic,oracle,generate}.py` (`search.py` and `analytic.py` import from `generate.py`)
+      - `scripts/run_all.sh` (the registered run command)
+      - `analysis/{v2_report,sensitivity,robust_regrade,calibrate_v1}.py` and the modules they import: `analysis/{report,_logs,slack}.py`
 11. **Choose reserve swaps at G2 by baseline difficulty,** never by pilot-model scores, and never swap out a pilot task. The H5 model pair is named in `models.txt` before the freeze.
 12. **60 s warm-up.** Only requests arriving at t ≥ 0 are measured, and billing and idle spend count from t = 0. Unit tests pass `warmup_s=0`.
 13. **The oracle's mean cost uses full simulations only.** A trace that fail-fast cut short is re-simulated without fail-fast before its cost enters a mean.

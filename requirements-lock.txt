@@ -1,4 +1,6 @@
-# environment that ran the scored run: Python 3.11.12
+# environment that ran the v1 scored run: Python 3.11.12. Seven lines were added later for the v2 `search`
+# extra (optuna and its dependencies) and were not in that run: alembic, colorlog, mako, markupsafe, optuna,
+# sqlalchemy, tqdm. Every other line is the v1 scored-run environment.
 agent-client-protocol==1.1.0
 aiobotocore==3.10.0
 aiohappyeyeballs==2.7.1
