@@ -297,6 +297,12 @@ def shifted_intro(n_tasks: int, n_answers: int, zero_resolved: bool) -> str:
             f"oracles and {n_answers} logged scores exactly (the run stops otherwise), and \"still pass\" uses its passes.")
 
 
+def zero_resolved(shift_target: bool, deltas) -> bool:
+    """Whether the targets-shifted run re-solved 0 ms and checked it before every other overhead: 0 must be the
+    first delta (membership is not enough: an earlier overhead would have used the logged passes)."""
+    return bool(shift_target) and len(deltas) > 0 and deltas[0] == 0.0
+
+
 def repo_path(path) -> str:
     """`path` relative to the repository root if it lies inside it, else its basename (no local paths in output)."""
     p = Path(path).resolve()
@@ -413,6 +419,9 @@ def main(argv=None) -> int:
         ap.error("the first delta must be 0 (the reproduction check)")
     from _logs import load_samples
 
+    import v2_report  # refuses non-v2 logs when --tasks is a v2 task file; v1 usage is unchanged
+    v2_report.require_v2_logs([a.logs] + ([a.extra_logs] if a.extra_logs else []), a.tasks)
+
     order, h5 = load_models_file(a.models_file) if a.models_file else (ORDER, ORDER[:2])
 
     tasks = [TaskSpec.model_validate_json(ln) for ln in Path(a.tasks).read_text().splitlines() if ln.strip()]
@@ -485,7 +494,7 @@ def main(argv=None) -> int:
             notes.append(f"Partial: only overheads {done} ms finished.")
         write_md(out / f"sensitivity{sfx}.md", summary, paired, orows, sorted(done), wall, notes, shifted=a.shift_target,
                  order=order, h5=h5, n_tasks=len(tasks), n_answers=len(records),
-                 zero_resolved=a.shift_target and 0.0 in a.deltas)
+                 zero_resolved=zero_resolved(a.shift_target, a.deltas))
     return 0
 
 

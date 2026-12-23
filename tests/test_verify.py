@@ -146,3 +146,27 @@ def test_baseline_reader_keeps_delta_and_skips_empty_config(tiny_task, tmp_path,
     text = capsys.readouterr().out
     assert "1 baseline rows without a config" in text and "(1 distinct task-config pairs)" in text
     assert "baseline: pass-flip rate" in text and "= 0.5000 (1 of 2)" in text
+
+
+def test_read_baselines_missing_passed_column_is_a_clear_error(tmp_path):
+    p = tmp_path / "b.csv"
+    p.write_text("task_id,gpu\nt1,A100\n")
+    with pytest.raises(ValueError, match=r"passed"):
+        robust_regrade.read_baselines(str(p))
+    ok = tmp_path / "ok.csv"
+    ok.write_text("task_id,passed\nt1,True\n")
+    assert robust_regrade.read_baselines(str(ok)) == [{"task_id": "t1", "passed": "True"}]
+
+
+def test_robust_regrade_refuses_wrong_harness_logs_on_v2_tasks(tmp_path, monkeypatch):
+    import shutil
+    root = _A.parent
+    monkeypatch.chdir(root)
+    monkeypatch.syspath_prepend(str(_A))
+    src = sorted((root / "logs").glob("*.eval"))[0]  # committed v1 log
+    d = tmp_path / "l"
+    d.mkdir()
+    shutil.copy(src, d / src.name)
+    with pytest.raises(SystemExit) as e:
+        robust_regrade.main(["--tasks", "data/v2/tasks.jsonl", "--logs", str(d), "--out", str(tmp_path / "o.csv")])
+    assert src.name in str(e.value.code)

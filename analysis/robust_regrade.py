@@ -82,7 +82,10 @@ def _b(x) -> bool:
 
 def read_baselines(path: str) -> list[dict]:
     with open(path, newline="") as f:
-        return [dict(r) for r in csv.DictReader(f)]
+        rd = csv.DictReader(f)
+        if "passed" not in (rd.fieldnames or []):
+            raise ValueError(f"{path}: no `passed` column (found: {', '.join(rd.fieldnames or []) or 'none'})")
+        return [dict(r) for r in rd]
 
 
 def read_log_answers(log_dir: str, tasks: dict[str, TaskSpec], skipped: list | None = None) -> list[dict]:
@@ -149,6 +152,9 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("give --baselines and/or --logs")
     with open(a.tasks) as f:
         tasks = {t.task_id: t for t in (TaskSpec.model_validate_json(l) for l in f if l.strip())}
+    if a.logs:
+        import v2_report  # lazy: heavy; refuses non-v2 logs when --tasks is a v2 task file
+        v2_report.require_v2_logs([a.logs], a.tasks)
     rows: list[dict] = []
     skipped_answers: list = []
     if a.baselines:

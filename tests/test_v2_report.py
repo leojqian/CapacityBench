@@ -471,3 +471,65 @@ def test_merge_log_dirs_refuses_a_sample_in_two_directories():
     assert [r["task_id"] for r in v2.merge_log_dirs([a, b])] == ["t1", "t2"]
     with pytest.raises(ValueError, match="m oneshot t1 epoch 1"):
         v2.merge_log_dirs([a, [dict(a[0], score=0.5)]])
+
+
+# ---- hardening: the log's tasks_path must be the report's --tasks file
+
+V2_HDR = "capacitybench/inspect_task_v2.py"
+
+
+def test_log_refusal_checks_tasks_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    a = {"mode": "oneshot", "variant": 0, "tasks_path": "data/v2/tasks.jsonl"}
+    # relative, absolute and ./-prefixed spellings of the same file all match
+    for want in ("data/v2/tasks.jsonl", str(ROOT / "data/v2/tasks.jsonl"), "./data/v2/../v2/tasks.jsonl"):
+        assert v2.log_refusal("a.eval", V2_HDR, a, 0, tasks=want) is None
+    assert v2.log_refusal("a.eval", V2_HDR, dict(a, tasks_path=str(ROOT / "data/v2/tasks.jsonl")), 0,
+                          tasks="data/v2/tasks.jsonl") is None
+    # a v2-harness log scored on the default (v1) task file: refused by name
+    why = v2.log_refusal("b.eval", V2_HDR, dict(a, tasks_path="data/tasks.jsonl"), 0, tasks="data/v2/tasks.jsonl")
+    assert why.startswith("b.eval:") and "tasks_path" in why and "data/tasks.jsonl" in why
+    # arg absent: the harness default (data/tasks.jsonl) applies
+    no_arg = {"mode": "oneshot", "variant": 0}
+    assert v2.log_refusal("c.eval", V2_HDR, no_arg, 0, tasks="data/v2/tasks.jsonl") is not None
+    assert v2.log_refusal("c.eval", V2_HDR, no_arg, 0, tasks="data/tasks.jsonl") is None
+    # no tasks given: check skipped (old callers)
+    assert v2.log_refusal("d.eval", V2_HDR, dict(a, tasks_path="elsewhere.jsonl"), 0) is None
+
+
+def test_log_refusal_tasks_path_applies_to_allowed_v1_logs(monkeypatch):
+    monkeypatch.chdir(ROOT)
+    v1 = {"mode": "oneshot", "tasks_path": "data/tasks.jsonl"}
+    v1_hdr = "capacitybench/inspect_task.py"
+    assert v2.log_refusal("e.eval", v1_hdr, v1, 0, allow_v1=True, tasks="data/tasks.jsonl") is None
+    assert v2.log_refusal("e.eval", v1_hdr, v1, 0, allow_v1=True, tasks="data/v2/tasks.jsonl") is not None
+
+
+def test_main_refuses_log_with_wrong_tasks_path(tmp_path, monkeypatch):
+    import types
+    monkeypatch.chdir(ROOT)
+    hdr = types.SimpleNamespace(eval=types.SimpleNamespace(
+        task="capacitybench", task_file=V2_HDR,
+        task_args={"mode": "oneshot", "variant": 0, "tasks_path": "data/tasks.jsonl"}))
+    import inspect_ai.log as L
+    monkeypatch.setattr(L, "list_eval_logs", lambda *a, **k: [types.SimpleNamespace(name="x/forgot.eval")])
+    monkeypatch.setattr(L, "read_eval_log", lambda *a, **k: hdr)
+    with pytest.raises(SystemExit) as e:
+        v2.main([str(tmp_path), "--slots", str(ROOT / "data/v2/generation_log.jsonl"),
+                 "--tasks", "data/v2/tasks.jsonl", "--out", str(tmp_path / "o")])
+    assert "forgot.eval" in str(e.value.code) and "tasks_path" in str(e.value.code)
+
+
+def test_require_v2_logs_gate(tmp_path, monkeypatch):
+    import shutil
+    monkeypatch.chdir(ROOT)
+    src = sorted((ROOT / "logs").glob("*.eval"))[0]
+    d = tmp_path / "l"
+    d.mkdir()
+    shutil.copy(src, d / src.name)
+    assert v2.is_v2_tasks("data/v2/tasks.jsonl") and v2.is_v2_tasks(str(ROOT / "data/v2/tasks.jsonl"))
+    assert not v2.is_v2_tasks("data/tasks.jsonl")
+    v2.require_v2_logs([d], "data/tasks.jsonl")  # v1 task file: no check
+    with pytest.raises(SystemExit) as e:
+        v2.require_v2_logs([d], "data/v2/tasks.jsonl")
+    assert src.name in str(e.value.code)
