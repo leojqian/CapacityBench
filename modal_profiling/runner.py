@@ -27,14 +27,29 @@ def ledger_total(path: Path | str = LEDGER_PATH) -> float:
 
 
 def ledger_add(session: str, usd: float, path: Path | str = LEDGER_PATH) -> float:
-    """Append a session's reported spend; the running total feeds the $50 rule."""
+    """Append spend under a file lock; the running total feeds the $50 rule. Every spending path calls this."""
     p = Path(path)
-    doc = json.loads(p.read_text()) if p.exists() else {"total_usd": 0.0, "sessions": []}
-    doc["sessions"].append({"session": session, "usd": round(usd, 4), "date": time.strftime("%Y-%m-%d")})
-    doc["total_usd"] = round(sum(x["usd"] for x in doc["sessions"]), 4)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(doc, indent=1))
+    with open(p.with_suffix(".lock"), "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        doc = json.loads(p.read_text()) if p.exists() else {"total_usd": 0.0, "sessions": []}
+        doc["sessions"].append({"session": session, "usd": round(usd, 4), "date": time.strftime("%Y-%m-%d")})
+        doc["total_usd"] = round(sum(x["usd"] for x in doc["sessions"]), 4)
+        p.write_text(json.dumps(doc, indent=1))
     return doc["total_usd"]
+
+
+def record_spend(kind: str, gpu: str, model: str, usd: float, out_dir: Path | str) -> None:
+    """Entrypoint side: when run by hand (not by the driver), log this run's spend to the ledger itself."""
+    if os.environ.get("CB_DRIVER") != "1":
+        ledger_add(f"manual-{kind}-{gpu}-{model}", usd, Path(out_dir) / "spend_ledger.json")
+
+
+def check_model_record(rec: dict, model_key: str) -> None:
+    """A container must report the model it actually measured; env vars do not reach containers by themselves."""
+    m = S.MODELS[model_key]
+    if (rec.get("model_key"), rec.get("hf_id"), rec.get("revision")) != (model_key, m["hf_id"], m["revision"]):
+        raise ValueError(f"container measured {rec.get('model_key')} but {model_key} was requested")
 
 
 def measurement_path(model_key: str, out_dir: Path | str = MEASURED_DIR) -> Path:
@@ -72,26 +87,50 @@ def merge_measurement(path: Path | str, model_key: str, gpu: str, section: str, 
         os.replace(tmp, path)
 
 
+PROFILES_PATH = ROOT / "data" / "v2" / "profiles_measured.json"
+SCHEDULE_MARKER = "CB_SCHEDULE_TIMEOUT=1"
+
+
+def item_command(it: P.Item, budget: float, profiles_path: Path | str = PROFILES_PATH,
+                 base_dir: Path | str = MEASURED_DIR) -> dict:
+    out_dir = str(Path(base_dir) / "pinned" if it.region else base_dir)
+    env = {"CB_GPU": it.gpu, "CB_MODEL": it.model, "CB_DRIVER": "1", **({"CB_REGION": it.region} if it.region else {})}
+    argv = ["modal", "run", f"modal_profiling/profile_modal.py::{it.kind}", "--budget-usd", str(round(budget, 4)),
+            "--out-dir", out_dir]
+    if it.kind == "sweep":
+        argv += ["--containers", str(it.count)] + (["--dense"] if it.dense else [])
+    if it.kind == "cold":
+        argv += ["--samples", str(it.count)]
+    if it.kind == "validate":
+        argv += ["--profiles", str(profiles_path)]
+    return {"item": it, "env": env, "argv": argv}
+
+
+def item_budget(it: P.Item, session_budget: float, remaining: float | None = None) -> float:
+    """1.5 x the item's estimate, never more than the session budget or what the session has left."""
+    b = min(session_budget, 1.5 * it.cost_usd() + 0.05)
+    return min(b, remaining) if remaining is not None else b
+
+
 def combo_commands(plan: P.Plan, budget_usd: float) -> list[dict]:
-    """One `modal run` command per plan item. Per-item budget = 1.5 x its estimate, capped by the session budget."""
-    cmds = []
-    for it in plan.items:
-        combo_budget = round(min(budget_usd, 1.5 * it.cost_usd() + 0.05), 4)
-        out_dir = str(PINNED_DIR if it.region else MEASURED_DIR)
-        env = {"CB_GPU": it.gpu, "CB_MODEL": it.model, **({"CB_REGION": it.region} if it.region else {})}
-        argv = ["modal", "run", f"modal_profiling/profile_modal.py::{it.kind}", "--budget-usd", str(combo_budget),
-                "--out-dir", out_dir]
-        if it.kind == "sweep":
-            argv += ["--containers", str(it.count)] + (["--dense"] if it.dense else [])
-        if it.kind == "cold":
-            argv += ["--samples", str(it.count)]
-        cmds.append({"item": it, "env": env, "argv": argv})
-    return cmds
+    """The commands as planned up front (dry run); run_plan recomputes each budget from what is left."""
+    return [item_command(it, item_budget(it, budget_usd)) for it in plan.items]
+
+
+def build_validation_profiles(gpu: str, out_dir: Path | str, profiles_path: Path | str) -> None:
+    """Build the profile file in-process from the measured records before a validate step (no stale or missing file)."""
+    from modal_profiling import build_profiles as BP
+
+    out = BP.build_all(Path(out_dir), only_gpus={gpu})
+    if gpu not in out.get("rerank-std", {}).get("gpus", {}):
+        raise RuntimeError(f"cannot validate {gpu}: no rerank-std table could be built from {out_dir}")
+    Path(profiles_path).parent.mkdir(parents=True, exist_ok=True)
+    Path(profiles_path).write_text(json.dumps(out, indent=1) + "\n")
 
 
 def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
     """Abort rules that read the files a finished item wrote."""
-    path = measurement_path(item.model, PINNED_DIR if item.region else out_dir)
+    path = measurement_path(item.model, Path(out_dir) / "pinned" if item.region else out_dir)
     if not path.exists():
         return
     doc = json.loads(path.read_text())
@@ -107,42 +146,51 @@ def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
         A.check_validation(failed)
 
 
+def _tail(text: str, n: int = 600) -> str:
+    return text.strip()[-n:]
+
+
 def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True, log=print,
-             out_dir: Path | str = MEASURED_DIR, ledger: Path | str | None = None) -> float:
+             out_dir: Path | str = MEASURED_DIR, ledger: Path | str | None = None,
+             profiles_path: Path | str | None = None) -> float:
     """Check the estimate, run each item, charge the reported cost, apply the abort rules.
 
-    The session budget is capped at $15 and the ledger enforces $50 in total. scripts/modal_teardown.sh always
-    runs at the end (also after an abort); a failing teardown raises AbortRule.
-    Returns this session's reported spend.
+    The session budget is capped at $15 and the ledger enforces $50 in total. Each item's budget is cut to what the
+    session has left. scripts/modal_teardown.sh always runs at the end; afterwards our own `modal app list --json`
+    check must show no running capacitybench app. Returns this session's reported spend.
     """
     ledger = Path(ledger) if ledger else Path(out_dir) / "spend_ledger.json"
+    profiles_path = profiles_path or (PROFILES_PATH if Path(out_dir) == MEASURED_DIR else Path(out_dir) / "profiles_measured.json")
     guard = P.BudgetGuard(budget_usd, prior_total_usd=ledger_total(ledger))
     guard.check_estimate(plan)
     log(f"plan '{plan.name}': estimated ${plan.cost_usd():.2f} of ${budget_usd:.2f}; prior total ${guard.prior_total_usd:.2f}")
     try:
-        for c in combo_commands(plan, budget_usd):
-            it = c["item"]
+        for it in plan.items:
             if guard.remaining_usd() <= 0:
                 raise P.BudgetExceeded("budget exhausted")
-            log(f"run {it.kind} {it.gpu} {it.model}")
-            timeout = S.A100_SCHEDULE_TIMEOUT_S + 7200 if it.gpu.startswith("A100") else None
-            try:
-                res = run(c["argv"], env={**os.environ, **c["env"]}, capture_output=True, text=True, cwd=ROOT,
-                          **({"timeout": timeout} if timeout else {}))
-            except subprocess.TimeoutExpired:
-                A.check_scheduled(it.gpu, False)
-                raise
+            if it.kind == "validate":
+                build_validation_profiles(it.gpu, out_dir, profiles_path)
+            c = item_command(it, item_budget(it, budget_usd, guard.remaining_usd()), profiles_path, out_dir)
+            log(f"run {it.kind} {it.gpu} {it.model} (budget ${c['argv'][c['argv'].index('--budget-usd') + 1]})")
+            res = run(c["argv"], env={**os.environ, **c["env"]}, capture_output=True, text=True, cwd=ROOT)
             out = (res.stdout or "") + (res.stderr or "")
             m = COST_RE.findall(out)
-            reported = float(m[-1]) if m else it.cost_usd()  # no report: assume the estimate
-            guard.charge(it.gpu, reported / P.price_per_s(it.gpu, it.region_mult), it.region_mult)
-            if res.returncode != 0:
+            reported = float(m[-1]) if m else it.cost_usd()  # unknown cost: book the estimate
+            guard.charge(it.gpu, reported / P.price_per_s(it.gpu, it.region_mult), it.region_mult, enforce=False)
+            if SCHEDULE_MARKER in out:
                 A.check_scheduled(it.gpu, False)
-                raise RuntimeError(f"{it.kind} {it.gpu} {it.model} failed (rc={res.returncode})")
+            if res.returncode != 0:
+                raise RuntimeError(f"{it.kind} {it.gpu} {it.model} failed (rc={res.returncode}): {_tail(out)}")
+            if guard.spent_usd > guard.budget_usd:
+                raise P.BudgetExceeded(f"spent ${guard.spent_usd:.4f} exceeds budget ${guard.budget_usd:.2f}")
             post_checks(it, out_dir)
     finally:
-        ledger_add(plan.name, guard.spent_usd, ledger)
-        if teardown:
-            td = run(["bash", str(ROOT / "scripts" / "modal_teardown.sh")], capture_output=True, text=True, cwd=ROOT)
-            A.check_teardown(td.returncode, (td.stdout or "") + (td.stderr or ""))
+        try:
+            ledger_add(plan.name, guard.spent_usd, ledger)
+        finally:
+            if teardown:
+                td = run(["bash", str(ROOT / "scripts" / "modal_teardown.sh")], capture_output=True, text=True, cwd=ROOT)
+                A.check_teardown(td.returncode, (td.stdout or "") + (td.stderr or ""))
+                lst = run(["modal", "app", "list", "--json"], capture_output=True, text=True, cwd=ROOT)
+                A.check_apps_stopped(lst.stdout or "")
     return guard.spent_usd

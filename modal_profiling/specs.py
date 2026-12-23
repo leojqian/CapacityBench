@@ -66,7 +66,7 @@ QUERY_TOKENS = 20
 BATCH_KEYS = (1, 2, 4, 8, 16, 32)  # profile table keys (max_batch 32)
 K_VALUES = (10, 20, 50)
 DENSE_K = 20
-DENSE_TOKENS = 512
+DENSE_TOKENS = 256  # matches rerank-std (256 tokens, k=20) so the interpolation-error check runs
 
 SOFTWARE = {  # pinned in the image; recorded in provenance
     "torch": "2.6.0",
@@ -77,20 +77,27 @@ SOFTWARE = {  # pinned in the image; recorded in provenance
 
 # Measurement protocol constants.
 WARMUP_ITERS, WARMUP_S = 20, 2.0
-MAX_REPS, MAX_TIME_S, MIN_REPS = 300, 10.0, 3
-POINT_CAP_S = 60.0  # hard cap on warm-up + timed loop for one point (fewer reps on very slow points)
-LATENCY_CEILING_MS = 30000.0  # stop ascending P above this median latency
+# Timed loop: at least 300 reps AND at least 10 s (whichever is longer); warm-up: at least 20 iterations AND 2 s.
+MAX_REPS, MAX_TIME_S = 300, 10.0
+POINT_CAP_S = 60.0  # hard cap on warm-up + timed loop for one point (slow points get fewer reps; n is recorded)
+GPU_ONLY_EVERY = 10  # GPU-only layer is timed on every 10th repetition so it does not eat the point budget
+LATENCY_CEILING_MS = 90000.0  # stop ascending P above this median latency (a 34 s point still gets n >= 1)
+SWEEP_TIMEOUT_S = 3600  # Modal timeout= of the sweep class
+SWEEP_SAFETY_S = 300  # in-container deadline stays this far under the Modal timeout
 MICRO_BATCH_TOKENS_PER_GIB = 2048  # handler micro-batch: <= this many tokens per GiB of GPU memory per forward
 OUTLIER_FRAC = 0.25
 COLD_WAIT_S = 30
 COLD_SCALEDOWN_S = 2
 O3_DURATION_S, O3_THREADS, O3_BATCH, O3_WAIT_MS = 60, 128, 32, 100
+O3_K, O3_TOKENS = 1, 256  # Ruling: handler time must be comparable to the ~90 ms overhead, so k=1 not k=20
+O3_SKIP_S = 5.0  # warm-up of the saturation run excluded from throughput
+O3_MIN_FULL_FRAC = 0.9
 
 # O1/O2 payloads (bytes of passage text per call) and the O2 batch sizes.
 PAYLOAD_BYTES = {"tiny": 0, "std": 20 * 2000, "deep": 50 * 2000}
 O2_BATCHES = (1, 4, 16, 32)
-O2_ROUNDS = 100
-NOOP_CALLS = 200
+O2_ROUNDS = 200
+NOOP_CALLS, NOOP_WARMUP = 500, 50
 
 # Abort rules (design report): $15 per session, $50 in total, plus mechanical stops.
 SESSION_CAP_USD, TOTAL_CAP_USD = 15.0, 50.0
@@ -98,4 +105,19 @@ O1_RANGE_MS, O1_MAX_IQR_MS = (50.0, 150.0), 30.0
 SPREAD_MAX = 0.25
 VALIDATION_TOL, VALIDATION_FAIL_GPUS = 0.10, 2
 VALIDATION_LOADS, VALIDATION_S, VALIDATION_BATCH, VALIDATION_WAIT_MS = (0.5, 0.8), 120, 16, 10
-A100_SCHEDULE_TIMEOUT_S = 15 * 60
+A100_SCHEDULE_TIMEOUT_S = 15 * 60  # queue time before the container reports "started"
+
+
+def fit_text(count_tokens, tokens: int, word: str = "capacity", slack: int = 16, tol: int = 32) -> str:
+    """Text of about tokens+slack tokens (not thousands): count_tokens(text) must land in [tokens, tokens+tol].
+
+    Fast tokenisers tokenise the whole string before truncating, so over-long text inflates handler CPU time.
+    """
+    n = tokens + slack
+    for _ in range(6):
+        text = " ".join([word] * n)
+        got = count_tokens(text)
+        if tokens <= got <= tokens + tol:
+            return text
+        n = max(1, round(n * (tokens + slack) / max(got, 1)))  # proportional: converges for any tokens-per-word ratio
+    raise AssertionError(f"could not build a ~{tokens}-token text (last count {got})")

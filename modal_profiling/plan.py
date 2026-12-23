@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import math
+import statistics
 from dataclasses import dataclass, field
 
 from modal_profiling import specs as S
 
 BOOT_S = 60.0  # container boot + weight load, billed
 COLD_SAMPLE_BILLED_S = 25.0  # ~15-20 s start-up + ~5 s call + scaledown_window
-O3_BILLED_S = 300.0  # boot + O1 (3 payloads) + O2 (4 batch sizes) + 60 s saturation
+O3_BILLED_S = 450.0  # boot + O1 (3 payloads x 500) + O2 (4 sizes x 200) + 60 s saturation
 VALIDATE_BILLED_S = BOOT_S + len(S.VALIDATION_LOADS) * (S.VALIDATION_S + 20)
 TOKENISE_MS_PER_PAIR = 0.03
 
@@ -36,7 +37,7 @@ def p_grid(dense: bool = False, keys_only: bool = False) -> list[int]:
 
     keys_only (containers after the first): just the points behind the table keys, B x k.
     """
-    pts = set() if keys_only else {2**i for i in range(0, 12)}
+    pts = set() if keys_only else {2**i for i in range(0, 9)}  # 1..256; larger P comes from the B x k points
     pts |= {b * k for b in S.BATCH_KEYS for k in S.K_VALUES}
     if dense:
         pts |= {b * S.DENSE_K for b in range(1, 33)}
@@ -44,10 +45,15 @@ def p_grid(dense: bool = False, keys_only: bool = False) -> list[int]:
 
 
 def point_seconds(lat_s: float) -> float:
-    """Wall seconds for one point: warm-up (20 iters or 2 s) + timed loop (300 reps or 10 s), two layers."""
-    warm = max(2 * lat_s, min(S.WARMUP_ITERS * lat_s, S.WARMUP_S))
-    timed = 2 * max(S.MIN_REPS * lat_s, min(S.MAX_REPS * lat_s, S.MAX_TIME_S))
+    """Wall seconds for one point: warm-up (20 iters and 2 s) + timed loop (300 reps and 10 s) + 10% GPU-only, <= 60 s."""
+    warm = max(S.WARMUP_ITERS * lat_s, S.WARMUP_S)
+    timed = max(S.MAX_REPS * lat_s, S.MAX_TIME_S) * (1 + 1 / S.GPU_ONLY_EVERY)
     return min(S.POINT_CAP_S, warm + timed)
+
+
+def sweep_budget_s(remaining_s: float) -> float:
+    """In-container time limit: the remaining budget less boot, kept under the Modal timeout."""
+    return min(remaining_s - BOOT_S, S.SWEEP_TIMEOUT_S - S.SWEEP_SAFETY_S)
 
 
 EMBED_MAX_P = 64  # embedder: one 512-token passage per call, so P = B <= 32 (64 for headroom)
@@ -163,10 +169,10 @@ def build_plan(
 
 
 def pilot_plan() -> Plan:
-    """T4 and A100-40GB, primary model, 1 container each (with the dense pass), 3 cold starts, O1-O3."""
+    """T4 and A100-40GB, primary model, 2 containers each (the first with the dense pass), 3 cold starts, O1-O3."""
     items = []
-    for gpu in ("T4", "A100-40GB"):
-        items += [Item("sweep", gpu, S.PRIMARY_MODEL, 1, dense=True), Item("cold", gpu, S.PRIMARY_MODEL, 5),
+    for gpu in ("T4", "A100-40GB"):  # 2 containers so the spread abort rule can fire (the second is keys-only)
+        items += [Item("sweep", gpu, S.PRIMARY_MODEL, 2, dense=True), Item("cold", gpu, S.PRIMARY_MODEL, 5),
                   Item("o3", gpu, S.PRIMARY_MODEL), Item("validate", gpu, S.PRIMARY_MODEL)]
     return Plan("pilot", items)
 
@@ -194,8 +200,11 @@ class BudgetGuard:
         if self.prior_total_usd + est > S.TOTAL_CAP_USD:
             raise BudgetExceeded(f"prior ${self.prior_total_usd:.2f} + estimate ${est:.2f} exceeds the ${S.TOTAL_CAP_USD:.0f} total cap")
 
-    def charge(self, gpu: str, seconds: float, region_mult: float = 1.0) -> float:
+    def charge(self, gpu: str, seconds: float, region_mult: float = 1.0, enforce: bool = True) -> float:
+        """Book spend. enforce=False books it without raising (used on failure paths so the cost is never lost)."""
         self.spent_usd += seconds * price_per_s(gpu, region_mult)
+        if not enforce:
+            return self.spent_usd
         if self.spent_usd > self.budget_usd:
             raise BudgetExceeded(f"spent ${self.spent_usd:.4f} exceeds budget ${self.budget_usd:.2f}")
         if self.prior_total_usd + self.spent_usd > S.TOTAL_CAP_USD:
@@ -210,8 +219,28 @@ class BudgetGuard:
         return self.remaining_usd() / price_per_s(gpu, region_mult)
 
 
-def o3_verdict(throughput_rps: float, handler_ms: float, overhead_ms: float, batch: int = S.O3_BATCH, tol: float = 0.03) -> dict:
-    """Does the per-call overhead block the GPU? Compare measured throughput with two predictions."""
+def blocking_from_gaps(batches: list[dict], overhead_ms: float) -> dict:
+    """Overhead that blocks the GPU, from container-side batch timestamps (no client throughput involved).
+
+    batches: [{"start": s, "end": s, "n": int}] from one container, in the saturated window. The median idle gap
+    between consecutive full batches is the blocking overhead, clipped to [0, O1].
+    """
+    bs = sorted(batches, key=lambda b: b["start"])
+    full = [b for b in bs if b["n"] == S.O3_BATCH]
+    full_frac = len(full) / len(bs) if bs else 0.0
+    gaps = [(b2["start"] - b1["end"]) * 1000 for b1, b2 in zip(bs, bs[1:]) if b1["n"] == S.O3_BATCH and b2["n"] == S.O3_BATCH]
+    med = statistics.median(gaps) if gaps else None
+    return {"full_frac": full_frac, "median_gap_ms": med, "n_gaps": len(gaps),
+            "blocking_ms": None if med is None else min(max(med, 0.0), overhead_ms)}
+
+
+def o3_verdict(throughput_rps: float, handler_ms: float, overhead_ms: float, batch: int = S.O3_BATCH, tol: float = 0.03,
+               gaps: dict | None = None) -> dict:
+    """Does the per-call overhead block the GPU? Compare measured throughput with two predictions.
+
+    With `gaps` (blocking_from_gaps), blocking_ms comes from the in-container gaps; the run must be saturated
+    (>= 90% full batches) or the verdict is "unsaturated" with no blocking estimate.
+    """
     overlap = batch / (handler_ms / 1000)
     block = batch / ((handler_ms + overhead_ms) / 1000)
     d_overlap = abs(math.log(throughput_rps / overlap))
@@ -221,11 +250,18 @@ def o3_verdict(throughput_rps: float, handler_ms: float, overhead_ms: float, bat
     else:
         verdict = "overlaps" if d_overlap < d_block else "blocks"
     cycle_ms = batch / throughput_rps * 1000
+    blocking = min(max(cycle_ms - handler_ms, 0.0), overhead_ms)
+    if gaps is not None:
+        if gaps["full_frac"] < S.O3_MIN_FULL_FRAC or gaps["blocking_ms"] is None:
+            verdict, blocking = "unsaturated", None
+        else:
+            blocking = gaps["blocking_ms"]
     return {
         "verdict": verdict,
         # overhead that serialises with the GPU (goes into the table) vs overlapped (subtract from the target)
-        "blocking_ms": min(max(cycle_ms - handler_ms, 0.0), overhead_ms),
-        "nonblocking_ms": overhead_ms - min(max(cycle_ms - handler_ms, 0.0), overhead_ms),
+        "blocking_ms": blocking,
+        "nonblocking_ms": None if blocking is None else overhead_ms - blocking,
+        "gaps": gaps,
         "throughput_rps": throughput_rps,
         "pred_overlap_rps": overlap,
         "pred_block_rps": block,

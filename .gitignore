@@ -5,3 +5,5 @@ __pycache__/
 .superpowers/
 .DS_Store
 .serena/
+data/measured/*.lock
+data/measured/*.tmp

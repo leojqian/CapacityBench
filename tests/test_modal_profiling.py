@@ -36,18 +36,18 @@ def test_cost_estimator_small_plan_exact():
 
 
 def test_point_seconds_and_latency_estimate():
-    # 1 ms forward: warm = 20 iterations = 20 ms, timed = 2 layers x max(5 ms, min(300 ms, 10 s))
-    assert P.point_seconds(0.001) == pytest.approx(0.02 + 2 * 0.3)
-    # 100 ms forward: warm = min(2 s, 2 s) = 2 s, timed = 2 x min(30 s, 10 s)
-    assert P.point_seconds(0.1) == pytest.approx(2.0 + 20.0)
-    # 10 s forward: 20 s warm-up + 100 s timed would be 120 s, but each point is capped at 60 s
-    assert P.point_seconds(10.0) == pytest.approx(60.0)
+    # spec: warm-up 20 iterations AND 2 s; timed 300 reps AND 10 s (whichever is longer); GPU-only on 1 rep in 10; cap 60 s
+    assert P.point_seconds(0.001) == pytest.approx(2.0 + 10.0 * 1.1)  # fast point: the seconds dominate
+    assert P.point_seconds(0.05) == pytest.approx(2.0 + 300 * 0.05 * 1.1)  # 15 s of reps beat the 10 s floor
+    assert P.point_seconds(10.0) == pytest.approx(60.0)  # capped
     assert P.est_latency_s("T4", S.PRIMARY_MODEL, 1, 256) > 0
+    assert P.sweep_budget_s(10_000) == S.SWEEP_TIMEOUT_S - S.SWEEP_SAFETY_S  # under the Modal timeout
+    assert P.sweep_budget_s(500) == 500 - P.BOOT_S
 
 
-def test_default_plan_about_20_dollars_and_split_into_sessions():
+def test_default_plan_cost_and_sessions():
     plan = P.build_plan()
-    assert 18.0 <= plan.cost_usd() <= 25.0
+    assert 30.0 <= plan.cost_usd() <= 40.0  # spec timing (300 reps AND 10 s per point) makes it dearer than the first draft
     assert {i.gpu for i in plan.items} == set(S.DEFAULT_GPUS)
     sweeps = {(i.gpu, i.model): i.count for i in plan.items if i.kind == "sweep"}
     assert len(sweeps) == 15
@@ -57,7 +57,7 @@ def test_default_plan_about_20_dollars_and_split_into_sessions():
     assert not {"A100-80GB", "H100"} & {i.gpu for i in plan.items}
     assert not any(i.region for i in plan.items)
     sessions = plan.split(S.SESSION_CAP_USD)
-    assert all(s.cost_usd() <= S.SESSION_CAP_USD for s in sessions) and len(sessions) >= 2
+    assert all(s.cost_usd() <= S.SESSION_CAP_USD for s in sessions) and len(sessions) == 3
     assert sum(len(s.items) for s in sessions) == len(plan.items)
     with pytest.raises(P.BudgetExceeded):
         plan.split(1.0)  # a single sweep item exceeds a $1 session
@@ -66,7 +66,7 @@ def test_default_plan_about_20_dollars_and_split_into_sessions():
 def test_h100_and_pinned_control_are_optional_extras():
     base = P.build_plan().cost_usd()
     h100 = P.build_plan(gpus=S.DEFAULT_GPUS + ("H100",)).cost_usd() - base
-    assert 6.0 <= h100 <= 11.0  # about +$9.5 in the design report
+    assert 10.0 <= h100 <= 18.0  # +$9.5 in the design report at its looser timing
     pinned = P.build_plan(pinned_control=True)
     ctrl = [i for i in pinned.items if i.region]
     assert [i.kind for i in ctrl] == ["sweep", "o3"] and all(i.gpu == "T4" for i in ctrl)
@@ -79,8 +79,8 @@ def test_pilot_plan_t4_and_a100():
     assert {i.gpu for i in plan.items} == {"T4", "A100-40GB"}
     assert {i.model for i in plan.items} == {S.PRIMARY_MODEL}
     assert [i.kind for i in plan.items if i.gpu == "T4"] == ["sweep", "cold", "o3", "validate"]
-    assert all(i.count == 1 and i.dense for i in plan.items if i.kind == "sweep")
-    assert 1.5 <= plan.cost_usd() <= 3.5
+    assert all(i.count == 2 and i.dense for i in plan.items if i.kind == "sweep")  # 2 containers: spread rule can fire
+    assert 3.5 <= plan.cost_usd() <= 6.0
 
 
 def test_embedder_sweep_is_one_512_token_passage_per_call():
@@ -101,7 +101,7 @@ def test_grid_contains_task_points():
 def test_guard_aborts_when_estimate_exceeds_budget():
     with pytest.raises(P.BudgetExceeded):
         P.BudgetGuard(0.01).check_estimate(P.pilot_plan())
-    P.BudgetGuard(5.0).check_estimate(P.pilot_plan())
+    P.BudgetGuard(6.0).check_estimate(P.pilot_plan())
 
 
 def test_guard_session_and_total_caps():
@@ -127,8 +127,20 @@ def test_guard_aborts_on_running_spend():
 
 
 class _Done:
-    def __init__(self, out="", rc=0):
-        self.stdout, self.stderr, self.returncode = out, "", rc
+    def __init__(self, out="", rc=0, err=""):
+        self.stdout, self.stderr, self.returncode = out, err, rc
+
+
+def _fake(cost="0.10", modal_rc=0, modal_err="", apps="[]", td_rc=0, calls=None):
+    def run(argv, **kw):
+        if calls is not None:
+            calls.append(argv)
+        if argv[0] == "modal" and argv[1] == "run":
+            return _Done(f"CB_COST_USD={cost}\n" if cost else "", modal_rc, modal_err)
+        if argv[0] == "modal":  # app list --json
+            return _Done(apps)
+        return _Done("td", td_rc)  # teardown script
+    return run
 
 
 def _run_plan(plan, budget, fake_run, tmp_path, **kw):
@@ -137,16 +149,29 @@ def _run_plan(plan, budget, fake_run, tmp_path, **kw):
 
 def test_run_plan_charges_reported_cost_aborts_and_tears_down(tmp_path):
     calls = []
+    with pytest.raises(P.BudgetExceeded):  # items report 2.90 each against a 6.0 budget: the third pushes it over
+        _run_plan(P.pilot_plan(), 6.0, _fake("2.90", calls=calls), tmp_path)
+    assert any(c[0] == "bash" and c[1].endswith("scripts/modal_teardown.sh") for c in calls)
+    assert calls[-1][:3] == ["modal", "app", "list"]
+    assert runner.ledger_total(tmp_path / "spend_ledger.json") > 5.8  # recorded even on abort
 
-    def fake_run(argv, **kw):
-        calls.append(argv)
-        return _Done("CB_COST_USD=2.90\n") if argv[0] == "modal" else _Done()
 
-    with pytest.raises(P.BudgetExceeded):  # first item reports 2.90 of a 3.0 budget; the second pushes it over
-        _run_plan(P.pilot_plan(), 3.0, fake_run, tmp_path)
-    assert calls[-1][0] == "bash" and calls[-1][1].endswith("scripts/modal_teardown.sh")
-    assert sum(1 for c in calls if c[0] == "modal") == 2
-    assert runner.ledger_total(tmp_path / "spend_ledger.json") > 2.9  # recorded even on abort
+def test_item_budgets_shrink_with_what_the_session_has_spent(tmp_path):
+    it = P.pilot_plan().items[0]
+    assert runner.item_budget(it, 6.0, remaining=0.2) == 0.2
+    assert runner.item_budget(it, 6.0) == pytest.approx(min(6.0, 1.5 * it.cost_usd() + 0.05))
+    seen = []
+
+    def run(argv, **kw):
+        if argv[:2] == ["modal", "run"]:
+            seen.append(float(argv[argv.index("--budget-usd") + 1]))
+        return _fake("1.50")(argv, **kw)
+
+    plan = P.Plan("c", [P.Item("cold", "T4", S.PRIMARY_MODEL, 100), P.Item("cold", "T4", S.PRIMARY_MODEL, 100),
+                        P.Item("cold", "T4", S.PRIMARY_MODEL, 100)])
+    with pytest.raises(P.BudgetExceeded):
+        _run_plan(plan, 4.0, run, tmp_path)
+    assert all(b <= 4.0 for b in seen) and seen[1] <= 4.0 - 1.5 + 1e-9  # second item sees only what is left
 
 
 def test_run_plan_refuses_over_estimate_before_running_anything(tmp_path):
@@ -159,38 +184,79 @@ def test_run_plan_refuses_over_estimate_before_running_anything(tmp_path):
 def test_run_plan_stops_on_total_cap_from_ledger(tmp_path):
     runner.ledger_add("earlier", 49.0, tmp_path / "spend_ledger.json")
     with pytest.raises(P.BudgetExceeded):
-        _run_plan(P.pilot_plan(), 3.0, lambda *a, **k: _Done(), tmp_path)
+        _run_plan(P.pilot_plan(), 6.0, lambda *a, **k: _Done(), tmp_path)
 
 
-def test_teardown_failure_aborts(tmp_path):
-    def fake_run(argv, **kw):
-        return _Done("boom", rc=1) if argv[0] == "bash" else _Done("CB_COST_USD=0.1\n")
+def test_manual_runs_write_the_ledger(tmp_path, monkeypatch):
+    monkeypatch.delenv("CB_DRIVER", raising=False)
+    runner.record_spend("sweep", "T4", S.PRIMARY_MODEL, 1.25, tmp_path)
+    runner.record_spend("cold", "T4", S.PRIMARY_MODEL, 0.25, tmp_path)
+    assert runner.ledger_total(tmp_path / "spend_ledger.json") == pytest.approx(1.5)
+    monkeypatch.setenv("CB_DRIVER", "1")  # the driver records its own total: no double count
+    runner.record_spend("cold", "T4", S.PRIMARY_MODEL, 9.0, tmp_path)
+    assert runner.ledger_total(tmp_path / "spend_ledger.json") == pytest.approx(1.5)
 
+
+def test_teardown_script_failure_aborts(tmp_path):
     plan = P.Plan("one", [P.Item("cold", "T4", S.PRIMARY_MODEL, 3)])
     with pytest.raises(A.AbortRule, match="teardown"):
-        _run_plan(plan, 1.0, fake_run, tmp_path)
+        _run_plan(plan, 1.0, _fake(td_rc=1), tmp_path)
 
 
-def test_a100_schedule_failure_aborts(tmp_path):
+def test_teardown_checks_apps_not_the_scripts_exit_code(tmp_path):
+    plan = P.Plan("one", [P.Item("cold", "T4", S.PRIMARY_MODEL, 3)])
+    live = json.dumps([{"Description": "capacitybench-profile-t4-x", "State": "deployed"},
+                       {"Description": "other", "State": "deployed"}])
+    with pytest.raises(A.AbortRule, match="still running"):  # script rc is 0 but an app is still up
+        _run_plan(plan, 1.0, _fake(apps=live), tmp_path)
+    done = json.dumps([{"Description": "capacitybench-profile-t4-x", "State": "stopped"}])
+    _run_plan(plan, 1.0, _fake(apps=done), tmp_path)
+    with pytest.raises(A.AbortRule):
+        A.check_apps_stopped("not json")
+
+
+def test_a100_schedule_timeout_is_told_apart_from_other_failures(tmp_path):
     plan = P.Plan("a100", [P.Item("cold", "A100-40GB", S.PRIMARY_MODEL, 3)])
     with pytest.raises(A.AbortRule, match="scheduled"):
-        _run_plan(plan, 3.0, lambda argv, **k: _Done("", rc=1) if argv[0] == "modal" else _Done(), tmp_path)
+        _run_plan(plan, 3.0, _fake(modal_rc=1, modal_err=runner.SCHEDULE_MARKER), tmp_path)
+    with pytest.raises(RuntimeError, match="NameError: boom") as e:  # a code error keeps its real reason
+        _run_plan(plan, 3.0, _fake(modal_rc=1, modal_err="NameError: boom"), tmp_path)
+    assert not isinstance(e.value, A.AbortRule)
+    with pytest.raises(P.BudgetExceeded):  # a budget stop is a budget stop
+        _run_plan(plan, 0.2, _fake(cost="5.0"), tmp_path)
 
-    def timeout_run(argv, **kw):
-        if argv[0] == "modal":
-            raise subprocess.TimeoutExpired(argv, 1)
-        return _Done()
 
-    with pytest.raises(A.AbortRule, match="scheduled"):
-        _run_plan(plan, 3.0, timeout_run, tmp_path)
+def test_validate_builds_profiles_in_process_before_running(tmp_path):
+    oh = {"o1_median_ms": 90.0, "o1_iqr_ms": 5.0, "o3": {"verdict": "blocks", "blocking_ms": 90.0}}
+    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(_meas(oh)))
+    prof = tmp_path / "profiles_measured.json"
+    assert not prof.exists()
+    seen = {}
+
+    def run(argv, **kw):
+        if argv[:2] == ["modal", "run"] and "::validate" in argv[2]:
+            seen["existed"] = prof.exists()
+            seen["profiles_arg"] = argv[argv.index("--profiles") + 1]
+        return _fake()(argv, **kw)
+
+    _run_plan(P.Plan("v", [P.Item("validate", "T4", S.PRIMARY_MODEL)]), 1.0, run, tmp_path)
+    assert seen["existed"] and seen["profiles_arg"] == str(prof)
+    out = json.loads(prof.read_text())
+    assert out["rerank-std"]["gpus"]["T4"]["latency_ms"]["1"] > 0
+    # no measured data for the GPU: fail before spending, with the reason
+    calls = []
+    with pytest.raises(RuntimeError, match="cannot validate"):
+        _run_plan(P.Plan("v", [P.Item("validate", "L4", S.PRIMARY_MODEL)]), 1.0, _fake(calls=calls), tmp_path)
+    assert not any(c[:2] == ["modal", "run"] for c in calls)
 
 
 def test_combo_commands_set_env_budget_region():
     cmds = runner.combo_commands(P.pilot_plan(), 3.0)
-    assert all(c["env"]["CB_MODEL"] == S.PRIMARY_MODEL for c in cmds)
+    assert all(c["env"]["CB_MODEL"] == S.PRIMARY_MODEL and c["env"]["CB_DRIVER"] == "1" for c in cmds)
     assert {c["env"]["CB_GPU"] for c in cmds} == {"T4", "A100-40GB"}
     assert "--dense" in cmds[0]["argv"] and "--budget-usd" in cmds[0]["argv"]
     assert [c["argv"][2].split("::")[1] for c in cmds[:4]] == ["sweep", "cold", "o3", "validate"]
+    assert "--profiles" in cmds[3]["argv"]
     pinned = runner.combo_commands(P.build_plan(gpus=("T4",), pinned_control=True), 15.0)[-1]
     assert pinned["env"]["CB_REGION"] == "us-east" and pinned["argv"][-1].endswith("pinned")
 
@@ -198,7 +264,7 @@ def test_combo_commands_set_env_budget_region():
 def test_run_plan_cli_dry_run_runs_nothing(capsys):
     from modal_profiling import run_plan
 
-    assert run_plan.main(["--pilot", "--budget-usd", "3", "--dry-run"]) == 0
+    assert run_plan.main(["--pilot", "--budget-usd", "6", "--dry-run"]) == 0
     assert "::sweep" in capsys.readouterr().out
     assert run_plan.main(["--budget-usd", "15", "--session", "1", "--dry-run"]) == 0
     assert run_plan.main(["--budget-usd", "15", "--dry-run", "--h100", "--pinned-control", "--session", "1"]) == 0
@@ -481,6 +547,7 @@ def test_profile_modal_imports_and_entrypoints_under_fake_modal(monkeypatch):
     stubmod = types.ModuleType("modal")
     stubmod.App = lambda name: Stub()
     stubmod.Image = Stub()
+    stubmod.Secret = types.SimpleNamespace(from_dict=lambda d: ("secret", dict(d)))
     stubmod.method = stubmod.enter = lambda *a, **k: (lambda f: f)
     stubmod.batched = lambda **k: (lambda f: f)
     monkeypatch.setitem(sys.modules, "modal", stubmod)
@@ -493,3 +560,156 @@ def test_profile_modal_imports_and_entrypoints_under_fake_modal(monkeypatch):
     assert pm.GPU == "L4" and pm.MODEL_KEY == S.PRIMARY_MODEL
     assert pm.stats([1, 2, 3, 4, 5])["median"] == 3
     sys.modules.pop("profile_modal", None)
+
+
+# ------------------------------------------------------------------ review fixes (static and unit checks)
+SRC = (ROOT / "modal_profiling" / "profile_modal.py").read_text()
+
+
+def _is_deco(d, name):
+    f = d.func if isinstance(d, ast.Call) else d
+    return isinstance(f, ast.Attribute) and f.attr == name
+
+
+def test_c1_batched_classes_have_one_batched_method_and_no_other_methods():
+    """Modal docs: a class with a batched method cannot have other batched methods or methods (enter hooks are fine)."""
+    tree = ast.parse(SRC)
+    checked = 0
+    for cls in [n for n in tree.body if isinstance(n, ast.ClassDef)]:
+        fns = [n for n in cls.body if isinstance(n, ast.FunctionDef)]
+        batched = [f for f in fns if any(_is_deco(d, "batched") for d in f.decorator_list)]
+        if not batched:
+            continue
+        checked += 1
+        others = [f.name for f in fns if f not in batched and not any(_is_deco(d, "enter") for d in f.decorator_list)]
+        assert len(batched) == 1 and not others, f"{cls.name}: batched={len(batched)} others={others}"
+    assert checked == 4  # O1Noop, O2Noop, O3Score, Fixed
+
+
+def test_c2_text_is_about_tokens_plus_16_not_4096_words():
+    assert "4096" not in SRC
+    fake = lambda text: len(text.split())  # noqa: E731  one token per word
+    for tokens in S.TOKENS:
+        txt = S.fit_text(fake, tokens)
+        assert tokens <= fake(txt) <= tokens + 32 and fake(txt) == tokens + 16
+    twice = lambda text: 2 * len(text.split())  # noqa: E731  two tokens per word: still lands in range
+    assert 256 <= twice(S.fit_text(twice, 256)) <= 288
+    with pytest.raises(AssertionError):
+        S.fit_text(lambda text: 10_000, 256)  # a counter that never converges is rejected
+    assert "specs.fit_text" in SRC  # Scorer asserts the tokenised length through it
+
+
+def test_c3_validate_has_no_stale_file_dependency_in_pilot_order():
+    kinds = [(i.gpu, i.kind) for i in P.pilot_plan().items]
+    assert kinds.index(("T4", "o3")) < kinds.index(("T4", "validate")) < kinds.index(("A100-40GB", "sweep"))
+
+
+def test_i1_save_before_charge_and_failure_cost_is_booked():
+    sweep_src = SRC[SRC.index("def sweep("):SRC.index("def cold(")]
+    assert sweep_src.index('"containers", [rec]') < sweep_src.index("guard.charge(GPU, rec")
+    assert "enforce=False" in sweep_src and "finally:" in sweep_src and "CB_COST_USD" in SRC
+    g = P.BudgetGuard(1.0)
+    g.charge("T4", 10_000, enforce=False)  # over budget but booked, not raised
+    assert g.spent_usd == pytest.approx(10_000 * 0.00019396)
+    with pytest.raises(P.BudgetExceeded):
+        g.charge("T4", 1)
+
+
+def test_i1_aborted_container_data_is_kept_and_flagged():
+    m = _meas(OH_OVERLAP, scales=(1.0,))
+    m["gpus"]["T4"]["containers"][0]["aborted"] = True
+    prof = bp.build_profile(m, 256, 20, "never")["gpus"]["T4"]
+    assert prof["latency_ms"]["1"] > 0 and prof["provenance"]["aborted_containers"] == ["c0"]
+
+
+def test_i1_in_container_deadline_is_absolute_and_under_modal_timeout():
+    assert "deadline_epoch" in SRC and "SWEEP_TIMEOUT_S - specs.SWEEP_SAFETY_S" in SRC
+    assert "timeout=specs.SWEEP_TIMEOUT_S" in SRC and S.SWEEP_SAFETY_S >= 60
+
+
+def test_i4_settings_reach_containers_and_model_must_match():
+    assert 'secrets=SECRETS' in SRC and "modal.Secret.from_dict(CONTAINER_ENV)" in SRC
+    assert '"CB_MODEL": MODEL_KEY' in SRC and '"CB_O3_K"' in SRC and '"model_key": MODEL_KEY' in SRC  # spec arg too
+    good = {"model_key": "qwen3-reranker-0.6b", **{k: S.MODELS["qwen3-reranker-0.6b"][k] for k in ("hf_id", "revision")}}
+    runner.check_model_record(good, "qwen3-reranker-0.6b")
+    with pytest.raises(ValueError, match="requested"):  # a container that silently loaded the default model
+        runner.check_model_record(good, S.PRIMARY_MODEL)
+    with pytest.raises(ValueError):
+        runner.check_model_record({**good, "revision": "0" * 40}, "qwen3-reranker-0.6b")
+
+
+def test_i4_container_env_follows_requested_model(monkeypatch):
+    """Import the Modal module for a non-default model under the stub: its container env names that model."""
+    stubmod = types.ModuleType("modal")
+    ident = lambda *a, **k: (lambda f: f)  # noqa: E731
+    stubmod.App = lambda name: types.SimpleNamespace(cls=ident, function=ident, local_entrypoint=ident)
+    stubmod.Image = types.SimpleNamespace(debian_slim=lambda **k: types.SimpleNamespace(
+        pip_install=lambda *a: types.SimpleNamespace(add_local_python_source=lambda *a, **k: types.SimpleNamespace(
+            run_function=lambda *a, **k: "image"))))
+    stubmod.Secret = types.SimpleNamespace(from_dict=lambda d: d)
+    stubmod.method = stubmod.enter = ident
+    stubmod.batched = lambda **k: (lambda f: f)
+    monkeypatch.setitem(sys.modules, "modal", stubmod)
+    monkeypatch.setenv("CB_GPU", "A10")
+    monkeypatch.setenv("CB_MODEL", "bge-m3")
+    monkeypatch.syspath_prepend(str(ROOT / "modal_profiling"))
+    sys.modules.pop("profile_modal", None)
+    import importlib
+
+    pm = importlib.import_module("profile_modal")
+    assert pm.MODEL_KEY == "bge-m3" and pm.CONTAINER_ENV["CB_MODEL"] == "bge-m3" and pm.CONTAINER_ENV["CB_GPU"] == "A10"
+    assert pm.SECRETS == [pm.CONTAINER_ENV] and (pm.CONTAINER_ENV["CB_O3_K"], pm.CONTAINER_ENV["CB_O3_TOKENS"]) == ("1", "256")
+    sys.modules.pop("profile_modal", None)
+
+
+def test_i5_blocking_from_container_gaps_and_saturation():
+    def run(gap_s, n_batches=20, full=32):
+        t, out = 0.0, []
+        for _ in range(n_batches):
+            out.append({"start": t, "end": t + 0.1, "n": full})
+            t += 0.1 + gap_s
+        return out
+
+    g = P.blocking_from_gaps(run(0.04), 90.0)
+    assert g["blocking_ms"] == pytest.approx(40.0) and g["full_frac"] == 1.0
+    assert P.blocking_from_gaps(run(0.5), 90.0)["blocking_ms"] == 90.0  # clipped to O1
+    v = P.o3_verdict(280.0, 100.0, 90.0, gaps=g)
+    assert v["blocking_ms"] == pytest.approx(40.0) and v["nonblocking_ms"] == pytest.approx(50.0)
+    unsat = P.blocking_from_gaps(run(0.04, full=20), 90.0)  # batches only 20 of 32 full: not saturated
+    assert P.o3_verdict(280.0, 100.0, 90.0, gaps=unsat)["verdict"] == "unsaturated"
+    oh = {"o1_median_ms": 90.0, "o3": P.o3_verdict(280.0, 100.0, 90.0, gaps=unsat)}
+    with pytest.raises(ValueError, match="not saturated"):
+        bp.build_profile(_meas(oh), 256, 20, "auto")
+    assert S.O3_K == 1 and S.O3_SKIP_S > 0 and "t_win0 <= t <= stop" in SRC  # drain tail excluded
+    assert 'body = "x" * specs.PAYLOAD_BYTES["std"]' in SRC
+
+
+def test_i6_i7_warmup_and_reps_follow_spec():
+    loop = SRC[SRC.index("# warm-up: at least 20"):SRC.index("rec[\"shapes\"][str(tokens)][\"points\"]")]
+    assert "n < specs.WARMUP_ITERS or" in loop and "len(hs) < specs.MAX_REPS or" in loop  # AND semantics: either keeps going
+    assert "POINT_CAP_S" in loop and "% specs.GPU_ONLY_EVERY" in loop
+    assert (S.WARMUP_ITERS, S.WARMUP_S, S.MAX_REPS, S.MAX_TIME_S, S.POINT_CAP_S) == (20, 2.0, 300, 10.0, 60.0)
+    assert "MIN_REPS" not in SRC and not hasattr(S, "MIN_REPS")
+
+
+def test_i8_pilot_spread_rule_can_fire():
+    assert all(i.count >= 2 for i in P.pilot_plan().items if i.kind == "sweep")
+    bad = [_container(f"c{i}", s) for i, s in enumerate((1.0, 1.5))]
+    with pytest.raises(A.AbortRule):
+        A.check_spread(bad, "T4")
+
+
+def test_i9_dense_pass_matches_rerank_std_and_interp_error_runs():
+    assert S.DENSE_TOKENS == S.SHAPES["rerank-std"][0] == 256 and S.DENSE_K == S.SHAPES["rerank-std"][1]
+    meas = _meas(OH_OVERLAP)
+    err = bp.build_profile(meas, S.DENSE_TOKENS, S.DENSE_K, "never")["gpus"]["T4"]["provenance"]["interp_error"]
+    assert err is not None and err["max_rel_error"] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_i11_specs_source_is_copied_into_the_image_before_the_weight_download():
+    assert 'add_local_python_source("specs", copy=True)' in SRC
+    assert SRC.index("add_local_python_source") < SRC.index(".run_function(_download")
+
+
+def test_pinned_control_and_validation_use_the_same_budget_rules():
+    assert "BudgetGuard(budget_usd, runner.ledger_total" in SRC  # entrypoints see the ledger total too

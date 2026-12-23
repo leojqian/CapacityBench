@@ -31,6 +31,10 @@ MODEL_KEY = os.environ.get("CB_MODEL", specs.PRIMARY_MODEL)
 MODEL = specs.MODELS[MODEL_KEY]
 CPU, MEMORY = specs.CPU_CORES, specs.MEMORY_MIB  # explicit so billing equals the request; same as the task text
 
+# Env vars do not reach containers by themselves: forward them explicitly with a Secret (docs: Secret.from_dict).
+CONTAINER_ENV = {"CB_GPU": GPU, "CB_MODEL": MODEL_KEY, "CB_O3_K": str(specs.O3_K), "CB_O3_TOKENS": str(specs.O3_TOKENS)}
+SECRETS = [modal.Secret.from_dict(CONTAINER_ENV)]
+
 # Optional pinned control run: CB_REGION=us-east (billed 1.75x). Default: no region pin.
 REGION_KW = {"region": os.environ["CB_REGION"]} if os.environ.get("CB_REGION") else {}
 
@@ -47,8 +51,8 @@ def _download(hf_id, revision):
 image = (
     modal.Image.debian_slim(python_version="3.11")
     .pip_install(*[f"{k}=={v}" for k, v in specs.SOFTWARE.items()])
+    .add_local_python_source("specs", copy=True)  # before run_function: the build step imports this module
     .run_function(_download, args=(MODEL["hf_id"], MODEL["revision"]), timeout=1800)
-    .add_local_python_source("specs")
 )
 
 
@@ -83,11 +87,14 @@ def stats(xs):
 class Scorer:
     """Loads the model and runs the whole handler (tokenise, to GPU, forward, sync, copy back)."""
 
-    def __init__(self):
+    def __init__(self, model_key=None):
         import torch
         from transformers import AutoModel, AutoModelForCausalLM, AutoModelForSequenceClassification, AutoTokenizer
 
         self.torch = torch
+        self.model_key = model_key or MODEL_KEY
+        MODEL = specs.MODELS[self.model_key]  # shadows the module default on purpose: the requested model
+        self.hf_id, self.revision = MODEL["hf_id"], MODEL["revision"]
         self.kind = MODEL["kind"]
         kw = {"revision": MODEL["revision"]}
         if self.kind == "reranker-causal":
@@ -110,11 +117,18 @@ class Scorer:
                                 "<|im_end|>\n<|im_start|>user\n", add_special_tokens=False)["input_ids"]
             self.suf = self.tok("<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
                                 add_special_tokens=False)["input_ids"]
-        self.query = " ".join(["query"] * specs.QUERY_TOKENS)
-        self.passage = " ".join(["capacity"] * 4096)  # always longer than any `tokens`: truncation fixes the shape
+        count = lambda t: len(self.tok(t, add_special_tokens=False)["input_ids"])  # noqa: E731
+        self.query = specs.fit_text(count, specs.QUERY_TOKENS, word="query", slack=2, tol=8)
+        self._passages = {}
+        for t in specs.TOKENS:  # about tokens+16 tokens each (asserted), so tokenisation costs what real text costs
+            self._passages[t] = specs.fit_text(count, t)
 
-    def texts(self, pairs):
-        return [self.query] * pairs, [self.passage] * pairs
+    def meta(self):
+        return {"model_key": self.model_key, "hf_id": self.hf_id, "revision": self.revision,
+                "torch": self.torch.__version__, "cuda": self.torch.version.cuda}
+
+    def texts(self, pairs, tokens):
+        return [self.query] * pairs, [self._passages[tokens]] * pairs
 
     def tokenise(self, qs, ps, tokens):
         if self.kind == "reranker-seqcls":
@@ -166,16 +180,19 @@ class Scorer:
         return (time.perf_counter() - t) * 1000
 
 
-def _sweep(spec):
+def _sweep(spec, started=None):
     """One container: ascent probe per token length, then shuffled timed points. Returns the container record."""
     import random
 
     t_start = time.time()
-    deadline = t_start + float(spec["budget_s"])
-    sc = Scorer()
+    if started is not None:
+        started["started"] = t_start  # scheduling signal for the client (queue-time rule)
+    # absolute epoch deadline (a preempted retry cannot extend it), kept under the Modal timeout
+    deadline = min(float(spec["deadline_epoch"]), t_start + specs.SWEEP_TIMEOUT_S - specs.SWEEP_SAFETY_S)
+    sc = Scorer(spec["model_key"])
     torch = sc.torch
-    rec = {**container_meta(), "gpu_name": None, "dense": bool(spec.get("dense")), "shapes": {}, "aborted": False,
-           "fingerprint_before": fingerprint()}
+    rec = {**container_meta(), **sc.meta(), "gpu_name": None, "dense": bool(spec.get("dense")), "shapes": {},
+           "aborted": False, "fingerprint_before": fingerprint()}
     rec["gpu_name"] = rec["fingerprint_before"].get("name")
     rec["gpu_uuid"] = rec["fingerprint_before"].get("uuid")
     rng = random.Random(spec["seed"])
@@ -186,7 +203,10 @@ def _sweep(spec):
         rec["shapes"][str(tokens)] = shape
         ok = []
         for p in grid:  # ascent probe: two handler calls, keep the second
-            qs, ps = sc.texts(p)
+            if time.time() > deadline:
+                rec["aborted"] = True
+                break
+            qs, ps = sc.texts(p, tokens)
             try:
                 sc.handler(qs, ps, tokens)
                 t = time.perf_counter()
@@ -205,25 +225,27 @@ def _sweep(spec):
     rng.shuffle(plan_pts)
     for tokens, p in plan_pts:
         if time.time() > deadline:
-            rec["aborted"] = True
+            rec["aborted"] = True  # points measured so far are kept
             break
-        qs, ps = sc.texts(p)
+        qs, ps = sc.texts(p, tokens)
         enc = sc.prepare(qs, ps, tokens)
         t_pt = time.perf_counter()
-        t0 = t_pt
         n = 0
-        while n < specs.WARMUP_ITERS and (time.perf_counter() - t0 < specs.WARMUP_S or n < 2) \
+        # warm-up: at least 20 iterations AND 2 s, within a third of the point cap
+        while (n < specs.WARMUP_ITERS or time.perf_counter() - t_pt < specs.WARMUP_S) \
                 and time.perf_counter() - t_pt < specs.POINT_CAP_S / 3:
             sc.handler(qs, ps, tokens)
             n += 1
         hs, gs = [], []
         t0 = time.perf_counter()
-        while (len(hs) < specs.MIN_REPS or (len(hs) < specs.MAX_REPS and time.perf_counter() - t0 < specs.MAX_TIME_S)) \
-                and (not hs or time.perf_counter() - t_pt < specs.POINT_CAP_S):  # 60 s cap per point
+        # timed: at least 300 reps AND 10 s, capped at 60 s per point (slow points get fewer reps; n is stored)
+        while (len(hs) < specs.MAX_REPS or time.perf_counter() - t0 < specs.MAX_TIME_S) \
+                and (not hs or time.perf_counter() - t_pt < specs.POINT_CAP_S):
             t = time.perf_counter()
             sc.handler(qs, ps, tokens)
             hs.append((time.perf_counter() - t) * 1000)
-            gs.append(sc.gpu_only(enc))
+            if len(hs) % specs.GPU_ONLY_EVERY == 1:
+                gs.append(sc.gpu_only(enc))
         rec["shapes"][str(tokens)]["points"][str(p)] = {
             "handler": stats(hs), "gpu_only": stats(gs), "raw_handler_ms": [round(x, 3) for x in hs]}
     rec["micro_batch_pairs"] = {str(t): sc.micro_batch(t) for t in spec["tokens"]}
@@ -232,17 +254,17 @@ def _sweep(spec):
     return rec
 
 
-@app.cls(image=image, gpu=GPU, cpu=CPU, memory=MEMORY, timeout=3600, scaledown_window=2,
-         min_containers=0, single_use_containers=True, **REGION_KW)
+@app.cls(image=image, gpu=GPU, cpu=CPU, memory=MEMORY, timeout=specs.SWEEP_TIMEOUT_S, scaledown_window=2,
+         min_containers=0, single_use_containers=True, secrets=SECRETS, **REGION_KW)
 class Sweeper:
     @modal.method()
-    def sweep(self, spec: dict) -> dict:
-        return _sweep(spec)
+    def sweep(self, spec: dict, started: "modal.Dict") -> dict:
+        return _sweep(spec, started)
 
 
 # ---------------------------------------------------------------------------------------------- cold starts
 @app.cls(image=image, gpu=GPU, cpu=CPU, memory=MEMORY, timeout=900, scaledown_window=specs.COLD_SCALEDOWN_S,
-         min_containers=0, enable_memory_snapshot=False, **REGION_KW)
+         min_containers=0, enable_memory_snapshot=False, secrets=SECRETS, **REGION_KW)
 class Cold:
     @modal.enter()
     def load(self):
@@ -252,71 +274,83 @@ class Cold:
 
         self.t_imports_done = time.time()
         self.sc = Scorer()
-        qs, ps = self.sc.texts(1)
+        qs, ps = self.sc.texts(1, 256)
         self.sc.handler(qs, ps, 256)  # warm-up forward, part of the cold start
         self.t_loaded = time.time()
 
     @modal.method()
     def first(self) -> dict:
         t0 = time.time()
-        qs, ps = self.sc.texts(1)
+        qs, ps = self.sc.texts(1, 256)
         self.sc.handler(qs, ps, 256)
-        return {**container_meta(), "t_import": T_IMPORT, "t_enter": self.t_enter,
+        return {**container_meta(), **self.sc.meta(), "t_import": T_IMPORT, "t_enter": self.t_enter,
                 "t_imports_done": self.t_imports_done, "t_loaded": self.t_loaded,
                 "t_first_start": t0, "t_first_done": time.time(), "snapshot": False}
 
 
-# ---------------------------------------------------------------------------------------------- O1 / O3
-@app.cls(image=image, gpu=GPU, cpu=CPU, memory=MEMORY, timeout=900, max_containers=1, scaledown_window=60,
-         min_containers=0, **REGION_KW)
-class Overlap:
-    @modal.enter()
-    def load(self):
-        self.sc = Scorer()
-        self.k = int(os.environ.get("CB_O3_K", "1"))
-        self.tokens = int(os.environ.get("CB_O3_TOKENS", "256"))
-        qs, ps = self.sc.texts(specs.O3_BATCH * self.k)
-        for _ in range(5):
-            self.sc.handler(qs, ps, self.tokens)
+# ---------------------------------------------------------------------------------------------- O1 / O2 / O3 / validation
+# Modal rule (docs, dynamic batching): a class with a batched method cannot have other batched methods or other
+# methods. Each class below has exactly one @modal.batched method, plus at most an @modal.enter hook.
+_ONE = dict(image=image, gpu=GPU, cpu=CPU, memory=MEMORY, max_containers=1, min_containers=0, secrets=SECRETS)
 
-    @modal.batched(max_batch_size=specs.O3_BATCH, wait_ms=specs.O3_WAIT_MS)
-    def score(self, xs: list[int]) -> list[dict]:
-        qs, ps = self.sc.texts(len(xs) * self.k)
-        t = time.perf_counter()
-        self.sc.handler(qs, ps, self.tokens)
-        ms = (time.perf_counter() - t) * 1000
-        bid = time.perf_counter_ns()
-        return [{"handler_ms": ms, "n": len(xs), "batch_id": bid, **container_meta()} for _ in xs]
 
+@app.cls(timeout=900, scaledown_window=60, **_ONE, **REGION_KW)
+class O1Noop:
     @modal.batched(max_batch_size=1, wait_ms=0)
     def noop(self, payloads: list[str]) -> list[dict]:
         """O1: no work; the payload is a realistic request body (query + k passages of text)."""
         t = time.perf_counter()
         return [{"handler_ms": (time.perf_counter() - t) * 1000, "echo_bytes": len(p), **container_meta()} for p in payloads]
 
+
+@app.cls(timeout=900, scaledown_window=60, **_ONE, **REGION_KW)
+class O2Noop:
     @modal.batched(max_batch_size=32, wait_ms=50)
-    def noop_batched(self, payloads: list[str]) -> list[dict]:
-        """O2: same no-op, batched, to see whether per-request overhead grows with batch size."""
+    def noop(self, payloads: list[str]) -> list[dict]:
+        """O2: the same no-op, batched, to see whether per-request overhead grows with batch size."""
         t = time.perf_counter()
         return [{"handler_ms": (time.perf_counter() - t) * 1000, "n": len(payloads), **container_meta()} for _ in payloads]
 
 
-@app.cls(image=image, gpu=GPU, cpu=CPU, memory=MEMORY, timeout=900, max_containers=1, scaledown_window=300,
-         min_containers=0, **REGION_KW)
+@app.cls(timeout=900, scaledown_window=60, **_ONE, **REGION_KW)
+class O3Score:
+    """O3: real model, batch 32. Ruling: k=1 (handler time comparable to the overhead), declared in the commit."""
+
+    @modal.enter()
+    def load(self):
+        self.sc = Scorer()
+        self.k, self.tokens = int(os.environ["CB_O3_K"]), int(os.environ["CB_O3_TOKENS"])
+        qs, ps = self.sc.texts(specs.O3_BATCH * self.k, self.tokens)
+        for _ in range(5):
+            self.sc.handler(qs, ps, self.tokens)
+
+    @modal.batched(max_batch_size=specs.O3_BATCH, wait_ms=specs.O3_WAIT_MS)
+    def score(self, payloads: list[str]) -> list[dict]:
+        """Each call carries a realistic request body; the batch timestamps are taken inside the container."""
+        qs, ps = self.sc.texts(len(payloads) * self.k, self.tokens)
+        t0 = time.perf_counter()
+        self.sc.handler(qs, ps, self.tokens)
+        t1 = time.perf_counter()
+        bid = time.perf_counter_ns()
+        return [{"handler_ms": (t1 - t0) * 1000, "n": len(payloads), "batch_id": bid, "start": t0, "end": t1,
+                 **container_meta(), **self.sc.meta()} for _ in payloads]
+
+
+@app.cls(timeout=900, scaledown_window=300, **_ONE, **REGION_KW)
 class Fixed:
     """Tier-1 validation target: one fixed container, max_batch_size 16, wait 10 ms, rerank-std shape."""
 
     @modal.enter()
     def load(self):
         self.sc = Scorer()
-        self.k, self.tokens = specs.SHAPES["rerank-std"][1], specs.SHAPES["rerank-std"][0]
-        qs, ps = self.sc.texts(specs.VALIDATION_BATCH * self.k)
+        self.tokens, self.k = specs.SHAPES["rerank-std"]
+        qs, ps = self.sc.texts(specs.VALIDATION_BATCH * self.k, self.tokens)
         for _ in range(5):
             self.sc.handler(qs, ps, self.tokens)
 
     @modal.batched(max_batch_size=specs.VALIDATION_BATCH, wait_ms=specs.VALIDATION_WAIT_MS)
     def score(self, xs: list[int]) -> list[int]:
-        qs, ps = self.sc.texts(len(xs) * self.k)
+        qs, ps = self.sc.texts(len(xs) * self.k, self.tokens)
         self.sc.handler(qs, ps, self.tokens)
         return xs
 
@@ -328,54 +362,103 @@ def _plan():
     return plan, runner
 
 
+class ScheduleTimeout(RuntimeError):
+    pass
+
+
+def _spawn_sweep(spec):
+    """Spawn one sweep container; give up if it does not report `started` within the queue limit (A100 rule)."""
+    with modal.Dict.ephemeral() as started:
+        fc = Sweeper().sweep.spawn(spec, started)
+        t0 = time.time()
+        while True:
+            try:
+                return fc.get(timeout=5)
+            except TimeoutError:
+                if "started" not in started and time.time() - t0 > specs.A100_SCHEDULE_TIMEOUT_S:
+                    fc.cancel()
+                    raise ScheduleTimeout(f"{GPU} not scheduled within {specs.A100_SCHEDULE_TIMEOUT_S // 60} min")
+
+
+def _finish(kind, guard, out_dir):
+    """Always report the cost actually booked, and log it to the ledger when run by hand (not by the driver)."""
+    _, runner = _plan()
+    runner.record_spend(kind, GPU, MODEL_KEY, guard.spent_usd, out_dir)
+    print(f"CB_COST_USD={guard.spent_usd:.4f}")
+
+
 @app.local_entrypoint()
 def sweep(budget_usd: float, containers: int = 3, dense: bool = False, out_dir: str = "data/measured"):
     plan, runner = _plan()
-    guard = plan.BudgetGuard(budget_usd)
+    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.path.join(out_dir, "spend_ledger.json")))
     mult = specs.REGION_MULT_PINNED if REGION_KW else 1.0
     it = plan.Item("sweep", GPU, MODEL_KEY, containers, dense=dense, region="us-east" if REGION_KW else "")
     guard.check_estimate(plan.Plan("sweep", [it]))
     path = runner.measurement_path(MODEL_KEY, out_dir)
-    for ci in range(containers):
-        d = dense and ci == 0
-        grids = plan.sweep_grids(MODEL_KEY, d, keys_only=ci > 0)  # container 1: full + dense; others: table-key points
-        spec = {
-            "tokens": list(grids),
-            "grid": {str(t): g for t, g in grids.items()},
-            "seed": 1000 + ci, "dense": d, "ceiling_ms": specs.LATENCY_CEILING_MS,
-            "budget_s": guard.remaining_seconds(GPU, mult) - plan.BOOT_S,
-        }
-        rec = Sweeper().sweep.remote(spec)  # single_use_containers: a fresh container per call
-        guard.charge(GPU, rec["container_s"] + plan.BOOT_S, mult)
-        runner.merge_measurement(path, MODEL_KEY, GPU, "containers", [rec])
-        print(f"container {ci + 1}/{containers}: {rec['container_id']} {rec['gpu_name']} spent ${guard.spent_usd:.3f}")
-    print(f"CB_COST_USD={guard.spent_usd:.4f}")
+    schedule_fails = 0
+    try:
+        for ci in range(containers):
+            d = dense and ci == 0
+            grids = plan.sweep_grids(MODEL_KEY, d, keys_only=ci > 0)  # container 1: full + dense; others: table keys
+            spec = {
+                "model_key": MODEL_KEY, "tokens": list(grids), "grid": {str(t): g for t, g in grids.items()},
+                "seed": 1000 + ci, "dense": d, "ceiling_ms": specs.LATENCY_CEILING_MS,
+                "deadline_epoch": time.time() + plan.sweep_budget_s(guard.remaining_seconds(GPU, mult)),
+            }
+            while True:  # "A100 not scheduled within 15 min, twice" -> stop with the marker the driver reads
+                try:
+                    rec = _spawn_sweep(spec)  # single_use_containers: a fresh container per call
+                    break
+                except ScheduleTimeout:
+                    schedule_fails += 1
+                    if schedule_fails >= 2:
+                        print(runner.SCHEDULE_MARKER)
+                        raise
+                except Exception:
+                    # the container's cost is unknown: book the estimate rather than lose it
+                    guard.charge(GPU, plan.sweep_seconds(GPU, MODEL_KEY, d, keys_only=ci > 0), mult, enforce=False)
+                    raise
+            runner.check_model_record(rec, MODEL_KEY)
+            runner.merge_measurement(path, MODEL_KEY, GPU, "containers", [rec])  # save first, then charge
+            guard.charge(GPU, rec["container_s"] + plan.BOOT_S, mult, enforce=False)
+            print(f"container {ci + 1}/{containers}: {rec['container_id']} {rec['gpu_name']} spent ${guard.spent_usd:.3f}"
+                  f"{' (ABORTED at deadline, partial data kept)' if rec['aborted'] else ''}")
+            if guard.spent_usd > guard.budget_usd:
+                raise plan.BudgetExceeded(f"spent ${guard.spent_usd:.4f} exceeds budget ${guard.budget_usd:.2f}")
+    finally:
+        _finish("sweep", guard, out_dir)
 
 
 @app.local_entrypoint()
 def cold(budget_usd: float, samples: int = 5, session: int = 1, out_dir: str = "data/measured"):
     plan, runner = _plan()
-    guard = plan.BudgetGuard(budget_usd)
+    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.path.join(out_dir, "spend_ledger.json")))
     path = runner.measurement_path(MODEL_KEY, out_dir)
     seen, out = set(), []
-    for i in range(samples):
-        time.sleep(specs.COLD_WAIT_S)  # let the previous container (scaledown_window=2) die
-        t0 = time.time()
-        r = Cold().first.remote()
-        t_ret = time.time()
-        assert r["container_id"] not in seen, "cold-start sample reused a container"
-        seen.add(r["container_id"])
-        guard.charge(GPU, plan.COLD_SAMPLE_BILLED_S)
-        t0b = time.time()
-        Cold().first.remote()  # immediate second call: warm round trip for the skew-free cross-check
-        warm_rt = (time.time() - t0b) * 1000
-        out.append({**r, "session": session, "t0": t0, "t_return": t_ret, "cold_ms": (r["t_loaded"] - t0) * 1000,
-                    "client_cold_ms": (t_ret - t0) * 1000, "warm_round_trip_ms": warm_rt,
-                    "phases_ms": {"import": (r["t_imports_done"] - r["t_enter"]) * 1000,
-                                  "load": (r["t_loaded"] - r["t_imports_done"]) * 1000,
-                                  "first_call": (r["t_first_done"] - r["t_first_start"]) * 1000}})
-    runner.merge_measurement(path, MODEL_KEY, GPU, "cold_starts", out)
-    print(f"CB_COST_USD={guard.spent_usd:.4f}")
+    try:
+        for i in range(samples):
+            time.sleep(specs.COLD_WAIT_S)  # let the previous container (scaledown_window=2) die
+            t0 = time.time()
+            r = Cold().first.remote()
+            t_ret = time.time()
+            guard.charge(GPU, plan.COLD_SAMPLE_BILLED_S, enforce=False)
+            runner.check_model_record(r, MODEL_KEY)
+            assert r["container_id"] not in seen, "cold-start sample reused a container"
+            seen.add(r["container_id"])
+            t0b = time.time()
+            Cold().first.remote()  # immediate second call: warm round trip for the skew-free cross-check
+            warm_rt = (time.time() - t0b) * 1000
+            out.append({**r, "session": session, "t0": t0, "t_return": t_ret, "cold_ms": (r["t_loaded"] - t0) * 1000,
+                        "client_cold_ms": (t_ret - t0) * 1000, "warm_round_trip_ms": warm_rt,
+                        "phases_ms": {"import": (r["t_imports_done"] - r["t_enter"]) * 1000,
+                                      "load": (r["t_loaded"] - r["t_imports_done"]) * 1000,
+                                      "first_call": (r["t_first_done"] - r["t_first_start"]) * 1000}})
+            if guard.spent_usd > guard.budget_usd:
+                raise plan.BudgetExceeded(f"spent ${guard.spent_usd:.4f} exceeds budget ${guard.budget_usd:.2f}")
+    finally:
+        if out:
+            runner.merge_measurement(path, MODEL_KEY, GPU, "cold_starts", out)
+        _finish("cold", guard, out_dir)
 
 
 def _iqr(xs):
@@ -387,109 +470,125 @@ def _iqr(xs):
 def o3(budget_usd: float, noop_calls: int = specs.NOOP_CALLS, out_dir: str = "data/measured"):
     """O1 (no-op round trip per payload size), O2 (overhead vs batch size), O3 (does overhead block the GPU)."""
     plan, runner = _plan()
-    guard = plan.BudgetGuard(budget_usd)
+    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.path.join(out_dir, "spend_ledger.json")))
     mult = specs.REGION_MULT_PINNED if REGION_KW else 1.0
     path = runner.measurement_path(MODEL_KEY, out_dir)
-    ov = Overlap()
-    for _ in range(20):  # warm up the container and the client path
-        ov.noop.remote("x")
-    o1 = {}
-    for name, nbytes in specs.PAYLOAD_BYTES.items():
-        payload = "x" * nbytes
-        oh = []
-        for _ in range(noop_calls):
-            t = time.perf_counter()
-            r = ov.noop.remote(payload)
-            oh.append((time.perf_counter() - t) * 1000 - r["handler_ms"])
-        o1[name] = {"bytes": nbytes, "median_ms": statistics.median(oh), "iqr_ms": _iqr(oh),
-                    "p90_ms": sorted(oh)[int(0.9 * (len(oh) - 1))], "samples_ms": [round(x, 3) for x in oh]}
-    # O2: b closed-loop threads firing together into the batched no-op; per-request overhead vs b
-    o2 = {}
-    for b in specs.O2_BATCHES:
-        per = []
-        for _ in range(specs.O2_ROUNDS):
-            res = [None] * b
-
-            def one(i, res=res):
+    try:
+        o1c = O1Noop()
+        for _ in range(specs.NOOP_WARMUP):  # warm up the container and the client path
+            o1c.noop.remote("x")
+        o1 = {}
+        for name, nbytes in specs.PAYLOAD_BYTES.items():
+            payload = "x" * nbytes
+            oh = []
+            for _ in range(noop_calls):
                 t = time.perf_counter()
-                r = ov.noop_batched.remote("x" * specs.PAYLOAD_BYTES["std"])
-                res[i] = (time.perf_counter() - t) * 1000 - r["handler_ms"]
-            ths = [threading.Thread(target=one, args=(i,)) for i in range(b)]
-            [t.start() for t in ths]
-            [t.join() for t in ths]
-            per += res
-        o2[str(b)] = {"median_ms": statistics.median(per), "iqr_ms": _iqr(per) if len(per) > 3 else 0.0,
-                      "note": "includes the 50 ms batch wait_ms when the batch is not full"}
-    results, stop = [], time.time() + specs.O3_DURATION_S
-    lock = threading.Lock()
+                r = o1c.noop.remote(payload)
+                oh.append((time.perf_counter() - t) * 1000 - r["handler_ms"])
+            o1[name] = {"bytes": nbytes, "median_ms": statistics.median(oh), "iqr_ms": _iqr(oh),
+                        "p90_ms": sorted(oh)[int(0.9 * (len(oh) - 1))], "samples_ms": [round(x, 3) for x in oh]}
+        std = o1["std"]
+        # O2: b closed-loop threads firing together into the batched no-op; per-request overhead vs b
+        o2c, o2 = O2Noop(), {}
+        for b in specs.O2_BATCHES:
+            per = []
+            for _ in range(specs.O2_ROUNDS):
+                res = [None] * b
 
-    def worker():
-        while time.time() < stop:
-            t = time.perf_counter()
-            r = ov.score.remote(0)
-            with lock:
-                results.append(((time.perf_counter() - t) * 1000, r))
+                def one(i, res=res):
+                    t = time.perf_counter()
+                    r = o2c.noop.remote("x" * specs.PAYLOAD_BYTES["std"])
+                    res[i] = (time.perf_counter() - t) * 1000 - r["handler_ms"]
+                ths = [threading.Thread(target=one, args=(i,)) for i in range(b)]
+                [t.start() for t in ths]
+                [t.join() for t in ths]
+                per += res
+            o2[str(b)] = {"median_ms": statistics.median(per), "iqr_ms": _iqr(per) if len(per) > 3 else 0.0,
+                          "note": "includes the 50 ms batch wait_ms when the batch is not full"}
+        guard.charge(GPU, plan.O3_BILLED_S / 2, mult, enforce=False)
+        # save O1/O2 first: O3 can fail without losing them
+        runner.merge_measurement(path, MODEL_KEY, GPU, "overhead", {
+            "o1_median_ms": std["median_ms"], "o1_iqr_ms": std["iqr_ms"], "o1": o1, "o2": o2})
+        # O3: saturate one container with realistic request bodies; count only completions inside the window
+        o3c = O3Score()
+        body = "x" * specs.PAYLOAD_BYTES["std"]
+        results, lock = [], threading.Lock()
+        t_start = time.time()
+        t_win0, stop = t_start + specs.O3_SKIP_S, t_start + specs.O3_DURATION_S
 
-    t_start = time.time()
-    ths = [threading.Thread(target=worker) for _ in range(specs.O3_THREADS)]
-    [t.start() for t in ths]
-    [t.join() for t in ths]
-    elapsed = time.time() - t_start
-    full = {r["batch_id"]: r["handler_ms"] for _, r in results if r["n"] == specs.O3_BATCH}
-    handler_ms = statistics.median(full.values())
-    guard.charge(GPU, plan.O3_BILLED_S, mult)
-    std = o1["std"]
-    verdict = plan.o3_verdict(len(results) / elapsed, handler_ms, std["median_ms"])
-    verdict.update({"threads": specs.O3_THREADS, "duration_s": elapsed, "requests": len(results),
-                    "full_batches": len(full), "k": int(os.environ.get("CB_O3_K", "1")),
-                    "client_note": "client location not pinned; overhead is for this client"})
-    runner.merge_measurement(path, MODEL_KEY, GPU, "overhead", {
-        "o1_median_ms": std["median_ms"], "o1_iqr_ms": std["iqr_ms"], "o1": o1, "o2": o2, "o3": verdict})
-    print(verdict)
-    print(f"CB_COST_USD={guard.spent_usd:.4f}")
+        def worker():
+            while time.time() < stop:
+                r = o3c.score.remote(body)
+                with lock:
+                    results.append((time.time(), r))
+
+        ths = [threading.Thread(target=worker) for _ in range(specs.O3_THREADS)]
+        [t.start() for t in ths]
+        [t.join() for t in ths]
+        done = [r for t, r in results if t_win0 <= t <= stop]  # drain tail after `stop` is excluded
+        throughput = len(done) / (stop - t_win0)
+        batches = list({r["batch_id"]: {"start": r["start"], "end": r["end"], "n": r["n"]} for r in done}.values())
+        full = [b for b in batches if b["n"] == specs.O3_BATCH]
+        handler_ms = statistics.median((b["end"] - b["start"]) * 1000 for b in full)
+        gaps = plan.blocking_from_gaps(batches, std["median_ms"])
+        guard.charge(GPU, plan.O3_BILLED_S / 2, mult, enforce=False)
+        verdict = plan.o3_verdict(throughput, handler_ms, std["median_ms"], gaps=gaps)
+        verdict.update({"threads": specs.O3_THREADS, "window_s": stop - t_win0, "requests": len(done),
+                        "full_batches": len(full), "k": specs.O3_K, "tokens": specs.O3_TOKENS,
+                        "payload_bytes": specs.PAYLOAD_BYTES["std"],
+                        "client_note": "client location not pinned; overhead is for this client"})
+        runner.merge_measurement(path, MODEL_KEY, GPU, "overhead", {
+            "o1_median_ms": std["median_ms"], "o1_iqr_ms": std["iqr_ms"], "o1": o1, "o2": o2, "o3": verdict})
+        print(verdict)
+    finally:
+        _finish("o3", guard, out_dir)
 
 
 @app.local_entrypoint()
 def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = "data/v2/profiles_measured.json",
              seed: int = 7):
-    """Tier 1 (script only, not yet run): one fixed container at 50% and 80% load, open-loop Poisson arrivals.
-    Compares measured client p95 with the p95 simulated from the built `rerank-std` table (needs build_profiles first)."""
+    """Tier 1: one fixed container at 50% and 80% load, open-loop Poisson arrivals. Compares measured client p95 with
+    the p95 simulated from the `rerank-std` table; the driver builds `profiles` from the measured records first."""
     import json
     from concurrent.futures import ThreadPoolExecutor
 
     from modal_profiling import validate as V
 
     plan, runner = _plan()
-    guard = plan.BudgetGuard(budget_usd)
-    raw = json.load(open(profiles))["rerank-std"]["gpus"][GPU]
-    table = {int(b): v for b, v in raw["latency_ms"].items()}
-    nonblock = float(raw.get("overhead_nonblocking_ms", 0.0))
-    cap = V.capacity_rps(table, specs.VALIDATION_BATCH)
-    fx = Fixed()
-    fx.score.remote(0)  # make sure the one container is up
+    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.path.join(out_dir, "spend_ledger.json")))
     out = []
-    for load in specs.VALIDATION_LOADS:
-        arr = V.poisson_arrivals(load * cap, specs.VALIDATION_S, seed)
-        lat = []
-        lock = threading.Lock()
+    try:
+        gpus = json.load(open(profiles))["rerank-std"]["gpus"]
+        if GPU not in gpus:
+            raise RuntimeError(f"{profiles} has no rerank-std table for {GPU}; build it from the measured records first")
+        raw = gpus[GPU]
+        table = {int(b): v for b, v in raw["latency_ms"].items()}
+        nonblock = float(raw.get("overhead_nonblocking_ms", 0.0))
+        cap = V.capacity_rps(table, specs.VALIDATION_BATCH)
+        fx = Fixed()
+        fx.score.remote(0)  # make sure the one container is up
+        guard.charge(GPU, plan.BOOT_S, enforce=False)
+        for load in specs.VALIDATION_LOADS:
+            arr = V.poisson_arrivals(load * cap, specs.VALIDATION_S, seed)
+            lat, lock = [], threading.Lock()
 
-        def fire(t_sched):
-            wait = t_sched - (time.time() - t0)
-            if wait > 0:
-                time.sleep(wait)
-            t = time.perf_counter()
-            fx.score.remote(0)
-            with lock:
-                lat.append((time.perf_counter() - t) * 1000)
+            def fire(t_sched):
+                wait = t_sched - (time.time() - t0)
+                if wait > 0:
+                    time.sleep(wait)
+                t = time.perf_counter()
+                fx.score.remote(0)
+                with lock:
+                    lat.append((time.perf_counter() - t) * 1000)
 
-        t0 = time.time()
-        with ThreadPoolExecutor(max_workers=512) as ex:
-            list(ex.map(fire, arr))
-        sim = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
-        out.append({"load": load, "rate_rps": load * cap, "n": len(arr), "seed": seed,
-                    **V.compare(sim, V.p95(lat))})
-        guard.charge(GPU, specs.VALIDATION_S + 20)
-    guard.charge(GPU, plan.BOOT_S)
-    runner.merge_measurement(runner.measurement_path(MODEL_KEY, out_dir), MODEL_KEY, GPU, "validation", out)
-    print(out)
-    print(f"CB_COST_USD={guard.spent_usd:.4f}")
+            t0 = time.time()
+            with ThreadPoolExecutor(max_workers=512) as ex:
+                list(ex.map(fire, arr))
+            sim = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
+            out.append({"load": load, "rate_rps": load * cap, "n": len(arr), "seed": seed,
+                        **V.compare(sim, V.p95(lat))})
+            guard.charge(GPU, specs.VALIDATION_S + 20, enforce=False)
+        runner.merge_measurement(runner.measurement_path(MODEL_KEY, out_dir), MODEL_KEY, GPU, "validation", out)
+        print(out)
+    finally:
+        _finish("validate", guard, out_dir)

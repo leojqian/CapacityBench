@@ -1,6 +1,7 @@
 """Mechanical abort rules from the design report. Each raises AbortRule; none is silent. No Modal import."""
 from __future__ import annotations
 
+import json
 import statistics
 
 from modal_profiling import specs as S
@@ -50,3 +51,19 @@ def check_scheduled(gpu: str, ok: bool) -> None:
 def check_teardown(returncode: int, output: str) -> None:
     if returncode != 0:
         raise AbortRule(f"scripts/modal_teardown.sh failed (rc={returncode}); stop apps by hand: {output[-200:]}")
+
+
+def check_apps_stopped(app_list_json: str) -> None:
+    """Fail if any capacitybench* app is still not stopped in `modal app list --json` (our own check, not the script's rc)."""
+    try:
+        apps = json.loads(app_list_json)
+    except ValueError as e:
+        raise AbortRule(f"could not read `modal app list --json`: {e}") from e
+    live = []
+    for a in apps:
+        name = a.get("description") or a.get("Description") or a.get("name") or ""
+        state = str(a.get("State") or a.get("state") or "")
+        if name.startswith("capacitybench") and "stopped" not in state.lower():
+            live.append(f"{name} ({state})")
+    if live:
+        raise AbortRule(f"apps still running after teardown: {live}; stop them with `modal app stop`")

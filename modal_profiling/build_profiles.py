@@ -131,6 +131,8 @@ def decide_overhead(mode: str, gpu_doc: dict, overhead: dict | None = None) -> d
     if not o3:
         raise ValueError("no O3 result for this GPU; run the o3 mode or choose --fold-overhead always|never")
     if "blocking_ms" in o3:
+        if o3["blocking_ms"] is None:
+            raise ValueError(f"O3 verdict '{o3.get('verdict')}' has no blocking estimate (not saturated); rerun the o3 mode")
         blk = min(max(float(o3["blocking_ms"]), 0.0), o1)
         return {"blocking_ms": blk, "nonblocking_ms": o1 - blk, "reason": f"O3 {o3.get('verdict')}: measured blocking part", "o1_ms": o1}
     verdict = o3.get("verdict")
@@ -148,10 +150,14 @@ def cold_start_ms(gpu_doc: dict) -> int:
     return int(round(statistics.median(samples)))
 
 
-def build_profile(meas: dict, tokens: int, k: int, fold_mode: str = "auto", overhead_by_gpu: dict | None = None) -> dict:
+def build_profile(meas: dict, tokens: int, k: int, fold_mode: str = "auto", overhead_by_gpu: dict | None = None,
+                  only_gpus: set | None = None) -> dict:
     gpus, sens, skipped = {}, {}, {}
     for gpu, gdoc in meas["gpus"].items():
-        conts = [c for c in gdoc.get("containers", []) if not c.get("aborted")]
+        if only_gpus is not None and gpu not in only_gpus:
+            continue
+        # aborted containers keep their measured points (flagged in provenance); the common-P rule limits the table
+        conts = [c for c in gdoc.get("containers", []) if any(s.get("points") for s in c.get("shapes", {}).values())]
         if not conts:
             skipped[gpu] = "no complete container"
             continue
@@ -187,6 +193,7 @@ def build_profile(meas: dict, tokens: int, k: int, fold_mode: str = "auto", over
                 "overhead_blocking_ms": ovh["blocking_ms"],
                 "overhead_nonblocking_ms": ovh["nonblocking_ms"],
                 "n_containers": len(conts),
+                "aborted_containers": [c.get("container_id") for c in conts if c.get("aborted")],
                 "container_ids": [c.get("container_id") for c in conts],
                 "gpu_names": sorted({c.get("gpu_name") for c in conts if c.get("gpu_name")}),
                 "regions": sorted({c.get("region") for c in conts if c.get("region")}),
@@ -215,7 +222,7 @@ def build_profile(meas: dict, tokens: int, k: int, fold_mode: str = "auto", over
     }
 
 
-def build_all(meas_dir: Path, profiles: dict | None = None, fold_mode: str = "auto") -> dict:
+def build_all(meas_dir: Path, profiles: dict | None = None, fold_mode: str = "auto", only_gpus: set | None = None) -> dict:
     profiles = profiles or DEFAULT_PROFILES
     out = {"_meta": {
         "built": time.strftime("%Y-%m-%d"),
@@ -235,7 +242,7 @@ def build_all(meas_dir: Path, profiles: dict | None = None, fold_mode: str = "au
             cache[model] = json.loads(path.read_text()) if path.exists() else {}
         if not cache[model]:
             continue
-        out[name] = build_profile(cache[model], tokens, k, fold_mode, overhead_by_gpu)
+        out[name] = build_profile(cache[model], tokens, k, fold_mode, overhead_by_gpu, only_gpus)
     return out
 
 
