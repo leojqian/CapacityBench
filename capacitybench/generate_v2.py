@@ -84,12 +84,12 @@ class V2Params:
     rate_cap_rps: float = 400.0  # compute cap: top of the scaled peak range (round 1: 1200 -> 400)
     low_rate_frac: float = 0.25  # steady and diurnal: share of low-rate, loose-latency tasks
     low_rate_mult: tuple[float, float] = (0.5, 2.0)  # low-rate top = mult x batch1_rps, log-uniform (round 1)
-    burst_n: tuple[int, int] = (3, 5)  # round 4: (2, 4) -> (3, 5)
+    burst_n: tuple[int, int] = (3, 6)  # round 4: (2, 4) -> (3, 5); round 5: -> (3, 6)
     burst_dur_s: tuple[int, int] = (15, 45)
-    gap_s: tuple[float, float] = (5, 140)  # idle gap between bursts, log-uniform (round 4: (10, 200) -> (5, 140))
+    gap_s: tuple[float, float] = (5, 98)  # idle gap between bursts, log-uniform (round 4: 10-200 -> 5-140; round 5: -> 5-98)
     burst_base_rps: tuple[float, float] = (0.0, 0.2)
-    trough_s: tuple[float, float] = (5, 140)  # diurnal: s per period below one container's rate (round 4: 10-200 -> 5-140)
-    spot_frac: float = 0.5  # probability that a GPU's price is multiplied
+    trough_s: tuple[float, float] = (5, 98)  # diurnal: s per period below one container's rate (rounds 4-5: 10-200 -> 5-140 -> 5-98)
+    spot_frac: float = 0.65  # round 5: 0.5 -> 0.65; probability that a GPU's price is multiplied
     idle_mult: tuple[float, float] = (0.5, 1.5)  # idle budget = mult x the reference's idle spend
 
     def __post_init__(self) -> None:
