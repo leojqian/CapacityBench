@@ -112,3 +112,17 @@ def test_default_perturb_keeps_targets():
     for task in TASKS:
         assert sensitivity.perturb(task, 90.0).targets == task.targets
         assert sensitivity.perturb(task, 0.0, shift_target=True) == sensitivity.perturb(task, 0.0)
+
+
+def test_models_file_sets_order_and_h5(tmp_path):
+    mf = tmp_path / "models_x.txt"
+    mf.write_text("# header\n# H5: m/b vs m/a\n\nm/a --max-tokens 5\n  # indented comment\nm/b\nm/c --x 1\n")
+    order, h5 = sensitivity.load_models_file(mf)
+    assert order == ("m/a", "m/b", "m/c")
+    assert h5 == ("m/b", "m/a")
+    summary = [dict(model=m, mode="oneshot", delta_ms=0.0, block="pre-registered", mean_score=s)
+               for m, s in [("m/a", 0.5), ("m/b", 0.9), ("m/c", 0.1)]]
+    ok, got = sensitivity.order_holds(summary, "oneshot", 0.0, order)
+    assert not ok and got == ["m/b", "m/a", "m/c"]
+    ok, _ = sensitivity.order_holds(summary, "oneshot", 0.0)  # default ORDER: none of these models present
+    assert ok
