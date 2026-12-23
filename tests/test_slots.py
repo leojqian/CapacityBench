@@ -2,6 +2,8 @@ import json
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 from capacitybench import slots
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,3 +28,18 @@ def test_only_accepted_rows(tmp_path):
                  + json.dumps({"task_id": "b", "slot_index": 203, "accepted": False}) + "\n\n")
     assert slots.load_slots(p) == {"a": 3}
     assert slots.cluster_of("a", {"a": 3}) == "s3"
+
+
+def test_load_slots_refuses_rows_below_base(tmp_path):
+    p = tmp_path / "log.jsonl"
+    p.write_text(json.dumps({"task_id": "a", "slot_index": 203, "accepted": True}) + "\n")
+    with pytest.raises(ValueError, match="203"):
+        slots.load_slots(p, base=400, n_slots=48)
+
+
+def test_load_slots_v2b_cells(tmp_path):
+    p = tmp_path / "log.jsonl"
+    p.write_text("".join(json.dumps({"task_id": f"t{i}", "slot_index": i, "accepted": True}) + "\n"
+                         for i in range(400, 496)))
+    m = slots.load_slots(p, base=400, n_slots=48)
+    assert Counter(m.values()) == {c: 2 for c in range(48)} and m["t447"] == 47 and m["t448"] == 0
