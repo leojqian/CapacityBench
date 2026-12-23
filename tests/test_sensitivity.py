@@ -126,3 +126,45 @@ def test_models_file_sets_order_and_h5(tmp_path):
     assert not ok and got == ["m/b", "m/a", "m/c"]
     ok, _ = sensitivity.order_holds(summary, "oneshot", 0.0)  # default ORDER: none of these models present
     assert ok
+
+
+# ---- final-review fix M1/M6: output text follows the actual run; no local paths
+
+V1_SHIFTED_INTRO = (
+    "Same as above, except that each overhead is also added to the task's p95 target (idle budget, served "
+    "fraction, seeds, traffic, grid and prices unchanged). This asks whether the ranking survives a slower world "
+    "whose targets were set with the overhead in mind. 0 ms is identical to the first section (same tasks, the "
+    "24 frozen oracles and 720 logged scores reproduced there) and is not re-solved; \"still pass\" uses the "
+    "logged 0 ms passes.")
+
+
+def test_shifted_intro_v1_text_unchanged_and_v2_text_follows_the_run():
+    assert sensitivity.shifted_intro(24, 720, zero_resolved=False) == V1_SHIFTED_INTRO
+    v2 = sensitivity.shifted_intro(96, 3456, zero_resolved=True)
+    assert "96 frozen oracles and 3456 logged scores" in v2 and "re-solved and re-graded" in v2
+    for stale in ("24 frozen", "720", "not re-solved", "first section"):
+        assert stale not in v2
+    assert "96 frozen oracles and 10 logged scores" in sensitivity.shifted_intro(96, 10, zero_resolved=False)
+
+
+def _md(tmp_path, **kw):
+    path = tmp_path / "s.md"
+    sensitivity.write_md(path, [], [], [], [0.0, 45.0], {0.0: 1.0, 45.0: 1.0}, ["note"], **kw)
+    return path.read_text()
+
+
+def test_write_md_v1_strings_kept_and_v2_strings_parametrised(tmp_path):
+    v1_abs = _md(tmp_path)
+    assert "**Post-hoc sensitivity analysis, not pre-registered.**" in v1_abs
+    assert "reproduced the frozen oracle for all 24 tasks" in v1_abs
+    assert V1_SHIFTED_INTRO in _md(tmp_path, shifted=True)
+    order = ("m/a", "m/b")
+    v2_abs = _md(tmp_path, order=order, h5=order, n_tasks=96, n_answers=50)
+    assert "for all 96 tasks" in v2_abs and "24 tasks" not in v2_abs and "thesis A9" not in v2_abs
+    v2_sh = _md(tmp_path, shifted=True, order=order, h5=order, n_tasks=96, n_answers=50, zero_resolved=True)
+    assert "96 frozen oracles and 50 logged scores" in v2_sh and "not re-solved" not in v2_sh
+
+
+def test_repo_path_is_relative_or_basename(tmp_path):
+    assert sensitivity.repo_path(ROOT / "logs") == "logs"
+    assert sensitivity.repo_path(tmp_path / "x" / "logs-v2") == "logs-v2"

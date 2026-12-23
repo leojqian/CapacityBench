@@ -3,18 +3,23 @@
 Usage:
   python analysis/v2_report.py LOGS [LOGS ...] --tasks data/v2/tasks.jsonl \
       --baselines results/v2/search_baselines.csv --out results/v2 [--workers N] \
-      [--slots data/v2/generation_log.jsonl] [--sens-pertask results/v2/sensitivity/pertask_shifted.csv] \
-      [--prices prices.json]
+      --slots data/v2/generation_log.jsonl [--sens-pertask results/v2/sensitivity/pertask_shifted.csv] \
+      [--variant V] [--allow-v1-logs] [--prices prices.json]
 
 Writes summary.csv, paired_diffs.csv, baselines.csv, headroom.csv, stability.csv, ranking.csv, metrics.csv,
-tokens.csv, maxt.csv, v1_strata.csv, dev_percentile.csv, slack.csv and report_output.txt (named V1-V8
-placeholders; the hypothesis wording is finalized later).
+tokens.csv, maxt.csv, v1_strata.csv, dev_percentile.csv, slack.csv and report_output.txt (the V1-V8 lines;
+the V2-V5 verdicts are computed in code by the registered decision rule, `confirmatory_block`).
 
 Inference unit = slot cluster. Epochs, baseline reps and the replicate tasks of a slot are averaged
-(cluster means first) and the interval is a t-interval over the clusters (df = n_clusters - 1). Without
---slots every task is its own cluster (the v1 design). The V2-V5 lines show a slot-cluster bootstrap as
-the secondary interval; the task-level percentile bootstrap stays only in the CSV boot_* columns. A task
-missing from the cluster map is its own cluster; nothing is dropped.
+(cluster means first) and the interval is a t-interval over the clusters (df = n_clusters - 1). `--slots`
+is required. The V2-V5 lines show a slot-cluster bootstrap as the secondary interval; the task-level
+percentile bootstrap stays only in the CSV boot_* columns. A task missing from the cluster map is its own
+cluster; nothing is dropped. Without `--sens-pertask` V2 has no input, so the confirmatory family is
+incomplete and no verdict is issued; a `--sens-pertask` path that does not exist is an error.
+
+Every `capacitybench` log must come from `capacitybench/inspect_task_v2.py` with task arg `variant` equal to
+`--variant` (default 0); any other log is refused by name. `--allow-v1-logs` also accepts v1-harness logs
+(`inspect_task.py`, no variant), for a rehearsal on the v1 logs only (never for a v2 result).
 """
 from __future__ import annotations
 
@@ -384,8 +389,9 @@ def rank_intervals(task_scores: dict[str, dict[str, float]], clusters: dict[str,
     mb = C[rng.integers(0, G, size=(reps, G))].mean(axis=1)  # reps x M
     rb = np.array([_ranks(row) for row in mb])
     pt = _ranks(C.mean(axis=0))
-    return [dict(model=m, mean_score=float(C[:, j].mean()), rank=int(pt[j]), rank_lo=int(np.percentile(rb[:, j], 2.5)),
-                 rank_hi=int(np.percentile(rb[:, j], 97.5)), n_clusters=G) for j, m in enumerate(models)]
+    return [dict(model=m, mean_score=float(C[:, j].mean()), rank=int(pt[j]),
+                 rank_lo=int(math.floor(np.percentile(rb[:, j], 2.5))),
+                 rank_hi=int(math.ceil(np.percentile(rb[:, j], 97.5))), n_clusters=G) for j, m in enumerate(models)]
 
 
 def kendall_tau(x: np.ndarray, y: np.ndarray) -> float:
@@ -592,7 +598,7 @@ def v1_stats(slack_rows: list[dict], clusters: dict[str, str], reps: int = repor
     return out
 
 
-# ------------------------------------------------------------------ verdict placeholders
+# ------------------------------------------------------------------ verdict lines (registered decision rule)
 
 def _fmt3(x) -> str:
     return "nan" if x is None or (isinstance(x, float) and math.isnan(x)) else f"{x:+.3f}"
@@ -758,11 +764,9 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
 
 
 def _delta_star() -> float:
-    try:
-        from capacitybench import search
-    except Exception:  # Task 11 not merged yet
-        return 0.0
-    return float(getattr(search, "DELTA_STAR", 0.0))
+    from capacitybench import search
+
+    return float(search.DELTA_STAR)
 
 
 def clustered_summary(rows: list[dict], allr: list[dict], clusters: dict[str, str]) -> list[dict]:
@@ -805,7 +809,10 @@ def clustered_paired(records: list[dict], clusters: dict[str, str], h5=report.DE
         m, lo, hi, p, g = _cluster_t(d, clusters)
         out.append(dict(r, n_clusters=g, diff=m, ci_lo=lo, ci_hi=hi, ci_excludes_0=bool(lo > 0 or hi < 0),
                         p_value=p, boot_ci_lo=r["ci_lo"], boot_ci_hi=r["ci_hi"], boot_p_value=r["p_value"]))
-    for mode in {r["mode"] for r in out if r["hypothesis"] == "pairs"}:
+    for r in out:  # drop the task-bootstrap Holm p; rows whose cluster p is NaN keep NaN
+        if r["hypothesis"] == "pairs":
+            r["p_holm"] = float("nan")
+    for mode in sorted({r["mode"] for r in out if r["hypothesis"] == "pairs"}):
         grp = [r for r in out if r["hypothesis"] == "pairs" and r["mode"] == mode and not math.isnan(r["p_value"])]
         for r, adj in zip(grp, report.holm([r["p_value"] for r in grp])):
             r["p_holm"] = adj
@@ -835,6 +842,47 @@ def _subset(records, base, srows, sens, keep: set[str]):
             [r for r in srows if r["task_id"] in keep], None if sens is None else [r for r in sens if r["task_id"] in keep])
 
 
+# ------------------------------------------------------------------ log provenance
+
+V2_TASK_FILE = "inspect_task_v2.py"
+V1_TASK_FILE = "inspect_task.py"
+
+
+def log_refusal(name: str, task_file, task_args, variant: int, allow_v1: bool = False) -> str | None:
+    """Why a `capacitybench` log must not enter a v2 report, or None if it may. It must come from
+    inspect_task_v2.py with task arg `variant` == `variant` (Inspect records defaults, so a v2 log always has
+    it). A v1-harness log (inspect_task.py, no variant arg) passes only with `allow_v1` and variant 0."""
+    tf = Path(str(task_file or "")).name
+    args = task_args or {}
+    if tf == V1_TASK_FILE and allow_v1 and variant == 0 and "variant" not in args:
+        return None
+    if tf != V2_TASK_FILE:
+        return (f"{name}: task file {task_file!r} is not capacitybench/{V2_TASK_FILE}"
+                + (" (v1 harness; --allow-v1-logs is for a rehearsal on v1 logs only)" if tf == V1_TASK_FILE else ""))
+    v = args.get("variant")
+    try:
+        ok = v is not None and int(v) == variant
+    except (TypeError, ValueError):
+        ok = False
+    return None if ok else f"{name}: task arg variant={v!r}, expected --variant {variant}"
+
+
+def check_logs(log_dirs, variant: int, allow_v1: bool = False) -> list[str]:
+    """log_refusal over every `capacitybench` log header in `log_dirs` (complete or not)."""
+    from inspect_ai.log import list_eval_logs, read_eval_log
+
+    bad = []
+    for d in log_dirs:
+        for info in list_eval_logs(str(d), formats=["eval", "json"]):
+            hdr = read_eval_log(info, header_only=True)
+            if hdr.eval.task != "capacitybench":
+                continue
+            why = log_refusal(Path(info.name).name, hdr.eval.task_file, hdr.eval.task_args, variant, allow_v1)
+            if why:
+                bad.append(why)
+    return bad
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("logs", nargs="+")
@@ -842,28 +890,37 @@ def main(argv=None) -> int:
     ap.add_argument("--baselines", default=None, help="search-baseline CSV (optional; no baseline rows if omitted)")
     ap.add_argument("--out", default="results/v2")
     ap.add_argument("--workers", type=int, default=4)
-    ap.add_argument("--slots", default=None, help="data/v2/generation_log.jsonl: slot clusters (default: every task its own cluster)")
-    ap.add_argument("--sens-pertask", default=None, help="per-task sensitivity CSV written by sensitivity.py (pertask*.csv), for V2")
+    ap.add_argument("--slots", required=True, help="data/v2/generation_log.jsonl: slot clusters (required)")
+    ap.add_argument("--sens-pertask", default=None,
+                    help="per-task sensitivity CSV written by sensitivity.py (pertask*.csv), for V2; must exist if given "
+                         "(omitted: V2 has no input, the family is incomplete and no verdict is issued)")
+    ap.add_argument("--variant", type=int, default=0, help="prompt variant every log must carry (default 0)")
+    ap.add_argument("--allow-v1-logs", action="store_true",
+                    help="also accept v1-harness logs (inspect_task.py) as variant 0: rehearsal on v1 logs only")
     ap.add_argument("--prices", default=None, help='JSON {model: {"input_per_mtok": x, "output_per_mtok": y}}; dollars only if given')
     ap.add_argument("--reps", type=int, default=report.N_BOOT,
                     help="bootstrap replicates (V1 CI, V2-V5 cluster-bootstrap CIs, max-T, rank intervals)")
     a = ap.parse_args(argv)
     if a.workers > slack.MAX_WORKERS:
         ap.error(f"at most {slack.MAX_WORKERS} workers (shared machine)")
+    if a.sens_pertask and not Path(a.sens_pertask).exists():
+        ap.error(f"--sens-pertask file not found: {a.sens_pertask}")
+    refused = check_logs(a.logs, a.variant, a.allow_v1_logs)
+    if refused:
+        raise SystemExit("refusing logs that are not v2 variant-{} logs:\n  ".format(a.variant) + "\n  ".join(refused))
     from _logs import load_samples
 
     tasks = {t.task_id: t for t in (TaskSpec.model_validate_json(ln)
                                     for ln in Path(a.tasks).read_text().splitlines() if ln.strip())}
-    if a.slots:
-        from capacitybench import slots as S  # Task 10; only needed when clustering by slot
+    from capacitybench import slots as S
 
-        sl = S.load_slots(a.slots)
-        clusters = {t: S.cluster_of(t, sl) for t in tasks}
-    else:
-        clusters = {t: t for t in tasks}
-    records = []
+    sl = S.load_slots(a.slots)
+    clusters = {t: S.cluster_of(t, sl) for t in tasks}
+    records, skipped = [], []
     for d in a.logs:
-        records += load_samples(d)
+        records += load_samples(d, skipped_logs=skipped)
+    if skipped:
+        print("incomplete logs skipped (model, mode, status):", skipped, file=sys.stderr)
     records = [r for r in records if r["task_id"] in tasks]
     brows: list[dict] = []
     if a.baselines:
@@ -871,7 +928,7 @@ def main(argv=None) -> int:
             brows = filter_baseline_delta([r for r in csv.DictReader(f) if r["task_id"] in tasks], _delta_star())
     base = baseline_records(brows)
     sens = None
-    if a.sens_pertask and Path(a.sens_pertask).exists():
+    if a.sens_pertask:
         with open(a.sens_pertask, newline="") as f:
             sens = [r for r in csv.DictReader(f) if r["task_id"] in tasks]
     prices = json.loads(Path(a.prices).read_text()) if a.prices else None
@@ -896,10 +953,14 @@ def main(argv=None) -> int:
     subsets = [("all", set(tasks))]
     if weak:
         subsets.append(("without_weak_oracle", set(tasks) - weak))
-    L = ["# CapacityBench v2 report (verdict lines are named placeholders; wording finalized later)",
+    L = ["# CapacityBench v2 report (the V2-V5 verdicts are computed in code by the registered decision rule)",
          f"Inference unit: slot cluster ({len(set(clusters.values()))} clusters over {len(tasks)} tasks); "
          "primary intervals are t-intervals over cluster means; V2-V5 secondary intervals are slot-cluster bootstraps "
-         "(task-bootstrap intervals only in the CSV boot_* columns).", ""]
+         "(task-bootstrap intervals only in the CSV boot_* columns).",
+         f"Prompt variant: {a.variant}" + (" (v1-harness logs accepted: rehearsal only, not a v2 result)"
+                                          if a.allow_v1_logs else ""),
+         "Incomplete logs skipped (model, mode, status): "
+         + ("; ".join(f"{m} {md} {st}" for m, md, st in skipped) or "none"), ""]
     for r in rows:
         L.append(f"{r['model']} / {r['mode']}: n={r['n']} score={_fmt(r['mean_score'])} "
                  f"[{_fmt(r['score_ci_lo'])}, {_fmt(r['score_ci_hi'])}] pass={_fmt(r['pass_rate'])}")

@@ -1,9 +1,15 @@
 """Fresh-trace robustness re-grading (no LLM; fail_fast=False, because this is grading).
 
-Each answer's config is re-simulated on `n` fresh traces with seeds `derive_seed(task_id, "robust", i)`,
-which are disjoint from the task's dev, oracle, validation and held-out seeds. Reported per answer:
-the share of fresh traces on which every target is met, and the verdict on the first 5 under pass rules
-3/5, 4/5 and 5/5.
+Scope: every scored log answer with a parseable config (every model, mode and epoch; invalid, missing or
+errored answers have no config, score 0 already, and are skipped and counted) and every baseline CSV row
+(every baseline, rep and delta). Each config is re-simulated on `n` fresh traces with seeds
+`derive_seed(task_id, "robust", i)`, which are disjoint from the task's dev, oracle, validation and held-out
+seeds. Identical (task_id, config) pairs are simulated once and the result is shared.
+
+Reported per row: the share of fresh traces on which every target is met (`pass_rate`), the verdict on the
+first 5 under pass rules 3/5, 4/5 and 5/5, the 50-trace verdict `pass_fresh` (pass_rate >= 0.8, the same
+4/5 fraction as the held-out rule), and `flip` = the held-out 5-trace verdict (`passed`, carried from the
+log record or the baseline row) differs from `pass_fresh`. The pass-flip rate is printed per source.
 
 Inputs (either or both):
   --baselines CSV   columns: task_id plus either a `config` JSON column or the seven knob columns
@@ -12,7 +18,7 @@ Inputs (either or both):
   --logs DIR        Inspect log directory; each scored sample's parsed answer is re-graded.
 
 Usage:
-  python analysis/robust_regrade.py --tasks data/v2/tasks.jsonl --baselines results/v2/baselines.csv \
+  python analysis/robust_regrade.py --tasks data/v2/tasks.jsonl --baselines results/v2/search_baselines.csv \
       [--logs logs/] [--n 50] [--workers 8] --out results/v2/robust.csv
 """
 from __future__ import annotations
@@ -35,6 +41,7 @@ from capacitybench.sim import meets  # noqa: E402
 
 ROLE = "robust"
 RULES = (3, 4, 5)
+FRESH_PASS_RATE = 0.8  # a 50-trace pass: the same 4/5 fraction as the held-out rule
 
 
 def robust_seeds(task_id: str, n: int) -> list[int]:
@@ -59,11 +66,18 @@ def regrade(task: TaskSpec, config: Config, n: int = 50) -> dict:
     }
 
 
-def _row_config(row: dict) -> Config:
+def _row_config(row: dict) -> Config | None:
+    """The row's config, or None if it has none (empty `config` and no knob columns)."""
     if row.get("config"):
         d = json.loads(row["config"])
         return Config.model_validate(d.get("config", d))
-    return Config.model_validate({k: row[k] for k in KNOBS})
+    if all(row.get(k) not in (None, "") for k in KNOBS):
+        return Config.model_validate({k: row[k] for k in KNOBS})
+    return None
+
+
+def _b(x) -> bool:
+    return x if isinstance(x, bool) else str(x).strip().lower() in ("true", "1")
 
 
 def read_baselines(path: str) -> list[dict]:
@@ -71,25 +85,54 @@ def read_baselines(path: str) -> list[dict]:
         return [dict(r) for r in csv.DictReader(f)]
 
 
-def read_log_answers(log_dir: str, tasks: dict[str, TaskSpec]) -> list[dict]:
+def read_log_answers(log_dir: str, tasks: dict[str, TaskSpec], skipped: list | None = None) -> list[dict]:
+    """Scored answers with a parseable config; the others (no answer, errored, invalid) go to `skipped`."""
     import _logs  # lazy: needs inspect_ai
 
     out = []
     for rec in _logs.load_samples(log_dir):
-        if rec.get("answer") is None or rec["task_id"] not in tasks:
+        if rec["task_id"] not in tasks:
             continue
         try:
+            if rec.get("answer") is None:
+                raise AnswerError("no answer")
             cfg = parse_answer(rec["answer"], tasks[rec["task_id"]]).config
-        except AnswerError:
-            continue  # invalid answers score 0 already; there is no config to re-grade
+        except AnswerError:  # invalid answers score 0 already; there is no config to re-grade
+            if skipped is not None:
+                skipped.append(rec)
+            continue
         out.append({"task_id": rec["task_id"], "model": rec["model"], "mode": rec["mode"],
-                    "epoch": rec["epoch"], "config": cfg.model_dump_json()})
+                    "epoch": rec["epoch"], "passed": bool(rec["passed"]), "config": cfg.model_dump_json()})
     return out
 
 
 def _job(args):
-    task, row, n = args
-    return {**row, **regrade(task, _row_config(row), n)}
+    task, config, n = args
+    return regrade(task, config, n)
+
+
+def regrade_rows(rows: list[dict], tasks: dict[str, TaskSpec], n: int, workers: int = 1) -> list[dict]:
+    """Re-grade each row's config on n fresh traces, once per distinct (task_id, config); adds the 50-trace
+    verdict `pass_fresh` and `flip` (held-out `passed` != `pass_fresh`)."""
+    keys = [(r["task_id"], _row_config(r)) for r in rows]
+    uniq = list(dict.fromkeys(keys))
+    jobs = [(tasks[t], c, n) for t, c in uniq]
+    if workers > 1:
+        with ProcessPoolExecutor(workers) as pool:
+            res = list(pool.map(_job, jobs))
+    else:
+        res = [_job(j) for j in jobs]
+    memo = dict(zip(uniq, res))
+    out = []
+    for r, k in zip(rows, keys):
+        g = memo[k]
+        fresh = g["pass_rate"] >= FRESH_PASS_RATE
+        out.append({**r, **g, "pass_fresh": fresh, "flip": _b(r["passed"]) != fresh})
+    return out
+
+
+def flip_rate(rows: list[dict]) -> float:
+    return sum(bool(r["flip"]) for r in rows) / len(rows) if rows else float("nan")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -107,24 +150,29 @@ def main(argv: list[str] | None = None) -> int:
     with open(a.tasks) as f:
         tasks = {t.task_id: t for t in (TaskSpec.model_validate_json(l) for l in f if l.strip())}
     rows: list[dict] = []
+    skipped_answers: list = []
     if a.baselines:
         rows += [{"source": "baseline", **r} for r in read_baselines(a.baselines)]
     if a.logs:
-        rows += [{"source": "log", **r} for r in read_log_answers(a.logs, tasks)]
-    rows = [r for r in rows if r["task_id"] in tasks][: a.limit]
-    jobs = [(tasks[r["task_id"]], r, a.n) for r in rows]
-    if a.workers > 1:
-        with ProcessPoolExecutor(a.workers) as pool:
-            out = list(pool.map(_job, jobs))
-    else:
-        out = [_job(j) for j in jobs]
+        rows += [{"source": "log", **r} for r in read_log_answers(a.logs, tasks, skipped_answers)]
+    rows = [r for r in rows if r["task_id"] in tasks]
+    no_config = [r for r in rows if _row_config(r) is None]
+    rows = [r for r in rows if _row_config(r) is not None][: a.limit]
+    out = regrade_rows(rows, tasks, a.n, a.workers)
     fields = list(dict.fromkeys(k for r in out for k in r))
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     with open(a.out, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()
         w.writerows(out)
-    print(f"re-graded {len(out)} answers on {a.n} fresh traces each")
+    n_uniq = len({(r["task_id"], _row_config(r)) for r in rows})
+    print(f"re-graded {len(out)} answers ({n_uniq} distinct task-config pairs) on {a.n} fresh traces each; "
+          f"skipped {len(skipped_answers)} log answers without a config (invalid, missing or errored) and "
+          f"{len(no_config)} baseline rows without a config")
+    for src in sorted({r["source"] for r in out}):
+        rs = [r for r in out if r["source"] == src]
+        print(f"{src}: pass-flip rate (5-trace held-out vs pass_rate >= {FRESH_PASS_RATE:g} on {a.n} fresh traces) "
+              f"= {flip_rate(rs):.4f} ({sum(bool(r['flip']) for r in rs)} of {len(rs)})")
     return 0
 
 

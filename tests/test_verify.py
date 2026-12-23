@@ -72,3 +72,77 @@ def test_regrade_failing_config_has_zero_rate(tiny_task):
                  buffer_containers=0, max_containers=4, scaledown_window_s=10)
     r = robust_regrade.regrade(tiny_task, bad, n=5)
     assert r["n_pass"] == 0 and not r["pass_3of5"]
+
+
+# ---- final-review fix I6: flip rate, memoisation, skipped answers, empty config, delta-column reader
+
+_GOOD = Config(gpu="HAND", max_batch_size=16, wait_ms=20, min_containers=1,
+               buffer_containers=0, max_containers=8, scaledown_window_s=60)
+_BAD = Config(gpu="HAND", max_batch_size=1, wait_ms=0, min_containers=0,
+              buffer_containers=0, max_containers=4, scaledown_window_s=10)
+
+
+def json_config(c):
+    import json
+    return json.dumps({"config": c.model_dump()})
+
+
+def test_regrade_rows_memoises_and_computes_flips(tiny_task, monkeypatch):
+    calls = []
+    real = robust_regrade.regrade
+    monkeypatch.setattr(robust_regrade, "regrade", lambda t, c, n: calls.append(c) or real(t, c, n))
+    tid = tiny_task.task_id
+    rows = [dict(task_id=tid, config=_BAD.model_dump_json(), passed="True"),   # held-out pass, fresh fail: flip
+            dict(task_id=tid, config=_BAD.model_dump_json(), passed="False"),  # same pair: simulated once
+            dict(task_id=tid, config=json_config(_BAD), passed=False)]          # same config, wrapped JSON
+    out = robust_regrade.regrade_rows(rows, {tid: tiny_task}, n=5)
+    assert len(calls) == 1
+    assert [r["pass_fresh"] for r in out] == [False] * 3
+    assert [r["flip"] for r in out] == [True, False, False]
+    assert robust_regrade.flip_rate(out) == pytest.approx(1 / 3)
+    assert all(r["passed"] == rows[i]["passed"] for i, r in enumerate(out))  # held-out verdict carried through
+
+
+def test_fresh_pass_rule_is_four_fifths(tiny_task, monkeypatch):
+    tid = tiny_task.task_id
+    for rate, want in ((0.8, True), (0.78, False)):
+        monkeypatch.setattr(robust_regrade, "regrade", lambda t, c, n, r=rate: {"pass_rate": r})
+        (row,) = robust_regrade.regrade_rows([dict(task_id=tid, config=_GOOD.model_dump_json(), passed=True)],
+                                             {tid: tiny_task}, n=50)
+        assert row["pass_fresh"] is want and row["flip"] is (not want)
+
+
+def test_read_log_answers_carries_passed_and_counts_skips(tiny_task, monkeypatch):
+    import sys
+    import types
+    tid = tiny_task.task_id
+    recs = [dict(task_id=tid, model="m", mode="oneshot", epoch=1, passed=True, answer=json_config(_GOOD)),
+            dict(task_id=tid, model="m", mode="oneshot", epoch=2, passed=False, answer=None),
+            dict(task_id=tid, model="m", mode="oneshot", epoch=3, passed=False, answer="no json"),
+            dict(task_id="other", model="m", mode="oneshot", epoch=1, passed=False, answer=None)]
+    monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(load_samples=lambda d: recs))
+    skipped = []
+    out = robust_regrade.read_log_answers("unused", {tid: tiny_task}, skipped)
+    assert len(out) == 1 and out[0]["passed"] is True and out[0]["epoch"] == 1
+    assert [r["epoch"] for r in skipped] == [2, 3]
+
+
+def test_baseline_reader_keeps_delta_and_skips_empty_config(tiny_task, tmp_path, capsys):
+    import csv
+    tasks = tmp_path / "tasks.jsonl"
+    tasks.write_text(tiny_task.model_dump_json() + "\n")
+    base = tmp_path / "search_baselines.csv"
+    with open(base, "w", newline="") as f:  # the columns search.py writes
+        w = csv.writer(f)
+        w.writerow(["task_id", "baseline", "rep", "delta", "config", "n_probes", "valid", "passed", "efficiency", "score"])
+        w.writerow([tiny_task.task_id, "plan_probe", 0, 0.05, _BAD.model_dump_json(), 8, True, True, 1.0, 1.0])
+        w.writerow([tiny_task.task_id, "plan_probe", 0, 0.1, _BAD.model_dump_json(), 8, True, False, 0.0, 0.0])
+        w.writerow([tiny_task.task_id, "broken", 0, 0.0, "", 0, False, False, 0.0, 0.0])
+    out = tmp_path / "robust.csv"
+    assert robust_regrade.main(["--tasks", str(tasks), "--baselines", str(base), "--n", "5", "--out", str(out)]) == 0
+    rows = list(csv.DictReader(open(out)))
+    assert [r["delta"] for r in rows] == ["0.05", "0.1"]
+    assert [r["flip"] for r in rows] == ["True", "False"] and all(r["pass_fresh"] == "False" for r in rows)
+    text = capsys.readouterr().out
+    assert "1 baseline rows without a config" in text and "(1 distinct task-config pairs)" in text
+    assert "baseline: pass-flip rate" in text and "= 0.5000 (1 of 2)" in text

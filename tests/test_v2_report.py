@@ -316,3 +316,150 @@ def test_confirmatory_block_missing_input_never_runs_holm_on_fewer_than_four():
                  tightness=1.0, efficiency=1.0)]
     out = v2.build_headlines(recs, [], [], {"a": "s0"}, sens=None)
     assert any("WARNING: family incomplete" in x for x in out["lines"])
+
+
+# ---- final-review fixes (I1, I3, M2, M3c, M3d)
+
+def test_main_requires_slots(capsys):
+    with pytest.raises(SystemExit) as e:
+        v2.main(["no-such-logs"])
+    assert e.value.code == 2 and "--slots" in capsys.readouterr().err
+
+
+def test_main_missing_sens_pertask_is_an_error(tmp_path, capsys):
+    missing = tmp_path / "pertask_shifted.csv"
+    with pytest.raises(SystemExit) as e:
+        v2.main([str(tmp_path), "--slots", str(ROOT / "data/v2/generation_log.jsonl"), "--sens-pertask", str(missing)])
+    assert e.value.code == 2 and "--sens-pertask file not found" in capsys.readouterr().err
+
+
+def test_log_refusal_checks_task_file_and_variant():
+    v2_args = {"mode": "oneshot", "budget": 8, "tasks_path": "data/v2/tasks.jsonl", "epochs": 3, "variant": 0}
+    v1_args = {"mode": "oneshot", "budget": 8, "tasks_path": "data/tasks.jsonl", "epochs": 3}
+    ok = v2.log_refusal("a.eval", "capacitybench/inspect_task_v2.py", v2_args, 0)
+    assert ok is None
+    assert v2.log_refusal("a.eval", "capacitybench/inspect_task_v2.py", dict(v2_args, variant=1), 1) is None
+    why = v2.log_refusal("b.eval", "capacitybench/inspect_task_v2.py", dict(v2_args, variant=1), 0)
+    assert why.startswith("b.eval:") and "variant=1" in why
+    why = v2.log_refusal("c.eval", "capacitybench/inspect_task.py", v1_args, 0)
+    assert why.startswith("c.eval:") and "inspect_task.py" in why
+    assert v2.log_refusal("c.eval", "capacitybench/inspect_task.py", v1_args, 0, allow_v1=True) is None
+    assert v2.log_refusal("c.eval", "capacitybench/inspect_task.py", v1_args, 1, allow_v1=True) is not None
+    assert v2.log_refusal("d.eval", None, {}, 0) is not None  # no task file recorded: refused
+
+
+def test_main_refuses_a_real_v1_log_by_name(tmp_path):
+    import shutil
+    src = sorted((ROOT / "logs").glob("*.eval"))[0]  # a committed v1 log: task_file capacitybench/inspect_task.py
+    d = tmp_path / "logs-v2"
+    d.mkdir()
+    shutil.copy(src, d / src.name)
+    with pytest.raises(SystemExit) as e:
+        v2.main([str(d), "--slots", str(ROOT / "data/v2/generation_log.jsonl"), "--out", str(tmp_path / "out")])
+    assert src.name in str(e.value.code) and "inspect_task_v2.py" in str(e.value.code)
+    assert v2.check_logs([d], 0, allow_v1=True) == []
+
+
+def test_main_lists_skipped_incomplete_logs(tmp_path, monkeypatch):
+    import types
+    monkeypatch.setattr(v2, "check_logs", lambda *a, **k: [])
+    monkeypatch.setattr(v2, "load_token_rows", lambda *a, **k: [])
+
+    def fake_load(d, skipped_logs=None, **kw):
+        skipped_logs.append(("anthropic/claude-opus-5-5", "loadtest", "error"))
+        return []
+
+    monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(load_samples=fake_load))
+    out = tmp_path / "out"
+    assert v2.main(["logs-v2", "--slots", str(ROOT / "data/v2/generation_log.jsonl"),
+                    "--tasks", str(ROOT / "data/v2/tasks.jsonl"), "--out", str(out), "--reps", "10"]) == 0
+    text = (out / "report_output.txt").read_text()
+    assert "Incomplete logs skipped (model, mode, status): anthropic/claude-opus-5-5 loadtest error" in text
+    assert "placeholder" not in text and "computed in code by the registered decision rule" in text
+
+
+def test_rank_interval_bounds_are_floor_and_ceil():
+    rng = np.random.default_rng(9)
+    cl = {f"t{i}": f"s{i}" for i in range(10)}
+    ts = {m: {t: float(rng.normal(mu, 0.3)) for t in cl} for m, mu in (("A", 0.5), ("B", 0.52), ("C", 0.4))}
+    models, labels, C = v2._score_matrix(ts, cl)
+    r = np.random.default_rng(0)
+    rb = np.array([v2._ranks(x) for x in C[r.integers(0, len(labels), size=(200, len(labels)))].mean(axis=1)])
+    hi_b = np.percentile(rb[:, models.index("B")], 97.5)
+    assert 1 < hi_b < 2  # fractional: int() truncation would give 1
+    ri = {x["model"]: x for x in v2.rank_intervals(ts, cl, reps=200, seed=0)}
+    for j, m in enumerate(models):
+        assert ri[m]["rank_lo"] == math.floor(np.percentile(rb[:, j], 2.5))
+        assert ri[m]["rank_hi"] == math.ceil(np.percentile(rb[:, j], 97.5))
+    assert ri["B"]["rank_hi"] == 2
+
+
+def test_clustered_paired_drops_stale_holm_when_cluster_p_is_nan():
+    recs = []
+    for m, tasks in (("m/a", ("t1", "t2", "t3")), ("m/b", ("t1", "t2", "t3")), ("m/c", ("t1",))):
+        for i, t in enumerate(tasks):
+            recs.append(dict(model=m, mode="oneshot", task_id=t, epoch=1, score=0.1 * i + (m == "m/a") * 0.3))
+    rows = {(r["model_a"], r["model_b"]): r for r in v2.clustered_paired(recs, {}, h5=("x/p", "x/q"))
+            if r["hypothesis"] == "pairs"}
+    assert math.isnan(rows[("m/a", "m/c")]["p_value"]) and math.isnan(rows[("m/a", "m/c")]["p_holm"])
+    assert not math.isnan(rows[("m/a", "m/b")]["p_holm"])
+
+
+def test_delta_star_reads_search_and_fails_loudly_on_broken_import(monkeypatch):
+    import capacitybench
+    from capacitybench import search
+    assert v2._delta_star() == search.DELTA_STAR
+    monkeypatch.delattr(capacitybench, "search")
+    monkeypatch.setitem(sys.modules, "capacitybench.search", None)
+    with pytest.raises(ImportError):
+        v2._delta_star()
+
+
+def test_interaction_v2_p_matches_hand_computation():
+    # per-task D = gap(0) - gap(45) over 5 one-task clusters: D = m + z, z = -2..2 -> sd = sqrt(2.5), se = sqrt(0.5)
+    t975_df4 = 2.7764451052  # Student t, 97.5% quantile, df 4
+    m = t975_df4 * math.sqrt(0.5)
+    tasks = [f"t{i}" for i in range(5)]
+    cl = {t: f"s{i}" for i, t in enumerate(tasks)}
+    zero = {t: 0.0 for t in tasks}
+    for sign, p1 in ((1, 0.025), (-1, 0.975)):
+        a0 = {t: sign * m + z for t, z in zip(tasks, (-2, -1, 0, 1, 2))}
+        res = v2.interaction_v2(a0, zero, zero, zero, cl)
+        assert res["diff"] == pytest.approx(sign * m)
+        assert res["p_two_sided"] == pytest.approx(0.05, abs=1e-6)
+        assert res["p_one_sided"] == pytest.approx(p1, abs=1e-6)  # negative estimate: p > 0.5, never "against"
+
+
+def test_build_headlines_feeds_registered_p_values_to_confirmatory_block():
+    opus, haiku = v2.report.DEFAULT_H5
+    rng = np.random.default_rng(11)
+    clusters, recs, base, sens = {}, [], [], []
+    for c in range(8):
+        for k in range(2):
+            t = f"c{c}k{k}"
+            clusters[t] = f"s{c}"
+            so, sh = float(rng.uniform(0.5, 1)), float(rng.uniform(0, 0.6))
+            for model, s in ((opus, so), (haiku, sh)):
+                for mode in ("oneshot", "loadtest"):
+                    recs.append(dict(model=model, mode=mode, task_id=t, epoch=1, score=s, passed=s > 0, valid=True,
+                                     errored=False, tightness=1.0, efficiency=1.0))
+                    sens.append(dict(model=model, mode=mode, delta_ms="0", task_id=t, score=str(s), block="pre-registered"))
+                    sens.append(dict(model=model, mode=mode, delta_ms="45", task_id=t, score=str(s * rng.uniform(0.3, 1)),
+                                     block="pre-registered"))
+            for arm in ("plan_probe", "queueing_v2"):
+                base.append(dict(model=f"baseline:{arm}", mode="n/a", task_id=t, epoch=0, score=float(rng.uniform(0, 0.7))))
+    out = v2.build_headlines(recs, base, [], clusters, sens=sens, v1_reps=20, maxt_reps=20, boot_reps=20)
+    block = "\n".join(out["lines"][out["lines"].index(next(x for x in out["lines"] if x.startswith("Confirmatory"))):])
+    ser = lambda model, d: {r["task_id"]: float(r["score"]) for r in sens  # noqa: E731
+                            if r["model"] == model and r["mode"] == "oneshot" and float(r["delta_ms"]) == d}
+    iv = v2.interaction_v2(ser(opus, 0), ser(haiku, 0), ser(opus, 45), ser(haiku, 45), clusters)
+    want = {"V2": (iv["diff"], iv["p_one_sided"], "one-sided")}
+    tm = lambda recs_, m, mode: v2.report.task_means(recs_, m, mode, "score")  # noqa: E731
+    for h, (a, b) in {"V3": (tm(recs, opus, "loadtest"), tm(base, "baseline:plan_probe", "n/a")),
+                      "V4": (tm(recs, opus, "oneshot"), tm(base, "baseline:queueing_v2", "n/a")),
+                      "V5": (tm(recs, opus, "oneshot"), tm(recs, haiku, "oneshot"))}.items():
+        m, _lo, _hi, p, _g = v2._cluster_t(v2.paired_diff_dict(a, b), clusters)
+        want[h] = (m, p, "two-sided")
+    assert "WARNING" not in block
+    for h, (est, p, side) in want.items():
+        assert f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p=" in block

@@ -199,3 +199,42 @@ def test_run_task_deltas_and_unprobed_rows(tiny_task_with_oracle):
 def test_run_task_without_slots_has_no_sibling(tiny_task_with_oracle):
     rows = search.run_task(tiny_task_with_oracle, budget=4, reps=1, others=[tiny_task_with_oracle])
     assert "sibling" not in {r["baseline"] for r in rows}
+
+
+# ---- final-review fix M3a/M3b
+
+def test_searchers_ignore_oracle_and_non_dev_seeds(tiny_task_with_oracle):
+    """Removing the oracle and poisoning every non-dev seed leaves every searcher's history unchanged."""
+    from capacitybench import analytic
+    t = tiny_task_with_oracle
+    poisoned = t.model_copy(update={"oracle": None, "heldout_seeds": [1, 2, 3, 4, 5], "oracle_seeds": [6, 7, 8, 9, 10],
+                                    "validation_seeds": [11, 12, 13, 14, 15], "trace_sha256": {}})
+
+    def hist(task, name):
+        p = search.dev_probe(task)
+        if name == "plan_probe":
+            return search.plan_probe_search(task, p, 8, analytic.PLANNER_MARGIN)
+        if name == "dev_exhaustive":
+            return search.dev_exhaustive(task, p)
+        return search.SEARCHERS[name](task, p, 8, np.random.default_rng(3))
+
+    for name in [*search.SEARCHERS, "plan_probe", "dev_exhaustive"]:
+        assert hist(poisoned, name) == hist(t, name), name
+    assert analytic.queueing_planner_v2(poisoned, analytic.PLANNER_MARGIN) == analytic.queueing_planner_v2(
+        t, analytic.PLANNER_MARGIN)
+
+
+V2_TASKS_SHA256 = "4fa4b7c83930f9fe69e28e2d66b5bfaff6ff72113b40ca71a52fc649868d56c1"
+
+
+def test_v2_task_file_pinned_and_baselines_cover_exactly_its_tasks():
+    import csv
+    import hashlib
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    tasks = root / "data" / "v2" / "tasks.jsonl"
+    assert hashlib.sha256(tasks.read_bytes()).hexdigest() == V2_TASKS_SHA256
+    ids = {json.loads(ln)["task_id"] for ln in tasks.read_text().splitlines() if ln.strip()}
+    with open(root / "results" / "v2" / "search_baselines.csv", newline="") as f:
+        assert {r["task_id"] for r in csv.DictReader(f)} == ids
+    assert len(ids) == 96
