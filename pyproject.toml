@@ -18,7 +18,6 @@ dependencies = [
 dev = ["pytest>=8"]
 modal = ["modal>=1.0"]
 search = ["optuna==5.1.0"]
-gemini = ["google-genai==3.12.0"]  # Inspect's google/ provider (v2 cross-provider models)
 
 [tool.setuptools]
 packages = ["capacitybench"]
