@@ -1,0 +1,52 @@
+"""Mechanical abort rules from the design report. Each raises AbortRule; none is silent. No Modal import."""
+from __future__ import annotations
+
+import statistics
+
+from modal_profiling import specs as S
+
+
+class AbortRule(RuntimeError):
+    pass
+
+
+def check_overhead(o1_median_ms: float, o1_iqr_ms: float) -> None:
+    lo, hi = S.O1_RANGE_MS
+    if not lo <= o1_median_ms <= hi:
+        raise AbortRule(f"O1 median overhead {o1_median_ms:.0f} ms outside {lo:.0f}-{hi:.0f} ms")
+    if o1_iqr_ms > S.O1_MAX_IQR_MS:
+        raise AbortRule(f"O1 IQR {o1_iqr_ms:.0f} ms exceeds {S.O1_MAX_IQR_MS:.0f} ms")
+
+
+def container_spread(containers: list[dict], tokens: int = 256, ref_pairs: int = 320) -> float | None:
+    """(max - min) / median of per-container handler medians at one reference point (B=16, k=20)."""
+    vals = []
+    for c in containers:
+        pt = c.get("shapes", {}).get(str(tokens), {}).get("points", {}).get(str(ref_pairs))
+        if pt:
+            vals.append(pt["handler"]["median"])
+    if len(vals) < 2:
+        return None
+    return (max(vals) - min(vals)) / statistics.median(vals)
+
+
+def check_spread(containers: list[dict], gpu: str) -> None:
+    sp = container_spread(containers)
+    if sp is not None and sp > S.SPREAD_MAX:
+        raise AbortRule(f"{gpu}: spread across containers {sp:.0%} exceeds {S.SPREAD_MAX:.0%}; raise the container count")
+
+
+def check_validation(failed_gpus: list[str]) -> None:
+    if len(failed_gpus) >= S.VALIDATION_FAIL_GPUS:
+        raise AbortRule(f"tier-1 validation missed +-{S.VALIDATION_TOL:.0%} on {sorted(failed_gpus)}; fix the overhead model first")
+
+
+def check_scheduled(gpu: str, ok: bool) -> None:
+    if not ok and gpu.startswith("A100"):
+        raise AbortRule(f"{gpu} could not be scheduled within {S.A100_SCHEDULE_TIMEOUT_S // 60} min; "
+                        "record the A100-80GB substitution and re-price before continuing")
+
+
+def check_teardown(returncode: int, output: str) -> None:
+    if returncode != 0:
+        raise AbortRule(f"scripts/modal_teardown.sh failed (rc={returncode}); stop apps by hand: {output[-200:]}")

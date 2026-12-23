@@ -1,0 +1,50 @@
+"""CLI: estimate and run the measurement plan.  python -m modal_profiling.run_plan --pilot --budget-usd 1
+
+Nothing here runs unless you omit --dry-run.  Teardown (scripts/modal_teardown.sh) runs at the end.
+"""
+from __future__ import annotations
+
+import argparse
+
+from modal_profiling import plan as P
+from modal_profiling import runner
+from modal_profiling import specs as S
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--budget-usd", type=float, required=True, help="per-session hard cap (max 15); $50 total is enforced from the ledger")
+    ap.add_argument("--pilot", action="store_true", help="T4 + A100-40GB, primary model, about $2-3")
+    ap.add_argument("--session", type=int, default=0, help="full plan only: run packed session N (1-based); 0 lists them")
+    ap.add_argument("--gpus", default=",".join(S.DEFAULT_GPUS))
+    ap.add_argument("--h100", action="store_true", help="optional: add H100 (about +$8-10)")
+    ap.add_argument("--pinned-control", action="store_true", help="optional: one us-east control run (1.75x price)")
+    ap.add_argument("--containers", type=int, default=0, help="override containers per GPU (default 5 on A100-40GB/L40S, else 3)")
+    ap.add_argument("--cold-samples", type=int, default=10)
+    ap.add_argument("--dry-run", action="store_true", help="print the estimate and commands, run nothing")
+    ap.add_argument("--no-teardown", action="store_true")
+    a = ap.parse_args(argv)
+    gpus = tuple(a.gpus.split(",")) + (("H100",) if a.h100 else ())
+    plan = P.pilot_plan() if a.pilot else P.build_plan(
+        gpus=gpus, containers=a.containers or None, cold_samples=a.cold_samples, pinned_control=a.pinned_control)
+    print(f"plan {plan.name}: ${plan.cost_usd():.2f}  by kind {({k: round(v, 2) for k, v in plan.breakdown().items()})}")
+    if not a.pilot:
+        sessions = plan.split(S.SESSION_CAP_USD)
+        for i, s in enumerate(sessions, 1):
+            print(f"  session {i}: ${s.cost_usd():.2f}  {sorted({x.gpu for x in s.items})}")
+        if a.session == 0 and not a.dry_run:
+            print("choose a session with --session N (each is at most the $15 session cap)")
+            return 2
+        plan = sessions[max(a.session, 1) - 1]
+    P.BudgetGuard(a.budget_usd, runner.ledger_total()).check_estimate(plan)
+    if a.dry_run:
+        for c in runner.combo_commands(plan, a.budget_usd):
+            print(" ".join(f"{k}={v}" for k, v in c["env"].items()), " ".join(c["argv"]))
+        return 0
+    spent = runner.run_plan(plan, a.budget_usd, teardown=not a.no_teardown)
+    print(f"reported spend ${spent:.2f}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

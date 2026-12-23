@@ -1,0 +1,234 @@
+"""Measurement plan, cost estimator and hard budget guard. No Modal import; fully unit-testable."""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+from modal_profiling import specs as S
+
+BOOT_S = 60.0  # container boot + weight load, billed
+COLD_SAMPLE_BILLED_S = 25.0  # ~15-20 s start-up + ~5 s call + scaledown_window
+O3_BILLED_S = 300.0  # boot + O1 (3 payloads) + O2 (4 batch sizes) + 60 s saturation
+VALIDATE_BILLED_S = BOOT_S + len(S.VALIDATION_LOADS) * (S.VALIDATION_S + 20)
+TOKENISE_MS_PER_PAIR = 0.03
+
+
+def price_per_s(gpu: str, region_mult: float = 1.0) -> float:
+    """GPU list price + 2 cores + 8 GiB, per second (the cpu=2, memory=8192 request is billed in full)."""
+    return round(
+        (
+            S.GPU_PRICE_PER_S[gpu]
+            + S.CPU_CORES * S.CPU_PRICE_PER_CORE_S
+            + (S.MEMORY_MIB / 1024) * S.MEM_PRICE_PER_GIB_S
+        )
+        * region_mult,
+        9,
+    )
+
+
+def est_latency_s(gpu: str, model: str, pairs: int, tokens: int) -> float:
+    flops = 2.0 * S.MODELS[model]["nonembed_params"] * tokens * pairs
+    return flops / (S.PEAK_TFLOPS[gpu] * 1e12 * S.UTILISATION) + pairs * TOKENISE_MS_PER_PAIR / 1000
+
+
+def p_grid(dense: bool = False, keys_only: bool = False) -> list[int]:
+    """Pairs-per-forward grid: powers of two up to 2048 plus every B x k at the task shapes.
+
+    keys_only (containers after the first): just the points behind the table keys, B x k.
+    """
+    pts = set() if keys_only else {2**i for i in range(0, 12)}
+    pts |= {b * k for b in S.BATCH_KEYS for k in S.K_VALUES}
+    if dense:
+        pts |= {b * S.DENSE_K for b in range(1, 33)}
+    return sorted(pts)
+
+
+def point_seconds(lat_s: float) -> float:
+    """Wall seconds for one point: warm-up (20 iters or 2 s) + timed loop (300 reps or 10 s), two layers."""
+    warm = max(2 * lat_s, min(S.WARMUP_ITERS * lat_s, S.WARMUP_S))
+    timed = 2 * max(S.MIN_REPS * lat_s, min(S.MAX_REPS * lat_s, S.MAX_TIME_S))
+    return min(S.POINT_CAP_S, warm + timed)
+
+
+EMBED_MAX_P = 64  # embedder: one 512-token passage per call, so P = B <= 32 (64 for headroom)
+
+
+def sweep_grids(model: str, dense: bool, keys_only: bool = False) -> dict[int, list[int]]:
+    """tokens -> pairs-per-forward grid for one container."""
+    if S.MODELS[model]["kind"] == "embedder":
+        return {512: [p for p in p_grid(keys_only=keys_only) if p <= EMBED_MAX_P]}
+    return {t: p_grid(dense=dense and t == S.DENSE_TOKENS, keys_only=keys_only) for t in S.TOKENS}
+
+
+def sweep_seconds(gpu: str, model: str, dense: bool, keys_only: bool = False) -> float:
+    total = BOOT_S
+    for tokens, grid in sweep_grids(model, dense, keys_only).items():
+        for p in grid:
+            lat = est_latency_s(gpu, model, p, tokens)
+            if lat * 1000 > S.LATENCY_CEILING_MS:
+                continue  # runtime ascent stops here
+            total += point_seconds(lat)
+    return total
+
+
+@dataclass(frozen=True)
+class Item:
+    kind: str  # "sweep" | "cold" | "o3"
+    gpu: str
+    model: str
+    count: int = 1  # sweep: containers; cold: samples
+    dense: bool = False
+    region: str = ""  # "" = default region; "us-east" = pinned control (1.75x)
+
+    @property
+    def region_mult(self) -> float:
+        return S.REGION_MULT_PINNED if self.region else 1.0
+
+    def seconds(self) -> float:
+        if self.kind == "sweep":
+            return sum(sweep_seconds(self.gpu, self.model, self.dense and i == 0, keys_only=i > 0) for i in range(self.count))
+        if self.kind == "cold":
+            return self.count * COLD_SAMPLE_BILLED_S
+        if self.kind == "o3":
+            return O3_BILLED_S
+        if self.kind == "validate":
+            return VALIDATE_BILLED_S
+        raise ValueError(self.kind)
+
+    def cost_usd(self) -> float:
+        return self.seconds() * price_per_s(self.gpu, self.region_mult)
+
+
+@dataclass
+class Plan:
+    name: str
+    items: list[Item] = field(default_factory=list)
+
+    def cost_usd(self) -> float:
+        return sum(i.cost_usd() for i in self.items)
+
+    def breakdown(self) -> dict[str, float]:
+        out: dict[str, float] = {}
+        for i in self.items:
+            out[i.kind] = out.get(i.kind, 0.0) + i.cost_usd()
+        return out
+
+    def split(self, cap_usd: float) -> list["Plan"]:
+        """Sequential packing into sessions that each estimate <= cap (the $15 session rule)."""
+        sessions, cur, cost = [], [], 0.0
+        for it in self.items:
+            c = it.cost_usd()
+            if c > cap_usd:
+                raise BudgetExceeded(f"single item {it} estimates ${c:.2f} > session cap ${cap_usd:.2f}")
+            if cur and cost + c > cap_usd:
+                sessions.append(Plan(f"{self.name}-s{len(sessions) + 1}", cur))
+                cur, cost = [], 0.0
+            cur.append(it)
+            cost += c
+        if cur:
+            sessions.append(Plan(f"{self.name}-s{len(sessions) + 1}", cur))
+        return sessions
+
+    def per_gpu(self) -> dict[str, float]:
+        out: dict[str, float] = {}
+        for i in self.items:
+            out[i.gpu] = out.get(i.gpu, 0.0) + i.cost_usd()
+        return out
+
+
+def build_plan(
+    gpus=S.DEFAULT_GPUS,
+    models=tuple(S.MODELS),
+    containers: int | None = None,
+    cold_samples: int = 10,
+    o3: bool = True,
+    validate: bool = True,
+    pinned_control: bool = False,
+    name: str = "full",
+) -> Plan:
+    plan = Plan(name)
+    for gpu in gpus:
+        n = containers or S.CONTAINERS_BY_GPU.get(gpu, S.CONTAINERS_DEFAULT)
+        for m in models:
+            plan.items.append(Item("sweep", gpu, m, n, dense=(m == S.PRIMARY_MODEL)))
+            plan.items.append(Item("cold", gpu, m, cold_samples))
+        if o3:
+            plan.items.append(Item("o3", gpu, S.PRIMARY_MODEL))
+        if validate:
+            plan.items.append(Item("validate", gpu, S.PRIMARY_MODEL))
+    if pinned_control:  # optional: one us-east control (sweep + O1/O3) on the cheapest GPU
+        plan.items.append(Item("sweep", "T4", S.PRIMARY_MODEL, 1, region="us-east"))
+        plan.items.append(Item("o3", "T4", S.PRIMARY_MODEL, region="us-east"))
+    return plan
+
+
+def pilot_plan() -> Plan:
+    """T4 and A100-40GB, primary model, 1 container each (with the dense pass), 3 cold starts, O1-O3."""
+    items = []
+    for gpu in ("T4", "A100-40GB"):
+        items += [Item("sweep", gpu, S.PRIMARY_MODEL, 1, dense=True), Item("cold", gpu, S.PRIMARY_MODEL, 5),
+                  Item("o3", gpu, S.PRIMARY_MODEL), Item("validate", gpu, S.PRIMARY_MODEL)]
+    return Plan("pilot", items)
+
+
+class BudgetExceeded(RuntimeError):
+    pass
+
+
+class BudgetGuard:
+    """Running GPU-seconds x price against a hard USD cap, plus the session ($15) and total ($50) abort rules."""
+
+    def __init__(self, budget_usd: float, prior_total_usd: float = 0.0):
+        if budget_usd <= 0:
+            raise ValueError("budget_usd must be positive")
+        if budget_usd > S.SESSION_CAP_USD:
+            raise ValueError(f"--budget-usd {budget_usd} exceeds the ${S.SESSION_CAP_USD:.0f} session cap")
+        self.budget_usd = float(budget_usd)
+        self.prior_total_usd = prior_total_usd
+        self.spent_usd = 0.0
+
+    def check_estimate(self, plan: Plan) -> None:
+        est = plan.cost_usd()
+        if est > self.budget_usd:
+            raise BudgetExceeded(f"plan '{plan.name}' estimated ${est:.2f} exceeds budget ${self.budget_usd:.2f}")
+        if self.prior_total_usd + est > S.TOTAL_CAP_USD:
+            raise BudgetExceeded(f"prior ${self.prior_total_usd:.2f} + estimate ${est:.2f} exceeds the ${S.TOTAL_CAP_USD:.0f} total cap")
+
+    def charge(self, gpu: str, seconds: float, region_mult: float = 1.0) -> float:
+        self.spent_usd += seconds * price_per_s(gpu, region_mult)
+        if self.spent_usd > self.budget_usd:
+            raise BudgetExceeded(f"spent ${self.spent_usd:.4f} exceeds budget ${self.budget_usd:.2f}")
+        if self.prior_total_usd + self.spent_usd > S.TOTAL_CAP_USD:
+            raise BudgetExceeded("total spend passed the $50 cap")
+        return self.spent_usd
+
+    def remaining_usd(self) -> float:
+        return max(0.0, min(self.budget_usd - self.spent_usd, S.TOTAL_CAP_USD - self.prior_total_usd - self.spent_usd))
+
+    def remaining_seconds(self, gpu: str, region_mult: float = 1.0) -> float:
+        """Wall seconds a container on this GPU may still run; passed to the remote side as its own deadline."""
+        return self.remaining_usd() / price_per_s(gpu, region_mult)
+
+
+def o3_verdict(throughput_rps: float, handler_ms: float, overhead_ms: float, batch: int = S.O3_BATCH, tol: float = 0.03) -> dict:
+    """Does the per-call overhead block the GPU? Compare measured throughput with two predictions."""
+    overlap = batch / (handler_ms / 1000)
+    block = batch / ((handler_ms + overhead_ms) / 1000)
+    d_overlap = abs(math.log(throughput_rps / overlap))
+    d_block = abs(math.log(throughput_rps / block))
+    if abs(math.log(overlap / block)) < 2 * tol:
+        verdict = "inconclusive"
+    else:
+        verdict = "overlaps" if d_overlap < d_block else "blocks"
+    cycle_ms = batch / throughput_rps * 1000
+    return {
+        "verdict": verdict,
+        # overhead that serialises with the GPU (goes into the table) vs overlapped (subtract from the target)
+        "blocking_ms": min(max(cycle_ms - handler_ms, 0.0), overhead_ms),
+        "nonblocking_ms": overhead_ms - min(max(cycle_ms - handler_ms, 0.0), overhead_ms),
+        "throughput_rps": throughput_rps,
+        "pred_overlap_rps": overlap,
+        "pred_block_rps": block,
+        "handler_ms": handler_ms,
+        "overhead_ms": overhead_ms,
+    }
