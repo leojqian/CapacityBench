@@ -17,6 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 modal = ["modal>=1.0"]
+search = ["optuna==5.1.0"]
 
 [tool.setuptools]
 packages = ["capacitybench"]
