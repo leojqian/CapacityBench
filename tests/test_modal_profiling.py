@@ -1127,3 +1127,58 @@ def test_validate_entrypoint_books_the_region_multiplier():
     assert "mult = specs.region_mult(OH_REGION)" in ent
     assert ent.count("mult") >= 5 and "* mult" in ent
     assert P.VALIDATE_BILLED_S > 2 * P.BOOT_S + S.CAL_BILLED_S
+
+
+# ------------------------------------------------------------------ round 7: probe handler, own out dir, cpu=2
+def test_g1_probe_handler_sleeps_and_cells_report_client_limit():
+    assert S.GAP_HANDLER_MS == 150
+    body = SRC[SRC.index("def _gap_batch"):SRC.index("@app.cls(region=\"us-east\", timeout=300")]
+    assert "time.sleep(specs.GAP_HANDLER_MS / 1000)" in body and body.index("t0 = ") < body.index("time.sleep") < body.index("t1 = ")
+    drv = SRC[SRC.index("def gap_driver"):SRC.index("# ------", SRC.index("def gap_driver"))]
+    for k in ('"capacity_rps"', '"achieved_over_capacity"', '"client_limited"', "specs.GAP_CLIENT_LIMIT_RATIO", "(handler_ms + st[\"median_gap_ms\"])"):
+        assert k in drv
+    assert 0.5 < S.GAP_CLIENT_LIMIT_RATIO < 1.0
+
+
+def test_g5_gap_classes_use_two_cpus_like_the_gpu_classes():
+    assert S.GAP_CPU == S.CPU_CORES == 2 and "cpu=specs.GAP_CPU" in SRC
+    assert 0.03 < P.gap_cost_usd() < 0.17
+
+
+def test_g2_region_exp_has_its_own_out_dir_and_profiles_and_shares_the_ledger(tmp_path, capsys, monkeypatch):
+    from modal_profiling import run_plan
+
+    base = tmp_path / "measured"
+    base.mkdir()
+    (base / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps({"model": S.PRIMARY_MODEL, "gpus": {"T4": {}}}))
+    (base / "embed_small.json").write_text("{}")
+    (base / "spend_ledger.json").write_text(json.dumps({"total_usd": 5.0, "sessions": [{"session": "pilot", "usd": 5.0, "date": "x"}]}))
+    prof = tmp_path / "profiles_measured.json"
+    prof.write_text("BASELINE")
+    before = {p.name: p.read_bytes() for p in (*base.glob("*.json"), prof)}
+    exp = base / S.REGION_EXP_DIR
+    runner.seed_out_dir(exp, base)
+    assert sorted(p.name for p in exp.glob("*.json")) == ["bge-reranker-v2-m3.json", "embed_small.json"]  # no ledger copy
+    # a run there writes only under exp and books into the shared ledger
+    run = _fake("0.05")
+    spent = runner.run_plan(P.region_exp_plan(), 1.0, run=run, log=lambda *_: None, out_dir=exp, ledger=base / "spend_ledger.json",
+                            profiles_path=exp / "profiles_measured.json", seed_from=base)
+    assert spent > 0
+    assert {p.name: p.read_bytes() for p in (*base.glob("*.json"), prof) if p.name != "spend_ledger.json"} == \
+        {k: v for k, v in before.items() if k != "spend_ledger.json"}
+    led = json.loads((base / "spend_ledger.json").read_text())
+    assert led["sessions"][-1]["session"] == "region-exp" and led["total_usd"] > 5.0
+    assert not (exp / "spend_ledger.json").exists()
+    # the commands point at the experiment's dir and the shared ledger
+    cmds = runner.combo_commands(P.region_exp_plan(), 1.0, exp / "profiles_measured.json", exp, base / "spend_ledger.json")
+    for c in cmds:
+        assert str(exp) == c["argv"][c["argv"].index("--out-dir") + 1] and c["env"]["CB_LEDGER"] == str(base / "spend_ledger.json")
+    assert str(exp / "profiles_measured.json") in cmds[-1]["argv"]
+    # CLI dry run
+    assert run_plan.main(["--region-exp", "--budget-usd", "1", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "region_exp" in out and "CB_LEDGER=" in out and "data/v2/profiles_measured.json" not in out
+
+
+def test_entrypoints_read_the_ledger_from_cb_ledger():
+    assert SRC.count('os.environ.get("CB_LEDGER")') == SRC.count("BudgetGuard(budget_usd")

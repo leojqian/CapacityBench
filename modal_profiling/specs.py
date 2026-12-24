@@ -128,9 +128,12 @@ GAP_CLASS_REGIONS = ("us-east", "us-west")
 GAP_WAITS_MS = (10, 100)
 GAP_PAYLOADS = {"small": 100, "std": PAYLOAD_BYTES["std"]}
 GAP_WINDOW_S, GAP_SKIP_S, GAP_THREADS, GAP_SEQ_CALLS = 60, 5.0, 192, 30
-GAP_CELL_S = 85.0  # wall seconds per cell: start-up + warm + window + sequential calls
+GAP_CELL_S = 90.0  # wall seconds per cell: start-up + warm + window + sequential calls
 GAP_CELLS = len(GAP_CLASS_REGIONS) * len(GAP_WAITS_MS) * len(GAP_PAYLOADS)
-GAP_CPU, GAP_MEM_MIB = 1, 1024
+GAP_CPU, GAP_MEM_MIB = 2, 1024  # cpu=2 like the GPU classes
+GAP_HANDLER_MS = 150  # fixed sleep in the probe handler: batches then take 150 ms, so one driver can keep a co-located class saturated
+GAP_CLIENT_LIMIT_RATIO = 0.9  # achieved rps below this share of container capacity: the client, not the container, is the limit
+REGION_EXP_DIR = "region_exp"
 VALIDATION_LOADS, VALIDATION_S, VALIDATION_BATCH, VALIDATION_WAIT_MS = (0.5, 0.8), 120, 16, 10
 A100_SCHEDULE_TIMEOUT_S = 15 * 60  # queue time before the container reports "started"
 

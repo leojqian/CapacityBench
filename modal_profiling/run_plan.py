@@ -41,8 +41,13 @@ def main(argv=None) -> int:
             return 2
         plan = sessions[max(a.session, 1) - 1]
     prior = 0.0
+    out_dir, profiles_path = runner.MEASURED_DIR, runner.PROFILES_PATH
+    if a.region_exp:  # own files: the tracked baseline measurements and profiles stay untouched; the ledger stays shared
+        out_dir = runner.MEASURED_DIR / S.REGION_EXP_DIR
+        profiles_path = out_dir / "profiles_measured.json"
     if a.resume:
-        plan, prior = runner.resume_plan(plan, runner.MEASURED_DIR, runner.LEDGER_PATH)
+        runner.seed_out_dir(out_dir) if a.region_exp else None
+        plan, prior = runner.resume_plan(plan, out_dir, runner.LEDGER_PATH)
         print(f"resume: {len(plan.items)} items left (${plan.cost_usd():.2f}); session '{plan.name}' already spent ${prior:.4f}; "
               f"${max(0.0, a.budget_usd - prior):.2f} of ${a.budget_usd:.2f} left")
         reserve = sum(S.SWEEP_OVERRUN_RESERVE_S * P.price_per_s(i.gpu, i.region_mult) for i in plan.items if i.kind == "sweep")
@@ -50,10 +55,11 @@ def main(argv=None) -> int:
               f"or ${prior + plan.cost_usd() + reserve:.2f} with the sweep-overrun reserve")
     P.BudgetGuard(a.budget_usd, runner.ledger_total() - prior, session_spent_usd=prior).check_estimate(plan)
     if a.dry_run:
-        for c in runner.combo_commands(plan, a.budget_usd):
+        for c in runner.combo_commands(plan, a.budget_usd, profiles_path, out_dir, runner.LEDGER_PATH if a.region_exp else None):
             print(" ".join(f"{k}={v}" for k, v in c["env"].items()), " ".join(c["argv"]))
         return 0
-    spent = runner.run_plan(plan, a.budget_usd, teardown=not a.no_teardown, resume=a.resume)
+    kw = dict(out_dir=out_dir, ledger=runner.LEDGER_PATH, profiles_path=profiles_path, seed_from=runner.MEASURED_DIR) if a.region_exp else {}
+    spent = runner.run_plan(plan, a.budget_usd, teardown=not a.no_teardown, resume=a.resume, **kw)
     print(f"reported spend ${spent:.2f}")
     return 0
 

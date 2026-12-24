@@ -542,6 +542,7 @@ _GAP = dict(image=image, cpu=specs.GAP_CPU, memory=specs.GAP_MEM_MIB, max_contai
 
 def _gap_batch(xs):
     t0 = time.perf_counter()
+    time.sleep(specs.GAP_HANDLER_MS / 1000)  # fixed handler time: capacity = batch / (handler + gap)
     t1 = time.perf_counter()
     bid = time.perf_counter_ns()
     return [{"n": len(xs), "batch_id": bid, "start": t0, "end": t1, **container_meta()} for _ in xs]
@@ -615,6 +616,12 @@ def gap_driver(spec: dict) -> dict:
                 kept = [r for t, r in done if t >= t_start + specs.GAP_SKIP_S]
                 batches = {(r["container_id"], r["batch_id"]): r for r in kept}
                 st = V.gap_stats(list(batches.values()), specs.O3_BATCH)
+                full = [b for b in batches.values() if b["n"] == specs.O3_BATCH]
+                handler_ms = statistics.median((b["end"] - b["start"]) * 1000 for b in full) if full else None
+                rps = len(kept) / (specs.GAP_WINDOW_S - specs.GAP_SKIP_S)
+                cap = (specs.O3_BATCH / ((handler_ms + st["median_gap_ms"]) / 1000)
+                       if handler_ms is not None and st["median_gap_ms"] is not None else None)
+                ratio = rps / cap if cap else None
                 seq = []  # one caller at a time: the batch waits its full wait_ms, so this includes wait_ms
                 for _ in range(specs.GAP_SEQ_CALLS):
                     t1 = time.perf_counter()
@@ -623,8 +630,11 @@ def gap_driver(spec: dict) -> dict:
                 out["cells"].append({
                     "class_region": region, "wait_ms": wait, "payload": pname, "payload_bytes": nbytes,
                     "threads": specs.GAP_THREADS, "window_s": specs.GAP_WINDOW_S, "requests": len(kept),
-                    "rps": len(kept) / (specs.GAP_WINDOW_S - specs.GAP_SKIP_S), **st,
+                    "rps": rps, **st, "handler_ms": handler_ms, "capacity_rps": cap, "achieved_over_capacity": ratio,
                     "saturated": st["full_frac"] >= specs.O3_MIN_FULL_FRAC and st["n_gaps"] > 0,
+                    # the client (this driver) is the limit when batches are not full or it delivers < 90% of capacity
+                    "client_limited": not (st["full_frac"] >= specs.O3_MIN_FULL_FRAC and st["n_gaps"] > 0)
+                    or (ratio is not None and ratio < specs.GAP_CLIENT_LIMIT_RATIO),
                     "single_call_median_ms": statistics.median(seq),
                     **where_of(kept), "cell_wall_s": time.time() - t_cell})
     out["driver_s"] = time.time() - t_all
@@ -666,7 +676,7 @@ def _finish(kind, guard, out_dir):
 @app.local_entrypoint()
 def sweep(budget_usd: float, containers: int = 3, dense: bool = False, out_dir: str = "data/measured"):
     plan, runner = _plan()
-    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.path.join(out_dir, "spend_ledger.json")))
+    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.environ.get("CB_LEDGER") or os.path.join(out_dir, "spend_ledger.json")))
     mult = specs.region_mult(os.environ.get("CB_REGION", ""))
     it = plan.Item("sweep", GPU, MODEL_KEY, containers, dense=dense, region="us-east" if REGION_KW else "")
     guard.check_estimate(plan.Plan("sweep", [it]))
@@ -708,7 +718,7 @@ def sweep(budget_usd: float, containers: int = 3, dense: bool = False, out_dir: 
 @app.local_entrypoint()
 def cold(budget_usd: float, samples: int = 5, session: int = 1, out_dir: str = "data/measured"):
     plan, runner = _plan()
-    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.path.join(out_dir, "spend_ledger.json")))
+    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.environ.get("CB_LEDGER") or os.path.join(out_dir, "spend_ledger.json")))
     path = runner.measurement_path(MODEL_KEY, out_dir)
     seen, out = set(), []
     try:
@@ -750,7 +760,7 @@ def o3(budget_usd: float, noop_calls: int = specs.NOOP_CALLS, out_dir: str = "da
     task cares about; the client location is recorded. O2/O3 need far more upload, so they run inside Modal.
     """
     plan, runner = _plan()
-    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.path.join(out_dir, "spend_ledger.json")))
+    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.environ.get("CB_LEDGER") or os.path.join(out_dir, "spend_ledger.json")))
     mult = specs.region_mult(OH_REGION)
     path = runner.measurement_path(MODEL_KEY, out_dir)
     try:
@@ -819,7 +829,7 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
     import json
 
     plan, runner = _plan()
-    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.path.join(out_dir, "spend_ledger.json")))
+    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.environ.get("CB_LEDGER") or os.path.join(out_dir, "spend_ledger.json")))
     mult = specs.region_mult(OH_REGION)  # the Fixed, O1Noop and driver functions are all pinned together
     try:
         gpus = json.load(open(profiles))["rerank-std"]["gpus"]
@@ -854,7 +864,7 @@ def gap(budget_usd: float, out_dir: str = "data/measured"):
     import json
 
     plan, runner = _plan()
-    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.path.join(out_dir, "spend_ledger.json")))
+    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.environ.get("CB_LEDGER") or os.path.join(out_dir, "spend_ledger.json")))
     try:
         try:
             d = gap_driver.remote({})
@@ -870,6 +880,6 @@ def gap(budget_usd: float, out_dir: str = "data/measured"):
             json.dump({"date": time.strftime("%Y-%m-%d"), "driver_region": specs.GAP_DRIVER_REGION, **d}, f, indent=1)
         for c in d["cells"]:
             print({k: c[k] for k in ("class_region", "wait_ms", "payload", "median_gap_ms", "full_frac", "rps", "saturated",
-                                      "single_call_median_ms", "regions")})
+                                      "single_call_median_ms", "regions", "achieved_over_capacity", "client_limited")})
     finally:
         _finish("gap", guard, out_dir)
