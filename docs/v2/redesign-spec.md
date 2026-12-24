@@ -42,6 +42,16 @@ unprompted in oneshot. V2 is positive by construction for any pair where A is mo
   prefer a NEW `data/v2/profiles.json` so v1's frozen `data/profiles.json` stays byte-identical), `capacitybench/generate.py`
   (prefer new v2 functions/params so v1 generation still reproduces byte-for-byte), and one sentence in
   `capacitybench/prompts_v2.py`.
+  Amended 2026-12-24 (owner-approved sub-second traffic and gap-variance design, round 8): the following frozen-file
+  changes are approved. All are additive and off by default, so v1 and v2 tasks, traces, simulations and grades stay
+  byte-identical when the new fields are absent:
+  - `schema.py`: `SubsecondSpec`, `GapModel`, `HandlerModel`, and the optional `TrafficSpec.subsecond`,
+    `TaskSpec.gap_model`, `TaskSpec.handler_model` and `TaskSpec.gap_sha256`;
+  - `traffic.py`: the sub-second steady modes (`poisson`, `tick`, `gamma`) on a slow OU time change;
+  - `sim.py`: a per-container gap and handler factor, keyed by trace seed and container ordinal, and a `trace_seed` keyword;
+  - `grade.py`, `oracle.py` and `search.py`: pass the trace seed, check the gap hash, and add the floor term to the lower bound;
+  - `prompts_v2.py`: one rendering block.
+  They are pre-registered in `docs/v2/preregistration.md` section 3.2 (Amendment B1) and disclosed in thesis A9 at the tag.
 
 ## Generator changes (doc section "Generator redesign")
 - max_containers: draw each peak as a multiple (≈3–12×) of one container's throughput on the task's GPUs, so 4 is too
@@ -57,6 +67,8 @@ unprompted in oneshot. V2 is positive by construction for any pair where A is mo
   (sim.py), oracle (oracle.py), grader (grade.py), traffic generation semantics already validated (traffic.py) must NOT
   change, except where a new traffic kind/parameter is strictly needed — then it is additive, with its own tests, and
   `test_pruned_equals_exhaustive` / `test_lower_bound_valid` must still pass. AGENTS.md section 6 rules all hold.
+  The R6 amendment of 2026-12-24 (above) is such an approved exception: the sub-second traffic modes and the gap and
+  handler models are additive and off by default.
 - Tuning protocol: tune only on development seeds (a disjoint seed namespace); when R5 holds on a development draw,
   freeze generator code + params, then draw the scored set ONCE with fresh seeds and verify R5 again on it (report,
   do not re-draw unless a hard check fails; if it fails, record and re-tune on dev seeds only; the gate line is
