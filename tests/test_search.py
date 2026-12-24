@@ -343,3 +343,14 @@ def test_run_task_emits_both_new_family_members(tiny_task_with_oracle):
 def test_template_probe_long_on_a_grid_without_180_uses_the_grid_maximum(tiny_task_with_oracle):
     t = tiny_task_with_oracle  # synthetic grid [10, 60]
     assert {c.scaledown_window_s for c, _ in search.template_probe_long_search(t, search.dev_probe(t), 8)} == {60}
+
+
+def test_probe_passes_dev_seed_to_models(tiny_task_with_oracle):
+    from capacitybench.schema import GapModel, HandlerModel
+
+    t = tiny_task_with_oracle.model_copy(update={"gap_model": GapModel(), "handler_model": HandlerModel()})
+    c = t.oracle.config
+    arr = traffic.arrivals(t.traffic, t.dev_seed)
+    want = sim.simulate(t, c, arr, fail_fast=False, trace_seed=t.dev_seed)
+    assert search.dev_probe(t)(c) == want
+    assert want != sim.simulate(t, c, arr, fail_fast=False, trace_seed=t.dev_seed + 1)

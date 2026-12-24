@@ -151,3 +151,43 @@ def test_real_trace_mismatch(tiny_task_with_oracle):
     h[t.heldout_seeds[2]] = "f" * 64
     with pytest.raises(G.TraceMismatchError):
         G.grade(t.model_copy(update={"trace_sha256": h}), ans())
+
+
+# ---- per-container gap and handler models (plan Task 4) ----
+def _tables_sha(task, seed):
+    from capacitybench.sim import gap_table, handler_table
+
+    parts = []
+    if task.gap_model is not None:
+        parts.append(gap_table(task.gap_model, seed).tobytes())
+    if task.handler_model is not None:
+        parts.append(handler_table(task.handler_model, seed).tobytes())
+    return hashlib.sha256(b"".join(parts)).hexdigest()
+
+
+def test_gap_hash_mismatch(tiny_task_with_oracle):
+    from capacitybench.schema import GapModel, HandlerModel
+    from capacitybench.sim import model_tables_sha256
+
+    t = tiny_task_with_oracle.model_copy(update={"gap_model": GapModel(), "handler_model": HandlerModel()})
+    seeds = list(t.trace_sha256)
+    h = {s: _tables_sha(t, s) for s in seeds}
+    assert all(model_tables_sha256(t, s) == h[s] for s in seeds)
+    ok = t.model_copy(update={"gap_sha256": h})
+    r = G.grade(ok, ans())
+    assert r.valid and r.mean_cost_usd > 0
+    # evaluate passes the seed through: each held-out result is the simulation under that seed's tables.
+    from capacitybench.sim import simulate
+
+    s0 = ok.heldout_seeds[0]
+    cfg = Config(**GOOD)
+    assert G.evaluate(ok, cfg, [s0])[0] == simulate(ok, cfg, arrivals(ok.traffic, s0), trace_seed=s0)
+    bad = dict(h)
+    bad[t.heldout_seeds[2]] = "0" * 64
+    with pytest.raises(G.TraceMismatchError):
+        G.grade(t.model_copy(update={"gap_sha256": bad}), ans())
+    with pytest.raises(G.TraceMismatchError):
+        G.evaluate(t.model_copy(update={"gap_sha256": bad}), cfg, [t.heldout_seeds[2]])
+    missing = {s: v for s, v in h.items() if s != t.heldout_seeds[0]}
+    with pytest.raises(G.TraceMismatchError):  # a model without a held-out table hash: refuse, as for trace_sha256
+        G.grade(t.model_copy(update={"gap_sha256": missing}), ans())

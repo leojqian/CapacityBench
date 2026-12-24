@@ -48,3 +48,28 @@ def digests(path: str) -> dict[str, str]:
 @pytest.mark.parametrize("path", sorted(GOLDEN))
 def test_models_none_match_golden(path):
     assert digests(path) == GOLDEN[path]
+
+
+@pytest.mark.parametrize("path", sorted(GOLDEN))
+def test_task_files_round_trip_without_model_keys(path):
+    """Review Focus 5, re-asserted with the new optional TaskSpec fields: unset, they never reach the bytes."""
+    from pathlib import Path
+
+    from capacitybench.schema import TaskSpec
+
+    for line in Path(path).read_text().splitlines():
+        t = TaskSpec.model_validate_json(line)
+        canary = line.find(',"canary":')  # v2 records carry a trailing canary key that the loader ignores
+        assert t.model_dump_json() == (line if canary < 0 else line[:canary] + "}")
+        assert t.gap_model is None and t.handler_model is None and t.gap_sha256 == {}
+        assert not {"gap_model", "handler_model", "gap_sha256"} & set(t.model_dump())
+
+
+def test_task_with_models_round_trips(tiny_task):
+    from capacitybench.schema import GapModel, HandlerModel, TaskSpec
+
+    t = tiny_task.model_copy(
+        update={"gap_model": GapModel(straggler_p=0.05), "handler_model": HandlerModel(), "gap_sha256": {7: "ab" * 32}}
+    )
+    back = TaskSpec.model_validate_json(t.model_dump_json())
+    assert back == t and back.gap_sha256 == {7: "ab" * 32}

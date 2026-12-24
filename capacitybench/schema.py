@@ -77,6 +77,53 @@ class TrafficSpec(BaseModel):
         return d
 
 
+class GapModel(BaseModel):
+    """Persistent per-container blocking gap in ms (preregistration B1.4). Off unless set on a TaskSpec.
+
+    g = clip(exp(ln median_ms + scale * T), lo_ms, cap_ms), T Student-t(df) ("log_t") or standard normal ("lognormal");
+    with probability straggler_p the clipped g is multiplied by (1 + straggler_boost).
+    """
+
+    model_config = _FROZEN
+    family: Literal["log_t", "lognormal"] = "log_t"
+    median_ms: float = 134.0
+    scale: float = 0.072
+    df: float = 8.0
+    lo_ms: float = 111.0
+    cap_ms: float = 201.0
+    straggler_p: float = 0.0
+    straggler_boost: float = 0.30
+
+    @model_validator(mode="after")
+    def _check(self) -> "GapModel":
+        if not 0.0 < self.lo_ms < self.median_ms < self.cap_ms:
+            raise ValueError("GapModel needs 0 < lo_ms < median_ms < cap_ms")
+        if not self.scale > 0.0:
+            raise ValueError("GapModel needs scale > 0")
+        if not self.df > 2.0:
+            raise ValueError("GapModel needs df > 2")
+        if not 0.0 <= self.straggler_p < 1.0:
+            raise ValueError("GapModel needs 0 <= straggler_p < 1")
+        if not self.straggler_boost >= 0.0:  # keeps lo_ms a floor of every boosted gap (the lower bound uses it)
+            raise ValueError("GapModel needs straggler_boost >= 0")
+        return self
+
+
+class HandlerModel(BaseModel):
+    """Per-container multiplier on handler time h(b) (preregistration B1.5): clip(exp(sigma_log * Z), lo, hi)."""
+
+    model_config = _FROZEN
+    sigma_log: float = 0.05
+    lo: float = 0.85
+    hi: float = 1.15
+
+    @model_validator(mode="after")
+    def _check(self) -> "HandlerModel":
+        if not 0.0 < self.lo < 1.0 < self.hi:
+            raise ValueError("HandlerModel needs 0 < lo < 1 < hi")
+        return self
+
+
 class Targets(BaseModel):
     model_config = _FROZEN
     p95_ms: float
@@ -181,6 +228,18 @@ class TaskSpec(BaseModel):
     baselines: dict[str, dict] = {}
     reserve: bool = False
     substituted_from: str | None = None  # G2 reserve pool; slot substitution note
+    # Preregistration B1.4-B1.5. Off by default; unset, the keys are dropped so old task files stay byte-identical.
+    gap_model: GapModel | None = None
+    handler_model: HandlerModel | None = None
+    gap_sha256: dict[int, str] = {}  # seed -> sha256 of the gap table bytes then the handler table bytes (sim)
+
+    @model_serializer(mode="wrap")
+    def _drop_unset_optionals(self, handler):
+        d = handler(self)
+        for key in ("gap_model", "handler_model", "gap_sha256"):
+            if not d.get(key):
+                d.pop(key, None)
+        return d
 
 
 class Answer(BaseModel):

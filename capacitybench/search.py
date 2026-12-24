@@ -26,7 +26,7 @@ History = list[tuple[Config, SimResult]]
 def dev_probe(task: TaskSpec) -> Probe:
     """Same simulation as the agents' load_test tool: dev trace, no fail-fast."""
     arr = arrivals(task.traffic, task.dev_seed)
-    return lambda c: simulate(task, c, arr, fail_fast=False)
+    return lambda c: simulate(task, c, arr, fail_fast=False, trace_seed=task.dev_seed)
 
 
 def n_unmet(task: TaskSpec, r: SimResult) -> int:

@@ -346,3 +346,124 @@ def test_runtime_budget(tiny_task):
             simulate(tiny_task, c, arr, warmup_s=0)
             best = min(best, time.perf_counter() - t0)
         assert best < 0.25, (c, best)
+
+
+# --- per-container gap and handler factor (preregistration B1.4-B1.5; plan Task 4) -------------------------------
+
+from capacitybench.schema import GapModel, HandlerModel  # noqa: E402
+
+TABLE = 4096
+
+
+def _with_models(task, gap=None, handler=None):
+    return task.model_copy(update={"gap_model": gap, "handler_model": handler})
+
+
+def test_gap_and_handler_validation():
+    GapModel()
+    GapModel(family="lognormal", scale=0.131, straggler_p=0.10)
+    HandlerModel()
+    for bad in (
+        dict(lo_ms=134.0), dict(lo_ms=140.0), dict(lo_ms=0.0), dict(cap_ms=134.0), dict(cap_ms=120.0),
+        dict(scale=0.0), dict(scale=-0.1), dict(df=2.0), dict(df=1.5), dict(straggler_p=1.0), dict(straggler_p=-0.01),
+        dict(straggler_boost=-0.1),
+    ):
+        with pytest.raises(ValueError):
+            GapModel(**bad)
+    for bad in (dict(lo=1.0), dict(hi=1.0), dict(lo=1.1, hi=1.2), dict(lo=0.8, hi=0.9), dict(lo=0.0)):
+        with pytest.raises(ValueError):
+            HandlerModel(**bad)
+
+
+def test_models_require_trace_seed(tiny_task):
+    arr = np.array([1000.0])
+    c = cfg()
+    for gap, handler in ((GapModel(), None), (None, HandlerModel()), (GapModel(), HandlerModel())):
+        t = _with_models(tiny_task, gap, handler)
+        with pytest.raises(ValueError, match="trace_seed"):
+            simulate(t, c, arr, warmup_s=0)
+        with pytest.raises(ValueError, match="trace_seed"):
+            simulate_detailed(t, c, arr, warmup_s=0)
+        with pytest.raises(ValueError, match="exp"):
+            simulate(t, c, arr, warmup_s=0, service="exp", trace_seed=1)
+        simulate(t, c, arr, warmup_s=0, trace_seed=1)  # with a seed it runs
+    simulate(tiny_task, c, arr, warmup_s=0)  # no model: no seed needed
+
+
+def test_gap_table_keyed():
+    from capacitybench.sim import gap_table, handler_table
+
+    gm = GapModel()
+    a, b = gap_table(gm, 1234567890), gap_table(gm, 1234567890)
+    assert a.shape == (TABLE,) and a.dtype == np.float64
+    assert np.array_equal(a, b)
+    assert not np.array_equal(a, gap_table(gm, 1234567891))
+    assert a.min() >= gm.lo_ms and a.max() <= gm.cap_ms
+    assert abs(np.median(a) / gm.median_ms - 1.0) < 0.02
+    # Exact keying: stream 3 of the trace seed; 4096 Student-t draws, then 4096 straggler uniforms.
+    rng = np.random.default_rng(np.random.SeedSequence(1234567890, spawn_key=(3,)))
+    t = rng.standard_t(gm.df, TABLE)
+    assert np.array_equal(a, np.clip(np.exp(np.log(gm.median_ms) + gm.scale * t), gm.lo_ms, gm.cap_ms))
+    ln = GapModel(family="lognormal", scale=0.131)
+    z = np.random.default_rng(np.random.SeedSequence(1234567890, spawn_key=(3,))).standard_normal(TABLE)
+    assert np.array_equal(gap_table(ln, 1234567890), np.clip(np.exp(np.log(134.0) + 0.131 * z), 111.0, 201.0))
+    hm = HandlerModel()
+    h = handler_table(hm, 1234567890)
+    z = np.random.default_rng(np.random.SeedSequence(1234567890, spawn_key=(4,))).standard_normal(TABLE)
+    assert np.array_equal(h, np.clip(np.exp(hm.sigma_log * z), hm.lo, hm.hi))
+    assert np.array_equal(h, handler_table(hm, 1234567890)) and h.min() >= hm.lo and h.max() <= hm.hi
+
+
+def test_gap_straggler_share():
+    from capacitybench.sim import gap_table
+
+    base = gap_table(GapModel(), 42)
+    s = gap_table(GapModel(straggler_p=0.10), 42)
+    boosted = s != base
+    assert abs(boosted.mean() - 0.10) <= 0.02
+    assert np.array_equal(s[boosted], base[boosted] * 1.30) and np.array_equal(s[~boosted], base[~boosted])
+    u = np.random.default_rng(np.random.SeedSequence(42, spawn_key=(3,)))
+    u.standard_t(8.0, TABLE)
+    assert np.array_equal(boosted, u.random(TABLE) < 0.10)  # the second block of the same stream
+    assert 201.0 < s.max() <= 201.0 * 1.30  # boosting follows the clip, so a boosted value may pass the cap
+
+
+def test_container_limit(tiny_task):
+    arr = np.zeros(TABLE + 1)  # B = 1 and no cap: one container per request
+    c = cfg(B=1, mn=0, mx=TABLE + 10)
+    simulate(tiny_task, c, arr, warmup_s=0)  # no model: no limit
+    with pytest.raises(ValueError, match="4096"):
+        simulate(_with_models(tiny_task, GapModel()), c, arr, warmup_s=0, trace_seed=7)
+    run = _simulate_run(_with_models(tiny_task, GapModel()), c, arr[:TABLE], warmup_s=0, trace_seed=7)
+    assert len(run.containers) == TABLE
+
+
+def test_service_time_exact(tiny_task, hand_gpu):
+    from capacitybench.sim import gap_table, handler_table
+
+    gm, hm, seed = GapModel(), HandlerModel(sigma_log=0.2), 99
+    g, m = gap_table(gm, seed), handler_table(hm, seed)
+    h1 = hand_gpu.latency_ms[1]
+    t = _with_models(tiny_task, gm, hm)
+    run = _simulate_run(t, cfg(B=1, mn=1, mx=1), np.array([1000.0]), warmup_s=0, trace_seed=seed)
+    assert run.latencies[0] == pytest.approx(h1 * m[0] + g[0], rel=1e-12)
+    # Request 0 at t = 0 goes to warm container 0; buffer 1 starts container 1 (cold, ready at 8000 ms). Request 1 at
+    # 9000 ms goes to the most recently idle container, which is container 1: entry 1 of both tables.
+    run = _simulate_run(t, cfg(B=1, mn=1, buf=1, mx=2, sd=60), np.array([0.0, 9000.0]), warmup_s=0, trace_seed=seed)
+    assert len(run.containers) == 2
+    assert run.latencies[0] == pytest.approx(h1 * m[0] + g[0], rel=1e-12)
+    assert run.latencies[1] == pytest.approx(h1 * m[1] + g[1], rel=1e-12)
+    # Gap only: m = 1. Handler only: g = 0.
+    r = _simulate_run(_with_models(tiny_task, gm), cfg(B=1), np.array([1000.0]), warmup_s=0, trace_seed=seed)
+    assert r.latencies[0] == pytest.approx(h1 + g[0], rel=1e-12)
+    r = _simulate_run(_with_models(tiny_task, None, hm), cfg(B=1), np.array([1000.0]), warmup_s=0, trace_seed=seed)
+    assert r.latencies[0] == pytest.approx(h1 * m[0], rel=1e-12)
+
+
+def test_crn_across_configs(tiny_task, hand_gpu):
+    t = _with_models(tiny_task, GapModel(), HandlerModel(sigma_log=0.2))
+    arr = np.array([1000.0])
+    a = _simulate_run(t, cfg(B=1), arr, warmup_s=0, trace_seed=5).latencies[0]
+    b = _simulate_run(t, cfg(B=4), arr, warmup_s=0, trace_seed=5).latencies[0]
+    assert a == b and a != hand_gpu.latency_ms[1]
+    assert _simulate_run(t, cfg(B=1), arr, warmup_s=0, trace_seed=6).latencies[0] != a
