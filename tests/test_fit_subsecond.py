@@ -68,3 +68,35 @@ def test_oracle_agreement_identity(tiny_task):
 ])
 def test_default_rule(c1, c2, c3, want):
     assert fs.decide_default(c1, c2, c3) == want
+
+
+def test_jaccard_and_kappa_known_value():
+    a, b = [1, 1, 0, 0], [1, 0, 0, 0]
+    assert fs.jaccard(a, b) == pytest.approx(0.5)
+    assert fs.cohen_kappa(a, b) == pytest.approx(0.5)  # po 0.75, pe 0.5
+    assert fs.jaccard([0, 0], [0, 0]) == 1.0
+    assert fs.cohen_kappa([1, 1], [1, 1]) is None
+
+
+def test_compare_profiles_conventions_and_full_grid():
+    cfg = {"gpu": "HAND"}
+    pa = [dict(task_id="x", config=None, cost=None, passfail=[False], passfail_full=[True, False, False]),
+          dict(task_id="y", config=cfg, cost=1.0, passfail=[False], passfail_full=[True, True, False])]
+    pb = [dict(task_id="x", config=None, cost=None, passfail=[False], passfail_full=[True, False, False]),
+          dict(task_id="y", config=cfg, cost=1.0, passfail=[False], passfail_full=[True, False, False])]
+    c = fs.compare_profiles(pa, pb)
+    assert c["same_oracle_frac"] == 0.5  # R6: joint no-oracle is a disagreement
+    assert c["same_oracle_frac_joint_none_agrees"] == 1.0
+    assert c["per_task"][1]["jaccard_pass_sets"] == pytest.approx(0.5)
+    assert c["exploratory_full_grid"]["mean_jaccard_pass_sets"] == pytest.approx(0.75)
+
+
+def test_cross_evaluate_tiny(tiny_task):
+    fn = lambda task, seed: arrivals(task.traffic, seed)
+    cfg = dict(gpu="HAND", max_batch_size=16, wait_ms=20, min_containers=1, buffer_containers=0,
+               max_containers=8, scaledown_window_s=60)
+    x = fs.cross_evaluate(tiny_task, fn, cfg, n_seeds=5)
+    assert x["passed"] and x["passes"] == 5 and x["fail_counts"] == {"p95": 0, "served": 0, "idle": 0}
+    prof = fs.profile_source(tiny_task, fn, n_seeds=5)
+    assert prof["cost"] is not None and len(prof["passfail_full"]) == 96
+    assert fs.cross_evaluate(tiny_task, fn, prof["config"], n_seeds=5)["cost"] == pytest.approx(prof["cost"])

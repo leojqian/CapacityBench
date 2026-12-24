@@ -21,7 +21,8 @@ import numpy as np
 from analysis.subsecond_real import bootstrap_window, load_azure_llm, real_windows, window_stats_subsecond
 from capacitybench import grade as _grade
 from capacitybench import oracle as _oracle
-from capacitybench.schema import SubsecondSpec, TaskSpec, TrafficSpec, derive_seed
+from capacitybench.schema import Config, SubsecondSpec, TaskSpec, TrafficSpec, derive_seed
+from capacitybench.sim import meets
 from capacitybench.traffic import arrivals
 
 STATS = ("cv", "idc_10ms", "idc_100ms", "idc_1s", "idc_10s", "idc_60s", "gap_lag1", "count_lag1", "share_sub_ms")
@@ -136,24 +137,69 @@ def realism_task(task: TaskSpec, n_seeds: int) -> TaskSpec:
 
 
 def profile_source(task: TaskSpec, source_fn, n_seeds: int = 5, n_configs: int = N_PASSFAIL_CONFIGS) -> dict:
-    """Oracle and pass/fail vector of the first `n_configs` grid configs, with traces from source_fn(task, seed)."""
+    """Oracle and pass/fail vector over the whole grid, with traces from source_fn(task, seed).
+
+    `passfail` is the registered first-`n_configs` slice; `passfail_full` covers every config in enumeration order."""
     t = realism_task(task, n_seeds)
     with patched_arrivals(lambda spec, seed, warmup_s=60: source_fn(t, seed)):
         res = _oracle.solve(t)
-        cfgs = list(t.space.enumerate(t.gpus))[:n_configs]
-        passed = [c is not None for c in _oracle.config_costs(t, cfgs)]
+        cfgs = list(t.space.enumerate(t.gpus))
+        full = [c is not None for c in _oracle.config_costs(t, cfgs)]
     return {
         "task_id": task.task_id,
         "config": None if res is None else res.config.model_dump(),
         "cost": None if res is None else float(res.oracle_cost_usd),
-        "passfail": passed,
+        "passfail": full[:n_configs],
+        "passfail_full": full,
     }
 
 
+def cross_evaluate(task: TaskSpec, source_fn, config: dict, n_seeds: int = 5) -> dict:
+    """Run `config` on the traces of source_fn (same realism seeds): passes (>= 4 of 5), failing targets, mean cost."""
+    t = realism_task(task, n_seeds)
+    cfg = Config(**config)
+    with patched_arrivals(lambda spec, seed, warmup_s=60: source_fn(t, seed)):
+        res = _grade.evaluate(t, cfg, t.oracle_seeds, fail_fast=False)
+    ok = [meets(t, r) for r in res]
+    return {
+        "passes": int(sum(all(m.values()) for m in ok)),
+        "passed": bool(sum(all(m.values()) for m in ok) >= _oracle.PASS_MIN),
+        "fail_counts": {k: int(sum(not m[k] for m in ok)) for k in ("p95", "served", "idle")},
+        "cost": float(np.mean([r.cost_usd for r in res])),
+    }
+
+
+def jaccard(a, b) -> float:
+    """Jaccard index of the passing sets of two boolean vectors (1.0 when both sets are empty)."""
+    a, b = np.asarray(a, bool), np.asarray(b, bool)
+    u = int(np.count_nonzero(a | b))
+    return 1.0 if u == 0 else int(np.count_nonzero(a & b)) / u
+
+
+def kappa_counts(a, b):
+    """(agreements, expected agreements) of two boolean vectors, for pooling."""
+    a, b = np.asarray(a, bool), np.asarray(b, bool)
+    n = len(a)
+    po = float(np.mean(a == b))
+    pe = float(a.mean() * b.mean() + (1 - a.mean()) * (1 - b.mean()))
+    return po, pe, n
+
+
+def cohen_kappa(a, b):
+    """Cohen's kappa of two boolean vectors; None when chance agreement is 1 (a constant on both sides)."""
+    po, pe, _ = kappa_counts(a, b)
+    return None if pe >= 1.0 else float((po - pe) / (1.0 - pe))
+
+
 def compare_profiles(pa: list[dict], pb: list[dict]) -> dict:
-    per, same, logs, agree, cnt = [], 0, [], 0, 0
+    """Registered metrics (same_oracle_frac, median |log cost ratio|, first-200 pass/fail agreement), with Ruling R6:
+    a joint 'no oracle' is a disagreement. `same_oracle_frac_joint_none_agrees` reports the other convention.
+    Exploratory (I1a): Jaccard of the passing sets and Cohen's kappa over the whole grid, when `passfail_full` is present."""
+    per, same, same_alt, logs, agree, cnt = [], 0, 0, [], 0, 0
+    jac, kap, pooled_po, pooled_pe, pooled_n = [], [], 0.0, 0.0, 0
     for a, b in zip(pa, pb):
         s = a["config"] is not None and a["config"] == b["config"]
+        s_alt = s or (a["config"] is None and b["config"] is None)
         lr = None
         if a["cost"] is not None and b["cost"] is not None and a["cost"] > 0 and b["cost"] > 0:
             lr = abs(float(np.log(a["cost"] / b["cost"])))
@@ -162,15 +208,38 @@ def compare_profiles(pa: list[dict], pb: list[dict]) -> dict:
         agree += sum(x == y for x, y in zip(a["passfail"], b["passfail"]))
         cnt += len(a["passfail"])
         same += s
-        per.append({"task_id": a["task_id"], "same_oracle": bool(s), "abs_log_cost_ratio": lr, "passfail_agreement": ag})
+        same_alt += s_alt
+        row = {"task_id": a["task_id"], "same_oracle": bool(s), "abs_log_cost_ratio": lr, "passfail_agreement": ag}
+        if "passfail_full" in a:
+            fa, fb = a["passfail_full"], b["passfail_full"]
+            j, k = jaccard(fa, fb), cohen_kappa(fa, fb)
+            po, pe, n = kappa_counts(fa, fb)
+            pooled_po += po * n
+            pooled_pe += pe * n
+            pooled_n += n
+            jac.append(j)
+            if k is not None:
+                kap.append(k)
+            row.update({"jaccard_pass_sets": j, "kappa_full_grid": k, "n_pass_a": int(sum(fa)), "n_pass_b": int(sum(fb))})
+        per.append(row)
     n = max(len(pa), 1)
-    return {
+    out = {
         "same_oracle_frac": same / n,
+        "same_oracle_frac_joint_none_agrees": same_alt / n,
         "median_abs_log_cost_ratio": float(np.median(logs)) if logs else None,
         "passfail_agreement": agree / cnt if cnt else None,
+        "passfail_agreement_note": "first 200 enumerated configs: degenerate (all T4 at batch 1, failing on every source)",
         "n_tasks": len(pa),
         "per_task": per,
     }
+    if jac:
+        po, pe = pooled_po / pooled_n, pooled_pe / pooled_n
+        out["exploratory_full_grid"] = {
+            "mean_jaccard_pass_sets": float(np.mean(jac)),
+            "mean_kappa_per_task": float(np.mean(kap)) if kap else None,
+            "pooled_kappa": None if pe >= 1.0 else float((po - pe) / (1.0 - pe)),
+        }
+    return out
 
 
 def oracle_agreement(tasks, arrivals_fn_a, arrivals_fn_b, n_seeds: int = 5) -> dict:
@@ -190,7 +259,11 @@ def decide_default(cond1_artifact_ok, cond2_probe_ok, cond3_beats_poisson) -> st
 
 def tick_beats_poisson(tick_cmp: dict, poisson_cmp: dict) -> bool:
     """Condition 3: higher same_oracle_frac; ties broken by passfail_agreement (a full tie is not a win)."""
-    a, b = tick_cmp["same_oracle_frac"], poisson_cmp["same_oracle_frac"]
+    return _beats(tick_cmp, poisson_cmp, "same_oracle_frac")
+
+
+def _beats(tick_cmp, poisson_cmp, key) -> bool:
+    a, b = tick_cmp[key], poisson_cmp[key]
     if a != b:
         return a > b
     return (tick_cmp["passfail_agreement"] or 0.0) > (poisson_cmp["passfail_agreement"] or 0.0)
@@ -205,6 +278,39 @@ _JOB: dict = {}
 def _run_job(args):
     ti, name = args
     return ti, name, profile_source(_JOB["tasks"][ti], _JOB["fns"][name][ti], _JOB["n_seeds"])
+
+
+def _run_xeval(args):
+    ti, name = args  # the oracle config of source `name`, run on the bootstrap traces
+    cfg = _JOB["prof"][name][ti]["config"]
+    return ti, name, (None if cfg is None else cross_evaluate(_JOB["tasks"][ti], _JOB["fns"]["bootstrap"][ti], cfg, _JOB["n_seeds"]))
+
+
+def _pmap(fn, jobs, processes):
+    if processes > 1:
+        with mp.get_context("fork").Pool(processes) as pool:
+            yield from pool.imap_unordered(fn, jobs)
+    else:
+        yield from map(fn, jobs)
+
+
+def _summarise_xeval(tasks, xs, own, boot) -> dict:
+    per, n_ok, ratios = [], 0, []
+    for t, x, o, b in zip(tasks, xs, own, boot):
+        row = {"task_id": t.task_id, "evaluated": x is not None}
+        if x is not None:
+            ratio = x["cost"] / b["cost"] if b["cost"] else None
+            row.update(x, bootstrap_oracle_exists=b["cost"] is not None, cost_vs_bootstrap_oracle=ratio)
+            n_ok += x["passed"]
+            if x["passed"] and ratio is not None:
+                ratios.append(ratio)
+        per.append(row)
+    return {
+        "n_with_oracle": sum(x is not None for x in xs),
+        "n_pass_on_bootstrap": n_ok,
+        "median_cost_vs_bootstrap_oracle_when_passing": float(np.median(ratios)) if ratios else None,
+        "per_task": per,
+    }
 
 
 def select_tasks(path, n: int) -> list[TaskSpec]:
@@ -283,20 +389,19 @@ def main(argv=None) -> int:
     _JOB.update(tasks=tasks, fns=fns, n_seeds=5)
     jobs = [(i, n) for i in range(len(tasks)) for n in ("bootstrap", "tick", "poisson")]
     prof: dict = {n: [None] * len(tasks) for n in fns}
-    if a.processes > 1:
-        with mp.get_context("fork").Pool(a.processes) as pool:
-            for ti, name, p in pool.imap_unordered(_run_job, jobs):
-                prof[name][ti] = p
-                print("done", tasks[ti].task_id, name, flush=True)
-    else:
-        for j in jobs:
-            ti, name, p = _run_job(j)
-            prof[name][ti] = p
-            print("done", tasks[ti].task_id, name, flush=True)
+    for ti, name, p in _pmap(_run_job, jobs, a.processes):
+        prof[name][ti] = p
+        print("done", tasks[ti].task_id, name, flush=True)
+    _JOB["prof"] = prof
+    xev: dict = {m: [None] * len(tasks) for m in ("poisson", "tick")}
+    for ti, name, x in _pmap(_run_xeval, [(i, m) for i in range(len(tasks)) for m in ("poisson", "tick")], a.processes):
+        xev[name][ti] = x
+        print("xeval", tasks[ti].task_id, name, flush=True)
 
     agree = {m: compare_profiles(prof[m], prof["bootstrap"]) for m in ("poisson", "tick")}
     result["oracle_agreement_vs_bootstrap"] = agree
-    result["oracle_profiles"] = {n: [{k: v for k, v in p.items() if k != "passfail"} for p in ps] for n, ps in prof.items()}
+    result["oracle_profiles"] = {n: [{k: v for k, v in p.items() if k not in ("passfail", "passfail_full")} for p in ps] for n, ps in prof.items()}
+    result["cross_evaluation_on_bootstrap"] = {m: _summarise_xeval(tasks, xev[m], prof[m], prof["bootstrap"]) for m in xev}
     result["tasks"] = [{"task_id": t.task_id, "base_rps": t.traffic.base_rps, "band": band_of(t.traffic.base_rps)[0]} for t in tasks]
 
     # condition 1: the artifact tests do not flag tick (stable period, no shared phase)
@@ -313,6 +418,9 @@ def main(argv=None) -> int:
         "condition_1_inputs": {k: art["artifact_tests"][k] for k in ("tick_stable", "shared_phase", "cross_phase_ratio")},
         "condition_2_modal_probe_not_contradicting": "pending" if c2 is None else c2,
         "condition_3_tick_beats_poisson_on_oracle_agreement": c3,
+        "condition_3_if_joint_no_oracle_counted_as_agreement": _beats(
+            {**agree["tick"], "same_oracle_frac": agree["tick"]["same_oracle_frac_joint_none_agrees"]},
+            {**agree["poisson"], "same_oracle_frac": agree["poisson"]["same_oracle_frac_joint_none_agrees"]}, "same_oracle_frac"),
     }
     Path(a.out).write_text(json.dumps(result, indent=1, allow_nan=False, default=float) + "\n")
     print(json.dumps(result["default_mode"], indent=1))
