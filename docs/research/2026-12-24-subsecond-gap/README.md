@@ -35,6 +35,7 @@ The review ([`notes/review_literature_check.md`](notes/review_literature_check.m
 ## Open questions
 
 - Does the 20 ms tick survive the artifact tests, and does Modal's input plane clump requests under a Poisson client? Until both are answered, tick is not the graded default.
+  - Outcome: condition 1 failed (`tick_stable` false; `shared_phase` false), so Poisson+OU is the graded default; tick is a sensitivity arm.
 - The gap evidence is nine containers from one provider and one region (us-west). At n = 9 about 20% of newly measured gaps are expected outside [111, 159] ms.
 - Does `wait_ms` shift the gap (a CPU probe on one container alternating `wait_ms` 10 and 100 would settle it), and do payloads larger than 40 KB raise the median?
 - Handler speed varies per host (0.90-1.11 of the median table on T4) and is a sensitivity arm, not part of the graded model.
