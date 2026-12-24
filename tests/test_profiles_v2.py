@@ -23,13 +23,15 @@ def test_v2_profile_names_and_gpus():
     assert all(list(gp) == ["T4", "L4", "A100-40GB"] for gp in p.values())
 
 
-def test_measured_profiles_copied_exactly():
+def test_existing_profiles_copied_exactly():  # latency tables synthetic in both; embed-small cold starts measured
     v1 = load_profiles(ROOT / "data/profiles.json")
     p = g2.load_v2_profiles()
     assert p["embed-small"] == v1["embed-small"] and p["rerank-large"] == v1["rerank-large"]
     raw1 = json.loads((ROOT / "data/profiles.json").read_text())
     raw2 = json.loads(g2.V2_PROFILES_PATH.read_text())
-    assert raw2["embed-small"] == raw1["embed-small"] and raw2["rerank-large"] == raw1["rerank-large"]
+    for name in ("embed-small", "rerank-large"):  # v2 adds only the per-profile non-blocking overhead (0 until measured)
+        assert {k: v for k, v in raw2[name].items() if k != "nonblocking_overhead_ms"} == raw1[name]
+        assert raw2[name]["nonblocking_overhead_ms"] == 0.0
 
 
 def test_synthetic_profiles_marked_and_follow_recorded_scale():
@@ -63,5 +65,7 @@ def test_v2_profiles_satisfy_lower_bound_precondition():
             assert float(f"{g.price_per_s:.6f}") == g.price_per_s
 
 
-def test_price_multipliers():
-    assert g2.price_multipliers() == (0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
+def test_no_price_multipliers_in_profiles():
+    import json
+    meta = json.loads(g2.V2_PROFILES_PATH.read_text())["_meta"]
+    assert "price_multipliers" not in meta and "spot" not in meta.get("price_note", "")

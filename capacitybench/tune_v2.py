@@ -1,0 +1,125 @@
+"""Development-seed tuning rounds for the v2b generator (plan 2026-12-23 Task 6).
+
+Each round draws a full 96-task set (48 cells x 2) in its own development namespace `dev<N>` (rng seed
+1000 + N; a confirmation draw is `dev<N>c`, seed 2000 + N), then computes every R5 metric with
+`set_diagnostics` and appends one row to results/v2/tuning/rounds.jsonl. The scored namespace `v2b` is
+never drawn here. A round runs only on a clean git tree, so its fingerprint and git head name the exact
+generator code and parameters. Diagnostics are set-level only: no task is kept or dropped by a score.
+
+    python -m capacitybench.tune_v2 --round N --note "..." [--confirm] [--workers 14]
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from capacitybench import generate as gen
+from capacitybench import generate_v2 as g2
+from capacitybench import set_diagnostics as sd
+from capacitybench.slots import load_slots
+
+REPO = g2.REPO
+TUNING_DIR = Path("results") / "v2" / "tuning"
+SCORED_NAMESPACE = "v2b"
+
+
+def round_spec(n: int, confirm: bool = False) -> tuple[str, int]:
+    """(namespace, rng seed) of development round n, or of its confirmation draw."""
+    if n < 1:
+        raise ValueError(f"round must be >= 1, got {n}")
+    return (f"dev{n}c", 2000 + n) if confirm else (f"dev{n}", 1000 + n)
+
+
+def fingerprint(root: Path = REPO) -> str:
+    """sha256 of the generator code and the v2 profiles file: what a round's parameters are."""
+    h = hashlib.sha256()
+    h.update((Path(root) / "capacitybench" / "generate_v2.py").read_bytes())
+    h.update((Path(root) / "data" / "v2" / "profiles.json").read_bytes())
+    return h.hexdigest()
+
+
+def _git_clean(root: Path) -> bool:
+    out = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True, check=True)
+    return out.stdout.strip() == ""
+
+
+def _git_head(root: Path) -> str:
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def _rows(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def run_round(n: int, note: str, confirm: bool = False, workers: int | None = None, root: Path = REPO) -> dict:
+    root = Path(root)
+    ns, seed = round_spec(n, confirm)
+    if ns == SCORED_NAMESPACE:
+        raise SystemExit(f"refusing namespace {ns!r}: it is the scored namespace")
+    rounds_path = root / TUNING_DIR / "rounds.jsonl"
+    rows = _rows(rounds_path)
+    if any(r.get("namespace") == ns for r in rows):
+        raise SystemExit(f"round {n} ({ns}) already exists in {rounds_path}; every round draws fresh seeds once")
+    fp = fingerprint(root)
+    if confirm:
+        base = [r for r in rows if r.get("namespace") == f"dev{n}"]
+        if not base:
+            raise SystemExit(f"round {n} (dev{n}) has not been run; a confirmation draw repeats an existing round")
+        if base[0].get("fingerprint") != fp:
+            raise SystemExit(f"fingerprint {fp[:12]} differs from round {n}'s {str(base[0].get('fingerprint'))[:12]}; "
+                             f"a confirmation draw must use the same generator and parameters")
+    if not _git_clean(root):
+        raise SystemExit("uncommitted changes in the git tree: commit the parameters (and the log section) first")
+    out_dir = root / TUNING_DIR / ns
+    if out_dir.exists() and any(out_dir.iterdir()):
+        raise SystemExit(f"{out_dir} is not empty")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    workers = workers or os.cpu_count() or 1
+    t0 = time.perf_counter()
+    gen.generate(g2.main_slots_v2b(namespace=ns), [], seed=seed, out=out_dir / "tasks.jsonl", workers=workers,
+                 log_path=out_dir / "generation_log.jsonl", sampler=g2.sample_task_v2)
+    gen_s = time.perf_counter() - t0
+    check_lines: list[str] = []
+    rc = gen.check(out_dir / "tasks.jsonl", echo=check_lines.append)
+    # constant_loco (a shortcut-family member of Gamma) needs the cell map of this round's generation log.
+    slots = load_slots(out_dir / "generation_log.jsonl", base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS,
+                       replicates=g2.REPLICATES)
+    metrics = sd.set_metrics(gen.read_jsonl(out_dir / "tasks.jsonl"), check_rc=rc, workers=workers, slots=slots)
+    verdict = sd.r5_verdict(metrics)
+    row = {"round": n, "namespace": ns, "seed": seed, "confirm": confirm, "fingerprint": fp,
+           "git_head": _git_head(root), "note": note, "metrics": metrics, "verdict": verdict,
+           "all_pass": all(verdict.values()), "wall_s": round(time.perf_counter() - t0, 1),
+           "generate_wall_s": round(gen_s, 1), "workers": workers}
+    (out_dir / "diagnostics.json").write_text(json.dumps(
+        {"metrics": metrics, "r5": sd.R5, "verdict": verdict, "check": check_lines}, indent=2, sort_keys=True) + "\n")
+    rounds_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(rounds_path, "a") as f:
+        f.write(json.dumps(row, sort_keys=True) + "\n")
+    return row
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m capacitybench.tune_v2", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--round", type=int, required=True)
+    ap.add_argument("--note", required=True)
+    ap.add_argument("--confirm", action="store_true")
+    ap.add_argument("--workers", type=int, default=None)
+    a = ap.parse_args(argv)
+    row = run_round(a.round, a.note, confirm=a.confirm, workers=a.workers)
+    print("\n".join(sd._table(row["metrics"], row["verdict"])))
+    print(f"{row['namespace']}: all_pass={row['all_pass']} wall_s={row['wall_s']}", file=sys.stderr)
+    return 0 if row["all_pass"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

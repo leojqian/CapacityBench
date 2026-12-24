@@ -1,0 +1,81 @@
+{
+  "check": [
+    "96 tasks in results/v2/tuning/dev1/tasks.jsonl (0 reserve)",
+    "by scenario/profile/tightness: ('burst', 'embed-large', '0.6')=2, ('burst', 'embed-large', '0.8')=2, ('burst', 'embed-large', '1.0')=2, ('burst', 'embed-large', '1.5')=2, ('burst', 'embed-small', '0.6')=2, ('burst', 'embed-small', '0.8')=2, ('burst', 'embed-small', '1.0')=2, ('burst', 'embed-small', '1.5')=2, ('burst', 'rerank-large', '0.6')=2, ('burst', 'rerank-large', '0.8')=2, ('burst', 'rerank-large', '1.0')=2, ('burst', 'rerank-large', '1.5')=2, ('burst', 'rerank-xl', '0.6')=2, ('burst', 'rerank-xl', '0.8')=2, ('burst', 'rerank-xl', '1.0')=2, ('burst', 'rerank-xl', '1.5')=2, ('diurnal', 'embed-large', '0.6')=2, ('diurnal', 'embed-large', '0.8')=2, ('diurnal', 'embed-large', '1.0')=2, ('diurnal', 'embed-large', '1.5')=2, ('diurnal', 'embed-small', '0.6')=2, ('diurnal', 'embed-small', '0.8')=2, ('diurnal', 'embed-small', '1.0')=2, ('diurnal', 'embed-small', '1.5')=2, ('diurnal', 'rerank-large', '0.6')=2, ('diurnal', 'rerank-large', '0.8')=2, ('diurnal', 'rerank-large', '1.0')=2, ('diurnal', 'rerank-large', '1.5')=2, ('diurnal', 'rerank-xl', '0.6')=2, ('diurnal', 'rerank-xl', '0.8')=2, ('diurnal', 'rerank-xl', '1.0')=2, ('diurnal', 'rerank-xl', '1.5')=2, ('steady', 'embed-large', '0.6')=2, ('steady', 'embed-large', '0.8')=2, ('steady', 'embed-large', '1.0')=2, ('steady', 'embed-large', '1.5')=2, ('steady', 'embed-small', '0.6')=2, ('steady', 'embed-small', '0.8')=2, ('steady', 'embed-small', '1.0')=2, ('steady', 'embed-small', '1.5')=2, ('steady', 'rerank-large', '0.6')=2, ('steady', 'rerank-large', '0.8')=2, ('steady', 'rerank-large', '1.0')=2, ('steady', 'rerank-large', '1.5')=2, ('steady', 'rerank-xl', '0.6')=2, ('steady', 'rerank-xl', '0.8')=2, ('steady', 'rerank-xl', '1.0')=2, ('steady', 'rerank-xl', '1.5')=2",
+    "oracle GPU distribution: T4=14, L4=51, A100-40GB=31",
+    "distinct oracle configs: 46 of 96",
+    "  most common config (12x): {'gpu': 'A100-40GB', 'max_batch_size': 32, 'wait_ms': 0, 'min_containers': 1, 'buffer_containers': 0, 'max_containers': 4, 'scaledown_window_s': 10}",
+    "  gpu: L4=51, A100-40GB=31, T4=14",
+    "  max_batch_size: 32=72, 16=24",
+    "  wait_ms: 0=72, 100=14, 50=7, 20=3",
+    "  min_containers: 1=42, 2=24, 0=19, 4=11",
+    "  buffer_containers: 0=84, 2=6, 1=6",
+    "  max_containers: 4=82, 8=10, 16=4",
+    "  scaledown_window_s: 10=90, 60=4, 180=2",
+    "substitutions: 0",
+    "trace-hash check: 1440 traces match; 0 missing or mismatched",
+    "oracle held-out pass rate: 95/96 tasks with >= 4 of 5; mean 4.95 of 5 traces; histogram {3: 1, 4: 3, 5: 92}",
+    "  below 4: dev1-burst-embed-large-t1.5-k0-a0 heldout_passes=3",
+    "baselines: naive pass 0.00 score 0.000; over pass 0.01 score 0.003; heuristic pass 0.29 score 0.156; random pass 0.08 score 0.044",
+    "problems: 0"
+  ],
+  "metrics": {
+    "by_stratum": {
+      "profile": {
+        "embed-large": 0.8317576959439495,
+        "embed-small": 0.8918666989734859,
+        "rerank-large": 0.9495632210965307,
+        "rerank-xl": 0.8035860858639671
+      },
+      "scenario": {
+        "burst": 0.7632171737866094,
+        "diurnal": 0.9323439593169924,
+        "steady": 0.9120191433048479
+      },
+      "tightness": {
+        "0.6": 0.9199714475439319,
+        "0.8": 0.875596692991552,
+        "1.0": 0.8560188428787395,
+        "1.5": 0.8251867184637097
+      }
+    },
+    "check_rc": 0,
+    "distinct_oracle_configs": 46,
+    "fixed_template_mean": 0.4538769093504573,
+    "gpu_share": {
+      "A100-40GB": 0.3229166666666667,
+      "L4": 0.53125,
+      "T4": 0.14583333333333334
+    },
+    "n_tasks": 96,
+    "off_template_share": {
+      "buffer_containers": 0.125,
+      "max_containers": 0.14583333333333334,
+      "scaledown_window_s": 0.0625,
+      "wait_ms": 0.25
+    },
+    "substitutions": 0,
+    "template_probe_mean": 0.8691934254694833,
+    "template_probe_pass": 0.9479166666666666
+  },
+  "r5": {
+    "distinct_min": 40,
+    "fixed_template_max": 0.3,
+    "gpu_share_min": 0.15,
+    "off_template_min": 0.25,
+    "template_probe_max": 0.6
+  },
+  "verdict": {
+    "acceptance": true,
+    "distinct": true,
+    "fixed_template": false,
+    "gpu_A100-40GB": true,
+    "gpu_L4": true,
+    "gpu_T4": false,
+    "off_buffer_containers": false,
+    "off_max_containers": false,
+    "off_scaledown_window_s": false,
+    "off_wait_ms": true,
+    "template_probe": false
+  }
+}

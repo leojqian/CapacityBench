@@ -75,6 +75,40 @@ _RULES_NEW_LINE = ("- efficiency = min(1, oracle_cost / your_cost), where oracle
 assert _RULES_OLD_LINE in v1.RULES, "v1.RULES changed: the D2 replacement line no longer matches"
 RULES_V2 = v1.RULES.replace(_RULES_OLD_LINE, _RULES_NEW_LINE)
 
+# Realism ruling 5: cold starts are for a deployment without GPU memory snapshots; say so where they are shown.
+NO_SNAPSHOTS = "Cold-start times are for a deployment that uses no GPU memory snapshots."
+# v1.SEMANTICS hard-codes the 300 s horizon; v2b traces are 600 s, so v2 states the task's own horizon.
+_HORIZON_OLD = "the 300 s horizon"
+assert _HORIZON_OLD in v1.SEMANTICS, "v1.SEMANTICS changed: the horizon replacement no longer matches"
+SEMANTICS_V2 = v1.SEMANTICS.replace(_HORIZON_OLD, "the {horizon_s} s horizon")
+
+
+
+def _traffic_v2(task: TaskSpec) -> str:
+    """v1's traffic text, with the v2b labels: "ramp" for the ramp scenario, and the rate-modulated steady process
+    (two levels, encoded as windows) described as such rather than as bursts. Other tasks: v1's text verbatim."""
+    t, text = task.traffic, v1._traffic(task)
+    if task.scenario == "ramp" and t.kind == "diurnal":
+        return text.replace("Traffic (diurnal):", "Traffic (ramp):", 1)
+    if task.scenario == "steady" and t.kind == "burst":
+        wins = ", ".join(f"[{s} s, {s + dur} s)" for s, dur in t.bursts)
+        return (
+            f"Traffic (steady, rate-modulated): Poisson arrivals whose rate alternates between {t.base_rps:g} rps "
+            f"and {t.peak_rps:g} rps; it is {t.peak_rps:g} rps during the windows {wins} and {t.base_rps:g} rps "
+            f"otherwise. Each trace has {t.horizon_s} s of measured traffic after the 60 s warm-up. "
+            "Individual arrival times are random and are not shown."
+        )
+    return text
+
+
+def _overhead_line(over: float, mode: str) -> str:
+    """The load_test mention only where the agent has load_test (loadtest mode)."""
+    what = ("the p95 target, and the p95_ms that load_test reports, are end to end (they include it)"
+            if mode == "loadtest" else "the p95 target is end to end (it includes it)")
+    return (f"Latencies in the table are handler time. Each call also carries {over:g} ms of per-call overhead that "
+            f"does not occupy a container; {what}.")
+
+
 # Everything after the first line of v1's OUTPUT (the JSON template and the optional-fields note) is reused as is.
 _OUTPUT_TAIL = v1.OUTPUT.split("\n", 1)[1]
 
@@ -82,21 +116,27 @@ _OUTPUT_TAIL = v1.OUTPUT.split("\n", 1)[1]
 def render(
     task: TaskSpec, mode: Literal["oneshot", "loadtest"], budget: int, variant: int = 0
 ) -> str:
+    """The p95 target shown is end to end: the simulated target plus the profile's non-blocking per-call overhead
+    (data/v2/profiles.json; 0 when it has none, and then nothing about it is shown)."""
     if variant not in VARIANTS:
         raise ValueError(f"variant must be one of {VARIANTS}, got {variant!r}")
     if mode not in ("oneshot", "loadtest"):
         raise ValueError(f"mode must be 'oneshot' or 'loadtest', got {mode!r}")
     tg = task.targets
+    from capacitybench.generate_v2 import nonblocking_overhead_ms  # lazy: reads data/v2/profiles.json
+
+    over = nonblocking_overhead_ms(task.profile)
+    p95_shown = round(tg.p95_ms + over, 1) if over else tg.p95_ms
     tools = (_TOOLS_LOADTEST if mode == "loadtest" else _TOOLS_ONESHOT)[variant].format(budget=budget)
     parts = [
         _INTRO[variant],
         f"Endpoint profile: {task.profile}. Scenario: {task.scenario}.",
-        "GPU options:\n" + v1._gpu_table(task),
-        v1._traffic(task),
-        f"Targets (per trace): p95 latency <= {tg.p95_ms:g} ms; served fraction >= {tg.served_frac:g}; "
+        "GPU options:\n" + v1._gpu_table(task) + "\n" + NO_SNAPSHOTS + ("\n" + _overhead_line(over, mode) if over else ""),
+        _traffic_v2(task),
+        f"Targets (per trace): p95 latency <= {p95_shown:g} ms; served fraction >= {tg.served_frac:g}; "
         f"idle spend <= ${tg.idle_budget_usd:g}.",
         "Allowed values (the grid; anything else is invalid):\n" + v1._grid(task),
-        v1.SEMANTICS.format(timeout_ms=task.timeout_ms),
+        SEMANTICS_V2.format(timeout_ms=task.timeout_ms, horizon_s=task.traffic.horizon_s),
         RULES_V2,
         tools,
         _OUTPUT_HEAD[variant] + "\n" + _OUTPUT_TAIL,

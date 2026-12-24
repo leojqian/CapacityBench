@@ -6,19 +6,61 @@ Run through scripts/run_all.sh with TASK_FILE=capacitybench/inspect_task_v2.py.
 """
 from __future__ import annotations
 
+import json
+
 from inspect_ai import Task, task
 from inspect_ai.agent import AgentPrompt, AgentSubmit, as_solver, react
 from inspect_ai.dataset import MemoryDataset, Sample
+from inspect_ai.tool import Tool, tool
+from inspect_ai.util import store
 
 from capacitybench.inspect_task import (  # noqa: F401  (re-exported: v2 scoring is v1 scoring)
     _TASKS,
+    _spec,
     _tightness,
     capacity_scorer,
     init_store,
     load_tasks,
     load_test,
 )
+from capacitybench.generate_v2 import nonblocking_overhead_ms
 from capacitybench.prompts_v2 import VARIANTS, assistant_prompt, render
+
+
+def with_overhead(out: str, over: float) -> str:
+    """v1 load_test output with p95_ms made end to end (+ the non-blocking overhead). Exact for a constant overhead:
+    nearest-rank p95 shifts with it. targets_met is unchanged (the stored target is the simulated one). Errors, inf
+    and a zero overhead pass through byte for byte."""
+    if not over:
+        return out
+    obj = json.loads(out)
+    if not isinstance(obj.get("p95_ms"), (int, float)):
+        return out
+    obj["p95_ms"] = round(obj["p95_ms"] + over, 6)
+    return json.dumps(obj)
+
+
+@tool(name="load_test")
+def load_test_v2() -> Tool:
+    inner = load_test()
+
+    async def execute(config_json: str) -> str:
+        """Simulate a config on the development trace (one fixed seed) and report results.
+
+        Args:
+            config_json: JSON for a config, either a bare config object or {"config": {...}}.
+                Keys: gpu, max_batch_size, wait_ms, min_containers, buffer_containers,
+                max_containers, scaledown_window_s. Values must be on the grid.
+
+        Returns:
+            JSON with p95_ms (end to end), served_frac, idle_usd, cost_usd, targets_met and calls_remaining.
+            Invalid configs return the reason and do not use up the budget.
+        """
+        out = await inner(config_json)
+        spec = _spec(store().get("task_id"), store().get("tasks_path"))
+        return with_overhead(out, nonblocking_overhead_ms(spec.profile))
+
+    return execute
 
 
 @task
@@ -55,7 +97,7 @@ def capacitybench(
     loadtest = mode == "loadtest"
     agent = react(
         prompt=AgentPrompt(assistant_prompt=assistant_prompt(mode)),  # type: ignore[arg-type]
-        tools=[load_test()] if loadtest else [],
+        tools=[load_test_v2()] if loadtest else [],
         submit=AgentSubmit(answer_only=True, keep_in_messages=True),
     )
     return Task(

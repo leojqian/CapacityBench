@@ -9,13 +9,13 @@ KEYS = ("gpu", "max_batch_size", "wait_ms", "min_containers", "buffer_containers
 
 def test_r5_thresholds_exact():
     assert sd.R5 == {"gamma_max": 0.60, "fixed_template_max": 0.30, "off_template_min": 0.25,
-                     "gpu_share_min": 0.15, "distinct_min": 40}
+                     "gpu_max_share": 0.50, "gpu_effective_min": 3.0, "distinct_min": 40}
 
 
 def _m(**kw):
     base = dict(template_probe_mean=0.60, gamma=0.60, fstar="template_probe", family_means={m: 0.1 for m in sd.shortcut_gate.MEMBERS}, family_missing={}, fixed_template_mean=0.30, distinct_oracle_configs=40, check_rc=0,
                 off_template_share={k: 0.25 for k in sd.TEMPLATE_VALUES},
-                gpu_share={"T4": 0.15, "L4": 0.40, "A100-40GB": 0.45})
+                gpu_share={"T4": 0.2, "L4": 0.3, "A10": 0.2, "A100-40GB": 0.3})
     base.update(kw); return base
 
 
@@ -25,7 +25,6 @@ def test_r5_verdict_boundaries_inclusive():
     assert sd.r5_verdict(_m(template_probe_mean=0.99))["gamma"]  # template_probe alone no longer gates; Gamma does
     assert not sd.r5_verdict(_m(fixed_template_mean=0.3001))["fixed_template"]
     assert not sd.r5_verdict(_m(distinct_oracle_configs=39))["distinct"]
-    assert not sd.r5_verdict(_m(gpu_share={"T4": 0.1499, "L4": 0.4, "A100-40GB": 0.4501}))["gpu_T4"]
     v = sd.r5_verdict(_m(off_template_share={**{k: 0.25 for k in sd.TEMPLATE_VALUES}, "max_containers": 0.2499}))
     assert not v["off_max_containers"] and v["off_wait_ms"]
     assert not sd.r5_verdict(_m(check_rc=1))["acceptance"]
@@ -128,3 +127,17 @@ def test_dev_namespaces_use_the_v2b_slot_map():
     from capacitybench import generate_v2 as g2
     a, b = g2.main_slots_v2b(namespace="dev1"), g2.main_slots_v2b(namespace="v2b")
     assert [s.index for s in a] == [s.index for s in b] and min(s.index for s in a) == g2.V2B_SLOT_BASE == 400
+
+
+def test_gpu_gate_max_share_and_effective_count():
+    """I4 (Deviations row, 2026-12-23): no GPU above 0.5 of oracle picks, and 1 / sum(p^2) >= 3."""
+    third = {"a": 1 / 3, "b": 1 / 3, "c": 1 / 3}
+    v = sd.r5_verdict(_m(gpu_share=third))
+    assert v["gpu_max_share"] and v["gpu_effective"]  # exactly 3 (inclusive, float-safe)
+    v = sd.r5_verdict(_m(gpu_share={"a": 0.5, "b": 0.25, "c": 0.125, "d": 0.125}))
+    assert v["gpu_max_share"] and not v["gpu_effective"]  # 0.5 inclusive; 1 / 0.34375 = 2.91 < 3
+    assert not sd.r5_verdict(_m(gpu_share={"a": 0.5001, "b": 0.1667, "c": 0.1666, "d": 0.1666}))["gpu_max_share"]
+    assert not sd.r5_verdict(_m(gpu_share={"a": 0.4, "b": 0.3, "c": 0.3}))["gpu_effective"]  # 2.94
+    assert sd.r5_verdict(_m(gpu_share={g: 1 / 6 for g in "abcdef"}))["gpu_effective"]
+    assert not any(k.startswith("gpu_") and k not in ("gpu_max_share", "gpu_effective") for k in v)
+    assert sd.gpu_effective_n({"a": 0.5, "b": 0.5, "c": 0.0}) == 2.0

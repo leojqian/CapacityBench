@@ -348,3 +348,24 @@ def test_oracle_cost_uses_full_sims(real, tiny_task, monkeypatch):
     assert not any(r.aborted for r in full)
     assert sum(all(patched(tiny_task, r).values()) for r in full) == 4
     assert res.oracle_cost_usd == _mean_cost(full)
+
+
+def test_pruned_equals_exhaustive_fake_with_max_containers_32(monkeypatch, two_gpu_task):
+    """v2b grid (profile design): max_containers adds 32. The lower bound does not use max_containers; check that
+    pruning still returns the exhaustive answer on a reduced space that includes 32."""
+    t = two_gpu_task.model_copy(update={"space": two_gpu_task.space.model_copy(update={"max_containers": [4, 32]})})
+    configs = list(t.space.enumerate(t.gpus))
+    assert any(c.max_containers == 32 for c in configs)
+    n_min = measured_n_min(t)
+    rng = np.random.default_rng(1)
+    extra = {c: float(rng.uniform(0, 0.02)) for c in configs}
+    fails = {c: set(rng.choice(5, size=int(rng.choice([0, 1, 2], p=[0.5, 0.3, 0.2])), replace=False)) for c in configs}
+
+    def outcome(c, s, ff):
+        k = t.oracle_seeds.index(s) if s in t.oracle_seeds else -1
+        return _sr(lower_bound_cost(t, c, n_min) + extra[c] + 0.001 * k, ok=k not in fails[c])
+
+    _install_fake(monkeypatch, outcome)
+    pruned, exhaustive = solve(t), solve(t, exhaustive=True)
+    assert pruned.config == exhaustive.config and pruned.oracle_cost_usd == exhaustive.oracle_cost_usd
+    assert exhaustive.evaluated == len(configs)
