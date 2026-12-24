@@ -27,11 +27,14 @@ def main(argv=None) -> int:
     ap.add_argument("--validate-only", default="", metavar="GPU", help="one tier-1 validation on GPU (e.g. T4): broad region us, CPU driver in the GPU's region; own out dir region_exp")
     ap.add_argument("--gap-driver-region", default="", metavar="REGION", help="CPU gap probe only, driver in REGION (us-east or us-west); writes region_exp/gap_probe_<REGION>.json")
     ap.add_argument("--validate-region", default="us", metavar="REGION", help="with --validate-only: GPU region (default us; us-east pins it, 1.75x)")
+    ap.add_argument("--declared-blocking-ms", type=float, default=0.0, help="with --validate-only: use this pre-registered blocking gap instead of the profile's")
     ap.add_argument("--resume", action="store_true", help="skip items whose records are complete; the session total (same plan name) carries over from the ledger")
     ap.add_argument("--dry-run", action="store_true", help="print the estimate and commands, run nothing")
     ap.add_argument("--no-teardown", action="store_true")
     a = ap.parse_args(argv)
     gpus = tuple(a.gpus.split(",")) + (("H100",) if a.h100 else ())
+    if a.declared_blocking_ms:
+        os.environ["CB_DECLARED_BLOCKING_MS"] = str(a.declared_blocking_ms)
     if a.gap_driver_region:  # children inherit the env; the decorator region is read when profile_modal is imported
         os.environ["CB_GAP_DRIVER_REGION"] = S.GAP_DRIVER_REGION = a.gap_driver_region
     plan = P.Plan(f"gap-{a.gap_driver_region}", [P.Item("gap", "CPU", "none")]) if a.gap_driver_region else P.validate_only_plan(a.validate_only, a.validate_region) if a.validate_only else P.region_exp_plan() if a.region_exp else P.pilot_plan(a.pin_overhead_region) if a.pilot else P.build_plan(

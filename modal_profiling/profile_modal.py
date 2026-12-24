@@ -897,6 +897,8 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
             raise RuntimeError(f"{profiles} has no rerank-std table for {GPU}; build it from the measured records first")
         raw = gpus[GPU]
         blk = float(raw.get("overhead_blocking_ms", 0.0))
+        if os.environ.get("CB_DECLARED_BLOCKING_MS"):  # pre-registered gap, declared before the run (run_plan --declared-blocking-ms)
+            blk = float(os.environ["CB_DECLARED_BLOCKING_MS"])
         spec = {"table": raw["latency_ms"], "blocking_ms": blk, "o1_home_ms": blk + float(raw.get("overhead_nonblocking_ms", 0.0)),
                 "seed": seed}
         # Bring the GPU container up first (schedule limit; queue time is not billed) to learn where it landed, then run

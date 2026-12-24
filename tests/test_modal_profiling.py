@@ -1318,3 +1318,14 @@ def test_run_plan_validate_region_pins_gpu(capsys):
     from modal_profiling import run_plan
     assert run_plan.main(["--validate-only", "T4", "--validate-region", "us-east", "--budget-usd", "0.5", "--dry-run"]) in (0, None)
     assert "CB_OVERHEAD_REGION=us-east" in capsys.readouterr().out
+
+
+def test_run_plan_declared_blocking_sets_env(monkeypatch, capsys):
+    import os
+    from modal_profiling import run_plan
+    monkeypatch.delenv("CB_DECLARED_BLOCKING_MS", raising=False)
+    assert run_plan.main(["--validate-only", "T4", "--validate-region", "us-west", "--declared-blocking-ms", "130",
+                          "--budget-usd", "0.5", "--dry-run"]) in (0, None)
+    assert os.environ["CB_DECLARED_BLOCKING_MS"] == "130.0"
+    assert "CB_OVERHEAD_REGION=us-west" in capsys.readouterr().out
+    monkeypatch.delenv("CB_DECLARED_BLOCKING_MS", raising=False)
