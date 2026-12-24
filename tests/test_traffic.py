@@ -142,6 +142,16 @@ def test_subsecond_validation():
     assert TrafficSpec(kind="steady", base_rps=100, subsecond=sub).subsecond == sub
 
 
+def test_subsecond_field_bounds():
+    for field in ("tick_mean_ms", "tick_cv", "ou_tau_s", "gamma_shape"):
+        with pytest.raises(ValidationError):
+            SubsecondSpec(mode="tick", **{field: 0})
+    for field in ("ou_s", "spread_ms"):
+        with pytest.raises(ValidationError):
+            SubsecondSpec(mode="tick", **{field: -0.1})
+        assert SubsecondSpec(mode="tick", **{field: 0}).model_dump()[field] == 0
+
+
 def test_subsecond_round_trip():
     spec = _sub("tick", horizon=60)
     assert TrafficSpec.model_validate_json(spec.model_dump_json()) == spec

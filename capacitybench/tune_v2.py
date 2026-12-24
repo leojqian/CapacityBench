@@ -53,11 +53,15 @@ def round_spec(n: int, confirm: bool = False) -> tuple[str, int]:
     return (f"dev{n}c", 2000 + n) if confirm else (f"dev{n}", 1000 + n)
 
 
-def fingerprint(root: Path = REPO) -> str:
-    """sha256 of the generator code and the v2 profiles file: what a round's parameters are."""
+def fingerprint(root: Path = REPO, subsecond: str | None = None) -> str:
+    """sha256 of the generator code and the v2 profiles file: what a round's parameters are.
+
+    A sub-second round also hashes data/v2/subsecond_fit.json; a round without it keeps its old fingerprint."""
     h = hashlib.sha256()
     h.update((Path(root) / "capacitybench" / "generate_v2.py").read_bytes())
     h.update((Path(root) / "data" / "v2" / "profiles.json").read_bytes())
+    if subsecond is not None:
+        h.update((Path(root) / "data" / "v2" / "subsecond_fit.json").read_bytes())
     return h.hexdigest()
 
 
@@ -88,7 +92,7 @@ def run_round(n: int, note: str, confirm: bool = False, workers: int | None = No
     rows = _rows(rounds_path)
     if any(r.get("namespace") == ns for r in rows):
         raise SystemExit(f"round {n} ({ns}) already exists in {rounds_path}; every round draws fresh seeds once")
-    fp = fingerprint(root)
+    fp = fingerprint(root, subsecond)
     if confirm:
         base = [r for r in rows if r.get("namespace") == f"dev{n}"]
         if not base:
@@ -110,7 +114,8 @@ def run_round(n: int, note: str, confirm: bool = False, workers: int | None = No
                  log_path=out_dir / "generation_log.jsonl", sampler=sampler)
     gen_s = time.perf_counter() - t0
     check_lines: list[str] = []
-    rc = gen.check(out_dir / "tasks.jsonl", echo=check_lines.append)
+    # the recorded path is relative to the repo root, never an absolute local path
+    rc = gen.check(out_dir / "tasks.jsonl", echo=lambda ln: check_lines.append(ln.replace(f"{root}/", "")))
     # constant_loco (a shortcut-family member of Gamma) needs the cell map of this round's generation log.
     slots = load_slots(out_dir / "generation_log.jsonl", base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS,
                        replicates=g2.REPLICATES)

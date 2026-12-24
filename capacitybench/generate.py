@@ -677,6 +677,21 @@ def check(path: str | Path, echo: Callable[[str], None] = print) -> int:
                 n_checked += 1
     echo(f"trace-hash check: {n_checked} traces match; "
          f"{sum('trace hash' in p for p in problems)} missing or mismatched")
+    # Gap/handler table hashes (preregistration B1.4): only tasks that carry a model.
+    model_tasks = [t for t in tasks if t.gap_model is not None or t.handler_model is not None]
+    if model_tasks:
+        from capacitybench import sim
+
+        n_gap = 0
+        for t in model_tasks:
+            for s in [*t.oracle_seeds, *t.heldout_seeds, *t.validation_seeds]:
+                if s not in t.gap_sha256:
+                    problems.append(f"{t.task_id}: no gap hash for seed {s}")
+                elif t.gap_sha256[s] != sim.model_tables_sha256(t, s):
+                    problems.append(f"{t.task_id}: gap hash mismatch for seed {s}")
+                else:
+                    n_gap += 1
+        echo(f"gap-hash check: {n_gap} seeds match; {sum('gap hash' in p for p in problems)} missing or mismatched")
     # Oracle held-out passes (R3: reported, not an acceptance requirement).
     hp = [t.oracle.heldout_passes for t in with_o]
     if hp:

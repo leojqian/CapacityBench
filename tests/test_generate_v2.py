@@ -823,3 +823,28 @@ def test_subsecond_tasks_copy_profile_models(monkeypatch):
     assert t.traffic == plain.traffic
     c, s = g2.reference_configs_v2(t)[0], t.heldout_seeds[0]  # the stored hashes verify in the grader's path
     assert grade.evaluate(t, c, [s])[0] == sim.simulate(t, c, grade.arrivals(t.traffic, s), trace_seed=s)
+
+
+def test_check_verifies_gap_sha256(tiny_task_with_oracle, tmp_path):
+    """check() recomputes gap_sha256 for every seed of a model task: a correct hash passes, a tampered or a
+    missing held-out hash is reported like a trace-hash problem."""
+    from capacitybench import sim
+    from capacitybench.schema import GapModel, HandlerModel
+
+    t = tiny_task_with_oracle.model_copy(update={"gap_model": GapModel(straggler_p=0.05), "handler_model": HandlerModel()})
+    seeds = [*t.oracle_seeds, *t.heldout_seeds, *t.validation_seeds]
+    good = {s: sim.model_tables_sha256(t, s) for s in seeds}
+
+    def problems(task):
+        path = tmp_path / "t.jsonl"
+        path.write_text(task.model_dump_json() + "\n")
+        lines: list[str] = []
+        gen.check(path, echo=lines.append)
+        return [ln for ln in lines if "gap hash" in ln]
+
+    assert not [p for p in problems(t.model_copy(update={"gap_sha256": good})) if "mismatch" in p or "no gap" in p]
+    bad = {**good, t.heldout_seeds[1]: "0" * 64}
+    assert any("mismatch" in p and str(t.heldout_seeds[1]) in p for p in problems(t.model_copy(update={"gap_sha256": bad})))
+    gone = {s: h for s, h in good.items() if s != t.heldout_seeds[0]}
+    assert any("no gap hash" in p and str(t.heldout_seeds[0]) in p for p in problems(t.model_copy(update={"gap_sha256": gone})))
+    assert problems(t.model_copy(update={"gap_model": None, "handler_model": None, "gap_sha256": {}})) == []

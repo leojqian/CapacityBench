@@ -10,7 +10,7 @@ import hashlib
 import itertools
 from typing import Iterator, Literal
 
-from pydantic import BaseModel, ConfigDict, model_serializer, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 # Infinite p95 (dropped requests) must survive a JSON round trip, so inf/nan serialize as
 # the JSON constants Infinity/NaN instead of null.
@@ -44,12 +44,12 @@ class SubsecondSpec(BaseModel):
 
     model_config = _FROZEN
     mode: Literal["poisson", "tick", "gamma"]
-    tick_mean_ms: float = 20.0
-    tick_cv: float = 1.0
-    spread_ms: float = 0.3
-    ou_s: float = 0.30
-    ou_tau_s: float = 20.0
-    gamma_shape: float = 0.36
+    tick_mean_ms: float = Field(20.0, gt=0)
+    tick_cv: float = Field(1.0, gt=0)
+    spread_ms: float = Field(0.3, ge=0)
+    ou_s: float = Field(0.30, ge=0)
+    ou_tau_s: float = Field(20.0, gt=0)
+    gamma_shape: float = Field(0.36, gt=0)
 
 
 class TrafficSpec(BaseModel):
