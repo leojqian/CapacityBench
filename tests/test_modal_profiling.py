@@ -1312,3 +1312,9 @@ def test_run_plan_gap_driver_region_dry_run(monkeypatch, capsys):
     assert "plan gap-us-west:" in out and "profile_modal.py::gap" in out and "region_exp" in out
     assert os.environ["CB_GAP_DRIVER_REGION"] == "us-west" and S.GAP_DRIVER_REGION == "us-west"
     monkeypatch.delenv("CB_GAP_DRIVER_REGION", raising=False)
+
+
+def test_run_plan_validate_region_pins_gpu(capsys):
+    from modal_profiling import run_plan
+    assert run_plan.main(["--validate-only", "T4", "--validate-region", "us-east", "--budget-usd", "0.5", "--dry-run"]) in (0, None)
+    assert "CB_OVERHEAD_REGION=us-east" in capsys.readouterr().out
