@@ -751,16 +751,16 @@ SUBSET_6_2 = {
     ("burst", "embed-small", 0.8), ("burst", "embed-small", 1.5),
     ("burst", "rerank-large", 0.6), ("burst", "rerank-large", 1.0),
     ("burst", "rerank-xl", 0.8), ("burst", "rerank-xl", 1.5),
-    ("diurnal", "embed-large", 0.6), ("diurnal", "embed-large", 1.0),
-    ("diurnal", "embed-small", 0.8), ("diurnal", "embed-small", 1.5),
-    ("diurnal", "rerank-large", 0.6), ("diurnal", "rerank-large", 1.0),
-    ("diurnal", "rerank-xl", 0.8), ("diurnal", "rerank-xl", 1.5),
+    ("ramp", "embed-large", 0.6), ("ramp", "embed-large", 1.0),
+    ("ramp", "embed-small", 0.8), ("ramp", "embed-small", 1.5),
+    ("ramp", "rerank-large", 0.6), ("ramp", "rerank-large", 1.0),
+    ("ramp", "rerank-xl", 0.8), ("ramp", "rerank-xl", 1.5),
     ("steady", "embed-large", 0.6), ("steady", "embed-large", 1.0),
     ("steady", "embed-small", 0.8), ("steady", "embed-small", 1.5),
     ("steady", "rerank-large", 0.6), ("steady", "rerank-large", 1.0),
     ("steady", "rerank-xl", 0.8), ("steady", "rerank-xl", 1.5),
 }
-_V2B_ID = __import__("re").compile(r"^v2b-(steady|diurnal|burst)-(.+)-t([\d.]+)-k(\d+)-a\d+$")
+_V2B_ID = __import__("re").compile(r"^v2b-(steady|ramp|burst)-(.+)-t([\d.]+)-k(\d+)-a\d+$")
 
 
 def _registered_v2b_log(path):

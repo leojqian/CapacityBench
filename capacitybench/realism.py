@@ -5,7 +5,13 @@ Layer 1 (envelopes): per-window arrival statistics of each task's development tr
 with the pooled real p5-p95 committed in data/v2/realism_reference.json. Those are derived numbers copied from
 the notes; no trace data is committed or read here. Layer 5 (rate x gap plausibility): labels each task
 realistic, stress (a gap >= 12 s at a rate where no real window has one), extrapolated (above the fastest
-real window) or time-compressed (a diurnal swing above the real p95).
+real window) or time-compressed (a diurnal or ramp swing above its class's real p95).
+
+The final label (`final_labels`) combines the two, per the spec's Layer-1 rule: a task Layer 5 calls realistic is
+relabelled stress when its shape x class cell has < 0.80 of windows inside on any of the 10 core statistics, or
+its class is not represented (>= 100 real windows from >= 2 streams). Disclosed exemption (`LABEL_EXEMPT`):
+inter-arrival CV at 10-100 req/s, which no integer-second rate modulation can raise to the real band without
+pushing IDC-1 out of it (fix round 1 search, tuning_log). Tasks of the stress namespaces are always stress.
 
 Layers 3 (coverage) and 4 (decision equivalence) need the downloaded public traces. They stay as the documented
 scripts in docs/research/2026-12-23-traffic-realism-validation/scripts/ and are not part of pytest.
@@ -24,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
+from capacitybench.generate_v2 import stratum
 from capacitybench.schema import TaskSpec, derive_seed
 from capacitybench.traffic import arrivals
 
@@ -34,8 +41,17 @@ CLASSES = ("<1", "1-10", "10-100", ">100")
 INSIDE, PARTLY = 0.8, 0.2  # verdict thresholds on the inside share (as scripts/report.py)
 GAP_FREE_RATE_RPS = 10.0  # no real window at >= 10 req/s has an internal gap >= 12 s (0 of 293)
 REAL_MAX_RATE_RPS = 87.0  # the fastest real 600-s window
-DIURNAL_PEAK60_P95 = 1.21  # real p95 of peak-60s / mean at 10-100 req/s
-MIN_REAL_WINDOWS = 10  # fewer real windows in a class -> "not represented" (as scripts/report.py)
+DIURNAL_PEAK60_P95 = 1.21  # real p95 of peak-60s / mean at 10-100 req/s (fallback; the label reads it per class)
+CORE_STATS = ("iat_cv", "idc_1", "idc_10", "idc_60", "peak10", "peak60", "trough60", "lag1", "n_ge12",
+              "idle_ge12_frac")  # the spec's ten frozen core statistics
+LABEL_EXEMPT = {"10-100": ("iat_cv",)}  # disclosed: unreachable with integer-second windows (see module doc)
+REPRESENTED_MIN_WINDOWS, REPRESENTED_MIN_STREAMS = 100, 2
+
+
+def represented(rc: dict | None) -> bool:
+    """The spec's rule: >= 100 real windows from >= 2 independent streams."""
+    return bool(rc) and rc["real_windows"] >= REPRESENTED_MIN_WINDOWS and \
+        len(rc.get("streams", {})) >= REPRESENTED_MIN_STREAMS
 
 
 def rate_class(rate: float) -> str:
@@ -86,14 +102,18 @@ def load_reference(path: str | Path = REFERENCE_PATH) -> dict:
     return json.loads(Path(path).read_text())
 
 
-def plausibility(row: dict) -> str:
-    """Layer 5 label, fixed from the trace alone (before any oracle runs)."""
+def plausibility(row: dict, ref: dict | None = None) -> str:
+    """Layer 5 label, fixed from the trace alone (before any oracle runs). The time-compressed threshold is the
+    real peak-60s/mean p95 of the task's rate class (any rate; the 10-100 value 1.21 when the class has none)."""
     if row["rate"] > REAL_MAX_RATE_RPS:
         return "extrapolated"
     if row["rate"] >= GAP_FREE_RATE_RPS and row["n_ge12"] > 0:
         return "stress"
-    if row["scenario"] == "diurnal" and row["rate"] >= GAP_FREE_RATE_RPS and row["peak60"] > DIURNAL_PEAK60_P95:
-        return "time-compressed"
+    if row["scenario"] in ("diurnal", "ramp"):
+        rc = (ref or load_reference())["classes"].get(row["cls"]) or {}
+        thr = rc.get("stats", {}).get("peak60", {}).get("p95", DIURNAL_PEAK60_P95)
+        if row["peak60"] > thr:
+            return "time-compressed"
     return "realistic"
 
 
@@ -112,7 +132,7 @@ def envelope(rows: list[dict], ref: dict) -> dict:
             v = v[np.isfinite(v)]
             if len(v) == 0:
                 continue
-            if rc is None or rc["real_windows"] < MIN_REAL_WINDOWS or k not in rc["stats"]:
+            if not represented(rc) or k not in rc["stats"]:
                 cell[k] = {"inside": None, "n": int(len(v)), "verdict": "not represented"}
                 continue
             lo, hi = rc["stats"][k]["p5"], rc["stats"][k]["p95"]
@@ -123,20 +143,50 @@ def envelope(rows: list[dict], ref: dict) -> dict:
     return out
 
 
+def final_labels(rows: list[dict], env: dict, ref: dict) -> tuple[dict, dict]:
+    """(task_id -> final label, (class, shape) -> core statistics failing Layer 1, exemptions excluded)."""
+    fails: dict = {}
+    for cls, shapes in env.items():
+        for shape, cell in shapes.items():
+            if shape == "all":
+                continue
+            ex = LABEL_EXEMPT.get(cls, ())
+            fails[(cls, shape)] = [k for k in CORE_STATS if k not in ex
+                                   and (k not in cell or cell[k]["inside"] is None or cell[k]["inside"] < INSIDE)]
+    out = {}
+    for r in rows:
+        lab = plausibility(r, ref)
+        if stratum(r["task_id"]) == "stress":
+            lab = "stress"
+        elif lab == "realistic" and (not represented(ref["classes"].get(r["cls"])) or fails.get((r["cls"], r["scenario"]))):
+            lab = "stress"
+        out[r["task_id"]] = lab
+    return out, fails
+
+
 def report(tasks: list[TaskSpec], ref: dict | None = None) -> dict:
     ref = ref or load_reference()
     rows = [dev_window(t) for t in tasks]
-    labels = {r["task_id"]: plausibility(r) for r in rows}
+    env = envelope(rows, ref)
+    labels, fails = final_labels(rows, env, ref)
     counts: dict = defaultdict(int)
     for v in labels.values():
         counts[v] += 1
-    return {"envelope": envelope(rows, ref), "labels": labels, "label_counts": dict(counts),
+    l5 = {r["task_id"]: plausibility(r, ref) for r in rows}
+    l5_counts: dict = defaultdict(int)
+    for v in l5.values():
+        l5_counts[v] += 1
+    return {"envelope": env, "labels": labels, "label_counts": dict(counts), "layer5_labels": l5,
+            "layer5_counts": dict(l5_counts), "cell_failures": {f"{c} {sh}": v for (c, sh), v in sorted(fails.items())},
+            "label_exempt": {c: list(v) for c, v in LABEL_EXEMPT.items()},
             "classes": {c: sum(r["cls"] == c for r in rows) for c in CLASSES}, "rows": rows}
 
 
 def _print(rep: dict) -> None:
     print("tasks per rate class:", rep["classes"])
-    print("layer-5 labels:", rep["label_counts"])
+    print("final labels (Layer 5 + Layer 1):", rep["label_counts"])
+    print("layer-5 labels:", rep["layer5_counts"])
+    print("core statistics failing Layer 1 per cell (exempt:", rep["label_exempt"], "):", rep["cell_failures"])
     for cls, shapes in rep["envelope"].items():
         for shape, cell in shapes.items():
             n = max((c["n"] for c in cell.values()), default=0)

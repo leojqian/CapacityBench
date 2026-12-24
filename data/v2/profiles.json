@@ -11,6 +11,7 @@
     "profiles_note": "embed-small and rerank-large are copied unchanged from data/profiles.json (latency tables synthetic in both; only embed-small cold starts were measured on Modal). embed-large and rerank-xl are synthetic: every latency and cold start is a source value times the recorded scale factor, nothing is measured"
   },
   "embed-small": {
+    "nonblocking_overhead_ms": 0.0,
     "provenance": "latency synthetic (measured bge-small is 3-5x faster, see A9); cold starts measured",
     "formula": "t0*(1+k*(b-1)^0.8)",
     "k": 0.08,
@@ -63,6 +64,7 @@
     }
   },
   "rerank-large": {
+    "nonblocking_overhead_ms": 0.0,
     "provenance": "synthetic",
     "formula": "t0*(1+k*(b-1)^0.8)",
     "k": 0.06,
@@ -115,6 +117,7 @@
     }
   },
   "embed-large": {
+    "nonblocking_overhead_ms": 0.0,
     "provenance": "synthetic: scaled from embed-small; not measured",
     "synthetic": true,
     "derived_from": "embed-small",
@@ -175,6 +178,7 @@
     }
   },
   "rerank-xl": {
+    "nonblocking_overhead_ms": 0.0,
     "provenance": "synthetic: scaled from rerank-large; not measured",
     "synthetic": true,
     "derived_from": "rerank-large",

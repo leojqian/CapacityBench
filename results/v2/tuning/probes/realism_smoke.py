@@ -1,5 +1,5 @@
 """Realism smoke draw: sample one task per (scenario, profile, tightness) cell with the v2 sampler in a throwaway
-development namespace (`devr<K>`), without acceptance or an oracle, and write them as TaskSpec JSONL for
+development namespace (`devr<K>`; `devs<K>`, the stress stratum, with --stress), without acceptance or an oracle, and write them as TaskSpec JSONL for
 `python -m capacitybench.realism`. Only traffic and dev-trace targets are drawn; no oracle, validation or held-out
 seed is used. Not a tuning round and not a scored draw.
 
@@ -33,7 +33,7 @@ def main() -> None:
     ap.add_argument("--stress", action="store_true", help="draw with g2.STRESS (round 6 arm B) instead of PARAMS")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
-    assert a.ns.startswith("devr"), "realism smoke draws use devr<K> namespaces only"
+    assert a.ns.startswith("devs" if a.stress else "devr"), "realism smoke: devr<K> namespaces (devs<K> with --stress)"
     jobs = [(a.ns, a.seed, 950 + k * len(g2.cells()) + j, sc, pr, t, k, a.stress)
             for k in range(a.replicates) for j, (sc, pr, t) in enumerate(g2.cells())]
     with ProcessPoolExecutor(a.workers) as ex, open(a.out, "w") as f:

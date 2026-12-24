@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from capacitybench import generate as gen
-from capacitybench.generate import SCENARIOS, SLOT_TIGHTNESS_ORDER, Slot
+from capacitybench.generate import SLOT_TIGHTNESS_ORDER, Slot
 from capacitybench.schema import (
     Config,
     ConfigSpace,
@@ -47,11 +47,33 @@ def load_v2_profiles() -> dict[str, dict[str, GpuOption]]:
 # blocking part is in the latency tables): the simulated target is the end-to-end target minus it.
 PROFILE_SETTINGS: dict[str, dict] = {
     "embed-small": {"label": "easy"},
-    "rerank-std": {"workload": "k=20 x 256 tokens", "rate_rps": (5.0, 40.0), "p95_targets_ms": (200, 350, 500),
-                   "nonblocking_overhead_ms": 0.0},  # overhead: placeholder until lane D measures it
-    "rerank-deep": {"workload": "k=50 x 512 tokens", "rate_rps": (2.0, 10.0), "p95_targets_ms": (500, 750, 1000),
-                    "nonblocking_overhead_ms": 0.0},
+    "rerank-std": {"workload": "k=20 x 256 tokens", "rate_rps": (5.0, 40.0), "p95_targets_ms": (200, 350, 500)},
+    "rerank-deep": {"workload": "k=50 x 512 tokens", "rate_rps": (2.0, 10.0), "p95_targets_ms": (500, 750, 1000)},
 }
+# v2b scenarios. "ramp" is the realistic slow swing (TrafficSpec kind "diurnal": a cosine over the horizon, limited
+# swing at >= 10 req/s); the draw functions still accept "diurnal" for it (stress stratum, older tests).
+SCENARIOS_V2 = ("steady", "ramp", "burst")
+STRESS_NAMESPACE = "v2s"  # the labelled stress stratum; development stress draws use namespaces "devs<N>"
+
+
+def stratum(task_id: str) -> str:
+    """"stress" for the stress-stratum namespaces (v2s, devs<N>), else "confirmatory". Never from the trace."""
+    ns = task_id.split("-", 1)[0]
+    return "stress" if ns == STRESS_NAMESPACE or ns.startswith("devs") else "confirmatory"
+
+
+@functools.lru_cache(maxsize=1)
+def _profile_raw() -> dict:
+    return json.loads(V2_PROFILES_PATH.read_text())
+
+
+def nonblocking_overhead_ms(profile: str) -> float:
+    """The profile's per-call overhead that does not occupy a container (data/v2/profiles.json, 0.1 ms resolution;
+    0 for a profile without one). The simulated p95 target is the end-to-end target minus it."""
+    v = float(_profile_raw().get(profile, {}).get("nonblocking_overhead_ms", 0.0))
+    if v < 0 or round(v, 1) != v:
+        raise ValueError(f"{profile}: nonblocking_overhead_ms={v} must be >= 0 at 0.1 ms resolution")
+    return v
 
 
 def profile_settings(profile: str) -> dict:
@@ -59,10 +81,9 @@ def profile_settings(profile: str) -> dict:
 
 
 def snap_target(target_ms: float, menu) -> float:
-    """The menu value nearest `target_ms` (ties to the looser, larger value); inf stays inf."""
-    if not math.isfinite(target_ms):
-        return target_ms
-    return float(min(sorted(menu), key=lambda m: (abs(m - target_ms), -m)))
+    """The smallest menu value >= `target_ms` (never tighter than the calibrated target, so N2 holds and the order
+    across tightness is kept); inf when it is above the menu maximum (the attempt is rejected and re-drawn)."""
+    return float(min((m for m in menu if m >= target_ms), default=math.inf))
 
 
 V2_MAX_CONTAINERS = (4, 8, 16, 32)  # profile design 1: the max_containers grid adds 32
@@ -77,7 +98,7 @@ REPLICATES = 2
 
 def cells() -> list[tuple[str, str, float]]:
     """The 48 (scenario, profile, tightness) cells, in slot order (tightness order as v1: {0.8, 1.0} first)."""
-    return [(sc, pr, t) for t in SLOT_TIGHTNESS_ORDER for sc in SCENARIOS for pr in PROFILES_V2]
+    return [(sc, pr, t) for t in SLOT_TIGHTNESS_ORDER for sc in SCENARIOS_V2 for pr in PROFILES_V2]
 
 
 def main_slots_v2b(replicates: int = REPLICATES, namespace: str = "v2b") -> list[Slot]:
@@ -336,7 +357,7 @@ def _draw_realistic(rng: np.random.Generator, scenario: str, gpus: dict[str, Gpu
     rr = (settings or {}).get("rate_rps")
     if rr is not None:
         cap = min(cap, rr[1])
-    if scenario in ("steady", "diurnal"):
+    if scenario in ("steady", "diurnal", "ramp"):
         u = float(rng.uniform())
         is_low = (u < params.low_rate_frac) if low is None else low
         branch = "low_rate" if is_low else "high"
@@ -366,8 +387,10 @@ def _draw_realistic(rng: np.random.Generator, scenario: str, gpus: dict[str, Gpu
                            peak_rps=round(top, 2)), branch
     if scenario == "burst":
         base = round(float(rng.uniform(*params.burst_base_rps)), 3)
+        if rr is not None and rr[0] > ONOFF_PEAK_RPS[1]:
+            raise ValueError(f"rate range {rr} starts above the on/off burst range {ONOFF_PEAK_RPS}: no realistic burst")
         lo, hi = ONOFF_PEAK_RPS if rr is None else (max(ONOFF_PEAK_RPS[0], rr[0]), min(ONOFF_PEAK_RPS[1], rr[1]))
-        peak = round(gen._log_uniform(rng, min(lo, hi), hi), 2)
+        peak = round(gen._log_uniform(rng, lo, hi), 2)
         return TrafficSpec(kind="burst", horizon_s=H, base_rps=base, peak_rps=peak,
                            bursts=_onoff_bursts(rng, params, H, _cold_start_s(gpus))), "high"
     raise ValueError(f"unknown scenario {scenario!r}")
@@ -390,7 +413,7 @@ def draw_traffic_v2(rng: np.random.Generator, scenario: str, gpus: dict[str, Gpu
         return _draw_realistic(rng, scenario, gpus, params, low, settings)
     cap = params.rate_cap_rps
     unit = trough_theta(gpus, params)  # unit_rps x peak_scale: one (scaled) container's throughput
-    if scenario in ("steady", "diurnal"):
+    if scenario in ("steady", "diurnal", "ramp"):
         u = float(rng.uniform())  # always drawn, so the draw order does not depend on `low`
         if (u < params.low_rate_frac) if low is None else low:
             # Near one container's batch-1 rate: waiting to fill a batch can make the cheapest container count
@@ -443,7 +466,7 @@ def _serving(task: TaskSpec, gpu: str, batch: int, min_c: int) -> tuple[str, int
 
 def reference_configs_v2(task: TaskSpec) -> tuple[Config, ...]:
     """The reference family that sets targets. Index 1 is the "waiting" member that low-rate tasks use.
-    Each member serves the task's peak (batch and GPU raised if 16 containers cannot) and its max_containers
+    Each member serves the task's peak (batch and GPU raised if the grid maximum, 32 containers, cannot) and its max_containers
     is sized to the peak, so a target is not loose from queueing behind a saturated reference."""
     mid, cheap, fast = gen.mid_gpu(task), gen.cheapest_gpu(task), gen.fastest_gpu(task)
     rows = ((mid, 16, 0, 1, 0, 60), (cheap, 32, 50, 0, 1, 180), (fast, 4, 0, 2, 1, 10))
@@ -494,9 +517,9 @@ def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightn
     (ref,) = gen._evaluate(provisional, ref_cfg, [seeds["dev_seed"]])
     p95 = p95_target(tightness, ref.p95_ms)
     if st.get("p95_targets_ms") and math.isfinite(p95):
-        # The calibrated target, made end-to-end, snapped to the profile's menu, then simulated again.
-        over = float(st.get("nonblocking_overhead_ms", 0.0))
-        p95 = round(snap_target(p95 + over, st["p95_targets_ms"]) - over, 1)
+        # The calibrated target, made end-to-end, snapped UP to the profile's menu, then back to simulated time.
+        over = float(st.get("nonblocking_overhead_ms", nonblocking_overhead_ms(profile)))  # override: tests only
+        p95 = round(snap_target(p95 + over, st["p95_targets_ms"]) - over, 1)  # inf above the menu: rejected
         if p95 <= 0:
             raise ValueError(f"{profile}: non-blocking overhead {over} ms >= the p95 target")
     targets = Targets(p95_ms=p95, idle_budget_usd=round(idle_mult * ref.idle_usd, 5))

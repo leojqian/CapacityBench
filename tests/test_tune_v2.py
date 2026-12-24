@@ -74,7 +74,7 @@ def test_round_end_to_end_with_fakes(tmp_path, monkeypatch):
     m = dict(gamma=0.5, fstar="template_probe", family_means={"template_probe": 0.5}, family_missing={},
              template_probe_mean=0.5, fixed_template_mean=0.2, distinct_oracle_configs=45, check_rc=0, n_tasks=96,
              off_template_share={k: 0.3 for k in sd.TEMPLATE_VALUES},
-             gpu_share={"T4": 0.2, "L4": 0.4, "A100-40GB": 0.4})
+             gpu_share={"T4": 0.25, "L4": 0.25, "A10": 0.25, "A100-40GB": 0.25})
     monkeypatch.setattr(gen, "generate", fake_generate)
     monkeypatch.setattr(gen, "check", lambda *a, **k: 0)
     monkeypatch.setattr(gen, "read_jsonl", lambda p: [])

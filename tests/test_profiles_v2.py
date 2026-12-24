@@ -29,7 +29,9 @@ def test_existing_profiles_copied_exactly():  # latency tables synthetic in both
     assert p["embed-small"] == v1["embed-small"] and p["rerank-large"] == v1["rerank-large"]
     raw1 = json.loads((ROOT / "data/profiles.json").read_text())
     raw2 = json.loads(g2.V2_PROFILES_PATH.read_text())
-    assert raw2["embed-small"] == raw1["embed-small"] and raw2["rerank-large"] == raw1["rerank-large"]
+    for name in ("embed-small", "rerank-large"):  # v2 adds only the per-profile non-blocking overhead (0 until measured)
+        assert {k: v for k, v in raw2[name].items() if k != "nonblocking_overhead_ms"} == raw1[name]
+        assert raw2[name]["nonblocking_overhead_ms"] == 0.0
 
 
 def test_synthetic_profiles_marked_and_follow_recorded_scale():

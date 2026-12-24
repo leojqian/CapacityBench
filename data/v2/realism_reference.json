@@ -4,7 +4,7 @@
  "section": "dev6 (v2b round 6) vs real, W = 600 s (all non-empty real windows)",
  "window_s": 600,
  "rounding": "as printed in the notes (2-3 significant figures)",
- "note": "Derived numbers only (pooled real p5 / median / p95 per rate class); no trace data.",
+ "note": "Derived numbers only (pooled real p5 / median / p95 per rate class); no trace data. streams: real windows per source stream, parsed from families (a class is represented with >= 100 windows from >= 2 streams).",
  "classes": {
   "<1": {
    "real_windows": 4834,
@@ -80,11 +80,15 @@
      "p5": -0.04,
      "p95": 0.4
     }
+   },
+   "streams": {
+    "Azure Functions 2021": 3879,
+    "BurstGPT": 955
    }
   },
   "1-10": {
    "real_windows": 159,
-   "families": "Azure Functions 2021 83, BurstGPT 45, Azure LLM 2024 11, Azure LLM 2023 10, Mooncake (3-s quantised",
+   "families": "Azure Functions 2021 83, BurstGPT 45, Azure LLM 2024 11, Azure LLM 2023 10, Mooncake (3-s quantised) 10",
    "stats": {
     "iat_cv": {
      "p50": 1.09,
@@ -156,6 +160,13 @@
      "p5": -0.31,
      "p95": 0.93
     }
+   },
+   "streams": {
+    "Azure Functions 2021": 83,
+    "BurstGPT": 45,
+    "Azure LLM 2024": 11,
+    "Azure LLM 2023": 10,
+    "Mooncake (3-s quantised)": 10
    }
   },
   "10-100": {
@@ -232,12 +243,17 @@
      "p5": -0.0056,
      "p95": 0.49
     }
+   },
+   "streams": {
+    "Azure LLM 2024": 289,
+    "Azure Functions 2021": 4
    }
   },
   ">100": {
    "real_windows": 0,
    "families": "",
-   "stats": {}
+   "stats": {},
+   "streams": {}
   }
  }
 }

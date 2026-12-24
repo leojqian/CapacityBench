@@ -29,7 +29,7 @@ from capacitybench.schema import TaskSpec
 from capacitybench.slots import load_slots
 
 R5 = {"gamma_max": shortcut_gate.GATE_LIMIT, "fixed_template_max": 0.30, "off_template_min": 0.25,
-      "gpu_share_min": 0.15, "distinct_min": 40}
+      "gpu_max_share": 0.50, "gpu_effective_min": 3.0, "distinct_min": 40}  # GPU lines: Deviations row, 2026-12-23
 TEMPLATE_VALUES = {"wait_ms": 0, "buffer_containers": 0, "max_containers": 4, "scaledown_window_s": 10}
 
 
@@ -149,14 +149,20 @@ def set_metrics(tasks: Sequence[TaskSpec], check_rc: int, workers: int = 1, *,
     )
 
 
+def gpu_effective_n(share: dict[str, float]) -> float:
+    """Effective number of oracle GPUs, 1 / sum(p^2) (inverse Simpson); 0 with no oracles."""
+    s = sum(p * p for p in share.values())
+    return 1.0 / s if s > 0 else 0.0
+
+
 def r5_verdict(m: dict) -> dict[str, bool]:
     """True = the R5 threshold holds. Comparisons are inclusive."""
     v = {"gamma": shortcut_gate.gate_passes(m["gamma"], m["family_missing"]),
          "fixed_template": m["fixed_template_mean"] <= R5["fixed_template_max"]}
     for k in TEMPLATE_VALUES:
         v[f"off_{k}"] = m["off_template_share"][k] >= R5["off_template_min"]
-    for g, share in m["gpu_share"].items():
-        v[f"gpu_{g}"] = share >= R5["gpu_share_min"]
+    v["gpu_max_share"] = max(m["gpu_share"].values(), default=0.0) <= R5["gpu_max_share"]
+    v["gpu_effective"] = gpu_effective_n(m["gpu_share"]) >= R5["gpu_effective_min"] - 1e-9
     v["distinct"] = m["distinct_oracle_configs"] >= R5["distinct_min"]
     v["acceptance"] = m["check_rc"] == 0
     return v
@@ -167,7 +173,10 @@ def _table(m: dict, v: dict[str, bool]) -> list[str]:
             ("fixed_template", "fixed template mean", m["fixed_template_mean"], f"<= {R5['fixed_template_max']}")]
     rows += [(f"off_{k}", f"off-template share {k} != {tv}", m["off_template_share"][k], f">= {R5['off_template_min']}")
              for k, tv in TEMPLATE_VALUES.items()]
-    rows += [(f"gpu_{g}", f"oracle GPU share {g}", s, f">= {R5['gpu_share_min']}") for g, s in m["gpu_share"].items()]
+    rows += [("gpu_max_share", f"largest oracle GPU share ({max(m['gpu_share'], key=m['gpu_share'].get, default='-')})",
+              max(m["gpu_share"].values(), default=0.0), f"<= {R5['gpu_max_share']}"),
+             ("gpu_effective", "effective oracle GPUs 1/sum(p^2)", gpu_effective_n(m["gpu_share"]),
+              f">= {R5['gpu_effective_min']}")]
     rows += [("distinct", "distinct oracle configs", m["distinct_oracle_configs"], f">= {R5['distinct_min']}"),
              ("acceptance", "generate --check exit code", m["check_rc"], "== 0")]
     out = [f"Shortcut family S (F1): Gamma = {m['gamma']:.4f} (F* = {m['fstar']})"]
@@ -192,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", default=None, help="write metrics and verdicts as JSON")
     a = ap.parse_args(argv)
     rc = gen.check(a.tasks)
-    slots = load_slots(a.slots, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS) if a.slots else None
+    slots = load_slots(a.slots, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS, replicates=g2.REPLICATES) if a.slots else None
     m = set_metrics(gen.read_jsonl(a.tasks), check_rc=rc, workers=a.workers, slots=slots)
     v = r5_verdict(m)
     if "template_probe_pass" in m:
