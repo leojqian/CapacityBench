@@ -118,6 +118,19 @@ O1_RANGE_PINNED_MS = (5.0, 300.0)  # in-Modal client with the overhead classes p
 SWEEP_OVERRUN_RESERVE_S = 2 * 300  # GPU seconds held back from each sweep budget for deadline overrun
 SPREAD_MAX = 0.25
 VALIDATION_TOL, VALIDATION_FAIL_GPUS = 0.10, 2
+# Per-host validation: the validation container times the table keys (B x k pairs, rerank-std shape) on its own GPU
+# at start-up; the simulation then uses that host's table. Short timing (host speed differs by a constant factor).
+CAL_KEYS = (1, 2, 4, 8, 16)  # the table keys up to VALIDATION_BATCH
+CAL_WARM, CAL_REPS, CAL_POINT_CAP_S, CAL_BILLED_S = 3, 10, 15.0, 90.0
+# Region gap probe: a CPU-only @modal.batched no-op, closed loop like O3. 2 regions x 2 wait_ms x 2 payloads = 8 cells.
+GAP_DRIVER_REGION = "us-east"
+GAP_CLASS_REGIONS = ("us-east", "us-west")
+GAP_WAITS_MS = (10, 100)
+GAP_PAYLOADS = {"small": 100, "std": PAYLOAD_BYTES["std"]}
+GAP_WINDOW_S, GAP_SKIP_S, GAP_THREADS, GAP_SEQ_CALLS = 60, 5.0, 192, 30
+GAP_CELL_S = 85.0  # wall seconds per cell: start-up + warm + window + sequential calls
+GAP_CELLS = len(GAP_CLASS_REGIONS) * len(GAP_WAITS_MS) * len(GAP_PAYLOADS)
+GAP_CPU, GAP_MEM_MIB = 1, 1024
 VALIDATION_LOADS, VALIDATION_S, VALIDATION_BATCH, VALIDATION_WAIT_MS = (0.5, 0.8), 120, 16, 10
 A100_SCHEDULE_TIMEOUT_S = 15 * 60  # queue time before the container reports "started"
 

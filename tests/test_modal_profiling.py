@@ -531,7 +531,8 @@ def test_modal_code_follows_protocol_settings():
     assert "scaledown_window=specs.COLD_SCALEDOWN_S" in src and S.COLD_SCALEDOWN_S == 2 and S.COLD_WAIT_S >= 30
     assert "max_containers=1" in src and S.O3_THREADS == 128 and S.O3_BATCH == 32 and S.O3_DURATION_S == 60
     assert "cpu=CPU, memory=MEMORY" in src and (S.CPU_CORES, S.MEMORY_MIB) == (2, 8192)
-    assert "region" not in {k.arg for _, d in _modal_decorator_calls(src) for k in d.keywords}  # only via **REGION_KW
+    # sweep/cold/O-classes take the region only via **REGION_KW / **OH_REGION_KW; the gap probe hard-codes its own
+    assert "region" not in {k.arg for n, d in _modal_decorator_calls(src) if not n.lower().startswith("gap") for k in d.keywords}
     assert 'os.environ.get("CB_REGION")' in src and src.count("**REGION_KW") >= 2 and src.count("**OH_REGION_KW") >= 2
     assert 'attn_implementation="sdpa"' in src and "torch.compile" not in src.replace("no torch.compile", "")
     assert "def micro_batch" in src and "POINT_CAP_S" in src and "torch.float16" in src
@@ -584,7 +585,7 @@ def test_c1_batched_classes_have_one_batched_method_and_no_other_methods():
         checked += 1
         others = [f.name for f in fns if f not in batched and not any(_is_deco(d, "enter") for d in f.decorator_list)]
         assert len(batched) == 1 and not others, f"{cls.name}: batched={len(batched)} others={others}"
-    assert checked == 4  # O1Noop, O2Noop, O3Score, Fixed
+    assert checked == 8  # O1Noop, O2Noop, O3Score, Fixed + 4 CPU-only gap probe classes
 
 
 def test_c2_text_is_about_tokens_plus_16_not_4096_words():
@@ -765,7 +766,7 @@ def test_n1_load_generators_run_in_a_modal_cpu_function():
             for d in n.decorator_list:
                 if isinstance(d, ast.Call) and _is_deco(d, "function"):
                     funcs[n.name] = {k.arg for k in d.keywords}
-    assert set(funcs) == {"o2_o3_driver", "validation_driver"}
+    assert set(funcs) == {"o2_o3_driver", "validation_driver", "gap_driver"}
     for kws in funcs.values():
         assert {"timeout", "min_containers", "cpu", "memory"} <= kws and "gpu" not in kws
     assert "O3Score()" in SRC[SRC.index("def o2_o3_driver"):SRC.index("def validation_driver")]  # same-app Cls reference
@@ -1004,3 +1005,125 @@ def test_p1_run_plan_skips_steps_that_do_not_fit_the_remaining_budget(tmp_path):
     skipped = json.loads((tmp_path / "skipped_steps.json").read_text())
     assert [s["gpu"] for s in skipped] == ["A100-40GB"] and "insufficient budget" in skipped[0]["reason"]
     assert len([c for c in calls if c[:2] == ["modal", "run"]]) == 1
+
+
+# ------------------------------------------------------------------ round 6: region experiment, per-host validation, merge bug
+def test_gap_stats_median_gap_between_full_batches():
+    bs = [{"start": i * 0.2, "end": i * 0.2 + 0.001, "n": 32} for i in range(20)] + [{"start": 9.0, "end": 9.001, "n": 3}]
+    st = V.gap_stats(bs, 32)
+    assert st["median_gap_ms"] == pytest.approx(199.0, abs=0.01) and st["n_gaps"] == 19 and st["iqr_ms"] == pytest.approx(0.0, abs=1e-6)
+    assert st["full_frac"] == pytest.approx(20 / 21)
+    assert V.gap_stats([], 32)["median_gap_ms"] is None
+
+
+def test_gap_probe_grid_cost_and_safety_settings():
+    assert S.GAP_CELLS == 8 == len(S.GAP_CLASS_REGIONS) * len(S.GAP_WAITS_MS) * len(S.GAP_PAYLOADS)
+    assert S.GAP_WAITS_MS == (10, 100) and S.GAP_CLASS_REGIONS == ("us-east", "us-west") and S.GAP_DRIVER_REGION == "us-east"
+    assert S.GAP_PAYLOADS["small"] <= 100 and S.GAP_PAYLOADS["std"] == S.PAYLOAD_BYTES["std"]
+    c = P.gap_cost_usd()
+    assert 0.03 < c < 0.17  # CPU only, 1.75x narrow-region price booked
+    assert c == pytest.approx(P.Item("gap", "CPU", "none").cost_usd())
+    assert "_GAP = dict(" in SRC and "min_containers=0" in SRC[SRC.index("_GAP = dict("):SRC.index("def _gap_batch")]
+    gap_src = SRC[SRC.index("_GAP = dict("):SRC.index("# ----", SRC.index("_GAP = dict("))]
+    assert "gpu=" not in gap_src.replace("gpu=None", "") and gap_src.count("@modal.batched") == 4  # CPU only, one batched method each
+    drv = SRC[SRC.index("def gap_driver"):SRC.index("def gap_driver") + 900]
+    assert "def _plan" not in drv and "timeout=1500" in SRC[SRC.index("def gap_driver") - 250:SRC.index("def gap_driver")]
+
+
+def test_region_exp_plan_and_cli_dry_run(capsys):
+    from modal_profiling import run_plan
+
+    plan = P.region_exp_plan()
+    assert [i.kind for i in plan.items] == ["gap", "o3", "validate"] and plan.name == "region-exp"
+    assert [i.pin for i in plan.items] == ["", "us-east", "us-east"] and all(i.gpu in ("CPU", "T4") for i in plan.items)
+    assert all(i.region == "" for i in plan.items)  # sweep and cold-start classes are never part of it
+    assert P.price_per_s("T4", 1.75) == pytest.approx(P.price_per_s("T4") * 1.75, rel=1e-6)
+    assert 0.3 < plan.cost_usd() < 1.0
+    assert run_plan.main(["--region-exp", "--budget-usd", "1", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "plan region-exp" in out and "profile_modal.py::gap" in out and "CB_OVERHEAD_REGION=us-east" in out
+    gap_line = [ln for ln in out.splitlines() if "::gap" in ln][0]
+    assert "CB_GPU" not in gap_line
+    with pytest.raises(P.BudgetExceeded):
+        run_plan.main(["--region-exp", "--budget-usd", "0.3", "--dry-run"])
+
+
+def test_item_done_is_pin_aware_and_gap_needs_all_cells(tmp_path):
+    oh = {"o1_modal": {}, "o3": {"verdict": "blocks", "pinned_region": None}}
+    _write_measured(tmp_path, overhead=oh, validation=2)
+    o3_pin, val_pin = P.Item("o3", "T4", S.PRIMARY_MODEL, pin="us-east"), P.Item("validate", "T4", S.PRIMARY_MODEL, pin="us-east")
+    assert runner.item_done(P.Item("o3", "T4", S.PRIMARY_MODEL), tmp_path)  # unpinned pilot step: done
+    assert not runner.item_done(o3_pin, tmp_path) and not runner.item_done(val_pin, tmp_path)  # the old us-west data does not count
+    p = tmp_path / f"{S.PRIMARY_MODEL}.json"
+    doc = json.loads(p.read_text())
+    doc["gpus"]["T4"]["overhead"]["o3"]["pinned_region"] = "us-east"
+    doc["gpus"]["T4"]["validation"] += [{"ok": True, "pinned_region": "us-east"}] * 2
+    p.write_text(json.dumps(doc))
+    assert runner.item_done(o3_pin, tmp_path) and runner.item_done(val_pin, tmp_path)
+    gap = P.Item("gap", "CPU", "none")
+    assert not runner.item_done(gap, tmp_path)
+    (tmp_path / runner.GAP_FILE).write_text(json.dumps({"cells": [{}] * S.GAP_CELLS}))
+    assert runner.item_done(gap, tmp_path)
+
+
+def test_post_check_validation_reads_only_this_runs_entries(tmp_path):
+    old_fail = [{"ok": False, "pinned_region": None}] * 2
+    new_ok = [{"ok": True, "pinned_region": "us-east"}] * 2
+    for gpu in ("T4", "A100-40GB"):
+        _write_measured(tmp_path, gpu=gpu)
+    doc = json.loads((tmp_path / f"{S.PRIMARY_MODEL}.json").read_text())
+    for gpu in ("T4", "A100-40GB"):
+        doc["gpus"][gpu]["validation"] = old_fail + new_ok  # earlier failing runs are evidence, not a current failure
+    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(doc))
+    runner.post_checks(P.Item("validate", "T4", S.PRIMARY_MODEL, pin="us-east"), tmp_path)  # does not raise
+    doc["gpus"]["T4"]["validation"][-1]["ok"] = False
+    doc["gpus"]["A100-40GB"]["validation"][-1]["ok"] = False
+    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(doc))
+    with pytest.raises(A.AbortRule):
+        runner.post_checks(P.Item("validate", "T4", S.PRIMARY_MODEL), tmp_path)
+
+
+def test_validation_profile_file_keeps_every_measured_gpu(tmp_path):
+    """The pilot bug: validating A100 rebuilt profiles_measured.json with only the A100."""
+    oh = {"o1_median_ms": 90.0, "o1_iqr_ms": 5.0, "o3": {"verdict": "blocks", "blocking_ms": 30.0}}
+    meas = _meas(oh)
+    a100 = json.loads(json.dumps(meas["gpus"]["T4"]))
+    a100["gpu"] = "A100-40GB"
+    meas["gpus"]["A100-40GB"] = a100
+    bad = json.loads(json.dumps(a100))  # a third GPU with an unsaturated O3 must not drop the other two
+    bad["gpu"], bad["overhead"] = "L4", {"o1_median_ms": 90.0, "o3": {"verdict": "unsaturated", "blocking_ms": None}}
+    meas["gpus"]["L4"] = bad
+    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(meas))
+    out = tmp_path / "profiles_measured.json"
+    runner.build_validation_profiles("A100-40GB", tmp_path, out)
+    gpus = json.loads(out.read_text())["rerank-std"]["gpus"]
+    assert set(gpus) == {"T4", "A100-40GB"}
+    assert "not saturated" in json.loads(out.read_text())["rerank-std"]["skipped_gpus"]["L4"]
+    assert bp.build_profile(meas, 256, 20, only_gpus={"T4"})["gpus"].keys() == {"T4"}  # the explicit filter still works
+    with pytest.raises(ValueError):
+        bp.build_profile(meas, 256, 20)  # direct callers still fail loudly on an unusable GPU
+
+
+def test_per_host_validation_uses_the_validation_containers_own_timings():
+    table = V.host_table({"1": 100.0, "2": 150.0, "16": 600.0}, 130.0)
+    assert table == {1: 230.0, 2: 280.0, 16: 730.0}
+    fx = SRC[SRC.index("class Fixed"):SRC.index("def o2_o3_driver") if SRC.index("def o2_o3_driver") > SRC.index("class Fixed") else None]
+    assert "calibrate(self.sc" in fx and "@modal.enter" in fx  # timed on the serving GPU at container start
+    assert '"start": t0, "end": t1' in fx and '"batch_id": bid' in fx and '"cal_ms": self.cal' in fx  # per-batch timestamps
+    drv = SRC[SRC.index("def validation_driver"):SRC.index("class ScheduleTimeout")]
+    assert 'V.host_table(first["cal_ms"]' in drv and "V.capacity_rps(table" in drv
+    assert "median_table" in drv and '"median_table": V.compare(sim_median' in drv and '"batches"' in drv
+    # a slow host judged against the median table misses; against its own table it matches
+    import numpy as np  # noqa: F401
+    arr = V.poisson_arrivals(0.5 * V.capacity_rps(table, 16), 60, 7)
+    slow, fast = {b: v * 1.35 for b, v in table.items()}, table
+    assert V.p95(V.simulate(arr, slow, 16, 10)) > 1.2 * V.p95(V.simulate(arr, fast, 16, 10))
+    cal_s = SRC[SRC.index("def calibrate"):SRC.index("class Fixed")]
+    assert "specs.CAL_KEYS" in cal_s and S.CAL_KEYS == (1, 2, 4, 8, 16) and S.CAL_REPS <= 10
+
+
+def test_validate_entrypoint_books_the_region_multiplier():
+    ent = SRC[SRC.index("def validate("):SRC.index("def gap(")]
+    assert "mult = specs.region_mult(OH_REGION)" in ent
+    assert ent.count("mult") >= 5 and "* mult" in ent
+    assert P.VALIDATE_BILLED_S > 2 * P.BOOT_S + S.CAL_BILLED_S

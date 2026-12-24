@@ -346,6 +346,22 @@ class O3Score:
                  **container_meta(), **self.sc.meta()} for _ in payloads]
 
 
+def calibrate(sc, tokens, k):
+    """Time the table keys on THIS host (B x k pairs, rerank-std shape): median handler ms per B. About a minute on a T4."""
+    out = {}
+    for b in specs.CAL_KEYS:
+        qs, ps = sc.texts(b * k, tokens)
+        for _ in range(specs.CAL_WARM):
+            sc.handler(qs, ps, tokens)
+        ts, t_start = [], time.perf_counter()
+        while len(ts) < specs.CAL_REPS and time.perf_counter() - t_start < specs.CAL_POINT_CAP_S:
+            t0 = time.perf_counter()
+            sc.handler(qs, ps, tokens)
+            ts.append((time.perf_counter() - t0) * 1000)
+        out[str(b)] = statistics.median(ts)
+    return out
+
+
 @app.cls(timeout=900, scaledown_window=300, **_ONE, **OH_REGION_KW)
 class Fixed:
     """Tier-1 validation target: one fixed container, max_batch_size 16, wait 10 ms, rerank-std shape."""
@@ -357,12 +373,20 @@ class Fixed:
         qs, ps = self.sc.texts(specs.VALIDATION_BATCH * self.k, self.tokens)
         for _ in range(5):
             self.sc.handler(qs, ps, self.tokens)
+        # per-host validation: this container's own table keys, timed on the same GPU that serves the load
+        self.fp_before = fingerprint()
+        self.cal = calibrate(self.sc, self.tokens, self.k)
+        self.fp_after = fingerprint()
 
     @modal.batched(max_batch_size=specs.VALIDATION_BATCH, wait_ms=specs.VALIDATION_WAIT_MS)
     def score(self, xs: list[int]) -> list[dict]:
         qs, ps = self.sc.texts(len(xs) * self.k, self.tokens)
+        t0 = time.perf_counter()
         self.sc.handler(qs, ps, self.tokens)
-        return [{"x": x, **self.sc.meta(), **container_meta()} for x in xs]
+        t1 = time.perf_counter()
+        bid = time.perf_counter_ns()  # per-batch timestamps (inside the container), same shape as O3Score
+        return [{"x": x, "n": len(xs), "batch_id": bid, "start": t0, "end": t1, "cal_ms": self.cal,
+                 "fp_before": self.fp_before, "fp_after": self.fp_after, **self.sc.meta(), **container_meta()} for x in xs]
 
 
 # Load generators run inside Modal on a small CPU function: O2/O3 with 40 KB bodies need 30-130 Mbit/s of upload,
@@ -452,11 +476,15 @@ def validation_driver(spec: dict) -> dict:
 
     import validate as V
 
-    table = {int(b): v for b, v in spec["table"].items()}
-    cap = V.capacity_rps(table, specs.VALIDATION_BATCH)
+    t_all = time.time()  # includes the Fixed container's start-up and its host calibration
+    median_table = {int(b): v for b, v in spec["table"].items()}  # median over sweep containers, blocking included
     fx = Fixed()
-    first = fx.score.remote(0)  # make sure the one container is up; also carries the model identity
-    t_all, out, fx_rs = time.time(), [], []
+    first = fx.score.remote(0)  # make sure the one container is up; also carries the model identity and its own timings
+    # Per-host validation: this container timed the table keys on its own GPU, so the simulation uses THIS host's table
+    # (its handler time per B plus the blocking overhead). The median table is reported next to it, as host variance.
+    table = V.host_table(first["cal_ms"], spec["blocking_ms"])
+    cap = V.capacity_rps(table, specs.VALIDATION_BATCH)  # 50% / 80% of this host's capacity
+    out, fx_rs = [], []
     # this client sits inside Modal, so measure its own no-op overhead instead of using the home client's O1
     o1c, body, oh, o1_rs = O1Noop(), "x" * specs.PAYLOAD_BYTES["std"], [], []
     o1c.noop.remote(body)
@@ -469,7 +497,7 @@ def validation_driver(spec: dict) -> dict:
     nonblock = max(0.0, o1_driver - spec["blocking_ms"])  # blocking part is already in the table
     for load in specs.VALIDATION_LOADS:
         arr = V.poisson_arrivals(load * cap, specs.VALIDATION_S, spec["seed"])
-        lat, lock = [], th.Lock()
+        lat, lock, load_rs = [], th.Lock(), []
 
         def fire(t_sched):
             wait = t_sched - (time.time() - t0)
@@ -479,21 +507,128 @@ def validation_driver(spec: dict) -> dict:
             r = fx.score.remote(0)
             with lock:
                 lat.append((time.perf_counter() - t1) * 1000)
-                fx_rs.append(r)
+                load_rs.append(r)
 
         t0 = time.time()
         with ThreadPoolExecutor(max_workers=512) as ex:
             list(ex.map(fire, arr))
-        sim = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
+        fx_rs += load_rs
+        measured = V.p95(lat)
+        sim_host = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
+        sim_median = V.p95(V.simulate(arr, median_table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
+        batches = {r["batch_id"]: [round(r["start"], 4), round(r["end"], 4), r["n"]] for r in load_rs}
         out.append({"load": load, "rate_rps": load * cap, "n": len(arr), "seed": spec["seed"],
-                    **V.compare(sim, V.p95(lat))})
+                    **V.compare(sim_host, measured),  # ok / rel_error: against this host's own table
+                    "median_table": V.compare(sim_median, measured),  # host variance: the same load against the median table
+                    "host_table_ms": {str(k): round(v, 3) for k, v in table.items()},
+                    "host_vs_median_ratio": {str(k): round(table[k] / median_table[k], 4) for k in table if k in median_table},
+                    "batches": sorted(batches.values())})
     where = {"fixed": where_of([first] + fx_rs), "o1noop": where_of(o1_rs)}
     where["region_mismatch"] = where["fixed"]["regions"] != where["o1noop"]["regions"]  # flagged, not hidden
     return {"results": out, "where": where, "client": {"where": "modal cpu function", **container_meta()},
+            "host": {"cal_ms": first["cal_ms"], "fp_before": first["fp_before"], "fp_after": first["fp_after"]},
             "overheads": {"o1_home_ms": spec["o1_home_ms"], "o1_driver_ms": o1_driver, "blocking_ms": spec["blocking_ms"],
                           "nonblocking_used_ms": nonblock},
             "model": {k: first[k] for k in ("model_key", "hf_id", "revision")},
             "driver_s": time.time() - t_all}
+
+
+# ---------------------------------------------------------------------------------------------- region gap probe
+# CPU-only @modal.batched no-ops (no GPU, no model). The in-container gap between consecutive full batches is measured
+# with the same closed-loop driver as O3. A batched class takes static wait_ms and region, so one class per pair.
+_GAP = dict(image=image, cpu=specs.GAP_CPU, memory=specs.GAP_MEM_MIB, max_containers=1, min_containers=0,
+            scaledown_window=2, secrets=SECRETS)
+
+
+def _gap_batch(xs):
+    t0 = time.perf_counter()
+    t1 = time.perf_counter()
+    bid = time.perf_counter_ns()
+    return [{"n": len(xs), "batch_id": bid, "start": t0, "end": t1, **container_meta()} for _ in xs]
+
+
+@app.cls(region="us-east", timeout=300, **_GAP)
+class GapEast10:
+    @modal.batched(max_batch_size=specs.O3_BATCH, wait_ms=10)
+    def f(self, xs: list[str]) -> list[dict]:
+        return _gap_batch(xs)
+
+
+@app.cls(region="us-east", timeout=300, **_GAP)
+class GapEast100:
+    @modal.batched(max_batch_size=specs.O3_BATCH, wait_ms=100)
+    def f(self, xs: list[str]) -> list[dict]:
+        return _gap_batch(xs)
+
+
+@app.cls(region="us-west", timeout=300, **_GAP)
+class GapWest10:
+    @modal.batched(max_batch_size=specs.O3_BATCH, wait_ms=10)
+    def f(self, xs: list[str]) -> list[dict]:
+        return _gap_batch(xs)
+
+
+@app.cls(region="us-west", timeout=300, **_GAP)
+class GapWest100:
+    @modal.batched(max_batch_size=specs.O3_BATCH, wait_ms=100)
+    def f(self, xs: list[str]) -> list[dict]:
+        return _gap_batch(xs)
+
+
+GAP_CLASSES = {("us-east", 10): GapEast10, ("us-east", 100): GapEast100,
+               ("us-west", 10): GapWest10, ("us-west", 100): GapWest100}
+
+
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=1500, min_containers=0,
+              secrets=SECRETS, region=specs.GAP_DRIVER_REGION)
+def gap_driver(spec: dict) -> dict:
+    """8 cells, one after the other: class region x wait_ms x payload. Closed loop, GAP_THREADS callers, GAP_WINDOW_S."""
+    import threading as th
+    import validate as V
+
+    out = {"driver": {**container_meta(), "region_requested": specs.GAP_DRIVER_REGION}, "cells": []}
+    t_all = time.time()
+    for region in specs.GAP_CLASS_REGIONS:
+        for wait in specs.GAP_WAITS_MS:
+            for pname, nbytes in specs.GAP_PAYLOADS.items():
+                t_cell = time.time()
+                inst = GAP_CLASSES[(region, wait)]()
+                body = "x" * nbytes
+                inst.f.remote(body)  # container start
+                t_start = time.time()
+                t_end = t_start + specs.GAP_WINDOW_S
+                done, lock = [], th.Lock()
+
+                def worker():
+                    mine = []
+                    while time.time() < t_end:
+                        r = inst.f.remote(body)
+                        mine.append((time.time(), r))
+                    with lock:
+                        done.extend(mine)
+
+                ts = [th.Thread(target=worker) for _ in range(specs.GAP_THREADS)]
+                for t in ts:
+                    t.start()
+                for t in ts:
+                    t.join()
+                kept = [r for t, r in done if t >= t_start + specs.GAP_SKIP_S]
+                batches = {(r["container_id"], r["batch_id"]): r for r in kept}
+                st = V.gap_stats(list(batches.values()), specs.O3_BATCH)
+                seq = []  # one caller at a time: the batch waits its full wait_ms, so this includes wait_ms
+                for _ in range(specs.GAP_SEQ_CALLS):
+                    t1 = time.perf_counter()
+                    inst.f.remote(body)
+                    seq.append((time.perf_counter() - t1) * 1000)
+                out["cells"].append({
+                    "class_region": region, "wait_ms": wait, "payload": pname, "payload_bytes": nbytes,
+                    "threads": specs.GAP_THREADS, "window_s": specs.GAP_WINDOW_S, "requests": len(kept),
+                    "rps": len(kept) / (specs.GAP_WINDOW_S - specs.GAP_SKIP_S), **st,
+                    "saturated": st["full_frac"] >= specs.O3_MIN_FULL_FRAC and st["n_gaps"] > 0,
+                    "single_call_median_ms": statistics.median(seq),
+                    **where_of(kept), "cell_wall_s": time.time() - t_cell})
+    out["driver_s"] = time.time() - t_all
+    return out
 
 
 # ---------------------------------------------------------------------------------------------- entrypoints
@@ -685,6 +820,7 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
 
     plan, runner = _plan()
     guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.path.join(out_dir, "spend_ledger.json")))
+    mult = specs.region_mult(OH_REGION)  # the Fixed, O1Noop and driver functions are all pinned together
     try:
         gpus = json.load(open(profiles))["rerank-std"]["gpus"]
         if GPU not in gpus:
@@ -696,16 +832,44 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
         try:
             d = validation_driver.remote(spec)
         except Exception:  # driver time is unknown: book the whole step's estimate
-            guard.charge(GPU, plan.VALIDATE_BILLED_S, enforce=False)
-            guard.charge_usd(plan.DRIVER_S["validate"] * plan.driver_price_per_s())
+            guard.charge(GPU, plan.VALIDATE_BILLED_S, mult, enforce=False)
+            guard.charge_usd(plan.DRIVER_S["validate"] * plan.driver_price_per_s() * mult)
             raise
-        guard.charge(GPU, 2 * plan.BOOT_S + d["driver_s"], enforce=False)  # Fixed and O1Noop containers
-        guard.charge_usd(d["driver_s"] * plan.driver_price_per_s())
+        guard.charge(GPU, d["driver_s"] + plan.BOOT_S + 20, mult, enforce=False)  # Fixed (whole driver run) + O1Noop containers
+        guard.charge_usd(d["driver_s"] * plan.driver_price_per_s() * mult)
         runner.check_model_record(d["model"], MODEL_KEY)
         runner.merge_measurement(runner.measurement_path(MODEL_KEY, out_dir), MODEL_KEY, GPU, "validation",
                                  [{**r, "client": d["client"], "overheads": d["overheads"], "where": d["where"],
-                                  "region_mismatch": d["where"]["region_mismatch"], "pinned_region": OH_REGION or None}
+                                  "host": d["host"], "region_mismatch": d["where"]["region_mismatch"],
+                                  "pinned_region": OH_REGION or None}
                                  for r in d["results"]])
         print(d["results"])
     finally:
         _finish("validate", guard, out_dir)
+
+
+@app.local_entrypoint()
+def gap(budget_usd: float, out_dir: str = "data/measured"):
+    """Region gap probe (CPU only): 8 cells, driver in us-east. Writes <out_dir>/gap_probe.json."""
+    import json
+
+    plan, runner = _plan()
+    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.path.join(out_dir, "spend_ledger.json")))
+    try:
+        try:
+            d = gap_driver.remote({})
+        except Exception:  # unknown run time: book the step's estimate
+            guard.charge_usd(plan.gap_cost_usd())
+            raise
+        guard.charge_usd(plan.gap_cost_usd() * d["driver_s"] / (specs.GAP_CELLS * specs.GAP_CELL_S + plan.BOOT_S / 2))
+        for c in d["cells"]:
+            c["region_mismatch"] = c["regions"] != [c["class_region"]]  # the container ran somewhere else than requested
+        path = os.path.join(out_dir, runner.GAP_FILE)
+        os.makedirs(out_dir, exist_ok=True)
+        with open(path, "w") as f:
+            json.dump({"date": time.strftime("%Y-%m-%d"), "driver_region": specs.GAP_DRIVER_REGION, **d}, f, indent=1)
+        for c in d["cells"]:
+            print({k: c[k] for k in ("class_region", "wait_ms", "payload", "median_gap_ms", "full_frac", "rps", "saturated",
+                                      "single_call_median_ms", "regions")})
+    finally:
+        _finish("gap", guard, out_dir)

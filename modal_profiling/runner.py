@@ -48,19 +48,25 @@ def ledger_session_total(name: str, path: Path | str = LEDGER_PATH) -> float:
 
 def item_done(it: P.Item, out_dir: Path | str = MEASURED_DIR) -> bool:
     """Is this plan item's record already in the measured file, complete enough to skip on --resume?"""
+    if it.kind == "gap":
+        p = Path(out_dir) / GAP_FILE
+        return p.exists() and len(json.loads(p.read_text()).get("cells", [])) >= S.GAP_CELLS
     path = measurement_path(it.model, Path(out_dir) / "pinned" if it.region else out_dir)
     if not path.exists():
         return False
     g = json.loads(path.read_text()).get("gpus", {}).get(it.gpu, {})
     if it.kind == "o3":
         oh = g.get("overhead") or {}
+        if it.pin and (oh.get("o3") or {}).get("pinned_region") != it.pin:
+            return False  # an unpinned (or other-region) O3 does not answer a pinned step
         return "o1_modal" in oh and bool((oh.get("o3") or {}).get("verdict"))  # needs the in-Modal O1 (and a finished O3)
     if it.kind == "sweep":
         return len(g.get("containers", [])) >= it.count  # an aborted container is kept and counts as done
     if it.kind == "cold":
         return len(g.get("cold_starts", [])) >= it.count
     if it.kind == "validate":
-        return len(g.get("validation", [])) >= len(S.VALIDATION_LOADS)
+        val = [v for v in g.get("validation", []) if not it.pin or v.get("pinned_region") == it.pin]
+        return len(val) >= len(S.VALIDATION_LOADS)
     return False
 
 
@@ -120,12 +126,13 @@ def merge_measurement(path: Path | str, model_key: str, gpu: str, section: str, 
 
 PROFILES_PATH = ROOT / "data" / "v2" / "profiles_measured.json"
 SCHEDULE_MARKER = "CB_SCHEDULE_TIMEOUT=1"
+GAP_FILE = "gap_probe.json"
 
 
 def item_command(it: P.Item, budget: float, profiles_path: Path | str = PROFILES_PATH,
                  base_dir: Path | str = MEASURED_DIR) -> dict:
     out_dir = str(Path(base_dir) / "pinned" if it.region else base_dir)
-    env = {"CB_GPU": it.gpu, "CB_MODEL": it.model, "CB_DRIVER": "1", **({"CB_REGION": it.region} if it.region else {}),
+    env = {"CB_DRIVER": "1"} if it.kind == "gap" else {"CB_GPU": it.gpu, "CB_MODEL": it.model, "CB_DRIVER": "1", **({"CB_REGION": it.region} if it.region else {}),
            **({"CB_OVERHEAD_REGION": it.pin} if it.pin else {})}
     argv = ["modal", "run", f"modal_profiling/profile_modal.py::{it.kind}", "--budget-usd", str(round(budget, 4)),
             "--out-dir", out_dir]
@@ -157,15 +164,18 @@ def build_validation_profiles(gpu: str, out_dir: Path | str, profiles_path: Path
     """Build the profile file in-process from the measured records before a validate step (no stale or missing file)."""
     from modal_profiling import build_profiles as BP
 
-    out = BP.build_all(Path(out_dir), only_gpus={gpu})
+    out = BP.build_all(Path(out_dir))  # every measured GPU: the file must never shrink to the GPU being validated
     if gpu not in out.get("rerank-std", {}).get("gpus", {}):
-        raise RuntimeError(f"cannot validate {gpu}: no rerank-std table could be built from {out_dir}")
+        why = out.get("rerank-std", {}).get("skipped_gpus", {}).get(gpu, "no measured record")
+        raise RuntimeError(f"cannot validate {gpu}: no rerank-std table could be built from {out_dir} ({why})")
     Path(profiles_path).parent.mkdir(parents=True, exist_ok=True)
     Path(profiles_path).write_text(json.dumps(out, indent=1) + "\n")
 
 
 def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
     """Abort rules that read the files a finished item wrote."""
+    if item.kind == "gap":
+        return
     path = measurement_path(item.model, Path(out_dir) / "pinned" if item.region else out_dir)
     if not path.exists():
         return
@@ -177,8 +187,9 @@ def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
     if item.kind == "sweep":
         A.check_spread([c for c in g.get("containers", []) if not c.get("aborted")], item.gpu)
     if item.kind == "validate":
+        n = len(S.VALIDATION_LOADS)  # only this run's entries: older runs (other regions or tables) are kept as evidence
         failed = [gpu for gpu, d in doc.get("gpus", {}).items()
-                  if any(not v.get("ok", True) for v in d.get("validation", []))]
+                  if any(not v.get("ok", True) for v in d.get("validation", [])[-n:])]
         A.check_validation(failed)
 
 
@@ -242,7 +253,7 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
             out = (res.stdout or "") + (res.stderr or "")
             m = COST_RE.findall(out)
             reported = float(m[-1]) if m else it.cost_usd()  # unknown cost: book the estimate
-            guard.charge(it.gpu, reported / P.price_per_s(it.gpu, it.region_mult), it.region_mult, enforce=False)
+            guard.charge_usd(reported)  # the entrypoint already priced GPU seconds, region multiplier and CPU drivers
             if SCHEDULE_MARKER in out:
                 A.check_scheduled(it.gpu, False)
             if res.returncode != 0 and it.kind == "validate":  # not fatal: record why, keep measuring

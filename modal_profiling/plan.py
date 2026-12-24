@@ -11,7 +11,7 @@ BOOT_S = 60.0  # container boot + weight load, billed
 COLD_SAMPLE_BILLED_S = 25.0  # ~15-20 s start-up + ~5 s call + scaledown_window
 # O1-O3 boot three GPU containers (no-op x2, scorer); no-ops use scaledown_window=2 so their idle time is 2 s each.
 O3_BILLED_S = 4 * BOOT_S + 150 + 60 + 120 + (S.O3_DURATION_S + 10) + 3 * 2  # boots + O1 local (3 x 500) + O1 in Modal + O2 + saturation
-VALIDATE_BILLED_S = 2 * BOOT_S + 25 + len(S.VALIDATION_LOADS) * (S.VALIDATION_S + 20)
+VALIDATE_BILLED_S = 2 * BOOT_S + S.CAL_BILLED_S + 25 + len(S.VALIDATION_LOADS) * (S.VALIDATION_S + 20)
 # Load generators for O2/O3/validation run in a small Modal CPU function (no home-uplink limit); its cost is booked.
 DRIVER_CPU, DRIVER_MEM_MIB = S.DRIVER_CPU, S.DRIVER_MEM_MIB
 DRIVER_S = {"o3": 3 * 60 + 150 + 60, "validate": VALIDATE_BILLED_S}  # wall seconds the CPU function stays up
@@ -20,6 +20,14 @@ DRIVER_S = {"o3": 3 * 60 + 150 + 60, "validate": VALIDATE_BILLED_S}  # wall seco
 def driver_price_per_s() -> float:
     return DRIVER_CPU * S.CPU_PRICE_PER_CORE_S + (DRIVER_MEM_MIB / 1024) * S.MEM_PRICE_PER_GIB_S
 TOKENISE_MS_PER_PAIR = 0.03
+
+
+def gap_cost_usd() -> float:
+    """CPU-only gap probe: the 4-core driver for every cell plus one small batched container per cell, region-priced."""
+    mult = S.region_mult(S.GAP_DRIVER_REGION)  # driver and classes are both pinned to a narrow region (1.75x)
+    cls = (S.GAP_CPU * S.CPU_PRICE_PER_CORE_S + S.GAP_MEM_MIB / 1024 * S.MEM_PRICE_PER_GIB_S) * mult
+    drv = driver_price_per_s() * mult
+    return S.GAP_CELLS * S.GAP_CELL_S * cls + (S.GAP_CELLS * S.GAP_CELL_S + BOOT_S / 2) * drv
 
 
 def price_per_s(gpu: str, region_mult: float = 1.0) -> float:
@@ -100,6 +108,8 @@ class Item:
         return S.region_mult(self.region or self.pin)
 
     def seconds(self) -> float:
+        if self.kind == "gap":
+            return S.GAP_CELLS * S.GAP_CELL_S  # CPU seconds, not GPU; cost_usd prices it separately
         if self.kind == "sweep":
             return sum(sweep_seconds(self.gpu, self.model, self.dense and i == 0, keys_only=i > 0) for i in range(self.count))
         if self.kind == "cold":
@@ -111,6 +121,8 @@ class Item:
         raise ValueError(self.kind)
 
     def cost_usd(self) -> float:
+        if self.kind == "gap":
+            return gap_cost_usd()
         return self.seconds() * price_per_s(self.gpu, self.region_mult) + DRIVER_S.get(self.kind, 0.0) * driver_price_per_s() * self.region_mult
 
 
@@ -186,6 +198,13 @@ def pilot_plan(pin_overhead: str = "") -> Plan:
                   Item("cold", gpu, S.PRIMARY_MODEL, 5)]
     items += [Item("validate", gpu, S.PRIMARY_MODEL, pin=pin_overhead) for gpu in ("T4", "A100-40GB")]  # last: cannot block the A100
     return Plan("pilot", items)
+
+
+def region_exp_plan(region: str = "us-east") -> Plan:
+    """Owner-approved region experiment ($1 cap): gap probe (CPU only), then T4 O3 + validation pinned to one region."""
+    return Plan("region-exp", [Item("gap", "CPU", "none"),
+                               Item("o3", "T4", S.PRIMARY_MODEL, pin=region),
+                               Item("validate", "T4", S.PRIMARY_MODEL, pin=region)])
 
 
 class BudgetExceeded(RuntimeError):

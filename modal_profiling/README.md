@@ -142,3 +142,16 @@ session total carries over from the ledger: a $6 cap includes the $1.6244 alread
 - **Converter.** Blocking overhead is the unclipped in-container gap between full batches. Non-blocking is `max(0, O1 - gap)`.
 - **`--pin-overhead-region REGION`** (default off). Pins the O1/O2/O3 GPU classes, the CPU drivers and the validation classes to REGION, never the sweep or cold-start classes. Billed at Modal's regional multiplier (docs: broad region such as `us` 1.15x, narrow such as `us-east` 1.75x). With it, the O1 abort uses IQR > 30 ms or median outside 5-300 ms; unpinned keeps 50-150 ms.
 - **Known gap (T4 dense container).** The aborted dense T4 container (deadline hit at 3,314 s) lacks the rerank-std points at B = 2, 4 and 32 (P = 40, 80, 640); 23 of 32 dense points. Those keys are interpolated from points both containers share, and `interp_error` is `None`. The spread between the two T4 containers is 16%, under the 25% limit. Accepted for the pilot.
+
+### Round 6: region experiment (owner cap $1, ledger session "region-exp")
+
+```
+python -m modal_profiling.run_plan --region-exp --budget-usd 1 --dry-run   # estimate and commands, runs nothing
+python -m modal_profiling.run_plan --region-exp --budget-usd 1             # after review; teardown runs at the end
+```
+
+- **Gap probe (`::gap`, CPU only, about $0.09).** Four `@modal.batched` no-op classes (us-east / us-west x wait_ms 10 / 100), driver in us-east, payload about 100 B or 40 KB: 8 cells, 60 s each, 192 closed-loop callers. The in-container gap between consecutive full batches (median, IQR, `full_frac`, saturated flag), container ids and regions are written to `data/measured/gap_probe.json`. A cell the driver cannot saturate is flagged, not hidden.
+- **T4 in us-east (about $0.26 + $0.23).** `o3` and `validate` with every overhead, driver and validation class pinned to `us-east` (1.75x booked). Sweep and cold-start classes are never pinned.
+- **Per-host validation.** The `Fixed` container times the table keys B = 1, 2, 4, 8, 16 (k = 20, 256 tokens) on its own GPU at start-up and returns per-batch timestamps. The simulation uses that host's table plus the blocking overhead and loads of 50% / 80% of that host's capacity; `ok` and `rel_error` refer to it. The same arrivals are also simulated against the median table (`median_table`) and `host_vs_median_ratio` gives the host variance.
+- **Converter fix.** `build_validation_profiles` no longer rebuilds `data/v2/profiles_measured.json` for the GPU being validated only; it merges every measured GPU, and a GPU with an unusable overhead is listed under `skipped_gpus` instead of dropping the others.
+- Validation abort checks look at the latest run's entries only; earlier runs stay in the file as evidence.

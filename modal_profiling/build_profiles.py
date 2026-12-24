@@ -151,7 +151,9 @@ def cold_start_ms(gpu_doc: dict) -> int:
 
 
 def build_profile(meas: dict, tokens: int, k: int, fold_mode: str = "auto", overhead_by_gpu: dict | None = None,
-                  only_gpus: set | None = None) -> dict:
+                  only_gpus: set | None = None, skip_unusable: bool = False) -> dict:
+    """skip_unusable: a GPU whose overhead cannot be decided is listed under skipped_gpus instead of raising, so one
+    unsaturated or unmeasured GPU never drops the others from the merged file."""
     gpus, sens, skipped = {}, {}, {}
     for gpu, gdoc in meas["gpus"].items():
         if only_gpus is not None and gpu not in only_gpus:
@@ -170,7 +172,13 @@ def build_profile(meas: dict, tokens: int, k: int, fold_mode: str = "auto", over
         if not base:
             skipped[gpu] = f"B=1 needs {k} pairs, measured up to {pmax}"
             continue
-        ovh = decide_overhead(fold_mode, gdoc, (overhead_by_gpu or {}).get(gpu))
+        try:
+            ovh = decide_overhead(fold_mode, gdoc, (overhead_by_gpu or {}).get(gpu))
+        except (ValueError, RuntimeError, KeyError) as e:
+            if not skip_unusable:
+                raise
+            skipped[gpu] = f"overhead: {e}"
+            continue
         add = ovh["blocking_ms"]
         table = {b: v + add for b, v in base.items()}
         assert all(table[a] <= table[b] for a, b in zip(list(table), list(table)[1:])), "table not monotone"
@@ -244,7 +252,7 @@ def build_all(meas_dir: Path, profiles: dict | None = None, fold_mode: str = "au
             cache[model] = json.loads(path.read_text()) if path.exists() else {}
         if not cache[model]:
             continue
-        out[name] = build_profile(cache[model], tokens, k, fold_mode, overhead_by_gpu, only_gpus)
+        out[name] = build_profile(cache[model], tokens, k, fold_mode, overhead_by_gpu, only_gpus, skip_unusable=True)
     return out
 
 

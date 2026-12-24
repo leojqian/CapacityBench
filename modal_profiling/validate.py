@@ -57,5 +57,21 @@ def compare(sim_p95_ms: float, measured_p95_ms: float, tol: float = S.VALIDATION
     return {"sim_p95_ms": sim_p95_ms, "measured_p95_ms": measured_p95_ms, "rel_error": rel, "ok": abs(rel) <= tol}
 
 
+def gap_stats(batches: list[dict], full_n: int) -> dict:
+    """Idle gap between consecutive full batches of one container (inside-container timestamps, seconds in, ms out)."""
+    bs = sorted(batches, key=lambda b: b["start"])
+    full = [b for b in bs if b["n"] == full_n]
+    gaps = sorted((b2["start"] - b1["end"]) * 1000 for b1, b2 in zip(bs, bs[1:]) if b1["n"] == full_n and b2["n"] == full_n)
+    n = len(gaps)
+    q = (lambda p: gaps[min(n - 1, int(round(p * (n - 1))))]) if n else (lambda p: None)
+    return {"n_batches": len(bs), "full_frac": len(full) / len(bs) if bs else 0.0, "n_gaps": n,
+            "median_gap_ms": q(0.5), "iqr_ms": (q(0.75) - q(0.25)) if n else None, "p90_gap_ms": q(0.9)}
+
+
+def host_table(cal_ms: dict, blocking_ms: float) -> dict[int, float]:
+    """The validation host's own table: its timed handler per key plus the blocking overhead."""
+    return {int(b): float(v) + blocking_ms for b, v in cal_ms.items()}
+
+
 def capacity_rps(table_ms: dict[int, float], max_batch: int) -> float:
     return max_batch / (interp(table_ms, max_batch) / 1000)
