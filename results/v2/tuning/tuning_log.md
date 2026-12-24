@@ -432,7 +432,7 @@ Source: `docs/research/2026-12-23-traffic-realism-validation/report.md`. No tuni
 
 ### Smoke draw (realism envelopes only; `devr1`, seed 903, 96 tasks = 48 cells × 2, no oracle)
 
-Rate classes: < 1: 14, 1–10: 30, 10–100: 52, > 100: 0. Layer-5 labels: 96/96 realistic.
+Rate classes: < 1: 14, 1–10: 30, 10–100: 52, > 100: 0. Layer 5 alone found all 96 plausible; this is *not* the spec's label, which also needs Layer 1 (superseded by fix round 1 below).
 
 | class / shape | n | statistics with ≥ 0.80 of windows inside the real p5–p95 | below 0.80 |
 |---|---|---|---|
@@ -444,7 +444,7 @@ Rate classes: < 1: 14, 1–10: 30, 10–100: 52, > 100: 0. Layer-5 labels: 96/96
 | < 1 burst | 12 | 9/14 | iat_cv 0.58, idc_10 0.33, idc_60 0.00, peak1 0.25, lag1 0.25 |
 | < 1 diurnal | 2 | 11/14 | peak1, peak10 0.00; trough60 0.50 |
 
-The stress generator for comparison (`devr2`, `STRESS`, 48 tasks): 28 extrapolated (> 87 req/s), 6 stress (gaps at ≥ 10 req/s), 2 time-compressed, 12 realistic. Its 10–100 bursts are inside on 0/14 statistics.
+The stress generator for comparison (`devr2`, `STRESS`, 48 tasks; superseded by `devs1` in fix round 1): 28 extrapolated (> 87 req/s), 6 stress (gaps at ≥ 10 req/s), 2 time-compressed, 12 realistic. Its 10–100 bursts are inside on 0/14 statistics.
 
 **Reading.**
 - At 10–100 req/s, where all three shapes were outside, steady and diurnal are now inside on every statistic except inter-arrival CV.
@@ -467,8 +467,53 @@ This is generator plumbing only. The measured profiles (rerank-std, rerank-deep,
 - **Ruling: the p95 target is the menu value nearest the reference-calibrated end-to-end target** (tightness × reference p95, plus the non-blocking overhead), with ties going to the looser value. The stored (simulated) target is that value minus the overhead; render() shows the end-to-end value — *why:* tightness keeps its order while the agent sees round, realistic SLOs — *cost if wrong:* 4 tightness levels fall onto 3 menu values, and a calibrated target that snaps down can be infeasible. Acceptance rejects those, which costs substitutions.
 
 The `devr1` smoke draw was re-run after the multiplier removal (new RNG stream; `probes/devr1_realism.json` replaced).
-- Rate classes: < 1: 12, 1–10: 32, 10–100: 52. All 96 tasks are labelled realistic.
+- Rate classes: < 1: 12, 1–10: 32, 10–100: 52. Layer 5 alone found all 96 plausible (not the spec's combined label; see fix round 1).
 - 10–100 steady and diurnal: inside on 13/14 statistics (CV the exception), as before.
 - 1–10 burst: 10/14 (share_ge12 0.23, share_ge30 0.77, n_ge12 0.68, idle_ge12_frac 0.68).
 - < 1 burst: 9/14.
 - The reading is unchanged.
+
+
+### Fix round 1 (review of the option 2 commits: 0 Critical, 4 Important, 12 Minor; controller rulings in the ledger)
+
+- **I1, target menu.** The target now snaps **up**: it is the smallest menu value ≥ the calibrated end-to-end target. This supersedes the nearest-value ruling above. A calibrated target above the menu maximum gives p95 = inf. The attempt is then rejected at the "reference" step and the slot re-draws. Tests cover N2 (at tightness ≥ 1, target ≥ the reference p95, at five mid-range reference p95 values) and monotonicity across tightness.
+- **I2, realism label.** `realism.final_labels` combines Layer 5 with Layer 1, per the spec. A Layer-5-realistic task becomes stress if any of the following holds:
+  - its shape × class cell has < 0.80 of windows inside on one of the 10 core statistics;
+  - its class is not represented (≥ 100 real windows from ≥ 2 streams; stream counts are now in the reference JSON);
+  - it is in a stress namespace (`v2s`, `devs<N>`).
+- **I2, CV search, first.** I searched MMPP-2 rate contrast a ∈ [0.2, 0.95], mean sojourn m ∈ {1, 2, 4, 10, 30} s and high-level time share q ∈ {0.5, 0.2, 0.05}, at 10, 15, 25, 40 and 80 req/s. Every combination that brings inter-arrival CV inside (≥ 1.11 on ≥ 80% of windows) pushes IDC-1 out of its band:
+  - at 15 req/s, a = 0.4 and m = 2 gives CV 1.17 but IDC-1 3.4, against the real p95 of 1.99;
+  - a fine grid at 10–12 req/s (a 0.25–0.60, m 1–5, q 0.2–0.5) found no combination with CV and IDC-1 both inside.
+  
+  The reason: integer-second windows hold the rate constant for at least 1 s, so any rate variance large enough to lift CV adds about σ²/λ to IDC-1. The real windows combine CV 1.68 with IDC-1 1.48, which needs sub-second clustering.
+- **Disclosure: the CV exemption.** Inter-arrival CV at 10–100 req/s is exempt from the label (`realism.LABEL_EXEMPT`). It is still reported in every envelope table and is outside the real band (CV ≈ 1.0 against p5 1.11). This affects `wait_ms` and batch fill at sub-second scale.
+- **I3, overhead.** `nonblocking_overhead_ms` is read per profile from `data/v2/profiles.json` (0.0 for all four current profiles, at 0.1 ms resolution). When it is non-zero, the prompt states it under the GPU table and shows end-to-end targets. The v2 `load_test` (`inspect_task_v2.load_test_v2`, tool name `load_test`) reports p95_ms plus the overhead, and `targets_met` is unchanged.
+- **I4, GPU gate.** No GPU may exceed 0.5 of oracle picks, and the effective oracle GPU count 1/Σp² must be ≥ 3. The change is recorded in the spec and the prereg Deviations. With today's three-GPU profiles this needs near-equal shares (it is meant for the six-GPU menu).
+- **Minors done:**
+  - M1: the diurnal scenario is named "ramp" (task IDs now say `ramp`).
+  - M2: rate-modulated steady renders as "Traffic (steady, rate-modulated)".
+  - M3, M6: represented rule and stream counts; the truncated families string is fixed.
+  - M5: the time-compressed threshold is read per class, for ramp and diurnal at any rate.
+  - M8: a rate range starting above 9 req/s raises for bursts.
+  - M9: the 32 docstring; spec and prereg grid records; a pruned == exhaustive test with 32.
+  - M10: `replicates=2` in the set_diagnostics and search CLIs.
+  - M12: render reads the overhead from data.
+  - M13: stratum label by namespace.
+  - Stress smoke draws use `devs<N>`.
+
+**devr1 re-run** (seed 903, 96 tasks; the scenario rename changes task IDs and so seeds):
+- Rate classes: < 1: 10, 1–10: 29, 10–100: 57.
+- Final labels: 60 realistic, 36 stress. Layer 5 alone: 96 plausible.
+
+| cell | n | core statistics failing Layer 1 | label |
+|---|---|---|---|
+| 10–100 steady | 28 | – (iat_cv exempt) | realistic |
+| 10–100 ramp | 29 | – (iat_cv exempt) | realistic |
+| 1–10 ramp | 3 | – | realistic |
+| 1–10 burst | 22 | n_ge12, idle_ge12_frac | stress |
+| 1–10 steady | 4 | peak10, peak60, trough60 | stress |
+| < 1 burst | 10 | iat_cv, idc_10, idc_60, lag1 | stress |
+
+**Every burst task is now labelled stress.** The on/off generator has too many long gaps at 1–10 req/s, and too little clustering below 1 req/s. Recalibrating the on/off gap, duration and rate mix is design work, left for after the profile re-base.
+
+The stress comparison (`devs1`, `STRESS`, 48 tasks) labels all 48 as stress by namespace. Layer 5 alone gives 32 extrapolated, 6 time-compressed, 5 stress and 5 plausible.

@@ -31,6 +31,13 @@ unprompted in oneshot. V2 is positive by construction for any pair where A is mo
   A failed gate, at the frozen development arm or on the scored set, is disclosed, not tuned away: a Deviations row
   and a thesis A8 entry, and every development round's family table published. There is no re-tuning and no
   re-draw after the scored draw for this line, no task is dropped and no family member is removed or redefined.
+  Amended 2026-12-23 (owner ruling, review I4; prereg Deviations): the GPU line "each GPU is the oracle GPU on
+  ≥ 15% of tasks" is replaced by "no GPU is the oracle GPU on more than 50% of tasks, and the effective number of
+  oracle GPUs 1/Σp² is ≥ 3" (set_diagnostics R5 `gpu_max_share`, `gpu_effective_min`). With six GPUs the old floor
+  pins 0.9 of the oracle mass and fails by construction under list prices.
+  Amended 2026-12-23 (owner-approved profile-measurement design): the v2b grid's `max_containers` is {4, 8, 16, 32}
+  (set per task in `ConfigSpace`; schema.py and the v1 grid are unchanged), the GPU menu is the profile's (the
+  measured profiles add A10, L40S and H100), and per-task price multipliers are removed (Modal list prices).
 - R6 Frozen-file changes approved by the owner: `data/v2/tasks.jsonl`, `data/profiles.json` (or a v2 profiles file —
   prefer a NEW `data/v2/profiles.json` so v1's frozen `data/profiles.json` stays byte-identical), `capacitybench/generate.py`
   (prefer new v2 functions/params so v1 generation still reproduces byte-for-byte), and one sentence in
