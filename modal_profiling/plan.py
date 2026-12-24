@@ -10,11 +10,11 @@ from modal_profiling import specs as S
 BOOT_S = 60.0  # container boot + weight load, billed
 COLD_SAMPLE_BILLED_S = 25.0  # ~15-20 s start-up + ~5 s call + scaledown_window
 # O1-O3 boot three GPU containers (no-op x2, scorer); no-ops use scaledown_window=2 so their idle time is 2 s each.
-O3_BILLED_S = 3 * BOOT_S + 150 + 120 + (S.O3_DURATION_S + 10) + 2 * 2  # boots + O1 (3 x 500) + O2 (4 x 200) + saturation
+O3_BILLED_S = 4 * BOOT_S + 150 + 60 + 120 + (S.O3_DURATION_S + 10) + 3 * 2  # boots + O1 local (3 x 500) + O1 in Modal + O2 + saturation
 VALIDATE_BILLED_S = 2 * BOOT_S + 25 + len(S.VALIDATION_LOADS) * (S.VALIDATION_S + 20)
 # Load generators for O2/O3/validation run in a small Modal CPU function (no home-uplink limit); its cost is booked.
 DRIVER_CPU, DRIVER_MEM_MIB = S.DRIVER_CPU, S.DRIVER_MEM_MIB
-DRIVER_S = {"o3": 3 * 60 + 150, "validate": VALIDATE_BILLED_S}  # wall seconds the CPU function stays up
+DRIVER_S = {"o3": 3 * 60 + 150 + 60, "validate": VALIDATE_BILLED_S}  # wall seconds the CPU function stays up
 
 
 def driver_price_per_s() -> float:
@@ -193,21 +193,23 @@ class BudgetExceeded(RuntimeError):
 class BudgetGuard:
     """Running GPU-seconds x price against a hard USD cap, plus the session ($15) and total ($50) abort rules."""
 
-    def __init__(self, budget_usd: float, prior_total_usd: float = 0.0):
+    def __init__(self, budget_usd: float, prior_total_usd: float = 0.0, session_spent_usd: float = 0.0):
         if budget_usd <= 0:
             raise ValueError("budget_usd must be positive")
         if budget_usd > S.SESSION_CAP_USD:
             raise ValueError(f"--budget-usd {budget_usd} exceeds the ${S.SESSION_CAP_USD:.0f} session cap")
         self.budget_usd = float(budget_usd)
         self.prior_total_usd = prior_total_usd
-        self.spent_usd = 0.0
+        self.spent_usd = float(session_spent_usd)  # resumed session: what it already spent counts against the cap
+        self.session_spent_at_start = float(session_spent_usd)
 
     def check_estimate(self, plan: Plan) -> None:
         est = plan.cost_usd()
-        if est > self.budget_usd:
-            raise BudgetExceeded(f"plan '{plan.name}' estimated ${est:.2f} exceeds budget ${self.budget_usd:.2f}")
-        if self.prior_total_usd + est > S.TOTAL_CAP_USD:
-            raise BudgetExceeded(f"prior ${self.prior_total_usd:.2f} + estimate ${est:.2f} exceeds the ${S.TOTAL_CAP_USD:.0f} total cap")
+        left = self.budget_usd - self.spent_usd
+        if est > left + 1e-9:
+            raise BudgetExceeded(f"plan '{plan.name}' estimated ${est:.2f} exceeds the ${left:.2f} left of ${self.budget_usd:.2f}")
+        if self.prior_total_usd + self.spent_usd + est > S.TOTAL_CAP_USD:
+            raise BudgetExceeded(f"prior ${self.prior_total_usd + self.spent_usd:.2f} + estimate ${est:.2f} exceeds the ${S.TOTAL_CAP_USD:.0f} total cap")
 
     def charge(self, gpu: str, seconds: float, region_mult: float = 1.0, enforce: bool = True) -> float:
         """Book spend. enforce=False books it without raising (used on failure paths so the cost is never lost)."""

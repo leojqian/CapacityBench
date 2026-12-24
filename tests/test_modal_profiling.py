@@ -848,3 +848,98 @@ def test_s2_validate_runtime_failure_is_not_fatal(tmp_path):
     _run_plan(plan, 3.0, run, tmp_path)  # does not raise; the cold step after it still runs
     assert len(calls) == 1
     assert "failed at runtime" in json.loads((tmp_path / "skipped_steps.json").read_text())[0]["reason"]
+
+
+# ------------------------------------------------------------------ round 4: in-Modal O1 and resume
+def _write_measured(tmp_path, gpu="T4", overhead=None, n_containers=0, n_cold=0, validation=0):
+    g = {"gpu": gpu, "containers": [{"container_id": f"c{i}", "aborted": i == 0, "shapes": {}} for i in range(n_containers)],
+         "cold_starts": [{"cold_ms": 1.0}] * n_cold, "validation": [{"ok": True}] * validation}
+    if overhead:
+        g["overhead"] = overhead
+    path = tmp_path / f"{S.PRIMARY_MODEL}.json"
+    doc = json.loads(path.read_text()) if path.exists() else {"model": S.PRIMARY_MODEL, "gpus": {}}
+    doc["gpus"][gpu] = g
+    path.write_text(json.dumps(doc))
+
+
+def test_o1_for_converter_and_abort_rule_is_the_in_modal_one():
+    drv = SRC[SRC.index("def o2_o3_driver"):SRC.index("def validation_driver")]
+    assert "o1_modal" in drv and "O1Noop()" in drv and "specs.NOOP_CALLS" in drv
+    ent = SRC[SRC.index("def o3("):SRC.index("def validate(")]
+    assert 'std = d["o1_modal"]' in ent and '"o1_source": "modal cpu function"' in ent
+    assert '"o1_local": o1' in ent and "client_o1_local" in ent and "client_o1_modal" in ent  # both recorded
+    # the early save holds only the local (information-only) O1: no o1_median_ms that could be mistaken for the real one
+    early = ent[ent.index("save local O1"):ent.index("d = ")] if "d = " in ent else ent
+    assert '"o1_median_ms"' not in ent[ent.index("save local O1"):ent.index("try:\n            d = o2_o3_driver")]
+
+
+def test_abort_rule_reads_the_in_modal_o1(tmp_path):
+    oh = {"o1_median_ms": 85.0, "o1_iqr_ms": 12.0, "o1_modal": {"median_ms": 85.0}, "o1_local": {"std": {"iqr_ms": 81.0}},
+          "o3": {"verdict": "blocks"}}
+    _write_measured(tmp_path, overhead=oh)
+    runner.post_checks(P.Item("o3", "T4", S.PRIMARY_MODEL), tmp_path)  # home jitter (81 ms local IQR) no longer aborts
+    oh["o1_iqr_ms"] = 81.0
+    _write_measured(tmp_path, overhead=oh)
+    with pytest.raises(A.AbortRule, match="IQR"):
+        runner.post_checks(P.Item("o3", "T4", S.PRIMARY_MODEL), tmp_path)
+
+
+def test_item_done_rules(tmp_path):
+    t4 = P.Item("sweep", "T4", S.PRIMARY_MODEL, 2)
+    assert not runner.item_done(t4, tmp_path)
+    _write_measured(tmp_path, n_containers=2, n_cold=5, overhead={"o1_median_ms": 100.0, "o3": {"verdict": "blocks"}},
+                    validation=2)
+    assert runner.item_done(t4, tmp_path)  # an aborted container is kept and counts
+    assert not runner.item_done(P.Item("sweep", "T4", S.PRIMARY_MODEL, 3), tmp_path)
+    assert runner.item_done(P.Item("cold", "T4", S.PRIMARY_MODEL, 5), tmp_path)
+    assert not runner.item_done(P.Item("cold", "T4", S.PRIMARY_MODEL, 6), tmp_path)
+    assert not runner.item_done(P.Item("o3", "T4", S.PRIMARY_MODEL), tmp_path)  # local-only O1: rerun for the in-Modal one
+    assert runner.item_done(P.Item("validate", "T4", S.PRIMARY_MODEL), tmp_path)
+    _write_measured(tmp_path, n_containers=2, overhead={"o1_median_ms": 90.0, "o1_modal": {}, "o3": {"verdict": "blocks"}})
+    assert runner.item_done(P.Item("o3", "T4", S.PRIMARY_MODEL), tmp_path)
+    assert not runner.item_done(P.Item("sweep", "L4", S.PRIMARY_MODEL, 1), tmp_path)
+
+
+def test_resume_skips_done_items_and_shares_the_session_cap(tmp_path):
+    ledger = tmp_path / "spend_ledger.json"
+    runner.ledger_add("pilot", 1.6244, ledger)
+    _write_measured(tmp_path, gpu="T4", n_containers=2, n_cold=5,
+                    overhead={"o1_median_ms": 100.0, "o1_modal": {}, "o3": {"verdict": "blocks"}})
+    plan = P.pilot_plan()
+    left, prior = runner.resume_plan(plan, tmp_path, ledger)
+    assert prior == pytest.approx(1.6244)
+    assert [(i.gpu, i.kind) for i in left.items] == [("A100-40GB", "o3"), ("A100-40GB", "sweep"), ("A100-40GB", "cold"),
+                                                     ("T4", "validate"), ("A100-40GB", "validate")]
+    budgets = []
+
+    def run(argv, **kw):
+        if argv[:2] == ["modal", "run"]:
+            budgets.append(float(argv[argv.index("--budget-usd") + 1]))
+        return _fake("0.50")(argv, **kw)
+
+    spent = _run_plan(plan, 6.0, run, tmp_path, resume=True)
+    assert len(budgets) <= 5 and all(b <= 6.0 - 1.6244 + 1e-9 for b in budgets)
+    assert spent == pytest.approx(1.6244 + 0.50 * len(budgets), abs=0.05)
+    # the ledger gained only the new spend, under the same session name; the session total stays under the cap
+    assert runner.ledger_session_total("pilot", ledger) == pytest.approx(spent, abs=0.05)
+    assert runner.ledger_total(ledger) == pytest.approx(spent, abs=0.05)
+
+
+def test_resume_over_session_cap_aborts(tmp_path):
+    ledger = tmp_path / "spend_ledger.json"
+    runner.ledger_add("pilot", 5.9, ledger)
+    with pytest.raises(P.BudgetExceeded):  # only $0.10 left of the $6 session
+        _run_plan(P.pilot_plan(), 6.0, lambda *a, **k: _Done(), tmp_path, resume=True)
+
+
+def test_resume_cli_dry_run_prints_remaining_estimate(capsys, monkeypatch, tmp_path):
+    from modal_profiling import run_plan
+
+    runner.ledger_add("pilot", 1.6244, tmp_path / "spend_ledger.json")
+    _write_measured(tmp_path, gpu="T4", n_containers=2, n_cold=5,
+                    overhead={"o1_median_ms": 100.0, "o1_modal": {}, "o3": {"verdict": "blocks"}})
+    monkeypatch.setattr(runner, "MEASURED_DIR", tmp_path)
+    monkeypatch.setattr(runner, "LEDGER_PATH", tmp_path / "spend_ledger.json")
+    assert run_plan.main(["--pilot", "--budget-usd", "6", "--resume", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "already spent $1.6244" in out and "$4.38 of $6.00 left" in out

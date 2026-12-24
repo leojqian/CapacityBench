@@ -39,6 +39,37 @@ def ledger_add(session: str, usd: float, path: Path | str = LEDGER_PATH) -> floa
     return doc["total_usd"]
 
 
+def ledger_session_total(name: str, path: Path | str = LEDGER_PATH) -> float:
+    p = Path(path)
+    if not p.exists():
+        return 0.0
+    return sum(x["usd"] for x in json.loads(p.read_text())["sessions"] if x["session"] == name)
+
+
+def item_done(it: P.Item, out_dir: Path | str = MEASURED_DIR) -> bool:
+    """Is this plan item's record already in the measured file, complete enough to skip on --resume?"""
+    path = measurement_path(it.model, Path(out_dir) / "pinned" if it.region else out_dir)
+    if not path.exists():
+        return False
+    g = json.loads(path.read_text()).get("gpus", {}).get(it.gpu, {})
+    if it.kind == "o3":
+        oh = g.get("overhead") or {}
+        return "o1_modal" in oh and bool((oh.get("o3") or {}).get("verdict"))  # needs the in-Modal O1 (and a finished O3)
+    if it.kind == "sweep":
+        return len(g.get("containers", [])) >= it.count  # an aborted container is kept and counts as done
+    if it.kind == "cold":
+        return len(g.get("cold_starts", [])) >= it.count
+    if it.kind == "validate":
+        return len(g.get("validation", [])) >= len(S.VALIDATION_LOADS)
+    return False
+
+
+def resume_plan(plan: P.Plan, out_dir: Path | str, ledger: Path | str) -> tuple[P.Plan, float]:
+    """The plan without finished items, and what this session (same plan name) already spent in the ledger."""
+    left = [it for it in plan.items if not item_done(it, out_dir)]
+    return P.Plan(plan.name, left), ledger_session_total(plan.name, ledger)
+
+
 def record_spend(kind: str, gpu: str, model: str, usd: float, out_dir: Path | str) -> None:
     """Entrypoint side: when run by hand (not by the driver), log this run's spend to the ledger itself."""
     if os.environ.get("CB_DRIVER") != "1":
@@ -160,7 +191,7 @@ def _tail(text: str, n: int = 600) -> str:
 
 def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True, log=print,
              out_dir: Path | str = MEASURED_DIR, ledger: Path | str | None = None,
-             profiles_path: Path | str | None = None) -> float:
+             profiles_path: Path | str | None = None, resume: bool = False) -> float:
     """Check the estimate, run each item, charge the reported cost, apply the abort rules.
 
     The session budget is capped at $15 and the ledger enforces $50 in total. Each item's budget is cut to what the
@@ -169,7 +200,11 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
     """
     ledger = Path(ledger) if ledger else Path(out_dir) / "spend_ledger.json"
     profiles_path = profiles_path or (PROFILES_PATH if Path(out_dir) == MEASURED_DIR else Path(out_dir) / "profiles_measured.json")
-    guard = P.BudgetGuard(budget_usd, prior_total_usd=ledger_total(ledger))
+    session_prior = 0.0
+    if resume:  # skip finished items; the session total (cap) includes what the ledger already holds under this name
+        plan, session_prior = resume_plan(plan, out_dir, ledger)
+        log(f"resume: {len(plan.items)} items left, session '{plan.name}' already spent ${session_prior:.4f}")
+    guard = P.BudgetGuard(budget_usd, prior_total_usd=ledger_total(ledger) - session_prior, session_spent_usd=session_prior)
     guard.check_estimate(plan)
     log(f"plan '{plan.name}': estimated ${plan.cost_usd():.2f} of ${budget_usd:.2f}; prior total ${guard.prior_total_usd:.2f}")
     try:
@@ -179,7 +214,7 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
             if it.kind == "validate":
                 try:
                     build_validation_profiles(it.gpu, out_dir, profiles_path)
-                except (RuntimeError, ValueError) as e:  # not fatal: record why, go on so the next GPU still gets measured
+                except (RuntimeError, ValueError, KeyError) as e:  # not fatal: record why, go on so the next GPU still gets measured
                     log(f"SKIP validate {it.gpu}: {e}")
                     record_skip(out_dir, it, str(e))
                     continue
@@ -207,7 +242,7 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
             post_checks(it, out_dir)
     finally:
         try:
-            ledger_add(plan.name, guard.spent_usd, ledger)
+            ledger_add(plan.name, guard.spent_usd - guard.session_spent_at_start, ledger)
         finally:
             if teardown:
                 td = run(["bash", str(ROOT / "scripts" / "modal_teardown.sh")], capture_output=True, text=True, cwd=ROOT)

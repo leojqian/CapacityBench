@@ -21,6 +21,7 @@ def main(argv=None) -> int:
     ap.add_argument("--pinned-control", action="store_true", help="optional: one us-east control run (1.75x price)")
     ap.add_argument("--containers", type=int, default=0, help="override containers per GPU (default 5 on A100-40GB/L40S, else 3)")
     ap.add_argument("--cold-samples", type=int, default=10)
+    ap.add_argument("--resume", action="store_true", help="skip items whose records are complete; the session total (same plan name) carries over from the ledger")
     ap.add_argument("--dry-run", action="store_true", help="print the estimate and commands, run nothing")
     ap.add_argument("--no-teardown", action="store_true")
     a = ap.parse_args(argv)
@@ -36,12 +37,17 @@ def main(argv=None) -> int:
             print("choose a session with --session N (each is at most the $15 session cap)")
             return 2
         plan = sessions[max(a.session, 1) - 1]
-    P.BudgetGuard(a.budget_usd, runner.ledger_total()).check_estimate(plan)
+    prior = 0.0
+    if a.resume:
+        plan, prior = runner.resume_plan(plan, runner.MEASURED_DIR, runner.LEDGER_PATH)
+        print(f"resume: {len(plan.items)} items left (${plan.cost_usd():.2f}); session '{plan.name}' already spent ${prior:.4f}; "
+              f"${max(0.0, a.budget_usd - prior):.2f} of ${a.budget_usd:.2f} left")
+    P.BudgetGuard(a.budget_usd, runner.ledger_total() - prior, session_spent_usd=prior).check_estimate(plan)
     if a.dry_run:
         for c in runner.combo_commands(plan, a.budget_usd):
             print(" ".join(f"{k}={v}" for k, v in c["env"].items()), " ".join(c["argv"]))
         return 0
-    spent = runner.run_plan(plan, a.budget_usd, teardown=not a.no_teardown)
+    spent = runner.run_plan(plan, a.budget_usd, teardown=not a.no_teardown, resume=a.resume)
     print(f"reported spend ${spent:.2f}")
     return 0
 

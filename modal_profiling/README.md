@@ -111,6 +111,23 @@ Estimator inputs: 60 s boot per container, analytic forward time at 22% of fp16 
 
 Ways to bring the full plan down if needed: 3 instead of 5 containers on L40S/A100 (about -$7), or fewer models on the non-primary sweeps.
 
+## Pilot findings (2026-12-23, first partial run; ledger $1.6244, session "pilot")
+
+- T4 O3, sweep (2 containers) and cold starts completed; the A100 O3 completed (verdict `blocks`, 247 rps). The run then
+  aborted on the O1 IQR rule: the local-client O1 IQR was 81 ms on the A100 (17.6 ms on the T4), which is home-network
+  jitter. O1 is now measured from inside Modal (`o2_o3_driver`, 500 sequential no-op calls with the 40 KB body) and that value
+  drives the abort rule, the blocking clip and the converter. The spec asks for a co-located (us-east) client, which the
+  in-Modal driver approximates, so the in-Modal O1 is the end-to-end overhead we want; the local O1 is stored as `o1_local`
+  for information. Because the earlier T4 O3 record has only a local O1, `--resume` re-runs it.
+- T4 container 1 (region eu-west) hit its in-container deadline at 3314 s and is flagged `aborted` (its measured points are
+  kept); container 2 ran in ap-southeast and finished in 1881 s. Containers land in different regions (default region is not
+  pinned). The first container carries the full grid plus the dense pass, which is what takes too long on a T4. Options for
+  the full plan, none applied yet: put the dense pass in its own container, shrink the T4 grid (fewer points above 160 pairs,
+  where latency is multiple seconds), or raise the item budget and Modal timeout for slow GPUs.
+
+Resume: `python -m modal_profiling.run_plan --pilot --budget-usd 6 --resume` skips items whose records are complete (the
+session total carries over from the ledger: a $6 cap includes the $1.6244 already spent).
+
 ## Known limits
 
 - The harness is untested against real Modal: unit tests mock Modal entirely. Expect to fix small API details in the pilot (notably `Dict.ephemeral()` passed to a spawned call, the module being imported by the image-build step, and `single_use_containers` giving a fresh container per call). Each batched class has exactly one batched method, per the Modal docs.

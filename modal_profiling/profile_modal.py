@@ -367,6 +367,19 @@ def o2_o3_driver(spec: dict) -> dict:
     body = "x" * specs.PAYLOAD_BYTES["std"]
     out = {"client": {"where": "modal cpu function", **where, "cpu": specs.DRIVER_CPU}}
     t_all = time.time()
+    # O1 from inside Modal: the co-located client the spec asks for (near-zero, stable WAN). This value drives the
+    # converter and the O1 abort rule; the home client's O1 is stored for information only.
+    o1c = O1Noop()
+    o1c.noop.remote(body)  # warm
+    oh = []
+    for _ in range(specs.NOOP_CALLS):
+        t1 = time.perf_counter()
+        r = o1c.noop.remote(body)
+        oh.append((time.perf_counter() - t1) * 1000 - r["handler_ms"])
+    q = statistics.quantiles(oh, n=4)
+    out["o1_modal"] = {"bytes": len(body), "median_ms": statistics.median(oh), "iqr_ms": q[2] - q[0],
+                       "p90_ms": sorted(oh)[int(0.9 * (len(oh) - 1))], "samples_ms": [round(x, 3) for x in oh]}
+    out["o1_modal_wall_s"] = time.time() - t_all
     # O2: b closed-loop threads firing together into the batched no-op; per-request overhead vs b
     o2c, o2 = O2Noop(), {}
     o2c.noop.remote(body)  # warm: the cold start must not land inside the rounds
@@ -601,18 +614,18 @@ def o3(budget_usd: float, noop_calls: int = specs.NOOP_CALLS, out_dir: str = "da
             o1[name] = {"bytes": nbytes, "median_ms": statistics.median(oh), "iqr_ms": _iqr(oh),
                         "p90_ms": sorted(oh)[int(0.9 * (len(oh) - 1))], "samples_ms": [round(x, 3) for x in oh]}
         guard.charge(GPU, plan.BOOT_S + (time.time() - t_o1) + 2, mult, enforce=False)  # container idles scaledown_window=2
-        std = o1["std"]
         client_o1 = {"where": "local machine (modal run client)", "pinned_region": False}
-        runner.merge_measurement(path, MODEL_KEY, GPU, "overhead", {  # save O1 before the long phase
-            "o1_median_ms": std["median_ms"], "o1_iqr_ms": std["iqr_ms"], "o1": o1, "client_o1": client_o1})
+        runner.merge_measurement(path, MODEL_KEY, GPU, "overhead", {  # save local O1 (information only) before the long phase
+            "o1_local": o1, "client_o1_local": client_o1})
         try:
             d = o2_o3_driver.remote({})
         except Exception:  # driver time is unknown: book the rest of the step's estimate (O1 part is already booked)
             guard.charge(GPU, plan.O3_BILLED_S - (plan.BOOT_S + 2), mult, enforce=False)
             guard.charge_usd(plan.DRIVER_S["o3"] * plan.driver_price_per_s() * mult)
             raise
-        guard.charge(GPU, 2 * plan.BOOT_S + d["o2_wall_s"] + d["o3_wall_s"] + 12, mult, enforce=False)  # two GPU containers
+        guard.charge(GPU, 2 * plan.BOOT_S + d["o1_modal_wall_s"] + d["o2_wall_s"] + d["o3_wall_s"] + 12, mult, enforce=False)
         guard.charge_usd(d["driver_s"] * plan.driver_price_per_s() * mult)  # the CPU load generator
+        std = d["o1_modal"]  # used everywhere O1 is used (abort rule, blocking clip, converter)
         runner.check_model_record(d["warm_meta"], MODEL_KEY)
         first = d["o3"]["first_meta"]
         if first is None:
@@ -631,8 +644,9 @@ def o3(budget_usd: float, noop_calls: int = specs.NOOP_CALLS, out_dir: str = "da
                         "payload_bytes": specs.PAYLOAD_BYTES["std"], "upload_mbit_s": o3d["upload_mbit_s"],
                         "client": d["client"]})
         runner.merge_measurement(path, MODEL_KEY, GPU, "overhead", {
-            "o1_median_ms": std["median_ms"], "o1_iqr_ms": std["iqr_ms"], "o1": o1, "o2": d["o2"], "o3": verdict,
-            "client_o1": client_o1, "client_o2_o3": d["client"]})
+            "o1_median_ms": std["median_ms"], "o1_iqr_ms": std["iqr_ms"], "o1_source": "modal cpu function",
+            "o1_modal": std, "o1_local": o1, "o2": d["o2"], "o3": verdict,
+            "client_o1_local": client_o1, "client_o1_modal": d["client"], "client_o2_o3": d["client"]})
         print(verdict)
     finally:
         _finish("o3", guard, out_dir)
