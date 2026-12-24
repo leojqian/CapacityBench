@@ -211,6 +211,35 @@ def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
         A.check_validation(failed)
 
 
+def item_wall_limit_s(it: P.Item, budget: float) -> float:
+    """Wall-clock limit for one child: the queue allowance (not billed) + the budget at the worst-case spend rate.
+
+    Rate = GPU price at the item's region multiplier + the CPU driver (at the narrow-region 1.75x when pinned)."""
+    rate = 0.0
+    if it.kind != "gap":
+        rate += P.price_per_s(it.gpu, it.region_mult)
+    if it.kind in ("o3", "validate", "gap"):
+        rate += P.driver_price_per_s() * (S.REGION_MULT_PINNED if (it.pin or it.region or it.kind == "gap") else 1.0)
+    queue = 2 * S.A100_SCHEDULE_TIMEOUT_S if it.kind == "sweep" else S.SCHEDULE_TIMEOUT_S
+    return queue + budget / rate
+
+
+def save_log(out_dir: Path | str, plan_name: str, it: P.Item, text: str) -> Path:
+    """Full stdout+stderr of a child, success or failure: <out_dir>/logs/<plan>-<kind>-<gpu>-<n>.log (never overwritten)."""
+    d = Path(out_dir) / "logs"
+    d.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while (d / f"{plan_name}-{it.kind}-{it.gpu}-{n}.log").exists():
+        n += 1
+    p = d / f"{plan_name}-{it.kind}-{it.gpu}-{n}.log"
+    p.write_text(text)
+    return p
+
+
+def _text(x) -> str:
+    return x.decode(errors="replace") if isinstance(x, bytes) else (x or "")
+
+
 def record_skip(out_dir: Path | str, it: P.Item, reason: str) -> None:
     path = Path(out_dir) / "skipped_steps.json"
     doc = json.loads(path.read_text()) if path.exists() else []
@@ -265,12 +294,16 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
                     continue
             c = item_command(it, item_budget(it, budget_usd, guard.remaining_usd()), profiles_path, out_dir, ledger)
             log(f"run {it.kind} {it.gpu} {it.model} (budget ${c['argv'][c['argv'].index('--budget-usd') + 1]})")
-            try:
-                res = run(c["argv"], env={**os.environ, **c["env"]}, capture_output=True, text=True, cwd=ROOT)
-            except BaseException:  # Ctrl-C etc.: the child's spend is unknown, book the item's budget (worst case)
-                guard.charge_usd(float(c["argv"][c["argv"].index("--budget-usd") + 1]))
+            budget_i = float(c["argv"][c["argv"].index("--budget-usd") + 1])
+            try:  # the wall limit includes queue time, so one step can never run (and bill) past its budget unnoticed
+                res = run(c["argv"], env={**os.environ, **c["env"]}, capture_output=True, text=True, cwd=ROOT,
+                          timeout=item_wall_limit_s(it, budget_i))
+            except BaseException as e:  # timeout, Ctrl-C etc.: the child's spend is unknown, book the item's budget (worst case)
+                guard.charge_usd(budget_i)
+                save_log(out_dir, plan.name, it, f"[{type(e).__name__}] {e}\n--- stdout\n{_text(getattr(e, 'stdout', None))}\n--- stderr\n{_text(getattr(e, 'stderr', None))}")
                 raise
             out = (res.stdout or "") + (res.stderr or "")
+            save_log(out_dir, plan.name, it, f"rc={res.returncode}\n--- stdout\n{res.stdout or ''}\n--- stderr\n{res.stderr or ''}")
             m = COST_RE.findall(out)
             reported = float(m[-1]) if m else it.cost_usd()  # unknown cost: book the estimate
             guard.charge_usd(reported)  # the entrypoint already priced GPU seconds, region multiplier and CPU drivers

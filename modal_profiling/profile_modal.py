@@ -78,6 +78,32 @@ def container_meta():
     }
 
 
+class ScheduleTimeout(RuntimeError):
+    pass
+
+
+def first_call(fn, *args, limit=None):
+    """First call to a GPU container. Modal does not bill queue time, so give up after the limit instead of waiting
+    for hours; nothing has run on the GPU then. The call thread is a daemon: the app stop cancels it."""
+    limit = limit or specs.SCHEDULE_TIMEOUT_S
+    box = {}
+
+    def run():
+        try:
+            box["r"] = fn(*args)
+        except BaseException as e:  # noqa: BLE001  re-raised below in the caller's thread
+            box["e"] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(limit)
+    if t.is_alive():
+        raise ScheduleTimeout(f"{specs.SCHEDULE_MSG}: no response from the container within {limit:.0f} s ({GPU} not scheduled?)")
+    if "e" in box:
+        raise box["e"]
+    return box["r"]
+
+
 def where_of(responses):
     """container_id and region of every response: the region rule (O1 vs O3 placement) needs them after the run."""
     return {"container_ids": sorted({r.get("container_id") or "?" for r in responses}),
@@ -368,6 +394,7 @@ class Fixed:
 
     @modal.enter()
     def load(self):
+        self.t_enter = time.time()  # container start: GPU billing starts here, queue time before it is not billed
         self.sc = Scorer()
         self.tokens, self.k = specs.SHAPES["rerank-std"]
         qs, ps = self.sc.texts(specs.VALIDATION_BATCH * self.k, self.tokens)
@@ -385,7 +412,7 @@ class Fixed:
         self.sc.handler(qs, ps, self.tokens)
         t1 = time.perf_counter()
         bid = time.perf_counter_ns()  # per-batch timestamps (inside the container), same shape as O3Score
-        return [{"x": x, "n": len(xs), "batch_id": bid, "start": t0, "end": t1, "cal_ms": self.cal,
+        return [{"x": x, "n": len(xs), "batch_id": bid, "start": t0, "end": t1, "cal_ms": self.cal, "t_enter": self.t_enter,
                  "fp_before": self.fp_before, "fp_after": self.fp_after, **self.sc.meta(), **container_meta()} for x in xs]
 
 
@@ -404,7 +431,8 @@ def o2_o3_driver(spec: dict) -> dict:
     # O1 from inside Modal: the co-located client the spec asks for (near-zero, stable WAN). This value drives the
     # converter and the O1 abort rule; the home client's O1 is stored for information only.
     o1c = O1Noop()
-    o1c.noop.remote(body)  # warm
+    first_call(o1c.noop.remote, body)  # warm; queue time ends here, GPU billing starts (a timeout raises ScheduleTimeout)
+    t_o1 = time.time()
     oh, rs = [], []
     for _ in range(specs.NOOP_CALLS):
         t1 = time.perf_counter()
@@ -416,10 +444,10 @@ def o2_o3_driver(spec: dict) -> dict:
     # second method, and a no-op through O3Score would add its 100 ms wait_ms); regions are recorded and compared.
     out["o1_modal"] = {"bytes": len(body), "median_ms": statistics.median(oh), "iqr_ms": q[2] - q[0], **where_of(rs),
                        "p90_ms": sorted(oh)[int(0.9 * (len(oh) - 1))], "samples_ms": [round(x, 3) for x in oh]}
-    out["o1_modal_wall_s"] = time.time() - t_all
+    out["o1_modal_wall_s"] = time.time() - t_o1
     # O2: b closed-loop threads firing together into the batched no-op; per-request overhead vs b
     o2c, o2 = O2Noop(), {}
-    o2_rs = [o2c.noop.remote(body)]  # warm: the cold start must not land inside the rounds
+    o2_rs = [first_call(o2c.noop.remote, body)]  # warm: the cold start must not land inside the rounds
     t = time.time()
     for b in specs.O2_BATCHES:
         per = []
@@ -441,7 +469,7 @@ def o2_o3_driver(spec: dict) -> dict:
     out["o2"], out["o2_wall_s"], out["o2_where"] = o2, time.time() - t, where_of(o2_rs)
     # O3: saturate one container with realistic request bodies; count only completions inside the window
     o3c = O3Score()
-    warm = o3c.score.remote(body)  # warm and wait: boot + image + model load must not land inside the 60 s window
+    warm = first_call(o3c.score.remote, body)  # warm and wait: boot + image + model load must not land inside the 60 s window
     out["warm_meta"] = {k: warm[k] for k in ("model_key", "hf_id", "revision")}
     out["warm_where"] = where_of([warm])
     results, lock = [], th.Lock()
@@ -467,9 +495,27 @@ def o2_o3_driver(spec: dict) -> dict:
     return out
 
 
+# One driver per region: the CPU driver must run where the GPU container actually landed (a decorator's region is
+# static). validation_driver keeps the --pin-overhead-region / unpinned behaviour; the two below serve pinned runs.
 @app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=1800, min_containers=0,
               secrets=SECRETS, **OH_REGION_KW)
 def validation_driver(spec: dict) -> dict:
+    return _validation_body(spec)
+
+
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=1800, min_containers=0,
+              secrets=SECRETS, region="us-east")
+def validation_driver_east(spec: dict) -> dict:
+    return _validation_body(spec)
+
+
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=1800, min_containers=0,
+              secrets=SECRETS, region="us-west")
+def validation_driver_west(spec: dict) -> dict:
+    return _validation_body(spec)
+
+
+def _validation_body(spec: dict) -> dict:
     """Tier 1: open-loop Poisson arrivals at 50% and 80% of capacity against the fixed GPU container."""
     import threading as th
     from concurrent.futures import ThreadPoolExecutor
@@ -479,7 +525,9 @@ def validation_driver(spec: dict) -> dict:
     t_all = time.time()  # includes the Fixed container's start-up and its host calibration
     median_table = {int(b): v for b, v in spec["table"].items()}  # median over sweep containers, blocking included
     fx = Fixed()
-    first = fx.score.remote(0)  # make sure the one container is up; also carries the model identity and its own timings
+    # The entrypoint already called it once (to learn its region), so the container is warm; a cold one would hit the
+    # same schedule limit here. The reply carries the model identity and the host's own timings.
+    first = first_call(fx.score.remote, 0)
     # Per-host validation: this container timed the table keys on its own GPU, so the simulation uses THIS host's table
     # (its handler time per B plus the blocking overhead). The median table is reported next to it, as host variance.
     table = V.host_table(first["cal_ms"], spec["blocking_ms"])
@@ -487,7 +535,7 @@ def validation_driver(spec: dict) -> dict:
     out, fx_rs = [], []
     # this client sits inside Modal, so measure its own no-op overhead instead of using the home client's O1
     o1c, body, oh, o1_rs = O1Noop(), "x" * specs.PAYLOAD_BYTES["std"], [], []
-    o1c.noop.remote(body)
+    first_call(o1c.noop.remote, body)
     for _ in range(specs.NOOP_CALLS // 2 + 100):  # 200 sequential calls
         t1 = time.perf_counter()
         r = o1c.noop.remote(body)
@@ -526,6 +574,7 @@ def validation_driver(spec: dict) -> dict:
     where = {"fixed": where_of([first] + fx_rs), "o1noop": where_of(o1_rs)}
     where["region_mismatch"] = where["fixed"]["regions"] != where["o1noop"]["regions"]  # flagged, not hidden
     return {"results": out, "where": where, "client": {"where": "modal cpu function", **container_meta()},
+            "fixed_up_s": time.time() - first["t_enter"],  # GPU container time from its own start (queue time excluded)
             "host": {"cal_ms": first["cal_ms"], "fp_before": first["fp_before"], "fp_after": first["fp_after"]},
             "overheads": {"o1_home_ms": spec["o1_home_ms"], "o1_driver_ms": o1_driver, "blocking_ms": spec["blocking_ms"],
                           "nonblocking_used_ms": nonblock},
@@ -648,10 +697,6 @@ def _plan():
     return plan, runner
 
 
-class ScheduleTimeout(RuntimeError):
-    pass
-
-
 def _spawn_sweep(spec):
     """Spawn one sweep container; give up if it does not report `started` within the queue limit (A100 rule)."""
     with modal.Dict.ephemeral() as started:
@@ -664,6 +709,15 @@ def _spawn_sweep(spec):
                 if "started" not in started and time.time() - t0 > specs.A100_SCHEDULE_TIMEOUT_S:
                     fc.cancel()
                     raise ScheduleTimeout(f"{GPU} not scheduled within {specs.A100_SCHEDULE_TIMEOUT_S // 60} min")
+
+
+def _schedule_failed(e) -> bool:
+    """A first call gave up waiting for a GPU: print the marker the runner reads (same path as the sweep rule)."""
+    if specs.SCHEDULE_MSG in str(e):
+        _, runner = _plan()
+        print(runner.SCHEDULE_MARKER)
+        return True
+    return False
 
 
 def _finish(kind, guard, out_dir):
@@ -725,7 +779,7 @@ def cold(budget_usd: float, samples: int = 5, session: int = 1, out_dir: str = "
         for i in range(samples):
             time.sleep(specs.COLD_WAIT_S)  # let the previous container (scaledown_window=2) die
             t0 = time.time()
-            r = Cold().first.remote()
+            r = first_call(Cold().first.remote)  # schedule limit; queue time is not booked (the sample cost is fixed)
             t_ret = time.time()
             guard.charge(GPU, plan.COLD_SAMPLE_BILLED_S, enforce=False)
             runner.check_model_record(r, MODEL_KEY)
@@ -765,8 +819,9 @@ def o3(budget_usd: float, noop_calls: int = specs.NOOP_CALLS, out_dir: str = "da
     path = runner.measurement_path(MODEL_KEY, out_dir)
     try:
         o1c = O1Noop()
-        t_o1 = time.time()
-        for _ in range(specs.NOOP_WARMUP):  # warm up the container and the client path
+        first_call(o1c.noop.remote, "x")  # queue time (not billed) ends with this call; a timeout books nothing
+        t_o1 = time.time()  # GPU billing clock: the container is up
+        for _ in range(specs.NOOP_WARMUP - 1):  # warm up the container and the client path
             o1c.noop.remote("x")
         o1 = {}
         for name, nbytes in specs.PAYLOAD_BYTES.items():
@@ -782,9 +837,14 @@ def o3(budget_usd: float, noop_calls: int = specs.NOOP_CALLS, out_dir: str = "da
         client_o1 = {"where": "local machine (modal run client)", "pinned_region": False}
         runner.merge_measurement(path, MODEL_KEY, GPU, "overhead", {  # save local O1 (information only) before the long phase
             "o1_local": o1, "client_o1_local": client_o1})
+        t_drv = time.time()
         try:
             d = o2_o3_driver.remote({})
-        except Exception:  # driver time is unknown: book the rest of the step's estimate (O1 part is already booked)
+        except Exception as e:
+            if _schedule_failed(e):  # nothing ran on a GPU: book only the CPU driver time actually used
+                guard.charge_usd((time.time() - t_drv) * plan.driver_price_per_s() * mult)
+                raise
+            # driver time is unknown: book the rest of the step's estimate (O1 part is already booked)
             guard.charge(GPU, plan.O3_BILLED_S - (plan.BOOT_S + 2), mult, enforce=False)
             guard.charge_usd(plan.DRIVER_S["o3"] * plan.driver_price_per_s() * mult)
             raise
@@ -839,18 +899,40 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
         blk = float(raw.get("overhead_blocking_ms", 0.0))
         spec = {"table": raw["latency_ms"], "blocking_ms": blk, "o1_home_ms": blk + float(raw.get("overhead_nonblocking_ms", 0.0)),
                 "seed": seed}
+        # Bring the GPU container up first (schedule limit; queue time is not billed) to learn where it landed, then run
+        # the CPU driver in that same region. The container stays warm (scaledown 300 s) and the driver reuses it.
+        fx = Fixed()
         try:
-            d = validation_driver.remote(spec)
-        except Exception:  # driver time is unknown: book the whole step's estimate
-            guard.charge(GPU, plan.VALIDATE_BILLED_S, mult, enforce=False)
-            guard.charge_usd(plan.DRIVER_S["validate"] * plan.driver_price_per_s() * mult)
+            probe = first_call(fx.score.remote, 0)
+        except ScheduleTimeout as e:
+            _schedule_failed(e)
+            raise  # nothing ran: nothing booked
+        gpu_region = probe.get("region")
+        drivers = {"us-east": (validation_driver_east, "us-east"), "us-west": (validation_driver_west, "us-west")}
+        driver, driver_cfg = drivers.get(gpu_region, (validation_driver, OH_REGION)) if OH_REGION else (validation_driver, "")
+        drv_mult = specs.region_mult(driver_cfg)
+        t_drv = time.time()
+        try:
+            d = driver.remote(spec)
+        except Exception as e:
+            if _schedule_failed(e):  # the driver's own first calls timed out: GPU is up (booked from its start), nothing else ran
+                guard.charge(GPU, time.time() - probe["t_enter"] + plan.BOOT_S, mult, enforce=False)
+                guard.charge_usd((time.time() - t_drv) * plan.driver_price_per_s() * drv_mult)
+                raise
+            guard.charge(GPU, plan.VALIDATE_BILLED_S, mult, enforce=False)  # driver time unknown: book the whole step's estimate
+            guard.charge_usd(plan.DRIVER_S["validate"] * plan.driver_price_per_s() * drv_mult)
             raise
-        guard.charge(GPU, d["driver_s"] + plan.BOOT_S + 20, mult, enforce=False)  # Fixed (whole driver run) + O1Noop containers
-        guard.charge_usd(d["driver_s"] * plan.driver_price_per_s() * mult)
+        # Fixed from its own start (queue time excluded) + boot allowance, O1Noop boot + calls, the CPU driver at its region
+        guard.charge(GPU, d["fixed_up_s"] + plan.BOOT_S + plan.BOOT_S + 20, mult, enforce=False)
+        guard.charge_usd(d["driver_s"] * plan.driver_price_per_s() * drv_mult)
+        d["region"] = {"gpu_region": gpu_region, "driver_region": d["client"].get("region"), "driver_config": driver_cfg or None,
+                       "pinned_region": OH_REGION or None}
+        d["region"]["gpu_driver_mismatch"] = d["region"]["gpu_region"] != d["region"]["driver_region"]
+        d["where"]["region_mismatch"] = d["where"]["region_mismatch"] or d["region"]["gpu_driver_mismatch"]
         runner.check_model_record(d["model"], MODEL_KEY)
         runner.merge_measurement(runner.measurement_path(MODEL_KEY, out_dir), MODEL_KEY, GPU, "validation",
                                  [{**r, "client": d["client"], "overheads": d["overheads"], "where": d["where"],
-                                  "host": d["host"], "region_mismatch": d["where"]["region_mismatch"],
+                                  "host": d["host"], "region_mismatch": d["where"]["region_mismatch"], "regions": d["region"],
                                   "pinned_region": OH_REGION or None}
                                  for r in d["results"]])
         print(d["results"])

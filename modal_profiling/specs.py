@@ -136,6 +136,8 @@ GAP_CLIENT_LIMIT_RATIO = 0.9  # achieved rps below this share of container capac
 REGION_EXP_DIR = "region_exp"
 VALIDATION_LOADS, VALIDATION_S, VALIDATION_BATCH, VALIDATION_WAIT_MS = (0.5, 0.8), 120, 16, 10
 A100_SCHEDULE_TIMEOUT_S = 15 * 60  # queue time before the container reports "started"
+SCHEDULE_TIMEOUT_S = 600  # first call to any GPU container (O1Noop warm-up, O2/O3 server, Fixed, Cold): queue + boot limit
+SCHEDULE_MSG = "CB_SCHEDULE_TIMEOUT"  # in the exception text and printed as CB_SCHEDULE_TIMEOUT=1 for the runner
 
 
 def fit_text(count_tokens, tokens: int, word: str = "capacity", slack: int = 16, tol: int = 32) -> str:

@@ -157,3 +157,15 @@ python -m modal_profiling.run_plan --region-exp --budget-usd 1             # aft
 - Validation abort checks look at the latest run's entries only; earlier runs stay in the file as evidence.
 
 Round 7 changes to the region experiment: the probe handler sleeps 150 ms (`GAP_HANDLER_MS`) so one driver can saturate a co-located class; each cell stores `capacity_rps` = batch / (handler + gap), `achieved_over_capacity` and `client_limited` (not saturated, or below 90% of capacity). The gap classes use `cpu=2`. `--region-exp` writes to `data/measured/region_exp/` (seeded with a copy of the baseline measurement files) and builds its own `region_exp/profiles_measured.json`; the tracked baseline `bge-reranker-v2-m3.json` and `data/v2/profiles_measured.json` are not touched. The spend ledger stays the shared `data/measured/spend_ledger.json` (passed to the entrypoints as `CB_LEDGER`).
+
+### Round H: schedule limits, billing clocks, wall limits, logs, validate-only
+
+- **Schedule limit (600 s)** on the first call to every GPU container (O1Noop warm-up, O2 and O3 servers, Fixed, Cold) via `first_call`, with the same `CB_SCHEDULE_TIMEOUT=1` marker as the sweep rule. A timeout books only the CPU driver time actually used.
+- **Queue time is not billed:** GPU clocks start when the first call returns (o3) or from the container's own start (`Fixed.t_enter`, validate). `BOOT_S` allowances stay.
+- **Wall limit per step** (`runner.item_wall_limit_s`): queue allowance + step budget at the worst-case rate; a child that exceeds it is killed and the step budget is booked (worst case).
+- **Logs:** every child's stdout+stderr goes to `<out_dir>/logs/<plan>-<kind>-<gpu>-<n>.log`.
+- **`--validate-only GPU`:** one validate step (GPU classes in the broad region `us`, 1.15x). The entrypoint first calls the GPU container to learn its region, then runs the CPU driver in that region (`validation_driver_east` / `_west`, otherwise the pinned default); `gpu_region`, `driver_region` and `gpu_driver_mismatch` are recorded. Writes to `data/measured/region_exp/`, shared ledger.
+
+```
+python -m modal_profiling.run_plan --validate-only T4 --budget-usd 0.5 --dry-run
+```

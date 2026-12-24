@@ -102,6 +102,7 @@ class Item:
     dense: bool = False
     region: str = ""  # "" = default region; "us-east" = pinned control (everything pinned, 1.75x)
     pin: str = ""  # --pin-overhead-region: pins only the O1/O2/O3/validation classes and the CPU drivers
+    driver_mult: float = 0.0  # 0 = the driver is priced like the GPU classes; else its (worst-case) regional multiplier
 
     @property
     def region_mult(self) -> float:
@@ -123,7 +124,8 @@ class Item:
     def cost_usd(self) -> float:
         if self.kind == "gap":
             return gap_cost_usd()
-        return self.seconds() * price_per_s(self.gpu, self.region_mult) + DRIVER_S.get(self.kind, 0.0) * driver_price_per_s() * self.region_mult
+        return (self.seconds() * price_per_s(self.gpu, self.region_mult)
+                + DRIVER_S.get(self.kind, 0.0) * driver_price_per_s() * (self.driver_mult or self.region_mult))
 
 
 @dataclass
@@ -205,6 +207,12 @@ def region_exp_plan(region: str = "us-east") -> Plan:
     return Plan("region-exp", [Item("gap", "CPU", "none"),
                                Item("o3", "T4", S.PRIMARY_MODEL, pin=region),
                                Item("validate", "T4", S.PRIMARY_MODEL, pin=region)])
+
+
+def validate_only_plan(gpu: str, region: str = "us") -> Plan:
+    """One tier-1 validation on `gpu`: GPU classes in the broad region (1.15x); the CPU driver runs where the GPU landed
+    (priced at the narrow 1.75x, its worst case)."""
+    return Plan(f"validate-only-{gpu}", [Item("validate", gpu, S.PRIMARY_MODEL, pin=region, driver_mult=S.REGION_MULT_PINNED)])
 
 
 class BudgetExceeded(RuntimeError):

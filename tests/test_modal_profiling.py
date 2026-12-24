@@ -532,7 +532,8 @@ def test_modal_code_follows_protocol_settings():
     assert "max_containers=1" in src and S.O3_THREADS == 128 and S.O3_BATCH == 32 and S.O3_DURATION_S == 60
     assert "cpu=CPU, memory=MEMORY" in src and (S.CPU_CORES, S.MEMORY_MIB) == (2, 8192)
     # sweep/cold/O-classes take the region only via **REGION_KW / **OH_REGION_KW; the gap probe hard-codes its own
-    assert "region" not in {k.arg for n, d in _modal_decorator_calls(src) if not n.lower().startswith("gap") for k in d.keywords}
+    assert "region" not in {k.arg for n, d in _modal_decorator_calls(src)
+                            if not n.lower().startswith("gap") and not n.endswith(("_east", "_west")) for k in d.keywords}
     assert 'os.environ.get("CB_REGION")' in src and src.count("**REGION_KW") >= 2 and src.count("**OH_REGION_KW") >= 2
     assert 'attn_implementation="sdpa"' in src and "torch.compile" not in src.replace("no torch.compile", "")
     assert "def micro_batch" in src and "POINT_CAP_S" in src and "torch.float16" in src
@@ -766,14 +767,14 @@ def test_n1_load_generators_run_in_a_modal_cpu_function():
             for d in n.decorator_list:
                 if isinstance(d, ast.Call) and _is_deco(d, "function"):
                     funcs[n.name] = {k.arg for k in d.keywords}
-    assert set(funcs) == {"o2_o3_driver", "validation_driver", "gap_driver"}
+    assert set(funcs) == {"o2_o3_driver", "validation_driver", "validation_driver_east", "validation_driver_west", "gap_driver"}
     for kws in funcs.values():
         assert {"timeout", "min_containers", "cpu", "memory"} <= kws and "gpu" not in kws
-    assert "O3Score()" in SRC[SRC.index("def o2_o3_driver"):SRC.index("def validation_driver")]  # same-app Cls reference
-    assert "Fixed()" in SRC[SRC.index("def validation_driver"):SRC.index("class ScheduleTimeout")]
+    assert "O3Score()" in SRC[SRC.index("def o2_o3_driver"):SRC.index("def _validation_body")]  # same-app Cls reference
+    assert "Fixed()" in SRC[SRC.index("def _validation_body"):SRC.index("def _plan()")]
     # the local entrypoints no longer generate O2/O3/validation load themselves
     ent = SRC[SRC.index("def o3("):]
-    assert "o2_o3_driver.remote" in ent and "validation_driver.remote" in ent
+    assert "o2_o3_driver.remote" in ent and "driver.remote(spec)" in ent
     assert "threading.Thread" not in ent and "ThreadPoolExecutor" not in ent
     assert "upload_mbit_s" in SRC  # printed so an unsaturated run can be explained
 
@@ -790,7 +791,7 @@ def test_n1_cpu_function_cost_is_booked_and_in_the_estimate():
 
 def test_n1_client_location_is_recorded():
     assert "client_o1" in SRC and "local machine" in SRC and '"client_o2_o3"' in SRC
-    assert "**where" in SRC[SRC.index("def o2_o3_driver"):SRC.index("def validation_driver")]
+    assert "**where" in SRC[SRC.index("def o2_o3_driver"):SRC.index("def _validation_body")]
 
 
 def test_noop_classes_scale_down_in_2_s_and_o3_booking_counts_three_boots():
@@ -813,14 +814,14 @@ def test_o3_and_validation_records_are_model_checked():
 
 # ------------------------------------------------------------------ round 3
 def test_n2_o3_and_o2_are_warmed_before_the_window_and_checked():
-    drv = SRC[SRC.index("def o2_o3_driver"):SRC.index("def validation_driver")]
-    assert drv.index("o3c.score.remote(body)  # warm") < drv.index("t_start = time.time()")
-    assert drv.index("o2_rs = [o2c.noop.remote(body)]  # warm") < drv.index("for b in specs.O2_BATCHES")
+    drv = SRC[SRC.index("def o2_o3_driver"):SRC.index("def _validation_body")]
+    assert drv.index("first_call(o3c.score.remote, body)  # warm") < drv.index("t_start = time.time()")
+    assert drv.index("o2_rs = [first_call(o2c.noop.remote, body)]  # warm") < drv.index("for b in specs.O2_BATCHES")
     assert "warm_meta" in drv and "check_model_record(d[\"warm_meta\"]" in SRC
 
 
 def test_n3_validation_simulates_with_the_drivers_own_overhead():
-    drv = SRC[SRC.index("def validation_driver"):SRC.index("class ScheduleTimeout")]
+    drv = SRC[SRC.index("def _validation_body"):SRC.index("def _plan()")]
     assert "O1Noop()" in drv and "o1_driver" in drv
     assert 'nonblock = max(0.0, o1_driver - spec["blocking_ms"])' in drv
     assert '"o1_home_ms"' in drv and '"o1_driver_ms"' in drv and '"nonblocking_used_ms"' in drv  # both recorded
@@ -829,7 +830,7 @@ def test_n3_validation_simulates_with_the_drivers_own_overhead():
 
 def test_s1_driver_failure_books_the_steps_estimate():
     o3_src = SRC[SRC.index("def o3("):SRC.index("def validate(")]
-    assert "except Exception:" in o3_src and "plan.O3_BILLED_S" in o3_src and "plan.DRIVER_S[\"o3\"]" in o3_src
+    assert "except Exception as e:" in o3_src and "plan.O3_BILLED_S" in o3_src and "plan.DRIVER_S[\"o3\"]" in o3_src
     val_src = SRC[SRC.index("def validate("):]
     assert "plan.VALIDATE_BILLED_S" in val_src and "plan.DRIVER_S[\"validate\"]" in val_src
 
@@ -864,7 +865,7 @@ def _write_measured(tmp_path, gpu="T4", overhead=None, n_containers=0, n_cold=0,
 
 
 def test_o1_for_converter_and_abort_rule_is_the_in_modal_one():
-    drv = SRC[SRC.index("def o2_o3_driver"):SRC.index("def validation_driver")]
+    drv = SRC[SRC.index("def o2_o3_driver"):SRC.index("def _validation_body")]
     assert "o1_modal" in drv and "O1Noop()" in drv and "specs.NOOP_CALLS" in drv
     ent = SRC[SRC.index("def o3("):SRC.index("def validate(")]
     assert 'std = d["o1_modal"]' in ent and '"o1_source": "modal cpu function"' in ent
@@ -973,7 +974,7 @@ def test_p2_blocking_unclipped_and_nonblocking_is_the_remainder():
 
 def test_p2_regions_and_containers_recorded_and_mismatch_flagged():
     assert "def where_of" in SRC and '"region_mismatch"' in SRC
-    drv = SRC[SRC.index("def o2_o3_driver"):SRC.index("def validation_driver")]
+    drv = SRC[SRC.index("def o2_o3_driver"):SRC.index("def _validation_body")]
     for k in ("o1_modal", "o2_where", "warm_where", '"where"'):
         assert k in drv
     assert "container_meta()" in SRC[SRC.index("class Fixed"):SRC.index("def where_of") if SRC.index("def where_of") > SRC.index("class Fixed") else None]
@@ -1110,7 +1111,7 @@ def test_per_host_validation_uses_the_validation_containers_own_timings():
     fx = SRC[SRC.index("class Fixed"):SRC.index("def o2_o3_driver") if SRC.index("def o2_o3_driver") > SRC.index("class Fixed") else None]
     assert "calibrate(self.sc" in fx and "@modal.enter" in fx  # timed on the serving GPU at container start
     assert '"start": t0, "end": t1' in fx and '"batch_id": bid' in fx and '"cal_ms": self.cal' in fx  # per-batch timestamps
-    drv = SRC[SRC.index("def validation_driver"):SRC.index("class ScheduleTimeout")]
+    drv = SRC[SRC.index("def _validation_body"):SRC.index("def _plan()")]
     assert 'V.host_table(first["cal_ms"]' in drv and "V.capacity_rps(table" in drv
     assert "median_table" in drv and '"median_table": V.compare(sim_median' in drv and '"batches"' in drv
     # a slow host judged against the median table misses; against its own table it matches
@@ -1125,7 +1126,7 @@ def test_per_host_validation_uses_the_validation_containers_own_timings():
 def test_validate_entrypoint_books_the_region_multiplier():
     ent = SRC[SRC.index("def validate("):SRC.index("def gap(")]
     assert "mult = specs.region_mult(OH_REGION)" in ent
-    assert ent.count("mult") >= 5 and "* mult" in ent
+    assert ent.count("mult") >= 5 and "drv_mult" in ent and ", mult, enforce=False)" in ent
     assert P.VALIDATE_BILLED_S > 2 * P.BOOT_S + S.CAL_BILLED_S
 
 
@@ -1182,3 +1183,113 @@ def test_g2_region_exp_has_its_own_out_dir_and_profiles_and_shares_the_ledger(tm
 
 def test_entrypoints_read_the_ledger_from_cb_ledger():
     assert SRC.count('os.environ.get("CB_LEDGER")') == SRC.count("BudgetGuard(budget_usd")
+
+
+# ------------------------------------------------------------------ round H: schedule limits, billing clocks, wall limits, logs, validate-only
+def test_h1_first_call_gives_up_after_the_schedule_limit(monkeypatch):
+    stubmod = types.ModuleType("modal")
+    ident = lambda *a, **k: (lambda f: f)  # noqa: E731
+    stubmod.App = lambda name: types.SimpleNamespace(cls=ident, function=ident, local_entrypoint=ident)
+    stubmod.Image = types.SimpleNamespace(debian_slim=lambda **k: types.SimpleNamespace(
+        pip_install=lambda *a: types.SimpleNamespace(add_local_python_source=lambda *a, **k: types.SimpleNamespace(
+            run_function=lambda *a, **k: "image"))))
+    stubmod.Secret = types.SimpleNamespace(from_dict=lambda d: d)
+    stubmod.method = stubmod.enter = ident
+    stubmod.batched = lambda **k: (lambda f: f)
+    monkeypatch.setitem(sys.modules, "modal", stubmod)
+    monkeypatch.syspath_prepend(str(ROOT / "modal_profiling"))
+    sys.modules.pop("profile_modal", None)
+    import importlib
+    import time as _t
+
+    pm = importlib.import_module("profile_modal")
+    assert pm.first_call(lambda a: a + 1, 1) == 2
+    with pytest.raises(pm.ScheduleTimeout, match=S.SCHEDULE_MSG):
+        pm.first_call(lambda: _t.sleep(5), limit=0.05)  # queued for ever: gives up, the daemon thread does not block exit
+    with pytest.raises(KeyError):
+        pm.first_call(lambda: {}["x"])  # other errors pass through unchanged
+    assert S.SCHEDULE_TIMEOUT_S == 600
+    sys.modules.pop("profile_modal", None)
+
+
+def test_h1_every_first_gpu_call_has_the_schedule_limit_and_timeouts_book_no_gpu_time():
+    drv = SRC[SRC.index("def o2_o3_driver"):SRC.index("def _validation_body")]
+    assert drv.count("first_call(") >= 3 and "o1c.noop.remote(body)  # warm" not in drv
+    body = SRC[SRC.index("def _validation_body"):SRC.index("def _plan()")]
+    assert body.count("first_call(") >= 2  # Fixed and the driver's own O1Noop
+    cold_src = SRC[SRC.index("def cold("):SRC.index("def _iqr")]
+    assert "first_call(Cold().first.remote)" in cold_src
+    o3_src = SRC[SRC.index("def o3("):SRC.index("def validate(")]
+    assert o3_src.index("first_call(o1c.noop.remote") < o3_src.index("t_o1 = time.time()")  # H2: clock after the first call
+    sched = o3_src[o3_src.index("if _schedule_failed(e)"):o3_src.index("raise", o3_src.index("if _schedule_failed(e)"))]
+    assert "charge_usd" in sched and "guard.charge(GPU" not in sched  # driver time only
+    val = SRC[SRC.index("def validate("):SRC.index("def gap(")]
+    assert "_schedule_failed(e)" in val and 'd["fixed_up_s"]' in val
+    assert "def _schedule_failed" in SRC and "runner.SCHEDULE_MARKER" in SRC
+
+
+def test_h2_billing_clocks_start_after_the_first_successful_call():
+    drv = SRC[SRC.index("def o2_o3_driver"):SRC.index("def _validation_body")]
+    assert drv.index("first_call(o1c.noop.remote, body)") < drv.index("t_o1 = time.time()") < drv.index('out["o1_modal_wall_s"] = time.time() - t_o1')
+    assert "self.t_enter = time.time()" in SRC[SRC.index("class Fixed"):SRC.index("def o2_o3_driver")]
+    assert '"fixed_up_s": time.time() - first["t_enter"]' in SRC
+
+
+def test_h3_wall_limit_is_queue_allowance_plus_budget_at_worst_case_rate():
+    it = P.Item("validate", "T4", S.PRIMARY_MODEL, pin="us", driver_mult=1.75)
+    rate = P.price_per_s("T4", 1.15) + P.driver_price_per_s() * 1.75
+    assert runner.item_wall_limit_s(it, 0.3) == pytest.approx(S.SCHEDULE_TIMEOUT_S + 0.3 / rate)
+    sw = P.Item("sweep", "T4", S.PRIMARY_MODEL, 1)
+    assert runner.item_wall_limit_s(sw, 1.0) == pytest.approx(2 * S.A100_SCHEDULE_TIMEOUT_S + 1.0 / P.price_per_s("T4"))
+    assert runner.item_wall_limit_s(P.Item("gap", "CPU", "none"), 0.2) > S.SCHEDULE_TIMEOUT_S
+
+
+def test_h3_run_plan_passes_the_wall_limit_and_books_the_budget_when_it_fires(tmp_path):
+    seen = {}
+
+    def run(argv, **kw):
+        if argv[0] == "modal" and argv[1] == "run":
+            seen["timeout"] = kw.get("timeout")
+            raise subprocess.TimeoutExpired(argv, kw["timeout"], output=b"queued...", stderr=b"waiting to be scheduled")
+        return _Done("td") if argv[0] == "bash" else _Done("[]")
+
+    plan = P.validate_only_plan("T4")
+    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(_meas({"o1_median_ms": 90.0, "o1_iqr_ms": 5.0, "o3": {
+        "verdict": "blocks", "blocking_ms": 90.0}})))
+    with pytest.raises(subprocess.TimeoutExpired):
+        runner.run_plan(plan, 0.5, run=run, log=lambda *_: None, out_dir=tmp_path, ledger=tmp_path / "led.json")
+    budget = runner.item_budget(plan.items[0], 0.5, 0.5)
+    assert seen["timeout"] == pytest.approx(runner.item_wall_limit_s(plan.items[0], budget), rel=1e-3)
+    assert runner.ledger_session_total(plan.name, tmp_path / "led.json") == pytest.approx(budget, abs=1e-3)  # worst case booked
+    logs = list((tmp_path / "logs").glob("validate-only-T4-validate-T4-*.log"))
+    assert len(logs) == 1 and "waiting to be scheduled" in logs[0].read_text() and "TimeoutExpired" in logs[0].read_text()
+
+
+def test_h4_logs_are_saved_on_success_and_failure_and_never_overwritten(tmp_path):
+    plan = P.Plan("p", [P.Item("cold", "T4", S.PRIMARY_MODEL, 1)])
+    runner.run_plan(plan, 1.0, run=_fake("0.01"), log=lambda *_: None, out_dir=tmp_path)
+    with pytest.raises(RuntimeError):
+        runner.run_plan(plan, 1.0, run=_fake("0.01", modal_rc=1, modal_err="boom"), log=lambda *_: None, out_dir=tmp_path)
+    logs = sorted((tmp_path / "logs").glob("p-cold-T4-*.log"))
+    assert [p.name for p in logs] == ["p-cold-T4-1.log", "p-cold-T4-2.log"]
+    assert "CB_COST_USD=0.01" in logs[0].read_text() and "boom" in logs[1].read_text() and "rc=1" in logs[1].read_text()
+
+
+def test_h5_validate_only_plan_dry_run_and_region_bound_drivers(capsys):
+    from modal_profiling import run_plan
+
+    plan = P.validate_only_plan("T4")
+    it = plan.items[0]
+    assert plan.name == "validate-only-T4" and [i.kind for i in plan.items] == ["validate"] and (it.gpu, it.pin) == ("T4", "us")
+    assert it.region_mult == 1.15 and it.driver_mult == 1.75 and 0.1 < plan.cost_usd() < 0.5
+    assert run_plan.main(["--validate-only", "T4", "--budget-usd", "0.5", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "plan validate-only-T4" in out and "::validate" in out and "CB_OVERHEAD_REGION=us " in out
+    assert "region_exp" in out and "CB_LEDGER=" in out and "data/v2/profiles_measured.json" not in out
+    # the driver follows the GPU container's region; the GPU classes stay in the broad region
+    assert 'region="us-east")\ndef validation_driver_east' in SRC and 'region="us-west")\ndef validation_driver_west' in SRC
+    val = SRC[SRC.index("def validate("):SRC.index("def gap(")]
+    assert 'probe.get("region")' in val and "validation_driver_east" in val and "validation_driver_west" in val
+    for k in ('"gpu_region"', '"driver_region"', '"gpu_driver_mismatch"', '"regions": d["region"]'):
+        assert k in val
+    assert "first_call(fx.score.remote, 0)" in val.replace("probe = ", "")
