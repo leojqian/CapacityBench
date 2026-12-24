@@ -1,0 +1,505 @@
+{
+ "_meta": {
+  "built": "2026-12-23",
+  "price_formula": "GPU list + 2 cores x 0.0000131 + 8 GiB x 0.00000222 per second",
+  "fold_overhead_mode": "auto",
+  "sensitivity_note": "'sensitivity' holds p90 and slowest-container tables (overhead added as in the main table); not graded data",
+  "source_dir": "data/measured"
+ },
+ "rerank-std": {
+  "provenance": {
+   "model": "bge-reranker-v2-m3",
+   "hf_id": "BAAI/bge-reranker-v2-m3",
+   "revision": "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e",
+   "date": "2026-12-23",
+   "tokens_per_pair": 256,
+   "k_per_request": 20,
+   "dtype": "float16",
+   "software": {
+    "torch": "2.6.0",
+    "transformers": "4.51.3",
+    "huggingface_hub": "0.30.2",
+    "numpy": "2.2.4"
+   },
+   "resources": {
+    "cpu": 2,
+    "memory_mib": 8192
+   },
+   "rule": "batch of B requests = B*k pairs per forward; median across containers; PAV monotone; linear in pairs"
+  },
+  "gpus": {
+   "T4": {
+    "name": "T4",
+    "price_per_s": 0.00019396,
+    "cold_start_ms": 15446,
+    "max_batch": 32,
+    "overhead_blocking_ms": 129.0773049999956,
+    "overhead_nonblocking_ms": 0.0,
+    "latency_ms": {
+     "1": 286.585,
+     "2": 446.599,
+     "4": 788.101,
+     "8": 1453.847,
+     "16": 2761.593,
+     "32": 5412.579
+    },
+    "provenance": {
+     "measured": true,
+     "overhead_mode": "auto",
+     "overhead_folded": true,
+     "overhead_reason": "O3 blocks: measured blocking part",
+     "overhead_ms": 86.62403449998735,
+     "blocking_exceeds_o1": true,
+     "region_mismatch": false,
+     "overhead_blocking_ms": 129.0773049999956,
+     "overhead_nonblocking_ms": 0.0,
+     "n_containers": 2,
+     "aborted_containers": [
+      "ta-01MAJNV1HQHQS5G7HR5DNKVRGR"
+     ],
+     "container_ids": [
+      "ta-01MAJNV1HQHQS5G7HR5DNKVRGR",
+      "ta-01MAJS0PEV39KSC08AW349813R"
+     ],
+     "gpu_names": [
+      "Tesla T4"
+     ],
+     "regions": [
+      "ap-southeast",
+      "eu-west"
+     ],
+     "max_pairs_measured": 1600,
+     "per_item_latency_non_increasing": true,
+     "outlier_containers": [],
+     "interp_error": null,
+     "o3": {
+      "verdict": "blocks",
+      "blocking_ms": 129.0773049999956,
+      "nonblocking_ms": 0.0,
+      "gaps": {
+       "full_frac": 1.0,
+       "median_gap_ms": 129.0773049999956,
+       "n_gaps": 151,
+       "blocking_ms": 129.0773049999956
+      },
+      "throughput_rps": 88.43636363636364,
+      "pred_overlap_rps": 138.2443665312623,
+      "pred_block_rps": 100.59786426742018,
+      "handler_ms": 231.47417000000203,
+      "overhead_ms": 86.62403449998735,
+      "threads": 128,
+      "window_s": 55.0,
+      "requests": 4864,
+      "full_batches": 152,
+      "k": 1,
+      "tokens": 256,
+      "payload_bytes": 40000,
+      "upload_mbit_s": 28.299636363636363,
+      "client": {
+       "where": "modal cpu function",
+       "container_id": "ta-01MAJWHRG9YA6ZHBSWYV02R1PR",
+       "region": "us-east",
+       "cloud": "CLOUD_PROVIDER_AZURE",
+       "cpu": 4
+      },
+      "pinned_region": "us",
+      "where": {
+       "o1": [
+        "us-west"
+       ],
+       "o2": [
+        "us-west"
+       ],
+       "o3": [
+        "us-west"
+       ],
+       "o3_container_ids": [
+        "ta-01MAJWRKXYW74K9N1QHCFY0YVR"
+       ]
+      },
+      "region_mismatch": false
+     }
+    }
+   },
+   "A100-40GB": {
+    "name": "A100-40GB",
+    "price_per_s": 0.00065196,
+    "cold_start_ms": 10686,
+    "max_batch": 32,
+    "overhead_blocking_ms": 132.17329600000483,
+    "overhead_nonblocking_ms": 0.0,
+    "latency_ms": {
+     "1": 156.124,
+     "2": 177.386,
+     "4": 218.481,
+     "8": 303.086,
+     "16": 477.804,
+     "32": 808.859
+    },
+    "provenance": {
+     "measured": true,
+     "overhead_mode": "auto",
+     "overhead_folded": true,
+     "overhead_reason": "O3 blocks: measured blocking part",
+     "overhead_ms": 18.416827499983413,
+     "blocking_exceeds_o1": true,
+     "region_mismatch": true,
+     "overhead_blocking_ms": 132.17329600000483,
+     "overhead_nonblocking_ms": 0.0,
+     "n_containers": 2,
+     "aborted_containers": [],
+     "container_ids": [
+      "ta-01MAJX5BTT32KSRTM2VCFACZDR",
+      "ta-01MAK02Q0242H4SXHAW6KSS67R"
+     ],
+     "gpu_names": [
+      "NVIDIA A100-SXM4-40GB"
+     ],
+     "regions": [
+      "us-west"
+     ],
+     "max_pairs_measured": 1600,
+     "per_item_latency_non_increasing": true,
+     "outlier_containers": [],
+     "interp_error": {
+      "max_rel_error": 0.054372701708302114,
+      "at_batch": 3,
+      "container_id": "ta-01MAJX5BTT32KSRTM2VCFACZDR"
+     },
+     "o3": {
+      "verdict": "blocks",
+      "blocking_ms": 132.17329600000483,
+      "nonblocking_ms": 0.0,
+      "gaps": {
+       "full_frac": 1.0,
+       "median_gap_ms": 132.17329600000483,
+       "n_gaps": 309,
+       "blocking_ms": 132.17329600000483
+      },
+      "throughput_rps": 180.3272727272727,
+      "pred_overlap_rps": 722.3260578470905,
+      "pred_block_rps": 510.2191270772392,
+      "handler_ms": 44.301322999999115,
+      "overhead_ms": 18.416827499983413,
+      "threads": 128,
+      "window_s": 55.0,
+      "requests": 9918,
+      "full_batches": 310,
+      "k": 1,
+      "tokens": 256,
+      "payload_bytes": 40000,
+      "upload_mbit_s": 57.704727272727276,
+      "client": {
+       "where": "modal cpu function",
+       "container_id": "ta-01MAJWZXY7CA1679KNJGB4HEKR",
+       "region": "us-east",
+       "cloud": "CLOUD_PROVIDER_AZURE",
+       "cpu": 4
+      },
+      "pinned_region": "us",
+      "where": {
+       "o1": [
+        "us-east"
+       ],
+       "o2": [
+        "us-east"
+       ],
+       "o3": [
+        "us-west"
+       ],
+       "o3_container_ids": [
+        "ta-01MAJX2VZPBZ0JPMDG90APAVNR"
+       ]
+      },
+      "region_mismatch": true
+     }
+    }
+   }
+  },
+  "sensitivity": {
+   "T4": {
+    "p90": {
+     "1": 288.26,
+     "2": 448.405,
+     "4": 791.165,
+     "8": 1459.723,
+     "16": 2764.539,
+     "32": 5422.536
+    },
+    "slowest": {
+     "1": 298.877,
+     "2": 473.258,
+     "4": 845.19,
+     "8": 1567.54,
+     "16": 2972.129,
+     "32": 5852.038
+    }
+   },
+   "A100-40GB": {
+    "p90": {
+     "1": 156.679,
+     "2": 178.106,
+     "4": 219.336,
+     "8": 304.545,
+     "16": 480.752,
+     "32": 814.017
+    },
+    "slowest": {
+     "1": 156.15,
+     "2": 177.531,
+     "4": 218.936,
+     "8": 303.41,
+     "16": 478.39,
+     "32": 811.218
+    }
+   }
+  },
+  "skipped_gpus": {}
+ },
+ "rerank-deep": {
+  "provenance": {
+   "model": "bge-reranker-v2-m3",
+   "hf_id": "BAAI/bge-reranker-v2-m3",
+   "revision": "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e",
+   "date": "2026-12-23",
+   "tokens_per_pair": 512,
+   "k_per_request": 50,
+   "dtype": "float16",
+   "software": {
+    "torch": "2.6.0",
+    "transformers": "4.51.3",
+    "huggingface_hub": "0.30.2",
+    "numpy": "2.2.4"
+   },
+   "resources": {
+    "cpu": 2,
+    "memory_mib": 8192
+   },
+   "rule": "batch of B requests = B*k pairs per forward; median across containers; PAV monotone; linear in pairs"
+  },
+  "gpus": {
+   "T4": {
+    "name": "T4",
+    "price_per_s": 0.00019396,
+    "cold_start_ms": 15446,
+    "max_batch": 32,
+    "overhead_blocking_ms": 129.0773049999956,
+    "overhead_nonblocking_ms": 0.0,
+    "latency_ms": {
+     "1": 992.317,
+     "2": 1855.014,
+     "4": 3576.536,
+     "8": 7027.46,
+     "16": 13925.131,
+     "32": 27694.692
+    },
+    "provenance": {
+     "measured": true,
+     "overhead_mode": "auto",
+     "overhead_folded": true,
+     "overhead_reason": "O3 blocks: measured blocking part",
+     "overhead_ms": 86.62403449998735,
+     "blocking_exceeds_o1": true,
+     "region_mismatch": false,
+     "overhead_blocking_ms": 129.0773049999956,
+     "overhead_nonblocking_ms": 0.0,
+     "n_containers": 2,
+     "aborted_containers": [
+      "ta-01MAJNV1HQHQS5G7HR5DNKVRGR"
+     ],
+     "container_ids": [
+      "ta-01MAJNV1HQHQS5G7HR5DNKVRGR",
+      "ta-01MAJS0PEV39KSC08AW349813R"
+     ],
+     "gpu_names": [
+      "Tesla T4"
+     ],
+     "regions": [
+      "ap-southeast",
+      "eu-west"
+     ],
+     "max_pairs_measured": 1600,
+     "per_item_latency_non_increasing": true,
+     "outlier_containers": [],
+     "interp_error": null,
+     "o3": {
+      "verdict": "blocks",
+      "blocking_ms": 129.0773049999956,
+      "nonblocking_ms": 0.0,
+      "gaps": {
+       "full_frac": 1.0,
+       "median_gap_ms": 129.0773049999956,
+       "n_gaps": 151,
+       "blocking_ms": 129.0773049999956
+      },
+      "throughput_rps": 88.43636363636364,
+      "pred_overlap_rps": 138.2443665312623,
+      "pred_block_rps": 100.59786426742018,
+      "handler_ms": 231.47417000000203,
+      "overhead_ms": 86.62403449998735,
+      "threads": 128,
+      "window_s": 55.0,
+      "requests": 4864,
+      "full_batches": 152,
+      "k": 1,
+      "tokens": 256,
+      "payload_bytes": 40000,
+      "upload_mbit_s": 28.299636363636363,
+      "client": {
+       "where": "modal cpu function",
+       "container_id": "ta-01MAJWHRG9YA6ZHBSWYV02R1PR",
+       "region": "us-east",
+       "cloud": "CLOUD_PROVIDER_AZURE",
+       "cpu": 4
+      },
+      "pinned_region": "us",
+      "where": {
+       "o1": [
+        "us-west"
+       ],
+       "o2": [
+        "us-west"
+       ],
+       "o3": [
+        "us-west"
+       ],
+       "o3_container_ids": [
+        "ta-01MAJWRKXYW74K9N1QHCFY0YVR"
+       ]
+      },
+      "region_mismatch": false
+     }
+    }
+   },
+   "A100-40GB": {
+    "name": "A100-40GB",
+    "price_per_s": 0.00065196,
+    "cold_start_ms": 10686,
+    "max_batch": 32,
+    "overhead_blocking_ms": 132.17329600000483,
+    "overhead_nonblocking_ms": 0.0,
+    "latency_ms": {
+     "1": 242.458,
+     "2": 348.236,
+     "4": 565.666,
+     "8": 1006.986,
+     "16": 1864.321,
+     "32": 3607.985
+    },
+    "provenance": {
+     "measured": true,
+     "overhead_mode": "auto",
+     "overhead_folded": true,
+     "overhead_reason": "O3 blocks: measured blocking part",
+     "overhead_ms": 18.416827499983413,
+     "blocking_exceeds_o1": true,
+     "region_mismatch": true,
+     "overhead_blocking_ms": 132.17329600000483,
+     "overhead_nonblocking_ms": 0.0,
+     "n_containers": 2,
+     "aborted_containers": [],
+     "container_ids": [
+      "ta-01MAJX5BTT32KSRTM2VCFACZDR",
+      "ta-01MAK02Q0242H4SXHAW6KSS67R"
+     ],
+     "gpu_names": [
+      "NVIDIA A100-SXM4-40GB"
+     ],
+     "regions": [
+      "us-west"
+     ],
+     "max_pairs_measured": 1600,
+     "per_item_latency_non_increasing": true,
+     "outlier_containers": [],
+     "interp_error": null,
+     "o3": {
+      "verdict": "blocks",
+      "blocking_ms": 132.17329600000483,
+      "nonblocking_ms": 0.0,
+      "gaps": {
+       "full_frac": 1.0,
+       "median_gap_ms": 132.17329600000483,
+       "n_gaps": 309,
+       "blocking_ms": 132.17329600000483
+      },
+      "throughput_rps": 180.3272727272727,
+      "pred_overlap_rps": 722.3260578470905,
+      "pred_block_rps": 510.2191270772392,
+      "handler_ms": 44.301322999999115,
+      "overhead_ms": 18.416827499983413,
+      "threads": 128,
+      "window_s": 55.0,
+      "requests": 9918,
+      "full_batches": 310,
+      "k": 1,
+      "tokens": 256,
+      "payload_bytes": 40000,
+      "upload_mbit_s": 57.704727272727276,
+      "client": {
+       "where": "modal cpu function",
+       "container_id": "ta-01MAJWZXY7CA1679KNJGB4HEKR",
+       "region": "us-east",
+       "cloud": "CLOUD_PROVIDER_AZURE",
+       "cpu": 4
+      },
+      "pinned_region": "us",
+      "where": {
+       "o1": [
+        "us-east"
+       ],
+       "o2": [
+        "us-east"
+       ],
+       "o3": [
+        "us-west"
+       ],
+       "o3_container_ids": [
+        "ta-01MAJX2VZPBZ0JPMDG90APAVNR"
+       ]
+      },
+      "region_mismatch": true
+     }
+    }
+   }
+  },
+  "sensitivity": {
+   "T4": {
+    "p90": {
+     "1": 995.954,
+     "2": 1858.167,
+     "4": 3580.854,
+     "8": 7036.849,
+     "16": 13927.856,
+     "32": 27694.692
+    },
+    "slowest": {
+     "1": 1067.784,
+     "2": 2005.612,
+     "4": 3872.763,
+     "8": 7605.513,
+     "16": 15099.326,
+     "32": 30028.512
+    }
+   },
+   "A100-40GB": {
+    "p90": {
+     "1": 243.804,
+     "2": 350.224,
+     "4": 568.586,
+     "8": 1010.458,
+     "16": 1869.167,
+     "32": 3620.564
+    },
+    "slowest": {
+     "1": 243.263,
+     "2": 348.421,
+     "4": 566.604,
+     "8": 1012.191,
+     "16": 1869.278,
+     "32": 3637.794
+    }
+   }
+  },
+  "skipped_gpus": {}
+ }
+}

@@ -1,0 +1,15 @@
+{
+ "total_usd": 5.4893,
+ "sessions": [
+  {
+   "session": "pilot",
+   "usd": 1.6244,
+   "date": "2026-12-23"
+  },
+  {
+   "session": "pilot",
+   "usd": 3.8649,
+   "date": "2026-12-23"
+  }
+ ]
+}
