@@ -49,7 +49,7 @@ def ledger_session_total(name: str, path: Path | str = LEDGER_PATH) -> float:
 def item_done(it: P.Item, out_dir: Path | str = MEASURED_DIR) -> bool:
     """Is this plan item's record already in the measured file, complete enough to skip on --resume?"""
     if it.kind == "gap":
-        p = Path(out_dir) / GAP_FILE
+        p = Path(out_dir) / gap_file()
         return p.exists() and len(json.loads(p.read_text()).get("cells", [])) >= S.GAP_CELLS
     path = measurement_path(it.model, Path(out_dir) / "pinned" if it.region else out_dir)
     if not path.exists():
@@ -127,6 +127,11 @@ def merge_measurement(path: Path | str, model_key: str, gpu: str, section: str, 
 PROFILES_PATH = ROOT / "data" / "v2" / "profiles_measured.json"
 SCHEDULE_MARKER = "CB_SCHEDULE_TIMEOUT=1"
 GAP_FILE = "gap_probe.json"
+
+
+def gap_file() -> str:
+    """gap_probe.json for the default us-east driver, gap_probe_<region>.json otherwise (never overwrites the baseline)."""
+    return GAP_FILE if S.GAP_DRIVER_REGION == "us-east" else f"gap_probe_{S.GAP_DRIVER_REGION}.json"
 S_SKIP_NAME = "skipped_steps.json"
 
 

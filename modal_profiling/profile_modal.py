@@ -636,7 +636,7 @@ def gap_driver(spec: dict) -> dict:
     import threading as th
     import validate as V
 
-    out = {"driver": {**container_meta(), "region_requested": specs.GAP_DRIVER_REGION}, "cells": []}
+    out = {"driver": {**container_meta(), "region_requested": spec.get("driver_region", specs.GAP_DRIVER_REGION)}, "cells": []}
     t_all = time.time()
     for region in specs.GAP_CLASS_REGIONS:
         for wait in specs.GAP_WAITS_MS:
@@ -949,14 +949,14 @@ def gap(budget_usd: float, out_dir: str = "data/measured"):
     guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.environ.get("CB_LEDGER") or os.path.join(out_dir, "spend_ledger.json")))
     try:
         try:
-            d = gap_driver.remote({})
+            d = gap_driver.remote({"driver_region": specs.GAP_DRIVER_REGION})
         except Exception:  # unknown run time: book the step's estimate
             guard.charge_usd(plan.gap_cost_usd())
             raise
         guard.charge_usd(plan.gap_cost_usd() * d["driver_s"] / (specs.GAP_CELLS * specs.GAP_CELL_S + plan.BOOT_S / 2))
         for c in d["cells"]:
             c["region_mismatch"] = c["regions"] != [c["class_region"]]  # the container ran somewhere else than requested
-        path = os.path.join(out_dir, runner.GAP_FILE)
+        path = os.path.join(out_dir, runner.gap_file())
         os.makedirs(out_dir, exist_ok=True)
         with open(path, "w") as f:
             json.dump({"date": time.strftime("%Y-%m-%d"), "driver_region": specs.GAP_DRIVER_REGION, **d}, f, indent=1)

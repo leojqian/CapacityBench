@@ -3,6 +3,7 @@
 No third-party imports: this file is also mounted into the Modal container
 (`add_local_python_source("specs")`), so keep it dependency-free.
 """
+import os
 
 # Modal list prices, USD per second (research_notes/CapacityBench profile measurement design, read 2026-12-23).
 GPU_PRICE_PER_S = {
@@ -123,7 +124,7 @@ VALIDATION_TOL, VALIDATION_FAIL_GPUS = 0.10, 2
 CAL_KEYS = (1, 2, 4, 8, 16)  # the table keys up to VALIDATION_BATCH
 CAL_WARM, CAL_REPS, CAL_POINT_CAP_S, CAL_BILLED_S = 3, 10, 15.0, 90.0
 # Region gap probe: a CPU-only @modal.batched no-op, closed loop like O3. 2 regions x 2 wait_ms x 2 payloads = 8 cells.
-GAP_DRIVER_REGION = "us-east"
+GAP_DRIVER_REGION = os.environ.get("CB_GAP_DRIVER_REGION", "us-east")  # override for a driver-region repeat
 GAP_CLASS_REGIONS = ("us-east", "us-west")
 GAP_WAITS_MS = (10, 100)
 GAP_PAYLOADS = {"small": 100, "std": PAYLOAD_BYTES["std"]}

@@ -1293,3 +1293,22 @@ def test_h5_validate_only_plan_dry_run_and_region_bound_drivers(capsys):
     for k in ('"gpu_region"', '"driver_region"', '"gpu_driver_mismatch"', '"regions": d["region"]'):
         assert k in val
     assert "first_call(fx.score.remote, 0)" in val.replace("probe = ", "")
+
+
+def test_gap_driver_region_override_writes_own_file(monkeypatch, capsys):
+    monkeypatch.setattr(S, "GAP_DRIVER_REGION", "us-east")
+    assert runner.gap_file() == "gap_probe.json"
+    monkeypatch.setattr(S, "GAP_DRIVER_REGION", "us-west")
+    assert runner.gap_file() == "gap_probe_us-west.json"
+
+
+def test_run_plan_gap_driver_region_dry_run(monkeypatch, capsys):
+    import os
+    from modal_profiling import run_plan
+    monkeypatch.setattr(S, "GAP_DRIVER_REGION", "us-east")
+    monkeypatch.delenv("CB_GAP_DRIVER_REGION", raising=False)
+    assert run_plan.main(["--gap-driver-region", "us-west", "--budget-usd", "0.25", "--dry-run"]) in (0, None)
+    out = capsys.readouterr().out
+    assert "plan gap-us-west:" in out and "profile_modal.py::gap" in out and "region_exp" in out
+    assert os.environ["CB_GAP_DRIVER_REGION"] == "us-west" and S.GAP_DRIVER_REGION == "us-west"
+    monkeypatch.delenv("CB_GAP_DRIVER_REGION", raising=False)
