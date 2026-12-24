@@ -101,3 +101,33 @@ def test_round_end_to_end_with_fakes(tmp_path, monkeypatch):
     assert diag["verdict"] == row["verdict"] and diag["metrics"] == m
     with pytest.raises(SystemExit, match="round 2"):
         tune.run_round(2, "again", root=root)
+
+
+def test_round_subsecond_arm_uses_params(tmp_path, monkeypatch):
+    """Plan 2026-12-24 Task 5, Step 4: `--subsecond MODE` runs the round with V2Params(subsecond=True, mode) and records
+    the arm in the row; "default" leaves the mode to subsecond_fit.json."""
+    root = _root(tmp_path)
+    got = {}
+
+    def fake_generate(main, reserves, *, seed, out, workers, log_path, sampler, **kw):
+        got["sampler"] = sampler
+        Path(out).write_text("")
+        Path(log_path).write_text("")
+        return {"main": 0, "wall_s": 0.0}
+
+    monkeypatch.setattr(gen, "generate", fake_generate)
+    monkeypatch.setattr(gen, "check", lambda *a, **k: 0)
+    monkeypatch.setattr(gen, "read_jsonl", lambda p: [])
+    monkeypatch.setattr(sd, "set_metrics", lambda *a, **k: {})
+    monkeypatch.setattr(sd, "r5_verdict", lambda m: {"x": True})
+    monkeypatch.setattr(tune, "load_slots", lambda path, **kw: {})
+    monkeypatch.setattr(tune, "_git_clean", lambda root: True)
+    monkeypatch.setattr(tune, "_git_head", lambda root: "abc123")
+    for n, arm, mode in ((7, "default", None), (8, "tick", "tick")):
+        row = tune.run_round(n, "arm", root=root, subsecond=arm)
+        p = got["sampler"].keywords["params"]
+        assert got["sampler"].func is tune.g2.sample_task_v2 and row["subsecond"] == arm
+        assert p.subsecond and p.subsecond_mode == mode and p.realistic and p == tune.g2.V2Params(
+            **{**tune.g2.PARAMS.__dict__, "subsecond": True, "subsecond_mode": mode})
+    with pytest.raises(SystemExit, match="subsecond"):
+        tune.run_round(7, "x", confirm=True, root=root, subsecond="tick")

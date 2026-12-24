@@ -9,11 +9,19 @@ These metrics are set-level: they never keep or reject a single task (generation
 Gamma = max over the family S of each member's mean score; it must be <= 0.60. A member that cannot be
 computed (`constant_loco` needs --slots; the generation-time baselines need a graded task file) blocks a pass.
 
-Exit code 0 iff every R5 verdict holds."""
+Exit code 0 iff every R5 verdict holds.
+
+Report-only diagnostics (preregistration B1.9; plan 2026-12-24 Task 5): `reliability_audit`, `resolve_spread`,
+`chance_constrained_oracle` and `score_intervals`. They simulate only `derive_seed(task_id, "stability", i)` traces
+(the audit also reads the oracle seeds, to find the configs the registered rule passes), never a held-out, validation
+or dev seed (AGENTS.md rule 14), and they never keep, reject or re-score a task. Index ranges of the stability role:
+0..m-1 (audit, chance-constrained arm, re-solve evaluation set 0..4), 100 + 5j + i (re-solves), 200 + 5j + i
+(score intervals)."""
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
@@ -24,9 +32,11 @@ import numpy as np
 
 from capacitybench import generate as gen
 from capacitybench import generate_v2 as g2
-from capacitybench import search, shortcut_gate
-from capacitybench.schema import TaskSpec
+from capacitybench import grade, oracle, search, shortcut_gate
+from capacitybench.schema import Config, SimResult, TaskSpec, derive_seed
+from capacitybench.sim import meets
 from capacitybench.slots import load_slots
+from capacitybench.traffic import arrivals
 
 R5 = {"gamma_max": shortcut_gate.GATE_LIMIT, "fixed_template_max": 0.30, "off_template_min": 0.25,
       "gpu_max_share": 0.50, "gpu_effective_min": 3.0, "distinct_min": 40}  # GPU lines: Deviations row, 2026-12-23
@@ -190,6 +200,217 @@ def _table(m: dict, v: dict[str, bool]) -> list[str]:
         sval = f"{val:.4f}" if isinstance(val, float) else str(val)
         out.append(f"{name:<44} {sval:>8}  {thr:<10} {'PASS' if v[key] else 'FAIL'}")
     return out
+
+
+# ---------------------------------------------------------------- report-only diagnostics (stability seeds)
+
+STABILITY = "stability"
+NEAR_ORACLE_FRAC = 0.10  # the audit covers every passing config within 10% of the oracle's cost
+RESOLVE_BASE, INTERVAL_BASE = 100, 200  # stability index offsets: re-solve seed sets, score-interval seed sets
+QUANTILES = (0.0, 0.25, 0.5, 0.75, 1.0)
+
+
+def stability_seeds(task_id: str, idx) -> list[int]:
+    return [derive_seed(task_id, STABILITY, i) for i in idx]
+
+
+def p_at_least(p: float, k_min: int = oracle.PASS_MIN, n: int = 5) -> float:
+    """P(at least k_min of n traces pass) for a per-trace pass probability p: sum_{k>=k_min} C(n,k) p^k (1-p)^(n-k)."""
+    return float(sum(math.comb(n, k) * p ** k * (1 - p) ** (n - k) for k in range(k_min, n + 1)))
+
+
+def _binom_cdf(k: int, n: int, p: float) -> float:
+    return sum(math.comb(n, j) * p ** j * (1 - p) ** (n - j) for j in range(k + 1))
+
+
+def clopper_pearson(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
+    """Exact (Clopper-Pearson) 1 - alpha interval for k passes of n: bisection on the binomial tails."""
+    def solve(f) -> float:  # f increasing in p from below 0 to above 0
+        lo, hi = 0.0, 1.0
+        for _ in range(100):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if f(mid) < 0 else (lo, mid)
+        return (lo + hi) / 2
+    lower = 0.0 if k == 0 else solve(lambda p: (1 - _binom_cdf(k - 1, n, p)) - alpha / 2)
+    upper = 1.0 if k == n else solve(lambda p: alpha / 2 - _binom_cdf(k, n, p))
+    return lower, upper
+
+
+def _runs(task: TaskSpec, config: Config, seeds: list[int]) -> list[SimResult]:
+    """Full simulations (no fail-fast) on the given traces."""
+    return grade.evaluate(task, config, seeds, fail_fast=False)
+
+
+def _ok(task: TaskSpec, r: SimResult) -> bool:
+    return (not r.aborted) and all(meets(task, r).values())
+
+
+def _efficiency(oracle_cost: float, cost: float) -> float:
+    return 1.0 if cost <= 0 else min(1.0, oracle_cost / cost)
+
+
+def _need_oracle(task: TaskSpec) -> None:
+    if task.oracle is None:
+        raise ValueError(f"{task.task_id}: the diagnostic needs the registered oracle; the task has none")
+
+
+def _near_oracle_configs(task: TaskSpec, frac: float = NEAR_ORACLE_FRAC) -> list[Config]:
+    """The oracle, then every other config passing the registered rule (>= 4 of 5 oracle seeds) at a mean oracle-seed
+    cost within `frac` of the oracle's, in lower-bound order (the bound prunes the rest)."""
+    _need_oracle(task)
+    cap = task.oracle.oracle_cost_usd * (1 + frac)
+    n_min = oracle.measured_n_min(task)
+    configs = list(task.space.enumerate(task.gpus))
+    lbs = [oracle.lower_bound_cost(task, c, n_min) for c in configs]
+    out = [task.oracle.config]
+    for i in sorted(range(len(configs)), key=lambda i: (lbs[i], i)):
+        if lbs[i] > cap * (1 + oracle._STOP_RTOL):
+            break
+        c = configs[i]
+        if c != task.oracle.config:
+            cost = oracle._evaluate_config(task, c)
+            if cost is not None and cost <= cap:
+                out.append(c)
+    return out
+
+
+def reliability_audit(task: TaskSpec, m: int = 100) -> dict:
+    """Per-trace pass rate p-hat over m stability traces, with its Clopper-Pearson 95% interval, P(>= 4 of 5) and the
+    expected score P(>= 4 of 5) x min(1, oracle cost / cost) (mean full costs on the same traces), for the oracle and
+    every passing config within 10% of its cost. `ceiling` is the largest expected score."""
+    seeds = stability_seeds(task.task_id, range(m))
+    rows = []
+    for c in _near_oracle_configs(task):
+        rs = _runs(task, c, seeds)
+        k = sum(_ok(task, r) for r in rs)
+        lo, hi = clopper_pearson(k, m)
+        rows.append(dict(config=c.model_dump(), oracle=c == task.oracle.config, passes=k, p_hat=k / m, ci95=[lo, hi],
+                         p_4of5=p_at_least(k / m), mean_cost_usd=float(np.mean([r.cost_usd for r in rs]))))
+    ref = rows[0]["mean_cost_usd"]
+    for r in rows:
+        r["expected_score"] = r["p_4of5"] * _efficiency(ref, r["mean_cost_usd"])
+    return dict(task_id=task.task_id, m=m, configs=rows, ceiling=max(r["expected_score"] for r in rows))
+
+
+def resolve_spread(task: TaskSpec, n: int = 10) -> dict:
+    """The oracle re-solved n times, on stability seed sets 100 + 5j + i (i = 0..4). Each alternative oracle is scored
+    like an answer under the held-out rule, on the stability evaluation set 0..4 against the registered oracle's cost
+    there: the oracle-versus-oracle noise floor. `changed_frac` counts a re-solve with no passing config as changed."""
+    _need_oracle(task)
+    evals = stability_seeds(task.task_id, range(5))
+    ref_cost = float(np.mean([r.cost_usd for r in _runs(task, task.oracle.config, evals)]))
+    out = []
+    for j in range(n):
+        seeds = stability_seeds(task.task_id, range(RESOLVE_BASE + 5 * j, RESOLVE_BASE + 5 * j + 5))
+        # held-out replaced by the evaluation set, so solve() never touches a held-out seed (rule 14)
+        o = oracle.solve(task.model_copy(update={"oracle_seeds": seeds, "heldout_seeds": evals}))
+        row = dict(j=j, oracle_seeds=seeds, config=None, oracle_cost_usd=None, eval_cost_usd=None, eval_passes=None,
+                   changed=True, score=0.0)
+        if o is not None:
+            row.update(config=o.config.model_dump(), oracle_cost_usd=o.oracle_cost_usd,
+                       eval_cost_usd=o.heldout_cost_usd, eval_passes=o.heldout_passes,
+                       changed=o.config != task.oracle.config,
+                       score=_efficiency(ref_cost, o.heldout_cost_usd) if o.heldout_passes >= oracle.PASS_MIN else 0.0)
+        out.append(row)
+    costs = [r["oracle_cost_usd"] for r in out if r["oracle_cost_usd"] is not None]
+    scores = [r["score"] for r in out]
+    return dict(task_id=task.task_id, n=n, registered_oracle_cost_usd=task.oracle.oracle_cost_usd,
+                eval_oracle_cost_usd=ref_cost, resolves=out,
+                oracle_cost_quantiles={f"{q:g}": (float(np.quantile(costs, q)) if costs else None) for q in QUANTILES},
+                changed_frac=float(np.mean([r["changed"] for r in out])) if out else 0.0,
+                score_mean=float(np.mean(scores)) if scores else None, score_min=min(scores, default=None))
+
+
+def _cc_cost(task: TaskSpec, config: Config, seeds: list[int], max_fail: int) -> tuple[float, int] | None:
+    """(mean full cost, passes) if `config` fails at most max_fail of the traces, else None. Fail-fast as in the
+    oracle (exact pass/fail); a run cut short is re-simulated in full before its cost enters the mean (rule 13)."""
+    fails, results = 0, []
+    for s in seeds:
+        r = grade.evaluate(task, config, [s], fail_fast=True)[0]
+        results.append(r)
+        if not _ok(task, r):
+            fails += 1
+            if fails > max_fail:
+                return None
+    costs = [(grade.evaluate(task, config, [s])[0] if r.aborted else r).cost_usd for s, r in zip(seeds, results)]
+    return float(np.mean(costs)), len(seeds) - fails
+
+
+def chance_constrained_oracle(task: TaskSpec, n: int = 30, p_min: float = 0.8) -> dict:
+    """The cheapest grid config whose Clopper-Pearson 95% lower bound on its per-trace pass probability is >= p_min,
+    over n stability traces (so it passes at least k_needed of them), by a full scan in lower-bound order. The bound
+    is the oracle's, scaled by (k_needed / n) / 0.8 when k_needed / n < 0.8, so it stays valid. Reports the config,
+    its mean cost and that cost relative to the registered oracle's mean cost on the same traces."""
+    _need_oracle(task)
+    seeds = stability_seeds(task.task_id, range(n))
+    k_needed = next((k for k in range(n + 1) if clopper_pearson(k, n)[0] >= p_min), None)
+    res = dict(task_id=task.task_id, n=n, p_min=p_min, k_needed=k_needed, config=None, cost_usd=None, passes=None,
+               cp_lower=None, oracle_cost_usd=None, oracle_passes=None, cost_vs_oracle=None, evaluated=0)
+    if k_needed is None:
+        return res
+    scale = min(1.0, (k_needed / n) / oracle.LB_FRAC)
+    n_min = min(int(np.count_nonzero(arrivals(task.traffic, s) >= 0.0)) for s in seeds)
+    configs = list(task.space.enumerate(task.gpus))
+    lbs = [scale * oracle.lower_bound_cost(task, c, n_min) for c in configs]
+    best = None  # (cost, index, passes)
+    for i in sorted(range(len(configs)), key=lambda i: (lbs[i], i)):
+        if best is not None and lbs[i] > best[0] * (1 + oracle._STOP_RTOL):
+            break
+        res["evaluated"] += 1
+        got = _cc_cost(task, configs[i], seeds, n - k_needed)
+        if got is not None and (best is None or (got[0], i) < best[:2]):
+            best = (got[0], i, got[1])
+    ref = _runs(task, task.oracle.config, seeds)
+    ref_cost = float(np.mean([r.cost_usd for r in ref]))
+    res.update(oracle_cost_usd=ref_cost, oracle_passes=sum(_ok(task, r) for r in ref))
+    if best is not None:
+        cost, i, k = best
+        res.update(config=configs[i].model_dump(), cost_usd=cost, passes=k, cp_lower=clopper_pearson(k, n)[0],
+                   cost_vs_oracle=cost / ref_cost if ref_cost > 0 else None)
+    return res
+
+
+def _as_config(c) -> Config | None:
+    if c is None or isinstance(c, Config):
+        return c
+    try:
+        return Config.model_validate_json(c) if isinstance(c, str) else Config.model_validate(c)
+    except ValueError:
+        return None
+
+
+def score_intervals(results, tasks, n_boot: int = 2000, seed: int = 0) -> dict:
+    """Two-way bootstrap of the mean score over tasks and five alternative held-out-sized stability seed sets
+    (200 + 5j + i). `results`: rows with "task_id" and "config" (a Config, dict or JSON string; None or invalid scores
+    0); a task's several rows (epochs) are averaged. Each cell is the score under the held-out rule on that seed set,
+    against the registered oracle's cost there. Each replicate resamples tasks and seed sets with replacement."""
+    by_id = {t.task_id: t for t in tasks}
+    rows: dict[str, list] = defaultdict(list)
+    for r in results:
+        rows[r["task_id"]].append(_as_config(r.get("config")))
+    ids = [i for i in by_id if i in rows]
+    S = np.zeros((len(ids), 5))
+    for a, tid in enumerate(ids):
+        t = by_id[tid]
+        _need_oracle(t)
+        for j in range(5):
+            seeds = stability_seeds(tid, range(INTERVAL_BASE + 5 * j, INTERVAL_BASE + 5 * j + 5))
+            ref = float(np.mean([r.cost_usd for r in _runs(t, t.oracle.config, seeds)]))
+            vals = []
+            for c in rows[tid]:
+                if c is None or t.space.validate_config(c, t.gpus) is not None:
+                    vals.append(0.0)
+                    continue
+                rs = _runs(t, c, seeds)
+                ok = sum(_ok(t, r) for r in rs) >= oracle.PASS_MIN
+                vals.append(_efficiency(ref, float(np.mean([r.cost_usd for r in rs]))) if ok else 0.0)
+            S[a, j] = float(np.mean(vals))
+    rng = np.random.default_rng(seed)
+    boot = np.array([S[np.ix_(rng.integers(len(ids), size=len(ids)), rng.integers(5, size=5))].mean()
+                     for _ in range(n_boot)]) if ids else np.zeros(1)
+    lo, hi = np.percentile(boot, [2.5, 97.5])
+    return dict(n_tasks=len(ids), n_sets=5, n_boot=n_boot, seed=seed, mean=float(S.mean()) if ids else 0.0,
+                ci95=[float(lo), float(hi)], per_set_mean=[float(x) for x in S.mean(axis=0)] if ids else [0.0] * 5)
 
 
 def main(argv: list[str] | None = None) -> int:

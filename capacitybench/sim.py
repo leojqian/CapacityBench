@@ -29,6 +29,8 @@ Semantics, all from thesis A5 unless marked "Ruling":
   entry k of 4096-entry tables keyed by the trace seed, so configs share draws (common random numbers). Its batch
   time is latency(b) * m_k + g_k; an absent model contributes m = 1 or g = 0. A run needing more than 4096
   containers raises.
+- Routing diagnostic (report only): `_simulate_run(..., routing="random")` sends an arrival to a free container picked
+  uniformly from stream k = 5 of the trace seed, instead of the most recently idle one. Grading always uses "mru".
 """
 from __future__ import annotations
 
@@ -45,7 +47,7 @@ from capacitybench.schema import Config, GapModel, HandlerModel, SimResult, Task
 
 TICK_MS = 1000.0
 TABLE_SIZE = 4096  # entries per gap / handler table; container k uses entry k
-_GAP_STREAM, _HANDLER_STREAM = 3, 4  # SeedSequence spawn keys (preregistration B1.1)
+_GAP_STREAM, _HANDLER_STREAM, _ROUTING_STREAM = 3, 4, 5  # SeedSequence spawn keys (preregistration B1.1)
 
 # Event kinds. ARRIVAL never goes on the heap (see module docstring); the rest do.
 ARRIVAL, BATCH_CLOSE, BATCH_DONE, CONTAINER_READY, TICK, IDLE_EXPIRE = range(6)
@@ -170,9 +172,17 @@ def _simulate_run(
     fail_fast: bool = False,
     warmup_s: int = 60,
     trace_seed: int | None = None,
+    routing: Literal["mru", "random"] = "mru",
 ) -> SimRun:
     if service not in ("table", "exp"):
         raise ValueError(f"service must be 'table' or 'exp', got {service!r}")
+    if routing not in ("mru", "random"):
+        raise ValueError(f"routing must be 'mru' or 'random', got {routing!r}")
+    route_rng = None
+    if routing == "random":
+        if trace_seed is None:
+            raise ValueError("routing='random' needs trace_seed (its draws come from stream 5 of the trace seed)")
+        route_rng = _stream(trace_seed, _ROUTING_STREAM)
     gm, hm = task.gap_model, task.handler_model
     models = gm is not None or hm is not None
     if models:
@@ -391,7 +401,7 @@ def _simulate_run(
                     forming.popleft()
                     execute(c, t)
             elif free:
-                c = free.pop()
+                c = free.pop() if route_rng is None else free.pop(int(route_rng.integers(len(free))))
                 c.tok += 1
                 if c.expired:
                     c.expired = False

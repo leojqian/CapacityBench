@@ -52,6 +52,15 @@ unprompted in oneshot. V2 is positive by construction for any pair where A is mo
   - `grade.py`, `oracle.py` and `search.py`: pass the trace seed, check the gap hash, and add the floor term to the lower bound;
   - `prompts_v2.py`: one rendering block.
   They are pre-registered in `docs/v2/preregistration.md` section 3.2 (Amendment B1) and disclosed in thesis A9 at the tag.
+  Owner decision (2026-12-24): Poisson plus the slow OU drift is the graded sub-second mode, as the pre-registered
+  rule decides; tick release is a sensitivity arm reported next to every result, and Gamma is a stress arm. Two
+  disclosures go with it:
+  - Graded sub-second traffic is smoother than real traffic below 1 s. The share of inter-arrival gaps under 1 ms is
+    about 0.02 in the generator, against 0.13–0.15 in Azure LLM 2024 replay, at 20 req/s. The gap widens with rate:
+    0.03 against 0.28–0.31 at 30 req/s, and 0.06 against 0.40 at 60 req/s (`data/v2/subsecond_fit.json`, fit and
+    check halves).
+  - Task targets are calibrated on that smoother traffic. On real-window replay about half of the oracle configs fail:
+    6 of 12 tasks in `data/v2/subsecond_fit.json` (`cross_evaluation_on_bootstrap`).
 
 ## Generator changes (doc section "Generator redesign")
 - max_containers: draw each peak as a multiple (≈3–12×) of one container's throughput on the task's GPUs, so 4 is too

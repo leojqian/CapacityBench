@@ -6,11 +6,16 @@ Each round draws a full 96-task set (48 cells x 2) in its own development namesp
 never drawn here. A round runs only on a clean git tree, so its fingerprint and git head name the exact
 generator code and parameters. Diagnostics are set-level only: no task is kept or dropped by a score.
 
-    python -m capacitybench.tune_v2 --round N --note "..." [--confirm] [--workers 14]
+    python -m capacitybench.tune_v2 --round N --note "..." [--confirm] [--workers 14] [--subsecond MODE]
+
+`--subsecond MODE` draws with V2Params(subsecond=True) and MODE as subsecond_mode ("default": the mode decided in
+data/v2/subsecond_fit.json); the row records the arm.
 """
 from __future__ import annotations
 
 import argparse
+import dataclasses
+import functools
 import hashlib
 import json
 import os
@@ -27,6 +32,18 @@ from capacitybench.slots import load_slots
 REPO = g2.REPO
 TUNING_DIR = Path("results") / "v2" / "tuning"
 SCORED_NAMESPACE = "v2b"
+SUBSECOND_ARMS = ("default", "poisson", "tick", "gamma")
+
+
+def sampler_for(subsecond: str | None):
+    """The round's sampler: the v2 sampler with PARAMS, or with the sub-second arm switched on."""
+    if subsecond is None:
+        return g2.sample_task_v2
+    if subsecond not in SUBSECOND_ARMS:
+        raise ValueError(f"subsecond arm {subsecond!r} is not one of {SUBSECOND_ARMS}")
+    mode = None if subsecond == "default" else subsecond
+    return functools.partial(g2.sample_task_v2,
+                             params=dataclasses.replace(g2.PARAMS, subsecond=True, subsecond_mode=mode))
 
 
 def round_spec(n: int, confirm: bool = False) -> tuple[str, int]:
@@ -60,8 +77,10 @@ def _rows(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
-def run_round(n: int, note: str, confirm: bool = False, workers: int | None = None, root: Path = REPO) -> dict:
+def run_round(n: int, note: str, confirm: bool = False, workers: int | None = None, root: Path = REPO,
+              subsecond: str | None = None) -> dict:
     root = Path(root)
+    sampler = sampler_for(subsecond)
     ns, seed = round_spec(n, confirm)
     if ns == SCORED_NAMESPACE:
         raise SystemExit(f"refusing namespace {ns!r}: it is the scored namespace")
@@ -77,6 +96,8 @@ def run_round(n: int, note: str, confirm: bool = False, workers: int | None = No
         if base[0].get("fingerprint") != fp:
             raise SystemExit(f"fingerprint {fp[:12]} differs from round {n}'s {str(base[0].get('fingerprint'))[:12]}; "
                              f"a confirmation draw must use the same generator and parameters")
+        if base[0].get("subsecond") != subsecond:
+            raise SystemExit(f"subsecond arm {subsecond!r} differs from round {n}'s {base[0].get('subsecond')!r}")
     if not _git_clean(root):
         raise SystemExit("uncommitted changes in the git tree: commit the parameters (and the log section) first")
     out_dir = root / TUNING_DIR / ns
@@ -86,7 +107,7 @@ def run_round(n: int, note: str, confirm: bool = False, workers: int | None = No
     workers = workers or os.cpu_count() or 1
     t0 = time.perf_counter()
     gen.generate(g2.main_slots_v2b(namespace=ns), [], seed=seed, out=out_dir / "tasks.jsonl", workers=workers,
-                 log_path=out_dir / "generation_log.jsonl", sampler=g2.sample_task_v2)
+                 log_path=out_dir / "generation_log.jsonl", sampler=sampler)
     gen_s = time.perf_counter() - t0
     check_lines: list[str] = []
     rc = gen.check(out_dir / "tasks.jsonl", echo=check_lines.append)
@@ -96,8 +117,8 @@ def run_round(n: int, note: str, confirm: bool = False, workers: int | None = No
     metrics = sd.set_metrics(gen.read_jsonl(out_dir / "tasks.jsonl"), check_rc=rc, workers=workers, slots=slots)
     verdict = sd.r5_verdict(metrics)
     row = {"round": n, "namespace": ns, "seed": seed, "confirm": confirm, "fingerprint": fp,
-           "git_head": _git_head(root), "note": note, "metrics": metrics, "verdict": verdict,
-           "all_pass": all(verdict.values()), "wall_s": round(time.perf_counter() - t0, 1),
+           "git_head": _git_head(root), "note": note, "subsecond": subsecond, "metrics": metrics,
+           "verdict": verdict, "all_pass": all(verdict.values()), "wall_s": round(time.perf_counter() - t0, 1),
            "generate_wall_s": round(gen_s, 1), "workers": workers}
     (out_dir / "diagnostics.json").write_text(json.dumps(
         {"metrics": metrics, "r5": sd.R5, "verdict": verdict, "check": check_lines}, indent=2, sort_keys=True) + "\n")
@@ -114,8 +135,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--note", required=True)
     ap.add_argument("--confirm", action="store_true")
     ap.add_argument("--workers", type=int, default=None)
+    ap.add_argument("--subsecond", choices=SUBSECOND_ARMS, default=None,
+                    help="draw with the sub-second steady layer on (default: the decided mode)")
     a = ap.parse_args(argv)
-    row = run_round(a.round, a.note, confirm=a.confirm, workers=a.workers)
+    row = run_round(a.round, a.note, confirm=a.confirm, workers=a.workers, subsecond=a.subsecond)
     print("\n".join(sd._table(row["metrics"], row["verdict"])))
     print(f"{row['namespace']}: all_pass={row['all_pass']} wall_s={row['wall_s']}", file=sys.stderr)
     return 0 if row["all_pass"] else 1

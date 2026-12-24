@@ -467,3 +467,41 @@ def test_crn_across_configs(tiny_task, hand_gpu):
     b = _simulate_run(t, cfg(B=4), arr, warmup_s=0, trace_seed=5).latencies[0]
     assert a == b and a != hand_gpu.latency_ms[1]
     assert _simulate_run(t, cfg(B=1), arr, warmup_s=0, trace_seed=6).latencies[0] != a
+
+
+# --- routing diagnostic (plan 2026-12-24 Task 5) -------------------------------------------------
+
+
+def test_routing_default_is_mru(tiny_task):
+    """routing="mru" is the default and the graded path (the Task 4 golden, re-run here, still holds); "random" picks a
+    free container uniformly from stream k = 5 of the trace seed, and needs that seed."""
+    import json as _json
+
+    from test_v1_golden import GOLDEN, digests  # tests/ is on sys.path (rootdir import mode)
+
+    for path in sorted(GOLDEN):
+        assert digests(path) == GOLDEN[path]
+    arr = poisson_trace(4.0, 120, seed=11)
+    c = cfg(B=1, mn=4, mx=4, sd=60)
+    base = _simulate_run(tiny_task, c, arr, warmup_s=0)
+    mru = _simulate_run(tiny_task, c, arr, warmup_s=0, routing="mru")
+    assert _json.dumps(mru.result.model_dump()) == _json.dumps(base.result.model_dump())
+    assert np.array_equal(mru.latencies, base.latencies)
+    r1 = _simulate_run(tiny_task, c, arr, warmup_s=0, routing="random", trace_seed=3)
+    r2 = _simulate_run(tiny_task, c, arr, warmup_s=0, routing="random", trace_seed=3)
+    assert r1.result == r2.result and np.array_equal(r1.latencies, r2.latencies)
+    # With a gap model the container identity shows in each latency. One request a second: MRU reuses the container
+    # that just finished; random spreads over all four.
+    arr = np.arange(100) * 1000.0
+    t = _with_models(tiny_task, GapModel())
+    m = _simulate_run(t, c, arr, warmup_s=0, trace_seed=3)
+    r = _simulate_run(t, c, arr, warmup_s=0, routing="random", trace_seed=3)
+    assert len(np.unique(np.round(m.latencies, 9))) == 1
+    assert len(np.unique(np.round(r.latencies, 9))) == 4
+    # Random draws come from SeedSequence(trace_seed, spawn_key=(5,)), independent of the gap stream (3).
+    other = _simulate_run(t, c, arr, warmup_s=0, routing="random", trace_seed=4)
+    assert not np.array_equal(r.latencies, other.latencies)
+    with pytest.raises(ValueError, match="trace_seed"):
+        _simulate_run(tiny_task, c, arr, warmup_s=0, routing="random")
+    with pytest.raises(ValueError, match="routing"):
+        _simulate_run(tiny_task, c, arr, warmup_s=0, routing="lru")

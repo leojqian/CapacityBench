@@ -284,8 +284,9 @@ def interp_latency(gpu: GpuOption, b: int) -> float:
 def derive_seed(task_id: str, role: str, i: int) -> int:
     """Stable 10-digit seed for (task_id, role, i). Never use Python's hash(): it is salted per process.
 
-    Roles: "dev", "oracle", "heldout", "validation". Seeds have 10 digits so a prompt test can
-    assert that no seed appears in the rendered prompt.
+    Roles: "dev", "oracle", "heldout", "validation"; "realism" (synthetic draws for the sub-second fit and the
+    prompt's expected traffic statistics) and "stability" (report-only diagnostics, never grading). Seeds have 10
+    digits so a prompt test can assert that no seed appears in the rendered prompt.
     """
     h = hashlib.sha256(f"{task_id}:{role}:{i}".encode()).hexdigest()
     return 10**9 + int(h[:12], 16) % (9 * 10**9)
