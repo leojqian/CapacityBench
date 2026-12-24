@@ -776,14 +776,19 @@ def cold(budget_usd: float, samples: int = 5, session: int = 1, out_dir: str = "
     path = runner.measurement_path(MODEL_KEY, out_dir)
     seen, out = set(), []
     try:
-        for i in range(samples):
-            time.sleep(specs.COLD_WAIT_S)  # let the previous container (scaledown_window=2) die
+        reused = 0
+        while len(out) < samples:
+            time.sleep(specs.COLD_WAIT_S * (1 + reused))  # let the previous container (scaledown_window=2) die
             t0 = time.time()
             r = first_call(Cold().first.remote)  # schedule limit; queue time is not booked (the sample cost is fixed)
             t_ret = time.time()
             guard.charge(GPU, plan.COLD_SAMPLE_BILLED_S, enforce=False)
             runner.check_model_record(r, MODEL_KEY)
-            assert r["container_id"] not in seen, "cold-start sample reused a container"
+            if r["container_id"] in seen:  # Modal kept the container past scaledown_window: not a cold start
+                reused += 1
+                print(f"cold sample discarded: container {r['container_id']} reused ({reused}/{specs.COLD_REUSE_RETRIES})")
+                assert reused <= specs.COLD_REUSE_RETRIES, "cold-start sample reused a container"
+                continue
             seen.add(r["container_id"])
             t0b = time.time()
             Cold().first.remote()  # immediate second call: warm round trip for the skew-free cross-check

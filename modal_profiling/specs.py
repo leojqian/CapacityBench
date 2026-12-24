@@ -97,6 +97,7 @@ SWEEP_SAFETY_S = 300  # in-container deadline stays this far under the Modal tim
 MICRO_BATCH_TOKENS_PER_GIB = 2048  # handler micro-batch: <= this many tokens per GiB of GPU memory per forward
 OUTLIER_FRAC = 0.25
 COLD_WAIT_S = 30
+COLD_REUSE_RETRIES = 3  # a reused container's sample is discarded, then the wait grows by COLD_WAIT_S
 COLD_SCALEDOWN_S = 2
 O3_DURATION_S, O3_THREADS, O3_BATCH, O3_WAIT_MS = 60, 128, 32, 100
 O3_K, O3_TOKENS = 1, 256  # Ruling: handler time must be comparable to the ~90 ms overhead, so k=1 not k=20
