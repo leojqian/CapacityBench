@@ -176,6 +176,10 @@ def test_nonblocking_overhead_is_stated_and_the_target_is_end_to_end(monkeypatch
     monkeypatch.setattr(g2, "_profile_raw", lambda: {"rerank-large": {"nonblocking_overhead_ms": 12.5}})
     r = v2.render(t, "loadtest", 8)
     assert "p95 latency <= 200 ms" in r and "12.5 ms of per-call overhead" in r
+    o = v2.render(t, "oneshot", 8)  # oneshot has no load_test: the overhead line must not mention it
+    line = next(x for x in o.splitlines() if "per-call overhead" in x)
+    assert "12.5 ms of per-call overhead" in line and "load_test" not in line and "p95 latency <= 200 ms" in o
+    assert "load_test" in next(x for x in r.splitlines() if "per-call overhead" in x)
 
 
 def test_v2_load_test_reports_p95_plus_overhead(monkeypatch):

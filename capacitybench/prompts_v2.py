@@ -101,10 +101,12 @@ def _traffic_v2(task: TaskSpec) -> str:
     return text
 
 
-def _overhead_line(over: float) -> str:
+def _overhead_line(over: float, mode: str) -> str:
+    """The load_test mention only where the agent has load_test (loadtest mode)."""
+    what = ("the p95 target, and the p95_ms that load_test reports, are end to end (they include it)"
+            if mode == "loadtest" else "the p95 target is end to end (it includes it)")
     return (f"Latencies in the table are handler time. Each call also carries {over:g} ms of per-call overhead that "
-            "does not occupy a container; the p95 target, and the p95_ms that load_test reports, are end to end "
-            "(they include it).")
+            f"does not occupy a container; {what}.")
 
 
 # Everything after the first line of v1's OUTPUT (the JSON template and the optional-fields note) is reused as is.
@@ -129,7 +131,7 @@ def render(
     parts = [
         _INTRO[variant],
         f"Endpoint profile: {task.profile}. Scenario: {task.scenario}.",
-        "GPU options:\n" + v1._gpu_table(task) + "\n" + NO_SNAPSHOTS + ("\n" + _overhead_line(over) if over else ""),
+        "GPU options:\n" + v1._gpu_table(task) + "\n" + NO_SNAPSHOTS + ("\n" + _overhead_line(over, mode) if over else ""),
         _traffic_v2(task),
         f"Targets (per trace): p95 latency <= {p95_shown:g} ms; served fraction >= {tg.served_frac:g}; "
         f"idle spend <= ${tg.idle_budget_usd:g}.",

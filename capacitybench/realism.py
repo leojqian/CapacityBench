@@ -10,8 +10,12 @@ real window) or time-compressed (a diurnal or ramp swing above its class's real 
 The final label (`final_labels`) combines the two, per the spec's Layer-1 rule: a task Layer 5 calls realistic is
 relabelled stress when its shape x class cell has < 0.80 of windows inside on any of the 10 core statistics, or
 its class is not represented (>= 100 real windows from >= 2 streams). Disclosed exemption (`LABEL_EXEMPT`):
-inter-arrival CV at 10-100 req/s, which no integer-second rate modulation can raise to the real band without
-pushing IDC-1 out of it (fix round 1 search, tuning_log). Tasks of the stress namespaces are always stress.
+inter-arrival CV at 10-100 req/s. Searches of integer-second rate modulation (two-level MMPP over contrast, sojourn
+and level share at 10-80 req/s; rare deep one-second dips) found no setting inside on every core statistic.
+Rare-dip modulation fits CV and IDC-1 near 10-12 req/s but misses IDC-60, nothing came close at 20-80 req/s, and
+one-second near-outages are a doubtful traffic model (fix round 1, tuning_log). Disclosed: 10-100 counts as
+represented through 4 Azure Functions windows as its second stream (289 of 293 are Azure LLM 2024). Tasks of the
+stress namespaces are always stress.
 
 Layers 3 (coverage) and 4 (decision equivalence) need the downloaded public traces. They stay as the documented
 scripts in docs/research/2026-12-23-traffic-realism-validation/scripts/ and are not part of pytest.
