@@ -21,13 +21,15 @@ def main(argv=None) -> int:
     ap.add_argument("--pinned-control", action="store_true", help="optional: one us-east control run (1.75x price)")
     ap.add_argument("--containers", type=int, default=0, help="override containers per GPU (default 5 on A100-40GB/L40S, else 3)")
     ap.add_argument("--cold-samples", type=int, default=10)
+    ap.add_argument("--pin-overhead-region", default="", help="optional: pin the O1/O2/O3 and validation classes and CPU drivers to REGION (e.g. us: x1.15); never the sweep or cold-start classes")
     ap.add_argument("--resume", action="store_true", help="skip items whose records are complete; the session total (same plan name) carries over from the ledger")
     ap.add_argument("--dry-run", action="store_true", help="print the estimate and commands, run nothing")
     ap.add_argument("--no-teardown", action="store_true")
     a = ap.parse_args(argv)
     gpus = tuple(a.gpus.split(",")) + (("H100",) if a.h100 else ())
-    plan = P.pilot_plan() if a.pilot else P.build_plan(
-        gpus=gpus, containers=a.containers or None, cold_samples=a.cold_samples, pinned_control=a.pinned_control)
+    plan = P.pilot_plan(a.pin_overhead_region) if a.pilot else P.build_plan(
+        gpus=gpus, containers=a.containers or None, cold_samples=a.cold_samples, pinned_control=a.pinned_control,
+        pin_overhead=a.pin_overhead_region)
     print(f"plan {plan.name}: ${plan.cost_usd():.2f}  by kind {({k: round(v, 2) for k, v in plan.breakdown().items()})}")
     if not a.pilot:
         sessions = plan.split(S.SESSION_CAP_USD)
@@ -42,6 +44,9 @@ def main(argv=None) -> int:
         plan, prior = runner.resume_plan(plan, runner.MEASURED_DIR, runner.LEDGER_PATH)
         print(f"resume: {len(plan.items)} items left (${plan.cost_usd():.2f}); session '{plan.name}' already spent ${prior:.4f}; "
               f"${max(0.0, a.budget_usd - prior):.2f} of ${a.budget_usd:.2f} left")
+        reserve = sum(S.SWEEP_OVERRUN_RESERVE_S * P.price_per_s(i.gpu, i.region_mult) for i in plan.items if i.kind == "sweep")
+        print(f"minimum --budget-usd to run all of it: ${prior + plan.cost_usd():.2f} (estimate) "
+              f"or ${prior + plan.cost_usd() + reserve:.2f} with the sweep-overrun reserve")
     P.BudgetGuard(a.budget_usd, runner.ledger_total() - prior, session_spent_usd=prior).check_estimate(plan)
     if a.dry_run:
         for c in runner.combo_commands(plan, a.budget_usd):

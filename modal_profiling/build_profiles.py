@@ -133,8 +133,8 @@ def decide_overhead(mode: str, gpu_doc: dict, overhead: dict | None = None) -> d
     if "blocking_ms" in o3:
         if o3["blocking_ms"] is None:
             raise ValueError(f"O3 verdict '{o3.get('verdict')}' has no blocking estimate (not saturated); rerun the o3 mode")
-        blk = min(max(float(o3["blocking_ms"]), 0.0), o1)
-        return {"blocking_ms": blk, "nonblocking_ms": o1 - blk, "reason": f"O3 {o3.get('verdict')}: measured blocking part", "o1_ms": o1}
+        blk = max(float(o3["blocking_ms"]), 0.0)  # unclipped in-container gap
+        return {"blocking_ms": blk, "nonblocking_ms": max(0.0, o1 - blk), "reason": f"O3 {o3.get('verdict')}: measured blocking part", "o1_ms": o1}
     verdict = o3.get("verdict")
     if verdict == "overlaps":
         return {"blocking_ms": 0.0, "nonblocking_ms": o1, "reason": "O3: overhead overlaps execution", "o1_ms": o1}
@@ -190,6 +190,8 @@ def build_profile(meas: dict, tokens: int, k: int, fold_mode: str = "auto", over
                 "overhead_folded": ovh["blocking_ms"] > 0,
                 "overhead_reason": ovh["reason"],
                 "overhead_ms": ovh["o1_ms"],
+                "blocking_exceeds_o1": ovh["blocking_ms"] > ovh["o1_ms"],
+                "region_mismatch": bool(((gdoc.get("overhead") or (overhead_by_gpu or {}).get(gpu) or {}).get("o3") or {}).get("region_mismatch")),
                 "overhead_blocking_ms": ovh["blocking_ms"],
                 "overhead_nonblocking_ms": ovh["nonblocking_ms"],
                 "n_containers": len(conts),

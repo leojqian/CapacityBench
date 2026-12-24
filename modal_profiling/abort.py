@@ -11,8 +11,8 @@ class AbortRule(RuntimeError):
     pass
 
 
-def check_overhead(o1_median_ms: float, o1_iqr_ms: float) -> None:
-    lo, hi = S.O1_RANGE_MS
+def check_overhead(o1_median_ms: float, o1_iqr_ms: float, pinned: bool = False) -> None:
+    lo, hi = S.O1_RANGE_PINNED_MS if pinned else S.O1_RANGE_MS
     if not lo <= o1_median_ms <= hi:
         raise AbortRule(f"O1 median overhead {o1_median_ms:.0f} ms outside {lo:.0f}-{hi:.0f} ms")
     if o1_iqr_ms > S.O1_MAX_IQR_MS:

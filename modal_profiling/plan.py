@@ -92,11 +92,12 @@ class Item:
     model: str
     count: int = 1  # sweep: containers; cold: samples
     dense: bool = False
-    region: str = ""  # "" = default region; "us-east" = pinned control (1.75x)
+    region: str = ""  # "" = default region; "us-east" = pinned control (everything pinned, 1.75x)
+    pin: str = ""  # --pin-overhead-region: pins only the O1/O2/O3/validation classes and the CPU drivers
 
     @property
     def region_mult(self) -> float:
-        return S.REGION_MULT_PINNED if self.region else 1.0
+        return S.region_mult(self.region or self.pin)
 
     def seconds(self) -> float:
         if self.kind == "sweep":
@@ -158,31 +159,32 @@ def build_plan(
     o3: bool = True,
     validate: bool = True,
     pinned_control: bool = False,
+    pin_overhead: str = "",
     name: str = "full",
 ) -> Plan:
     plan = Plan(name)
     for gpu in gpus:
         n = containers or S.CONTAINERS_BY_GPU.get(gpu, S.CONTAINERS_DEFAULT)
         if o3:  # O3 first: the overhead abort rules fire before any sweep money is spent on this GPU
-            plan.items.append(Item("o3", gpu, S.PRIMARY_MODEL))
+            plan.items.append(Item("o3", gpu, S.PRIMARY_MODEL, pin=pin_overhead))
         for m in models:
             plan.items.append(Item("sweep", gpu, m, n, dense=(m == S.PRIMARY_MODEL)))
             plan.items.append(Item("cold", gpu, m, cold_samples))
     if validate:  # after every GPU's O3/sweep: a failing validate can never keep a later GPU from being measured
-        plan.items += [Item("validate", gpu, S.PRIMARY_MODEL) for gpu in gpus]
+        plan.items += [Item("validate", gpu, S.PRIMARY_MODEL, pin=pin_overhead) for gpu in gpus]
     if pinned_control:  # optional: one us-east control (sweep + O1/O3) on the cheapest GPU
         plan.items.append(Item("o3", "T4", S.PRIMARY_MODEL, region="us-east"))
         plan.items.append(Item("sweep", "T4", S.PRIMARY_MODEL, 1, region="us-east"))
     return plan
 
 
-def pilot_plan() -> Plan:
+def pilot_plan(pin_overhead: str = "") -> Plan:
     """T4 and A100-40GB, primary model, 2 containers each (the first with the dense pass), 3 cold starts, O1-O3."""
     items = []
     for gpu in ("T4", "A100-40GB"):  # 2 containers so the spread abort rule can fire (the second is keys-only)
-        items += [Item("o3", gpu, S.PRIMARY_MODEL), Item("sweep", gpu, S.PRIMARY_MODEL, 2, dense=True),
+        items += [Item("o3", gpu, S.PRIMARY_MODEL, pin=pin_overhead), Item("sweep", gpu, S.PRIMARY_MODEL, 2, dense=True),
                   Item("cold", gpu, S.PRIMARY_MODEL, 5)]
-    items += [Item("validate", gpu, S.PRIMARY_MODEL) for gpu in ("T4", "A100-40GB")]  # last: cannot block the A100
+    items += [Item("validate", gpu, S.PRIMARY_MODEL, pin=pin_overhead) for gpu in ("T4", "A100-40GB")]  # last: cannot block the A100
     return Plan("pilot", items)
 
 
@@ -240,8 +242,11 @@ class BudgetGuard:
 def blocking_from_gaps(batches: list[dict], overhead_ms: float) -> dict:
     """Overhead that blocks the GPU, from container-side batch timestamps (no client throughput involved).
 
+    The blocking part is the unclipped median gap (it is measured on the scoring container and does not depend on
+    which client or region the O1 round trip came from)
+
     batches: [{"start": s, "end": s, "n": int}] from one container, in the saturated window. The median idle gap
-    between consecutive full batches is the blocking overhead, clipped to [0, O1].
+    between consecutive full batches is the blocking overhead; non-blocking = max(0, O1 - gap) (see the converter).
     """
     bs = sorted(batches, key=lambda b: b["start"])
     full = [b for b in bs if b["n"] == S.O3_BATCH]
@@ -249,7 +254,7 @@ def blocking_from_gaps(batches: list[dict], overhead_ms: float) -> dict:
     gaps = [(b2["start"] - b1["end"]) * 1000 for b1, b2 in zip(bs, bs[1:]) if b1["n"] == S.O3_BATCH and b2["n"] == S.O3_BATCH]
     med = statistics.median(gaps) if gaps else None
     return {"full_frac": full_frac, "median_gap_ms": med, "n_gaps": len(gaps),
-            "blocking_ms": None if med is None else min(max(med, 0.0), overhead_ms)}
+            "blocking_ms": None if med is None else max(med, 0.0)}
 
 
 def o3_verdict(throughput_rps: float, handler_ms: float, overhead_ms: float, batch: int = S.O3_BATCH, tol: float = 0.03,
@@ -278,7 +283,7 @@ def o3_verdict(throughput_rps: float, handler_ms: float, overhead_ms: float, bat
         "verdict": verdict,
         # overhead that serialises with the GPU (goes into the table) vs overlapped (subtract from the target)
         "blocking_ms": blocking,
-        "nonblocking_ms": None if blocking is None else overhead_ms - blocking,
+        "nonblocking_ms": None if blocking is None else max(0.0, overhead_ms - blocking),
         "gaps": gaps,
         "throughput_rps": throughput_rps,
         "pred_overlap_rps": overlap,

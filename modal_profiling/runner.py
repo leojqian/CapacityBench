@@ -125,7 +125,8 @@ SCHEDULE_MARKER = "CB_SCHEDULE_TIMEOUT=1"
 def item_command(it: P.Item, budget: float, profiles_path: Path | str = PROFILES_PATH,
                  base_dir: Path | str = MEASURED_DIR) -> dict:
     out_dir = str(Path(base_dir) / "pinned" if it.region else base_dir)
-    env = {"CB_GPU": it.gpu, "CB_MODEL": it.model, "CB_DRIVER": "1", **({"CB_REGION": it.region} if it.region else {})}
+    env = {"CB_GPU": it.gpu, "CB_MODEL": it.model, "CB_DRIVER": "1", **({"CB_REGION": it.region} if it.region else {}),
+           **({"CB_OVERHEAD_REGION": it.pin} if it.pin else {})}
     argv = ["modal", "run", f"modal_profiling/profile_modal.py::{it.kind}", "--budget-usd", str(round(budget, 4)),
             "--out-dir", out_dir]
     if it.kind == "sweep":
@@ -140,7 +141,11 @@ def item_command(it: P.Item, budget: float, profiles_path: Path | str = PROFILES
 def item_budget(it: P.Item, session_budget: float, remaining: float | None = None) -> float:
     """1.5 x the item's estimate, never more than the session budget or what the session has left."""
     b = min(session_budget, 1.5 * it.cost_usd() + 0.05)
-    return min(b, remaining) if remaining is not None else b
+    if remaining is None:
+        return b
+    if it.kind == "sweep":  # hold back deadline overrun (2 x 300 s of GPU time) so the session cap stays hard
+        remaining -= S.SWEEP_OVERRUN_RESERVE_S * P.price_per_s(it.gpu, it.region_mult)
+    return min(b, max(0.0, remaining))
 
 
 def combo_commands(plan: P.Plan, budget_usd: float) -> list[dict]:
@@ -168,7 +173,7 @@ def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
     g = doc.get("gpus", {}).get(item.gpu, {})
     if item.kind == "o3" and g.get("overhead"):
         oh = g["overhead"]
-        A.check_overhead(oh["o1_median_ms"], oh.get("o1_iqr_ms", 0.0))
+        A.check_overhead(oh["o1_median_ms"], oh.get("o1_iqr_ms", 0.0), pinned=bool(item.pin))
     if item.kind == "sweep":
         A.check_spread([c for c in g.get("containers", []) if not c.get("aborted")], item.gpu)
     if item.kind == "validate":
@@ -211,6 +216,15 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
         for it in plan.items:
             if guard.remaining_usd() <= 0:
                 raise P.BudgetExceeded("budget exhausted")
+            # hard cap: fixed-cost steps that do not fit in what is left are skipped (and recorded), not launched
+            if it.kind in ("o3", "cold", "validate") and it.cost_usd() > guard.remaining_usd():
+                msg = f"insufficient budget: estimate ${it.cost_usd():.2f} > ${guard.remaining_usd():.2f} left in the session"
+                log(f"SKIP {it.kind} {it.gpu}: {msg}")
+                record_skip(out_dir, it, msg)
+                continue
+            if it.kind == "sweep" and item_budget(it, budget_usd, guard.remaining_usd()) <= 0:
+                record_skip(out_dir, it, "insufficient budget after the deadline-overrun reserve")
+                continue
             if it.kind == "validate":
                 try:
                     build_validation_profiles(it.gpu, out_dir, profiles_path)

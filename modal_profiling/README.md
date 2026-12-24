@@ -134,3 +134,11 @@ session total carries over from the ledger: a $6 cap includes the $1.6244 alread
 - Container identity relies on `MODAL_TASK_ID` / `MODAL_REGION` / `MODAL_CLOUD_PROVIDER`; sequential single-use containers may share a host (GPU UUIDs are recorded).
 - Billing start for a cold start (boot vs `@modal.enter`) is not documented; the estimate assumes it all bills.
 - The client for O1-O3 and validation is wherever `modal run` executes; overhead is for that client location (the pinned control only pins the container).
+
+### Round 5 additions
+
+- **Hard session cap.** `o3`, `cold` and `validate` steps whose estimate exceeds what is left of the session are skipped and recorded in `data/measured/skipped_steps.json` (they spend their full cost whatever budget they are given). Each sweep's budget has 2 x 300 s of GPU time held back for deadline overrun, so ledger + new spend stays under the cap.
+- **O1 source.** O1 is measured in the same driver call sequence as O3, on a separate no-op container (`O1Noop`). A no-op through `O3Score` itself would add its 100 ms `wait_ms` and a batched class cannot hold a second method. `container_id` and `region` are recorded for every O1, O2, O3 and validation response, and the O3 record carries `region_mismatch` (O1 region differs from the scorer's region). Read the O1 number with that flag.
+- **Converter.** Blocking overhead is the unclipped in-container gap between full batches. Non-blocking is `max(0, O1 - gap)`.
+- **`--pin-overhead-region REGION`** (default off). Pins the O1/O2/O3 GPU classes, the CPU drivers and the validation classes to REGION, never the sweep or cold-start classes. Billed at Modal's regional multiplier (docs: broad region such as `us` 1.15x, narrow such as `us-east` 1.75x). With it, the O1 abort uses IQR > 30 ms or median outside 5-300 ms; unpinned keeps 50-150 ms.
+- **Known gap (T4 dense container).** The aborted dense T4 container (deadline hit at 3,314 s) lacks the rerank-std points at B = 2, 4 and 32 (P = 40, 80, 640); 23 of 32 dense points. Those keys are interpolated from points both containers share, and `interp_error` is `None`. The spread between the two T4 containers is 16%, under the 25% limit. Accepted for the pilot.

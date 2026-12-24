@@ -24,7 +24,16 @@ DEFAULT_GPUS = ("T4", "L4", "A10", "L40S", "A100-40GB")
 # Likely oracle picks get more containers (hardware variance matters most there); the rest get 3.
 CONTAINERS_DEFAULT = 3
 CONTAINERS_BY_GPU = {"A100-40GB": 5, "L40S": 5}
-REGION_MULT_PINNED = 1.75  # Modal: narrow region (us-east) costs 1.75x
+REGION_MULT_PINNED = 1.75  # Modal docs (region selection > pricing): narrow region (us-west, us-east) 1.75x
+REGION_MULT_BROAD = 1.15  # broad region ("us", "eu", "ap")
+BROAD_REGIONS = ("us", "eu", "ap")
+
+
+def region_mult(region: str) -> float:
+    """Price multiplier for a container region ("" = unpinned = 1.0)."""
+    if not region:
+        return 1.0
+    return REGION_MULT_BROAD if region in BROAD_REGIONS else REGION_MULT_PINNED
 
 # Dense fp16 tensor peak, TFLOPS (vendor datasheets, from memory, used only for the cost estimate).
 PEAK_TFLOPS = {"T4": 65.0, "L4": 121.0, "A10": 125.0, "L40S": 362.0, "A100-40GB": 312.0, "A100-80GB": 312.0, "H100": 989.0}
@@ -105,6 +114,8 @@ NOOP_CALLS, NOOP_WARMUP = 500, 50
 # Abort rules (design report): $15 per session, $50 in total, plus mechanical stops.
 SESSION_CAP_USD, TOTAL_CAP_USD = 15.0, 50.0
 O1_RANGE_MS, O1_MAX_IQR_MS = (50.0, 150.0), 30.0
+O1_RANGE_PINNED_MS = (5.0, 300.0)  # in-Modal client with the overhead classes pinned to one region
+SWEEP_OVERRUN_RESERVE_S = 2 * 300  # GPU seconds held back from each sweep budget for deadline overrun
 SPREAD_MAX = 0.25
 VALIDATION_TOL, VALIDATION_FAIL_GPUS = 0.10, 2
 VALIDATION_LOADS, VALIDATION_S, VALIDATION_BATCH, VALIDATION_WAIT_MS = (0.5, 0.8), 120, 16, 10

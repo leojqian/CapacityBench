@@ -532,7 +532,7 @@ def test_modal_code_follows_protocol_settings():
     assert "max_containers=1" in src and S.O3_THREADS == 128 and S.O3_BATCH == 32 and S.O3_DURATION_S == 60
     assert "cpu=CPU, memory=MEMORY" in src and (S.CPU_CORES, S.MEMORY_MIB) == (2, 8192)
     assert "region" not in {k.arg for _, d in _modal_decorator_calls(src) for k in d.keywords}  # only via **REGION_KW
-    assert 'os.environ.get("CB_REGION")' in src and src.count("**REGION_KW") >= 4
+    assert 'os.environ.get("CB_REGION")' in src and src.count("**REGION_KW") >= 2 and src.count("**OH_REGION_KW") >= 2
     assert 'attn_implementation="sdpa"' in src and "torch.compile" not in src.replace("no torch.compile", "")
     assert "def micro_batch" in src and "POINT_CAP_S" in src and "torch.float16" in src
     assert "A100-40GB" in S.DEFAULT_GPUS
@@ -675,7 +675,7 @@ def test_i5_blocking_from_container_gaps_and_saturation():
 
     g = P.blocking_from_gaps(run(0.04), 90.0)
     assert g["blocking_ms"] == pytest.approx(40.0) and g["full_frac"] == 1.0
-    assert P.blocking_from_gaps(run(0.5), 90.0)["blocking_ms"] == 90.0  # clipped to O1
+    assert P.blocking_from_gaps(run(0.5), 90.0)["blocking_ms"] == 500.0  # unclipped: the in-container gap does not depend on the client
     v = P.o3_verdict(280.0, 100.0, 90.0, gaps=g)
     assert v["blocking_ms"] == pytest.approx(40.0) and v["nonblocking_ms"] == pytest.approx(50.0)
     unsat = P.blocking_from_gaps(run(0.04, full=20), 90.0)  # batches only 20 of 32 full: not saturated
@@ -814,7 +814,7 @@ def test_o3_and_validation_records_are_model_checked():
 def test_n2_o3_and_o2_are_warmed_before_the_window_and_checked():
     drv = SRC[SRC.index("def o2_o3_driver"):SRC.index("def validation_driver")]
     assert drv.index("o3c.score.remote(body)  # warm") < drv.index("t_start = time.time()")
-    assert drv.index("o2c.noop.remote(body)  # warm") < drv.index("for b in specs.O2_BATCHES")
+    assert drv.index("o2_rs = [o2c.noop.remote(body)]  # warm") < drv.index("for b in specs.O2_BATCHES")
     assert "warm_meta" in drv and "check_model_record(d[\"warm_meta\"]" in SRC
 
 
@@ -943,3 +943,64 @@ def test_resume_cli_dry_run_prints_remaining_estimate(capsys, monkeypatch, tmp_p
     assert run_plan.main(["--pilot", "--budget-usd", "6", "--resume", "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "already spent $1.6244" in out and "$4.38 of $6.00 left" in out
+
+
+# ------------------------------------------------------------------ round 5
+def test_p1_hard_cap_skips_fixed_cost_steps_and_reserves_sweep_overrun(tmp_path):
+    plan = P.pilot_plan()
+    o3 = next(i for i in plan.items if i.kind == "o3")
+    sw = next(i for i in plan.items if i.kind == "sweep")
+    # sweep budget never exceeds what is left minus 2 x 300 s of GPU time
+    left = 1.0
+    b = runner.item_budget(sw, 15.0, left)
+    assert b == pytest.approx(left - S.SWEEP_OVERRUN_RESERVE_S * P.price_per_s(sw.gpu, sw.region_mult))
+    assert runner.item_budget(sw, 15.0, 0.01) == 0.0
+    # a fixed-cost step that does not fit is skipped and recorded, never launched
+    fake = _fake([])
+    guard = P.BudgetGuard(o3.cost_usd() * 0.5, 0.0, 0.0)
+    assert o3.cost_usd() > guard.remaining_usd()
+    runner.record_skip(tmp_path, o3, "insufficient budget")
+    assert (tmp_path / "skipped_steps.json").exists()
+
+
+def test_p2_blocking_unclipped_and_nonblocking_is_the_remainder():
+    v = P.o3_verdict(280.0, 100.0, 90.0, gaps={"blocking_ms": 140.0, "full_frac": 1.0})
+    assert v["blocking_ms"] == pytest.approx(140.0) and v["nonblocking_ms"] == 0.0
+    v = P.o3_verdict(280.0, 100.0, 90.0, gaps={"blocking_ms": 40.0, "full_frac": 1.0})
+    assert v["nonblocking_ms"] == pytest.approx(50.0)
+
+
+def test_p2_regions_and_containers_recorded_and_mismatch_flagged():
+    assert "def where_of" in SRC and '"region_mismatch"' in SRC
+    drv = SRC[SRC.index("def o2_o3_driver"):SRC.index("def validation_driver")]
+    for k in ("o1_modal", "o2_where", "warm_where", '"where"'):
+        assert k in drv
+    assert "container_meta()" in SRC[SRC.index("class Fixed"):SRC.index("def where_of") if SRC.index("def where_of") > SRC.index("class Fixed") else None]
+
+
+def test_pin_overhead_region_prices_bands_and_scope():
+    assert S.region_mult("") == 1.0 and S.region_mult("us") == 1.15 and S.region_mult("us-east") == 1.75
+    base, pinned = P.pilot_plan(), P.pilot_plan("us")
+    kinds = {i.kind: i for i in pinned.items}
+    assert all((i.pin == "us") == (i.kind in ("o3", "validate")) for i in pinned.items)  # never sweep or cold
+    assert pinned.cost_usd() > base.cost_usd()
+    A.check_overhead(8.0, 20.0, pinned=True)  # inside 5-300 ms
+    with pytest.raises(Exception):
+        A.check_overhead(8.0, 31.0, pinned=True)
+    with pytest.raises(Exception):
+        A.check_overhead(400.0, 5.0, pinned=True)
+    with pytest.raises(Exception):
+        A.check_overhead(8.0, 5.0)  # unpinned keeps 50-150
+    assert 'OH_REGION_KW' in SRC and "**REGION_KW" not in SRC[SRC.index("class O1Noop"):]
+
+
+def test_p1_run_plan_skips_steps_that_do_not_fit_the_remaining_budget(tmp_path):
+    calls = []
+    plan = P.pilot_plan()
+    plan.items = [it for it in plan.items if it.kind == "o3"]  # T4 o3, then A100 o3 (dearer)
+    first, second = plan.items[0].cost_usd(), plan.items[1].cost_usd()
+    # the plan-level check passes (budget covers the total) but the first step really costs more than its estimate
+    _run_plan(plan, first + second + 0.01, _fake(f"{second:.4f}", calls=calls), tmp_path)
+    skipped = json.loads((tmp_path / "skipped_steps.json").read_text())
+    assert [s["gpu"] for s in skipped] == ["A100-40GB"] and "insufficient budget" in skipped[0]["reason"]
+    assert len([c for c in calls if c[:2] == ["modal", "run"]]) == 1
