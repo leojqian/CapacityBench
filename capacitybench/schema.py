@@ -10,7 +10,7 @@ import hashlib
 import itertools
 from typing import Iterator, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_serializer, model_validator
 
 # Infinite p95 (dropped requests) must survive a JSON round trip, so inf/nan serialize as
 # the JSON constants Infinity/NaN instead of null.
@@ -39,6 +39,19 @@ class GpuOption(BaseModel):
     latency_ms: dict[int, float]  # keys 1,2,4,8,16,32,64 (<= max_batch); batch latency in ms
 
 
+class SubsecondSpec(BaseModel):
+    """Sub-second structure for steady traffic (preregistration B1.1). Off by default."""
+
+    model_config = _FROZEN
+    mode: Literal["poisson", "tick", "gamma"]
+    tick_mean_ms: float = 20.0
+    tick_cv: float = 1.0
+    spread_ms: float = 0.3
+    ou_s: float = 0.30
+    ou_tau_s: float = 20.0
+    gamma_shape: float = 0.36
+
+
 class TrafficSpec(BaseModel):
     model_config = _FROZEN
     kind: Literal["steady", "diurnal", "burst"]
@@ -46,6 +59,22 @@ class TrafficSpec(BaseModel):
     base_rps: float
     peak_rps: float = 0.0
     bursts: list[tuple[int, int]] = []  # (start_s, dur_s)
+    subsecond: SubsecondSpec | None = None
+
+    @model_validator(mode="after")
+    def _subsecond_scope(self) -> "TrafficSpec":
+        if self.subsecond is not None and not (self.kind == "steady" and 10 <= self.base_rps <= 100):
+            raise ValueError("subsecond requires kind='steady' and 10 <= base_rps <= 100")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _drop_unset_optionals(self, handler):
+        # Keeps old tasks byte-identical: each optional key is dropped when None or empty.
+        d = handler(self)
+        for key in ("subsecond",):
+            if not d.get(key):
+                d.pop(key, None)
+        return d
 
 
 class Targets(BaseModel):

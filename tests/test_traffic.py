@@ -90,3 +90,119 @@ def test_trace_hash_stable():
     spec = TrafficSpec(kind="diurnal", base_rps=3.0, peak_rps=10.0)
     h = [hashlib.sha256(arrivals(spec, 123).tobytes()).hexdigest() for _ in range(2)]
     assert h[0] == h[1]
+
+
+# ---- sub-second arrival modes (preregistration B1.1) ----
+import pytest
+from pydantic import ValidationError
+
+from capacitybench.schema import SubsecondSpec, TaskSpec
+from capacitybench.traffic import _ou_multiplier
+
+_MODES = ["poisson", "tick", "gamma"]
+
+
+def _sub(mode="poisson", rps=50.0, horizon=3600, **kw):
+    return TrafficSpec(kind="steady", horizon_s=horizon, base_rps=rps,
+                       subsecond=SubsecondSpec(mode=mode, **kw))
+
+
+def _cv(a):
+    gaps = np.diff(a[a >= 0])
+    return gaps.std() / gaps.mean()
+
+
+def _idc(a, w_ms, horizon_s=3600):
+    edges = np.arange(0, horizon_s * 1000 + w_ms, w_ms)
+    c = np.histogram(a[a >= 0], bins=edges)[0].astype(float)
+    return c.var() / c.mean()
+
+
+def test_subsecond_none_is_byte_identical():
+    for path in ("data/tasks.jsonl", "data/v2/tasks.jsonl"):
+        for line in Path(path).read_text().splitlines():
+            t = TaskSpec.model_validate_json(line)
+            # v2 records carry a trailing canary key that the loader ignores; strip it to compare.
+            canary = line.find(',"canary":')
+            body = line if canary < 0 else line[:canary] + "}"
+            assert t.model_dump_json() == body
+            assert '"subsecond"' not in line
+            for seed, h in t.trace_sha256.items():
+                assert hashlib.sha256(arrivals(t.traffic, seed).tobytes()).hexdigest() == h
+
+
+def test_subsecond_validation():
+    sub = SubsecondSpec(mode="tick")
+    with pytest.raises(ValidationError):
+        TrafficSpec(kind="burst", base_rps=50, peak_rps=100, bursts=[(10, 5)], subsecond=sub)
+    for rps in (5, 150):
+        with pytest.raises(ValidationError):
+            TrafficSpec(kind="steady", base_rps=rps, subsecond=sub)
+    assert TrafficSpec(kind="steady", base_rps=10, subsecond=sub).subsecond == sub
+    assert TrafficSpec(kind="steady", base_rps=100, subsecond=sub).subsecond == sub
+
+
+def test_subsecond_round_trip():
+    spec = _sub("tick", horizon=60)
+    assert TrafficSpec.model_validate_json(spec.model_dump_json()) == spec
+
+
+@pytest.mark.parametrize("mode", _MODES)
+def test_modes_deterministic(mode):
+    spec = _sub(mode, horizon=120)
+    a = arrivals(spec, 7)
+    assert np.array_equal(a, arrivals(spec, 7))
+    b = arrivals(spec, 8)
+    assert len(a) != len(b) or not np.array_equal(a, b)
+
+
+@pytest.mark.parametrize("mode", _MODES)
+def test_mode_rate_and_order(mode):
+    a = arrivals(_sub(mode), 11)
+    assert a.dtype == np.float64
+    assert np.all(np.diff(a) >= 0)
+    assert a[0] >= -60_000 and a[-1] < 3_600_000
+    assert abs((a >= 0).sum() - 180_000) <= 0.05 * 180_000
+
+
+def test_tick_statistics():
+    a = arrivals(_sub("tick"), 21)
+    assert _cv(a) >= 1.2
+    assert _idc(a, 1000) <= 2.0
+    assert 2 <= _idc(a, 10_000) <= 9
+    assert 4 <= _idc(a, 60_000) <= 20
+
+
+def test_poisson_ou_statistics():
+    a = arrivals(_sub("poisson"), 22)
+    assert 0.95 <= _cv(a) <= 1.15
+    assert 2 <= _idc(a, 10_000) <= 9
+    assert 4 <= _idc(a, 60_000) <= 20
+
+
+def test_time_change_not_thinning():
+    horizon = 600
+    pois = arrivals(_sub("poisson", horizon=horizon, ou_s=0.0), 5)
+    rng = np.random.default_rng(np.random.SeedSequence(5, spawn_key=(0,)))
+    expect = -60.0 + np.cumsum(rng.exponential(1.0, size=len(pois) + 50)) / 50.0
+    expect = expect[expect < horizon] * 1000.0
+    assert np.allclose(pois, expect[: len(pois)], atol=1e-6) and len(pois) == len(expect)
+    tick = arrivals(_sub("tick", horizon=horizon, ou_s=0.0, spread_ms=0.0), 5)
+    k = int((pois < (horizon - 2) * 1000).sum())
+    assert np.all(np.diff(tick) >= 0)
+    assert np.all(tick[:k] >= pois[:k])  # released at or after arrival; order preserved
+    assert np.all(tick[:k] - pois[:k] < 400.0)
+    assert abs(len(tick) - len(pois)) <= 5  # same count, up to the horizon clip
+
+
+def test_gamma_mode_cv():
+    assert 1.5 <= _cv(arrivals(_sub("gamma"), 31)) <= 1.9
+
+
+def test_ou_layer_shared_across_modes():
+    paths = [_ou_multiplier(_sub(m, horizon=300), 9, -60.0, 300.0) for m in _MODES]
+    for grid, m in paths[1:]:
+        assert np.array_equal(grid, paths[0][0]) and np.array_equal(m, paths[0][1])
+    grid, m = paths[0]
+    assert grid[0] == -60.0 and grid[-1] >= 300.0 and np.all(m > 0)
+    assert not np.array_equal(m, _ou_multiplier(_sub("poisson", horizon=300), 10, -60.0, 300.0)[1])
