@@ -36,6 +36,7 @@ WARMUP_S = V.WARMUP_S  # 60 s, excluded per load phase
 REGION = "us-west"
 TOKENS, K_PAIRS = 256, 20  # the validation shape: rerank-std
 MIN_CONTAINERS = 3
+POTVIN_B_ALPHA = 0.0294  # Potvin et al. (2008) Method B: the per-side alpha at both looks of a two-stage TOST
 FAMILIES = {  # name -> (GPUs, per-condition power target); a family needs every (GPU, load) condition to pass
     "m10": (S.DEFAULT_GPUS, 0.80 ** (1 / 10)),
     "m6": (("T4", "L4", "A10"), 0.80 ** (1 / 6)),
@@ -88,19 +89,20 @@ def usd_per_container_s(gpu: str) -> float:
     return P.Item("validate", gpu, S.PRIMARY_MODEL, pin=REGION).cost_usd() / P.VALIDATE_BILLED_S
 
 
-def _cell(within: dict, b: float, L: float, k: int, price: float) -> dict:
+def _cell(within: dict, b: float, L: float, k: int, price: float, alpha: float = V.TOST_ALPHA) -> dict:
     sd = {ld: math.sqrt(within_se(w["se"], w["window_s"], L) ** 2 + b ** 2) for ld, w in within.items()}
-    pw = {ld: tost_power(s / math.sqrt(k), k - 1) for ld, s in sd.items()}
+    pw = {ld: tost_power(s / math.sqrt(k), k - 1, alpha=alpha) for ld, s in sd.items()}
     return {"L_min": L, "k": k, "power": pw, "min_power": min(pw.values()), "per_run_sd": sd,
             "cost_usd": k * container_seconds(L) * price}
 
 
-def extrapolate_k(within: dict, b: float, price: float, target: float, l_grid=L_GRID, k_max: int = K_EXTRAP_MAX):
+def extrapolate_k(within: dict, b: float, price: float, target: float, l_grid=L_GRID, k_max: int = K_EXTRAP_MAX,
+                  alpha: float = V.TOST_ALPHA):
     """Cheapest point beyond the k grid (k > max K_GRID, up to k_max) meeting `target` on both loads, over l_grid.
     Power rises with k, so the smallest k per L is found by doubling then bisection. None if k_max is not enough."""
     found = []
     for L in l_grid:
-        meets = lambda k: _cell(within, b, L, k, price)["min_power"] >= target  # noqa: E731
+        meets = lambda k: _cell(within, b, L, k, price, alpha)["min_power"] >= target  # noqa: E731
         lo, hi = K_GRID[-1], K_GRID[-1] + 1
         while hi <= k_max and not meets(hi):
             lo, hi = hi, min(2 * hi, k_max + 1)
@@ -109,26 +111,27 @@ def extrapolate_k(within: dict, b: float, price: float, target: float, l_grid=L_
         while hi - lo > 1:
             mid = (lo + hi) // 2
             lo, hi = (lo, mid) if meets(mid) else (mid, hi)
-        found.append(_cell(within, b, L, hi, price))
+        found.append(_cell(within, b, L, hi, price, alpha))
     if not found:
         return None
     return {**min(found, key=lambda c: (c["cost_usd"], c["k"])), "label": "extrapolated beyond the k grid"}
 
 
 def plan(within_se_120s: dict, between_sd: dict, rates: dict, prices: dict, *, target: float = 0.80,
-         gpus=None, l_grid=L_GRID) -> dict:
+         gpus=None, l_grid=L_GRID, alpha: float = V.TOST_ALPHA) -> dict:
     """Cheapest (L, k) per GPU meeting `target` power on both loads.
 
     within_se_120s: {gpu: {load: {"se", "window_s", "source"}}}, the paired within-run SE of the existing runs (window_s
     scored seconds). between_sd: {gpu: {"sd", "source", ...}}. rates: {gpu: {load: arrival rps}} (scored requests per
-    run are reported). prices: {gpu: USD per container-second}. An infeasible GPU reports its best grid point (the
-    total counts that point) and, separately, `extrapolated`: the cheapest k beyond the grid that meets the target.
-    total_with_extrapolation_usd counts the extrapolated point instead (None if an infeasible GPU has none)."""
+    run are reported). prices: {gpu: USD per container-second}. alpha: the TOST's per-side level. An infeasible GPU
+    reports its best grid point (the total counts that point) and, separately, `extrapolated`: the cheapest k beyond
+    the grid that meets the target. total_with_extrapolation_usd counts the extrapolated point instead (None if an
+    infeasible GPU has none)."""
     gpus = tuple(gpus or within_se_120s)
     out, total, total_ext, powers = {}, 0.0, 0.0, []
     for g in gpus:
         b, w = between_sd[g]["sd"], within_se_120s[g]
-        cells = [_cell(w, b, L, k, prices[g]) for L in l_grid for k in K_GRID]
+        cells = [_cell(w, b, L, k, prices[g], alpha) for L in l_grid for k in K_GRID]
         ok = [c for c in cells if c["min_power"] >= target]
         best = (min(ok, key=lambda c: (c["cost_usd"], c["k"])) if ok else
                 max(cells, key=lambda c: (c["min_power"], -c["cost_usd"])))
@@ -142,7 +145,7 @@ def plan(within_se_120s: dict, between_sd: dict, rates: dict, prices: dict, *, t
                   "container_seconds": container_seconds(L), "usd_per_container_s": prices[g],
                   "container_hours": k * container_seconds(L) / 3600}
         if not ok:
-            out[g]["extrapolated"] = extrapolate_k(w, b, prices[g], target, l_grid)
+            out[g]["extrapolated"] = extrapolate_k(w, b, prices[g], target, l_grid, alpha=alpha)
         ex = best if ok else out[g]["extrapolated"]
         total_ext = None if total_ext is None or ex is None else total_ext + ex["cost_usd"]
         total += best["cost_usd"]
@@ -265,10 +268,11 @@ def build(measured: str = "data/measured/bge-reranker-v2-m3.json",
                  for ld in S.VALIDATION_LOADS} for g in S.DEFAULT_GPUS}
     prices = {g: usd_per_container_s(g) for g in S.DEFAULT_GPUS}
     variants = {}
-    for name, desc, w, b, lg in _variants(doc, weights, within, between):
-        fams = {f: plan(w, b, rates, prices, target=t, gpus=gs, l_grid=lg) for f, (gs, t) in FAMILIES.items()}
+    for name, desc, w, b, lg, alpha in _variants(doc, weights, within, between):
+        fams = {f: plan(w, b, rates, prices, target=t, gpus=gs, l_grid=lg, alpha=alpha)
+                for f, (gs, t) in FAMILIES.items()}
         variants[name] = {
-            "description": desc, "l_grid": list(lg),
+            "description": desc, "l_grid": list(lg), "alpha": alpha,
             "between_sd": {g: b[g] for g in S.DEFAULT_GPUS}, "within_se": w,
             "summary": {f: {"total_usd": v["total_usd"],
                             "total_with_extrapolation_usd": v["total_with_extrapolation_usd"],
@@ -307,22 +311,26 @@ def build(measured: str = "data/measured/bge-reranker-v2-m3.json",
 
 
 def _variants(doc: dict, weights: dict, within: dict, between: dict):
-    """(name, description, within SEs, between SDs, L grid) of each registered sensitivity variant (Ruling P6)."""
-    yield "base", "as measured: between-host SD over all regions, the full L grid", within, between, L_GRID
+    """(name, description, within SEs, between SDs, L grid, per-side alpha) of each registered sensitivity variant
+    (Ruling P6)."""
+    a = V.TOST_ALPHA
+    yield "base", "as measured: between-host SD over all regions, the full L grid", within, between, L_GRID, a
     na = between_sd(doc, weights, region_ok=north_america)
     na = {g: (dict(na[g], source="own, us-*/ca-* containers") if na[g]["n_containers"] >= MIN_CONTAINERS else
               dict(between[g], source=f"fallback: base (all regions); {na[g]['n_containers']} us-*/ca-* container(s)"))
           for g in between}
     yield ("north_america_hosts", "between-host SD from us-*/ca-* sweep containers only (base value, labelled, with "
-           "fewer than 3)", within, na, L_GRID)
-    yield "L10", "L fixed at 10 measured minutes per load", within, between, (10,)
+           "fewer than 3)", within, na, L_GRID, a)
+    yield "L10", "L fixed at 10 measured minutes per load", within, between, (10,), a
     x2 = {g: {ld: dict(v, se=2 * v["se"], source=v["source"] + ", x2") for ld, v in w.items()} for g, w in within.items()}
-    yield "se_x2", "within-run SEs doubled", x2, between, L_GRID
+    yield "se_x2", "within-run SEs doubled", x2, between, L_GRID, a
     ucl = {g: dict(v, sd=sd_ucl(v["sd"], v["n_used"]), sd_point=v["sd"], source=v["source"] + ", 80% one-sided UCL")
            for g, v in between.items()}
     yield ("sd_ucl80", "between-host SD at its 80% one-sided chi-square upper confidence limit, "
-           "sd * sqrt((n - 1) / chi2_{0.20, n - 1}), n = containers used", within, ucl, L_GRID)
-    yield "L10_sd_ucl80", "sd_ucl80 with L fixed at 10 measured minutes (the registered L)", within, ucl, (10,)
+           "sd * sqrt((n - 1) / chi2_{0.20, n - 1}), n = containers used", within, ucl, L_GRID, a)
+    yield "L10_sd_ucl80", "sd_ucl80 with L fixed at 10 measured minutes (the registered L)", within, ucl, (10,), a
+    yield ("L10_potvinB", "L10 at Potvin Method B's alpha = 0.0294 per side (a 94.12% interval), the level of both "
+           "looks of the two-stage procedure", within, between, (10,), POTVIN_B_ALPHA)
 
 
 def dumps(res: dict) -> str:

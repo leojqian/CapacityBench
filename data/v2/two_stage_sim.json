@@ -1,0 +1,3261 @@
+{
+ "inputs": {
+  "variant": "L10_potvinB",
+  "family": "m10",
+  "k": {
+   "T4": 13,
+   "L4": 6,
+   "A10": 5,
+   "L40S": 4,
+   "A100-40GB": 4
+  },
+  "within_se_at_L10": {
+   "T4": {
+    "0.5": 0.020070091501688234,
+    "0.8": 0.0074492014220950906
+   },
+   "L4": {
+    "0.5": 0.008405023836512458,
+    "0.8": 0.009450823509353876
+   },
+   "A10": {
+    "0.5": 0.020070091501688234,
+    "0.8": 0.009450823509353876
+   },
+   "L40S": {
+    "0.5": 0.020070091501688234,
+    "0.8": 0.009450823509353876
+   },
+   "A100-40GB": {
+    "0.5": 0.020070091501688234,
+    "0.8": 0.009450823509353876
+   }
+  },
+  "prices_usd_per_container": {
+   "T4": 0.71243865,
+   "L4": 0.8687486499999999,
+   "A10": 1.0613449,
+   "L40S": 1.8373123999999998,
+   "A100-40GB": 1.99083115
+  },
+  "planned_usd": 35.09349305,
+  "budgets_usd": [
+   40.0,
+   null
+  ],
+  "alpha": 0.0294,
+  "nonequiv_alpha": 0.05,
+  "target_power": 0.9779327685429285,
+  "k_grid_max": 20,
+  "topup_min": 2,
+  "topup_max_multiple": 3,
+  "margin_log": [
+   -0.10536051565782628,
+   0.09531017980432493
+  ],
+  "sd_grid": [
+   "planned",
+   0.02,
+   0.05,
+   0.08,
+   0.1,
+   0.15
+  ],
+  "mu_grid": [
+   -0.10536051565782628,
+   0.0,
+   0.09531017980432493
+  ],
+  "n_draws": 100000,
+  "seed": 6001873651,
+  "seed_source": "derive_seed(\"two_stage_sim\", \"stability\", 0)"
+ },
+ "notes": [
+  "sd is the between-host SD: 'planned' is L10_potvinB's per-GPU between_sd (the sizing proxy), a number is the same SD for every GPU. Each container's r has variance sd^2 + within^2, within the L10_potvinB within-run SE at L = 10 of its (GPU, load).",
+  "Modelling: the two loads of a container are drawn independently. They share a host, so in practice they are positively correlated; independence is conservative for the abort rate (two independent chances).",
+  "Every cell uses the same seed (common random numbers).",
+  "budget_usd 40 is the registered cap; null is uncapped (every top-up runs), the worst case for false PASS.",
+  "false_abort is the rate of the 2-GPU NONEQUIV abort; it is a false abort only at mu = 0.",
+  "The abort stops spending: conditions undecided when it fires are pending_at_abort, and a top-up that was not reached does not run. Top-up cost is checked against the cap at the price sheet.",
+  "false_pass_max: per GPU, the largest PASS rate over its loads, both budgets, every sd and mu at the margin edges (Monte Carlo SE at 0.05: 0.00069)."
+ ],
+ "false_pass_max": {
+  "T4": 0.02869,
+  "L4": 0.03606,
+  "A10": 0.03834,
+  "L40S": 0.04197,
+  "A100-40GB": 0.04117
+ },
+ "false_pass_over_0.05": [],
+ "rulings": [],
+ "results": [
+  {
+   "sd": "planned",
+   "sd_by_gpu": {
+    "T4": 0.07398047067228414,
+    "L4": 0.04200090303677112,
+    "A10": 0.031860155961279765,
+    "L40S": 0.012394597614038777,
+    "A100-40GB": 0.01342958271483346
+   },
+   "mu": -0.10536051565782628,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02446,
+     "nonequiv": 0.1503,
+     "fail": 0.64349,
+     "pending_at_abort": 0.18175
+    },
+    "T4:0.8": {
+     "pass": 0.02403,
+     "nonequiv": 0.14758,
+     "fail": 0.64476,
+     "pending_at_abort": 0.18363
+    },
+    "L4:0.5": {
+     "pass": 0.02562,
+     "nonequiv": 0.10166,
+     "fail": 0.67733,
+     "pending_at_abort": 0.19539
+    },
+    "L4:0.8": {
+     "pass": 0.02573,
+     "nonequiv": 0.1044,
+     "fail": 0.67425,
+     "pending_at_abort": 0.19562
+    },
+    "A10:0.5": {
+     "pass": 0.02717,
+     "nonequiv": 0.0907,
+     "fail": 0.68169,
+     "pending_at_abort": 0.20044
+    },
+    "A10:0.8": {
+     "pass": 0.02612,
+     "nonequiv": 0.08968,
+     "fail": 0.68223,
+     "pending_at_abort": 0.20197
+    },
+    "L40S:0.5": {
+     "pass": 0.02613,
+     "nonequiv": 0.07413,
+     "fail": 0.69518,
+     "pending_at_abort": 0.20456
+    },
+    "L40S:0.8": {
+     "pass": 0.02662,
+     "nonequiv": 0.07143,
+     "fail": 0.69609,
+     "pending_at_abort": 0.20586
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.02555,
+     "nonequiv": 0.07174,
+     "fail": 0.69536,
+     "pending_at_abort": 0.20735
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02612,
+     "nonequiv": 0.07061,
+     "fail": 0.69576,
+     "pending_at_abort": 0.20751
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.25806,
+   "mean_extra_k": {
+    "T4": 0.27094,
+    "L4": 0.27231,
+    "A10": 0.25802,
+    "L40S": 0.01985,
+    "A100-40GB": 0.02419
+   },
+   "topup_rate": 0.2597,
+   "topup_refused_by_cap": 0.45029
+  },
+  {
+   "sd": "planned",
+   "sd_by_gpu": {
+    "T4": 0.07398047067228414,
+    "L4": 0.04200090303677112,
+    "A10": 0.031860155961279765,
+    "L40S": 0.012394597614038777,
+    "A100-40GB": 0.01342958271483346
+   },
+   "mu": 0.0,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.98917,
+     "nonequiv": 0.00061,
+     "fail": 0.01022,
+     "pending_at_abort": 0.0
+    },
+    "T4:0.8": {
+     "pass": 0.99335,
+     "nonequiv": 0.00052,
+     "fail": 0.00613,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.5": {
+     "pass": 0.99593,
+     "nonequiv": 1e-05,
+     "fail": 0.00406,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.8": {
+     "pass": 0.99523,
+     "nonequiv": 0.0,
+     "fail": 0.00477,
+     "pending_at_abort": 0.0
+    },
+    "A10:0.5": {
+     "pass": 0.99215,
+     "nonequiv": 0.0,
+     "fail": 0.00785,
+     "pending_at_abort": 0.0
+    },
+    "A10:0.8": {
+     "pass": 0.99836,
+     "nonequiv": 0.0,
+     "fail": 0.00164,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.5": {
+     "pass": 0.9994,
+     "nonequiv": 0.0,
+     "fail": 0.0006,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.8": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.99925,
+     "nonequiv": 0.0,
+     "fail": 0.00075,
+     "pending_at_abort": 0.0
+    },
+    "A100-40GB:0.8": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    }
+   },
+   "family_pass": 0.96435,
+   "false_abort": 0.0,
+   "mean_extra_k": {
+    "T4": 0.04972,
+    "L4": 0.03808,
+    "A10": 0.02213,
+    "L40S": 0.00036,
+    "A100-40GB": 0.00034
+   },
+   "topup_rate": 0.03194,
+   "topup_refused_by_cap": 0.01998
+  },
+  {
+   "sd": "planned",
+   "sd_by_gpu": {
+    "T4": 0.07398047067228414,
+    "L4": 0.04200090303677112,
+    "A10": 0.031860155961279765,
+    "L40S": 0.012394597614038777,
+    "A100-40GB": 0.01342958271483346
+   },
+   "mu": 0.09531017980432493,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02427,
+     "nonequiv": 0.14953,
+     "fail": 0.64395,
+     "pending_at_abort": 0.18225
+    },
+    "T4:0.8": {
+     "pass": 0.02435,
+     "nonequiv": 0.14839,
+     "fail": 0.64601,
+     "pending_at_abort": 0.18125
+    },
+    "L4:0.5": {
+     "pass": 0.02574,
+     "nonequiv": 0.10368,
+     "fail": 0.67755,
+     "pending_at_abort": 0.19303
+    },
+    "L4:0.8": {
+     "pass": 0.02652,
+     "nonequiv": 0.10312,
+     "fail": 0.67684,
+     "pending_at_abort": 0.19352
+    },
+    "A10:0.5": {
+     "pass": 0.02718,
+     "nonequiv": 0.09141,
+     "fail": 0.68319,
+     "pending_at_abort": 0.19822
+    },
+    "A10:0.8": {
+     "pass": 0.02672,
+     "nonequiv": 0.09109,
+     "fail": 0.68383,
+     "pending_at_abort": 0.19836
+    },
+    "L40S:0.5": {
+     "pass": 0.02728,
+     "nonequiv": 0.07141,
+     "fail": 0.69744,
+     "pending_at_abort": 0.20387
+    },
+    "L40S:0.8": {
+     "pass": 0.02628,
+     "nonequiv": 0.07205,
+     "fail": 0.69749,
+     "pending_at_abort": 0.20418
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.02608,
+     "nonequiv": 0.07005,
+     "fail": 0.69734,
+     "pending_at_abort": 0.20653
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02663,
+     "nonequiv": 0.06869,
+     "fail": 0.69819,
+     "pending_at_abort": 0.20649
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.25575,
+   "mean_extra_k": {
+    "T4": 0.27426,
+    "L4": 0.27082,
+    "A10": 0.26046,
+    "L40S": 0.01913,
+    "A100-40GB": 0.0235
+   },
+   "topup_rate": 0.25964,
+   "topup_refused_by_cap": 0.45118
+  },
+  {
+   "sd": 0.02,
+   "sd_by_gpu": {
+    "T4": 0.02,
+    "L4": 0.02,
+    "A10": 0.02,
+    "L40S": 0.02,
+    "A100-40GB": 0.02
+   },
+   "mu": -0.10536051565782628,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02349,
+     "nonequiv": 0.14883,
+     "fail": 0.64711,
+     "pending_at_abort": 0.18057
+    },
+    "T4:0.8": {
+     "pass": 0.023,
+     "nonequiv": 0.14627,
+     "fail": 0.64832,
+     "pending_at_abort": 0.18241
+    },
+    "L4:0.5": {
+     "pass": 0.02422,
+     "nonequiv": 0.09909,
+     "fail": 0.68303,
+     "pending_at_abort": 0.19366
+    },
+    "L4:0.8": {
+     "pass": 0.02441,
+     "nonequiv": 0.1016,
+     "fail": 0.67987,
+     "pending_at_abort": 0.19412
+    },
+    "A10:0.5": {
+     "pass": 0.02549,
+     "nonequiv": 0.08841,
+     "fail": 0.68741,
+     "pending_at_abort": 0.19869
+    },
+    "A10:0.8": {
+     "pass": 0.0251,
+     "nonequiv": 0.08735,
+     "fail": 0.68734,
+     "pending_at_abort": 0.20021
+    },
+    "L40S:0.5": {
+     "pass": 0.02785,
+     "nonequiv": 0.07765,
+     "fail": 0.68927,
+     "pending_at_abort": 0.20523
+    },
+    "L40S:0.8": {
+     "pass": 0.02819,
+     "nonequiv": 0.07476,
+     "fail": 0.69029,
+     "pending_at_abort": 0.20676
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.0272,
+     "nonequiv": 0.07496,
+     "fail": 0.68973,
+     "pending_at_abort": 0.20811
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02764,
+     "nonequiv": 0.07339,
+     "fail": 0.69052,
+     "pending_at_abort": 0.20845
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.2584,
+   "mean_extra_k": {
+    "T4": 0.0,
+    "L4": 0.0004,
+    "A10": 0.05262,
+    "L40S": 0.28603,
+    "A100-40GB": 0.2837
+   },
+   "topup_rate": 0.31228,
+   "topup_refused_by_cap": 0.28384
+  },
+  {
+   "sd": 0.02,
+   "sd_by_gpu": {
+    "T4": 0.02,
+    "L4": 0.02,
+    "A10": 0.02,
+    "L40S": 0.02,
+    "A100-40GB": 0.02
+   },
+   "mu": 0.0,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "T4:0.8": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.5": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.8": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "A10:0.5": {
+     "pass": 0.99988,
+     "nonequiv": 0.0,
+     "fail": 0.00012,
+     "pending_at_abort": 0.0
+    },
+    "A10:0.8": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.5": {
+     "pass": 0.99172,
+     "nonequiv": 0.0,
+     "fail": 0.00828,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.8": {
+     "pass": 0.99977,
+     "nonequiv": 0.0,
+     "fail": 0.00023,
+     "pending_at_abort": 0.0
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.99217,
+     "nonequiv": 0.0,
+     "fail": 0.00783,
+     "pending_at_abort": 0.0
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.99973,
+     "nonequiv": 0.0,
+     "fail": 0.00027,
+     "pending_at_abort": 0.0
+    }
+   },
+   "family_pass": 0.98335,
+   "false_abort": 0.0,
+   "mean_extra_k": {
+    "T4": 0.0,
+    "L4": 0.0,
+    "A10": 0.00039,
+    "L40S": 0.00272,
+    "A100-40GB": 0.00284
+   },
+   "topup_rate": 0.00291,
+   "topup_refused_by_cap": 0.01662
+  },
+  {
+   "sd": 0.02,
+   "sd_by_gpu": {
+    "T4": 0.02,
+    "L4": 0.02,
+    "A10": 0.02,
+    "L40S": 0.02,
+    "A100-40GB": 0.02
+   },
+   "mu": 0.09531017980432493,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02309,
+     "nonequiv": 0.14812,
+     "fail": 0.64772,
+     "pending_at_abort": 0.18107
+    },
+    "T4:0.8": {
+     "pass": 0.02323,
+     "nonequiv": 0.14728,
+     "fail": 0.64942,
+     "pending_at_abort": 0.18007
+    },
+    "L4:0.5": {
+     "pass": 0.02443,
+     "nonequiv": 0.10136,
+     "fail": 0.68264,
+     "pending_at_abort": 0.19157
+    },
+    "L4:0.8": {
+     "pass": 0.02486,
+     "nonequiv": 0.10071,
+     "fail": 0.68199,
+     "pending_at_abort": 0.19244
+    },
+    "A10:0.5": {
+     "pass": 0.02558,
+     "nonequiv": 0.08862,
+     "fail": 0.68892,
+     "pending_at_abort": 0.19688
+    },
+    "A10:0.8": {
+     "pass": 0.02548,
+     "nonequiv": 0.08913,
+     "fail": 0.68849,
+     "pending_at_abort": 0.1969
+    },
+    "L40S:0.5": {
+     "pass": 0.02918,
+     "nonequiv": 0.07495,
+     "fail": 0.69116,
+     "pending_at_abort": 0.20471
+    },
+    "L40S:0.8": {
+     "pass": 0.02789,
+     "nonequiv": 0.07499,
+     "fail": 0.69204,
+     "pending_at_abort": 0.20508
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.02784,
+     "nonequiv": 0.07385,
+     "fail": 0.69102,
+     "pending_at_abort": 0.20729
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02807,
+     "nonequiv": 0.07175,
+     "fail": 0.69268,
+     "pending_at_abort": 0.2075
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.25666,
+   "mean_extra_k": {
+    "T4": 0.0,
+    "L4": 0.00038,
+    "A10": 0.0527,
+    "L40S": 0.28424,
+    "A100-40GB": 0.28425
+   },
+   "topup_rate": 0.31182,
+   "topup_refused_by_cap": 0.28416
+  },
+  {
+   "sd": 0.05,
+   "sd_by_gpu": {
+    "T4": 0.05,
+    "L4": 0.05,
+    "A10": 0.05,
+    "L40S": 0.05,
+    "A100-40GB": 0.05
+   },
+   "mu": -0.10536051565782628,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02349,
+     "nonequiv": 0.14883,
+     "fail": 0.64711,
+     "pending_at_abort": 0.18057
+    },
+    "T4:0.8": {
+     "pass": 0.023,
+     "nonequiv": 0.14627,
+     "fail": 0.64832,
+     "pending_at_abort": 0.18241
+    },
+    "L4:0.5": {
+     "pass": 0.02422,
+     "nonequiv": 0.09909,
+     "fail": 0.68302,
+     "pending_at_abort": 0.19367
+    },
+    "L4:0.8": {
+     "pass": 0.02442,
+     "nonequiv": 0.10161,
+     "fail": 0.67984,
+     "pending_at_abort": 0.19413
+    },
+    "A10:0.5": {
+     "pass": 0.02537,
+     "nonequiv": 0.08808,
+     "fail": 0.688,
+     "pending_at_abort": 0.19855
+    },
+    "A10:0.8": {
+     "pass": 0.0247,
+     "nonequiv": 0.08681,
+     "fail": 0.68837,
+     "pending_at_abort": 0.20012
+    },
+    "L40S:0.5": {
+     "pass": 0.02607,
+     "nonequiv": 0.07398,
+     "fail": 0.69547,
+     "pending_at_abort": 0.20448
+    },
+    "L40S:0.8": {
+     "pass": 0.02648,
+     "nonequiv": 0.07115,
+     "fail": 0.69656,
+     "pending_at_abort": 0.20581
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.02545,
+     "nonequiv": 0.07156,
+     "fail": 0.69573,
+     "pending_at_abort": 0.20726
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02587,
+     "nonequiv": 0.07027,
+     "fail": 0.69638,
+     "pending_at_abort": 0.20748
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.25085,
+   "mean_extra_k": {
+    "T4": 0.0,
+    "L4": 0.0007,
+    "A10": 0.00076,
+    "L40S": 0.00038,
+    "A100-40GB": 0.00016
+   },
+   "topup_rate": 0.00068,
+   "topup_refused_by_cap": 0.74846
+  },
+  {
+   "sd": 0.05,
+   "sd_by_gpu": {
+    "T4": 0.05,
+    "L4": 0.05,
+    "A10": 0.05,
+    "L40S": 0.05,
+    "A100-40GB": 0.05
+   },
+   "mu": 0.0,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.99996,
+     "nonequiv": 2e-05,
+     "fail": 2e-05,
+     "pending_at_abort": 0.0
+    },
+    "T4:0.8": {
+     "pass": 0.99999,
+     "nonequiv": 1e-05,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.5": {
+     "pass": 0.95207,
+     "nonequiv": 2e-05,
+     "fail": 0.04791,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.8": {
+     "pass": 0.94906,
+     "nonequiv": 0.0,
+     "fail": 0.05094,
+     "pending_at_abort": 0.0
+    },
+    "A10:0.5": {
+     "pass": 0.80205,
+     "nonequiv": 3e-05,
+     "fail": 0.19792,
+     "pending_at_abort": 0.0
+    },
+    "A10:0.8": {
+     "pass": 0.85288,
+     "nonequiv": 1e-05,
+     "fail": 0.14711,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.5": {
+     "pass": 0.58402,
+     "nonequiv": 1e-05,
+     "fail": 0.41597,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.8": {
+     "pass": 0.64199,
+     "nonequiv": 4e-05,
+     "fail": 0.35797,
+     "pending_at_abort": 0.0
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.58267,
+     "nonequiv": 1e-05,
+     "fail": 0.41732,
+     "pending_at_abort": 0.0
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.64291,
+     "nonequiv": 3e-05,
+     "fail": 0.35706,
+     "pending_at_abort": 0.0
+    }
+   },
+   "family_pass": 0.10636,
+   "false_abort": 0.0,
+   "mean_extra_k": {
+    "T4": 0.0,
+    "L4": 0.01666,
+    "A10": 0.02964,
+    "L40S": 0.0127,
+    "A100-40GB": 0.0132
+   },
+   "topup_rate": 0.02694,
+   "topup_refused_by_cap": 0.8747
+  },
+  {
+   "sd": 0.05,
+   "sd_by_gpu": {
+    "T4": 0.05,
+    "L4": 0.05,
+    "A10": 0.05,
+    "L40S": 0.05,
+    "A100-40GB": 0.05
+   },
+   "mu": 0.09531017980432493,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02309,
+     "nonequiv": 0.14812,
+     "fail": 0.64772,
+     "pending_at_abort": 0.18107
+    },
+    "T4:0.8": {
+     "pass": 0.02323,
+     "nonequiv": 0.14728,
+     "fail": 0.64942,
+     "pending_at_abort": 0.18007
+    },
+    "L4:0.5": {
+     "pass": 0.02444,
+     "nonequiv": 0.10136,
+     "fail": 0.68263,
+     "pending_at_abort": 0.19157
+    },
+    "L4:0.8": {
+     "pass": 0.02488,
+     "nonequiv": 0.10071,
+     "fail": 0.68197,
+     "pending_at_abort": 0.19244
+    },
+    "A10:0.5": {
+     "pass": 0.02544,
+     "nonequiv": 0.08849,
+     "fail": 0.6894,
+     "pending_at_abort": 0.19667
+    },
+    "A10:0.8": {
+     "pass": 0.02524,
+     "nonequiv": 0.08857,
+     "fail": 0.68931,
+     "pending_at_abort": 0.19688
+    },
+    "L40S:0.5": {
+     "pass": 0.02721,
+     "nonequiv": 0.07131,
+     "fail": 0.69765,
+     "pending_at_abort": 0.20383
+    },
+    "L40S:0.8": {
+     "pass": 0.02608,
+     "nonequiv": 0.0718,
+     "fail": 0.69797,
+     "pending_at_abort": 0.20415
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.02596,
+     "nonequiv": 0.06993,
+     "fail": 0.69769,
+     "pending_at_abort": 0.20642
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02645,
+     "nonequiv": 0.06835,
+     "fail": 0.69873,
+     "pending_at_abort": 0.20647
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.24885,
+   "mean_extra_k": {
+    "T4": 0.0,
+    "L4": 0.00084,
+    "A10": 0.00101,
+    "L40S": 0.00032,
+    "A100-40GB": 0.0002
+   },
+   "topup_rate": 0.00077,
+   "topup_refused_by_cap": 0.7504
+  },
+  {
+   "sd": 0.08,
+   "sd_by_gpu": {
+    "T4": 0.08,
+    "L4": 0.08,
+    "A10": 0.08,
+    "L40S": 0.08,
+    "A100-40GB": 0.08
+   },
+   "mu": -0.10536051565782628,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02356,
+     "nonequiv": 0.14899,
+     "fail": 0.64679,
+     "pending_at_abort": 0.18066
+    },
+    "T4:0.8": {
+     "pass": 0.02312,
+     "nonequiv": 0.14641,
+     "fail": 0.64798,
+     "pending_at_abort": 0.18249
+    },
+    "L4:0.5": {
+     "pass": 0.02416,
+     "nonequiv": 0.09929,
+     "fail": 0.68273,
+     "pending_at_abort": 0.19382
+    },
+    "L4:0.8": {
+     "pass": 0.02434,
+     "nonequiv": 0.10181,
+     "fail": 0.67967,
+     "pending_at_abort": 0.19418
+    },
+    "A10:0.5": {
+     "pass": 0.02473,
+     "nonequiv": 0.08821,
+     "fail": 0.68842,
+     "pending_at_abort": 0.19864
+    },
+    "A10:0.8": {
+     "pass": 0.02431,
+     "nonequiv": 0.0869,
+     "fail": 0.68857,
+     "pending_at_abort": 0.20022
+    },
+    "L40S:0.5": {
+     "pass": 0.0247,
+     "nonequiv": 0.07401,
+     "fail": 0.69662,
+     "pending_at_abort": 0.20467
+    },
+    "L40S:0.8": {
+     "pass": 0.02542,
+     "nonequiv": 0.07118,
+     "fail": 0.69751,
+     "pending_at_abort": 0.20589
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.02407,
+     "nonequiv": 0.07159,
+     "fail": 0.69696,
+     "pending_at_abort": 0.20738
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02464,
+     "nonequiv": 0.07026,
+     "fail": 0.69748,
+     "pending_at_abort": 0.20762
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.25144,
+   "mean_extra_k": {
+    "T4": 0.02782,
+    "L4": 0.01466,
+    "A10": 0.00519,
+    "L40S": 0.00072,
+    "A100-40GB": 0.00078
+   },
+   "topup_rate": 0.01374,
+   "topup_refused_by_cap": 0.7296
+  },
+  {
+   "sd": 0.08,
+   "sd_by_gpu": {
+    "T4": 0.08,
+    "L4": 0.08,
+    "A10": 0.08,
+    "L40S": 0.08,
+    "A100-40GB": 0.08
+   },
+   "mu": 0.0,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.96474,
+     "nonequiv": 0.00096,
+     "fail": 0.03429,
+     "pending_at_abort": 1e-05
+    },
+    "T4:0.8": {
+     "pass": 0.97364,
+     "nonequiv": 0.00093,
+     "fail": 0.02542,
+     "pending_at_abort": 1e-05
+    },
+    "L4:0.5": {
+     "pass": 0.50292,
+     "nonequiv": 0.00093,
+     "fail": 0.49615,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.8": {
+     "pass": 0.49972,
+     "nonequiv": 0.00094,
+     "fail": 0.49933,
+     "pending_at_abort": 1e-05
+    },
+    "A10:0.5": {
+     "pass": 0.32621,
+     "nonequiv": 0.00089,
+     "fail": 0.67289,
+     "pending_at_abort": 1e-05
+    },
+    "A10:0.8": {
+     "pass": 0.35331,
+     "nonequiv": 0.00087,
+     "fail": 0.64581,
+     "pending_at_abort": 1e-05
+    },
+    "L40S:0.5": {
+     "pass": 0.20604,
+     "nonequiv": 0.0011,
+     "fail": 0.79286,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.8": {
+     "pass": 0.22039,
+     "nonequiv": 0.00095,
+     "fail": 0.77865,
+     "pending_at_abort": 1e-05
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.20755,
+     "nonequiv": 0.00107,
+     "fail": 0.79137,
+     "pending_at_abort": 1e-05
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.22331,
+     "nonequiv": 0.0011,
+     "fail": 0.77558,
+     "pending_at_abort": 1e-05
+    }
+   },
+   "family_pass": 6e-05,
+   "false_abort": 1e-05,
+   "mean_extra_k": {
+    "T4": 0.00441,
+    "L4": 0.02161,
+    "A10": 0.01186,
+    "L40S": 0.00256,
+    "A100-40GB": 0.00276
+   },
+   "topup_rate": 0.01291,
+   "topup_refused_by_cap": 0.94283
+  },
+  {
+   "sd": 0.08,
+   "sd_by_gpu": {
+    "T4": 0.08,
+    "L4": 0.08,
+    "A10": 0.08,
+    "L40S": 0.08,
+    "A100-40GB": 0.08
+   },
+   "mu": 0.09531017980432493,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02316,
+     "nonequiv": 0.14824,
+     "fail": 0.64739,
+     "pending_at_abort": 0.18121
+    },
+    "T4:0.8": {
+     "pass": 0.02328,
+     "nonequiv": 0.14747,
+     "fail": 0.6491,
+     "pending_at_abort": 0.18015
+    },
+    "L4:0.5": {
+     "pass": 0.02436,
+     "nonequiv": 0.1016,
+     "fail": 0.68227,
+     "pending_at_abort": 0.19177
+    },
+    "L4:0.8": {
+     "pass": 0.02474,
+     "nonequiv": 0.101,
+     "fail": 0.68163,
+     "pending_at_abort": 0.19263
+    },
+    "A10:0.5": {
+     "pass": 0.02487,
+     "nonequiv": 0.08856,
+     "fail": 0.68982,
+     "pending_at_abort": 0.19675
+    },
+    "A10:0.8": {
+     "pass": 0.02468,
+     "nonequiv": 0.08867,
+     "fail": 0.68968,
+     "pending_at_abort": 0.19697
+    },
+    "L40S:0.5": {
+     "pass": 0.02571,
+     "nonequiv": 0.0713,
+     "fail": 0.69904,
+     "pending_at_abort": 0.20395
+    },
+    "L40S:0.8": {
+     "pass": 0.02493,
+     "nonequiv": 0.07184,
+     "fail": 0.69891,
+     "pending_at_abort": 0.20432
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.02452,
+     "nonequiv": 0.06994,
+     "fail": 0.69893,
+     "pending_at_abort": 0.20661
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02531,
+     "nonequiv": 0.06837,
+     "fail": 0.69968,
+     "pending_at_abort": 0.20664
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.24949,
+   "mean_extra_k": {
+    "T4": 0.02866,
+    "L4": 0.01369,
+    "A10": 0.0051,
+    "L40S": 0.00074,
+    "A100-40GB": 0.00083
+   },
+   "topup_rate": 0.0137,
+   "topup_refused_by_cap": 0.73169
+  },
+  {
+   "sd": 0.1,
+   "sd_by_gpu": {
+    "T4": 0.1,
+    "L4": 0.1,
+    "A10": 0.1,
+    "L40S": 0.1,
+    "A100-40GB": 0.1
+   },
+   "mu": -0.10536051565782628,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02417,
+     "nonequiv": 0.14957,
+     "fail": 0.64545,
+     "pending_at_abort": 0.18081
+    },
+    "T4:0.8": {
+     "pass": 0.02356,
+     "nonequiv": 0.14702,
+     "fail": 0.6468,
+     "pending_at_abort": 0.18262
+    },
+    "L4:0.5": {
+     "pass": 0.02279,
+     "nonequiv": 0.09952,
+     "fail": 0.68378,
+     "pending_at_abort": 0.19391
+    },
+    "L4:0.8": {
+     "pass": 0.02271,
+     "nonequiv": 0.10195,
+     "fail": 0.68096,
+     "pending_at_abort": 0.19438
+    },
+    "A10:0.5": {
+     "pass": 0.02208,
+     "nonequiv": 0.08827,
+     "fail": 0.69079,
+     "pending_at_abort": 0.19886
+    },
+    "A10:0.8": {
+     "pass": 0.02193,
+     "nonequiv": 0.08698,
+     "fail": 0.69066,
+     "pending_at_abort": 0.20043
+    },
+    "L40S:0.5": {
+     "pass": 0.02148,
+     "nonequiv": 0.07401,
+     "fail": 0.69952,
+     "pending_at_abort": 0.20499
+    },
+    "L40S:0.8": {
+     "pass": 0.0222,
+     "nonequiv": 0.07123,
+     "fail": 0.7001,
+     "pending_at_abort": 0.20647
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.02096,
+     "nonequiv": 0.07164,
+     "fail": 0.69962,
+     "pending_at_abort": 0.20778
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02133,
+     "nonequiv": 0.07032,
+     "fail": 0.70035,
+     "pending_at_abort": 0.208
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.25192,
+   "mean_extra_k": {
+    "T4": 0.11826,
+    "L4": 0.02719,
+    "A10": 0.01211,
+    "L40S": 0.00222,
+    "A100-40GB": 0.00238
+   },
+   "topup_rate": 0.04158,
+   "topup_refused_by_cap": 0.59776
+  },
+  {
+   "sd": 0.1,
+   "sd_by_gpu": {
+    "T4": 0.1,
+    "L4": 0.1,
+    "A10": 0.1,
+    "L40S": 0.1,
+    "A100-40GB": 0.1
+   },
+   "mu": 0.0,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.8282,
+     "nonequiv": 0.00362,
+     "fail": 0.16786,
+     "pending_at_abort": 0.00032
+    },
+    "T4:0.8": {
+     "pass": 0.84653,
+     "nonequiv": 0.00325,
+     "fail": 0.14987,
+     "pending_at_abort": 0.00035
+    },
+    "L4:0.5": {
+     "pass": 0.25842,
+     "nonequiv": 0.00353,
+     "fail": 0.73775,
+     "pending_at_abort": 0.0003
+    },
+    "L4:0.8": {
+     "pass": 0.2542,
+     "nonequiv": 0.00375,
+     "fail": 0.74174,
+     "pending_at_abort": 0.00031
+    },
+    "A10:0.5": {
+     "pass": 0.16427,
+     "nonequiv": 0.00351,
+     "fail": 0.83188,
+     "pending_at_abort": 0.00034
+    },
+    "A10:0.8": {
+     "pass": 0.17437,
+     "nonequiv": 0.00332,
+     "fail": 0.82197,
+     "pending_at_abort": 0.00034
+    },
+    "L40S:0.5": {
+     "pass": 0.10602,
+     "nonequiv": 0.00378,
+     "fail": 0.88989,
+     "pending_at_abort": 0.00031
+    },
+    "L40S:0.8": {
+     "pass": 0.11284,
+     "nonequiv": 0.00326,
+     "fail": 0.88359,
+     "pending_at_abort": 0.00031
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.10814,
+     "nonequiv": 0.00353,
+     "fail": 0.88802,
+     "pending_at_abort": 0.00031
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.11421,
+     "nonequiv": 0.00337,
+     "fail": 0.88207,
+     "pending_at_abort": 0.00035
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.00041,
+   "mean_extra_k": {
+    "T4": 0.02701,
+    "L4": 0.02802,
+    "A10": 0.0146,
+    "L40S": 0.00282,
+    "A100-40GB": 0.0036
+   },
+   "topup_rate": 0.02085,
+   "topup_refused_by_cap": 0.77672
+  },
+  {
+   "sd": 0.1,
+   "sd_by_gpu": {
+    "T4": 0.1,
+    "L4": 0.1,
+    "A10": 0.1,
+    "L40S": 0.1,
+    "A100-40GB": 0.1
+   },
+   "mu": 0.09531017980432493,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02362,
+     "nonequiv": 0.14892,
+     "fail": 0.6462,
+     "pending_at_abort": 0.18126
+    },
+    "T4:0.8": {
+     "pass": 0.02386,
+     "nonequiv": 0.14793,
+     "fail": 0.64791,
+     "pending_at_abort": 0.1803
+    },
+    "L4:0.5": {
+     "pass": 0.02302,
+     "nonequiv": 0.10176,
+     "fail": 0.68337,
+     "pending_at_abort": 0.19185
+    },
+    "L4:0.8": {
+     "pass": 0.02325,
+     "nonequiv": 0.10111,
+     "fail": 0.683,
+     "pending_at_abort": 0.19264
+    },
+    "A10:0.5": {
+     "pass": 0.02237,
+     "nonequiv": 0.08866,
+     "fail": 0.69197,
+     "pending_at_abort": 0.197
+    },
+    "A10:0.8": {
+     "pass": 0.02222,
+     "nonequiv": 0.08878,
+     "fail": 0.69178,
+     "pending_at_abort": 0.19722
+    },
+    "L40S:0.5": {
+     "pass": 0.02245,
+     "nonequiv": 0.07136,
+     "fail": 0.70187,
+     "pending_at_abort": 0.20432
+    },
+    "L40S:0.8": {
+     "pass": 0.02163,
+     "nonequiv": 0.07186,
+     "fail": 0.70172,
+     "pending_at_abort": 0.20479
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.02139,
+     "nonequiv": 0.06999,
+     "fail": 0.70166,
+     "pending_at_abort": 0.20696
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02193,
+     "nonequiv": 0.06842,
+     "fail": 0.70261,
+     "pending_at_abort": 0.20704
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.25003,
+   "mean_extra_k": {
+    "T4": 0.12017,
+    "L4": 0.02784,
+    "A10": 0.01146,
+    "L40S": 0.00214,
+    "A100-40GB": 0.00267
+   },
+   "topup_rate": 0.04215,
+   "topup_refused_by_cap": 0.59881
+  },
+  {
+   "sd": 0.15,
+   "sd_by_gpu": {
+    "T4": 0.15,
+    "L4": 0.15,
+    "A10": 0.15,
+    "L40S": 0.15,
+    "A100-40GB": 0.15
+   },
+   "mu": -0.10536051565782628,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02102,
+     "nonequiv": 0.14905,
+     "fail": 0.64864,
+     "pending_at_abort": 0.18129
+    },
+    "T4:0.8": {
+     "pass": 0.02053,
+     "nonequiv": 0.14652,
+     "fail": 0.64986,
+     "pending_at_abort": 0.18309
+    },
+    "L4:0.5": {
+     "pass": 0.01153,
+     "nonequiv": 0.09928,
+     "fail": 0.6941,
+     "pending_at_abort": 0.19509
+    },
+    "L4:0.8": {
+     "pass": 0.01148,
+     "nonequiv": 0.1019,
+     "fail": 0.69093,
+     "pending_at_abort": 0.19569
+    },
+    "A10:0.5": {
+     "pass": 0.011,
+     "nonequiv": 0.08823,
+     "fail": 0.70053,
+     "pending_at_abort": 0.20024
+    },
+    "A10:0.8": {
+     "pass": 0.01119,
+     "nonequiv": 0.087,
+     "fail": 0.69972,
+     "pending_at_abort": 0.20209
+    },
+    "L40S:0.5": {
+     "pass": 0.01097,
+     "nonequiv": 0.07427,
+     "fail": 0.70773,
+     "pending_at_abort": 0.20703
+    },
+    "L40S:0.8": {
+     "pass": 0.0116,
+     "nonequiv": 0.07149,
+     "fail": 0.70838,
+     "pending_at_abort": 0.20853
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.01097,
+     "nonequiv": 0.07182,
+     "fail": 0.70734,
+     "pending_at_abort": 0.20987
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.01112,
+     "nonequiv": 0.07045,
+     "fail": 0.7086,
+     "pending_at_abort": 0.20983
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.25192,
+   "mean_extra_k": {
+    "T4": 0.00448,
+    "L4": 0.00405,
+    "A10": 0.00295,
+    "L40S": 0.00089,
+    "A100-40GB": 0.00096
+   },
+   "topup_rate": 0.00381,
+   "topup_refused_by_cap": 0.14241
+  },
+  {
+   "sd": 0.15,
+   "sd_by_gpu": {
+    "T4": 0.15,
+    "L4": 0.15,
+    "A10": 0.15,
+    "L40S": 0.15,
+    "A100-40GB": 0.15
+   },
+   "mu": 0.0,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.28851,
+     "nonequiv": 0.01824,
+     "fail": 0.68602,
+     "pending_at_abort": 0.00723
+    },
+    "T4:0.8": {
+     "pass": 0.29588,
+     "nonequiv": 0.01646,
+     "fail": 0.68026,
+     "pending_at_abort": 0.0074
+    },
+    "L4:0.5": {
+     "pass": 0.04746,
+     "nonequiv": 0.01691,
+     "fail": 0.92838,
+     "pending_at_abort": 0.00725
+    },
+    "L4:0.8": {
+     "pass": 0.0463,
+     "nonequiv": 0.01707,
+     "fail": 0.92931,
+     "pending_at_abort": 0.00732
+    },
+    "A10:0.5": {
+     "pass": 0.03398,
+     "nonequiv": 0.01639,
+     "fail": 0.9424,
+     "pending_at_abort": 0.00723
+    },
+    "A10:0.8": {
+     "pass": 0.03486,
+     "nonequiv": 0.01568,
+     "fail": 0.94173,
+     "pending_at_abort": 0.00773
+    },
+    "L40S:0.5": {
+     "pass": 0.02632,
+     "nonequiv": 0.01591,
+     "fail": 0.95044,
+     "pending_at_abort": 0.00733
+    },
+    "L40S:0.8": {
+     "pass": 0.0271,
+     "nonequiv": 0.01417,
+     "fail": 0.95128,
+     "pending_at_abort": 0.00745
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.02773,
+     "nonequiv": 0.01497,
+     "fail": 0.94973,
+     "pending_at_abort": 0.00757
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02816,
+     "nonequiv": 0.01487,
+     "fail": 0.9495,
+     "pending_at_abort": 0.00747
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.0093,
+   "mean_extra_k": {
+    "T4": 0.00256,
+    "L4": 0.00515,
+    "A10": 0.00398,
+    "L40S": 0.00106,
+    "A100-40GB": 0.00122
+   },
+   "topup_rate": 0.00412,
+   "topup_refused_by_cap": 0.20549
+  },
+  {
+   "sd": 0.15,
+   "sd_by_gpu": {
+    "T4": 0.15,
+    "L4": 0.15,
+    "A10": 0.15,
+    "L40S": 0.15,
+    "A100-40GB": 0.15
+   },
+   "mu": 0.09531017980432493,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": 40.0,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02034,
+     "nonequiv": 0.1483,
+     "fail": 0.64945,
+     "pending_at_abort": 0.18191
+    },
+    "T4:0.8": {
+     "pass": 0.02087,
+     "nonequiv": 0.14748,
+     "fail": 0.65085,
+     "pending_at_abort": 0.1808
+    },
+    "L4:0.5": {
+     "pass": 0.01191,
+     "nonequiv": 0.10159,
+     "fail": 0.69347,
+     "pending_at_abort": 0.19303
+    },
+    "L4:0.8": {
+     "pass": 0.01187,
+     "nonequiv": 0.10096,
+     "fail": 0.69331,
+     "pending_at_abort": 0.19386
+    },
+    "A10:0.5": {
+     "pass": 0.0109,
+     "nonequiv": 0.08875,
+     "fail": 0.70187,
+     "pending_at_abort": 0.19848
+    },
+    "A10:0.8": {
+     "pass": 0.01138,
+     "nonequiv": 0.08887,
+     "fail": 0.70083,
+     "pending_at_abort": 0.19892
+    },
+    "L40S:0.5": {
+     "pass": 0.01137,
+     "nonequiv": 0.0715,
+     "fail": 0.7106,
+     "pending_at_abort": 0.20653
+    },
+    "L40S:0.8": {
+     "pass": 0.01106,
+     "nonequiv": 0.07197,
+     "fail": 0.71009,
+     "pending_at_abort": 0.20688
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.01104,
+     "nonequiv": 0.07014,
+     "fail": 0.70978,
+     "pending_at_abort": 0.20904
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.01162,
+     "nonequiv": 0.06865,
+     "fail": 0.71075,
+     "pending_at_abort": 0.20898
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.24995,
+   "mean_extra_k": {
+    "T4": 0.00399,
+    "L4": 0.00385,
+    "A10": 0.00242,
+    "L40S": 0.0009,
+    "A100-40GB": 0.00092
+   },
+   "topup_rate": 0.00353,
+   "topup_refused_by_cap": 0.14253
+  },
+  {
+   "sd": "planned",
+   "sd_by_gpu": {
+    "T4": 0.07398047067228414,
+    "L4": 0.04200090303677112,
+    "A10": 0.031860155961279765,
+    "L40S": 0.012394597614038777,
+    "A100-40GB": 0.01342958271483346
+   },
+   "mu": -0.10536051565782628,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02792,
+     "nonequiv": 0.15526,
+     "fail": 0.62651,
+     "pending_at_abort": 0.19031
+    },
+    "T4:0.8": {
+     "pass": 0.02768,
+     "nonequiv": 0.15217,
+     "fail": 0.62775,
+     "pending_at_abort": 0.1924
+    },
+    "L4:0.5": {
+     "pass": 0.02937,
+     "nonequiv": 0.10793,
+     "fail": 0.65857,
+     "pending_at_abort": 0.20413
+    },
+    "L4:0.8": {
+     "pass": 0.02939,
+     "nonequiv": 0.11144,
+     "fail": 0.65504,
+     "pending_at_abort": 0.20413
+    },
+    "A10:0.5": {
+     "pass": 0.0312,
+     "nonequiv": 0.09785,
+     "fail": 0.66093,
+     "pending_at_abort": 0.21002
+    },
+    "A10:0.8": {
+     "pass": 0.03015,
+     "nonequiv": 0.09852,
+     "fail": 0.66031,
+     "pending_at_abort": 0.21102
+    },
+    "L40S:0.5": {
+     "pass": 0.02693,
+     "nonequiv": 0.07574,
+     "fail": 0.68747,
+     "pending_at_abort": 0.20986
+    },
+    "L40S:0.8": {
+     "pass": 0.02878,
+     "nonequiv": 0.07541,
+     "fail": 0.68566,
+     "pending_at_abort": 0.21015
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.0266,
+     "nonequiv": 0.07395,
+     "fail": 0.68599,
+     "pending_at_abort": 0.21346
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02821,
+     "nonequiv": 0.07451,
+     "fail": 0.68433,
+     "pending_at_abort": 0.21295
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.28255,
+   "mean_extra_k": {
+    "T4": 1.36913,
+    "L4": 1.15312,
+    "A10": 1.09114,
+    "L40S": 0.31122,
+    "A100-40GB": 0.36445
+   },
+   "topup_rate": 0.70999,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": "planned",
+   "sd_by_gpu": {
+    "T4": 0.07398047067228414,
+    "L4": 0.04200090303677112,
+    "A10": 0.031860155961279765,
+    "L40S": 0.012394597614038777,
+    "A100-40GB": 0.01342958271483346
+   },
+   "mu": 0.0,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.99056,
+     "nonequiv": 0.00061,
+     "fail": 0.00883,
+     "pending_at_abort": 0.0
+    },
+    "T4:0.8": {
+     "pass": 0.99431,
+     "nonequiv": 0.00052,
+     "fail": 0.00517,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.5": {
+     "pass": 0.99964,
+     "nonequiv": 1e-05,
+     "fail": 0.00035,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.8": {
+     "pass": 0.9995,
+     "nonequiv": 0.0,
+     "fail": 0.0005,
+     "pending_at_abort": 0.0
+    },
+    "A10:0.5": {
+     "pass": 0.99986,
+     "nonequiv": 0.0,
+     "fail": 0.00014,
+     "pending_at_abort": 0.0
+    },
+    "A10:0.8": {
+     "pass": 0.99996,
+     "nonequiv": 0.0,
+     "fail": 4e-05,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.5": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.8": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "A100-40GB:0.5": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "A100-40GB:0.8": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    }
+   },
+   "family_pass": 0.98396,
+   "false_abort": 0.0,
+   "mean_extra_k": {
+    "T4": 0.06512,
+    "L4": 0.0991,
+    "A10": 0.08287,
+    "L40S": 0.00281,
+    "A100-40GB": 0.00336
+   },
+   "topup_rate": 0.05192,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": "planned",
+   "sd_by_gpu": {
+    "T4": 0.07398047067228414,
+    "L4": 0.04200090303677112,
+    "A10": 0.031860155961279765,
+    "L40S": 0.012394597614038777,
+    "A100-40GB": 0.01342958271483346
+   },
+   "mu": 0.09531017980432493,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.0276,
+     "nonequiv": 0.1541,
+     "fail": 0.62703,
+     "pending_at_abort": 0.19127
+    },
+    "T4:0.8": {
+     "pass": 0.02764,
+     "nonequiv": 0.15326,
+     "fail": 0.62876,
+     "pending_at_abort": 0.19034
+    },
+    "L4:0.5": {
+     "pass": 0.02922,
+     "nonequiv": 0.11059,
+     "fail": 0.65876,
+     "pending_at_abort": 0.20143
+    },
+    "L4:0.8": {
+     "pass": 0.03031,
+     "nonequiv": 0.10974,
+     "fail": 0.65764,
+     "pending_at_abort": 0.20231
+    },
+    "A10:0.5": {
+     "pass": 0.03095,
+     "nonequiv": 0.09927,
+     "fail": 0.66199,
+     "pending_at_abort": 0.20779
+    },
+    "A10:0.8": {
+     "pass": 0.03084,
+     "nonequiv": 0.09945,
+     "fail": 0.66209,
+     "pending_at_abort": 0.20762
+    },
+    "L40S:0.5": {
+     "pass": 0.02806,
+     "nonequiv": 0.07335,
+     "fail": 0.68911,
+     "pending_at_abort": 0.20948
+    },
+    "L40S:0.8": {
+     "pass": 0.02825,
+     "nonequiv": 0.07598,
+     "fail": 0.68691,
+     "pending_at_abort": 0.20886
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.02727,
+     "nonequiv": 0.07251,
+     "fail": 0.68722,
+     "pending_at_abort": 0.213
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02886,
+     "nonequiv": 0.07303,
+     "fail": 0.68595,
+     "pending_at_abort": 0.21216
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.28111,
+   "mean_extra_k": {
+    "T4": 1.37018,
+    "L4": 1.15549,
+    "A10": 1.09668,
+    "L40S": 0.30954,
+    "A100-40GB": 0.36353
+   },
+   "topup_rate": 0.71082,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.02,
+   "sd_by_gpu": {
+    "T4": 0.02,
+    "L4": 0.02,
+    "A10": 0.02,
+    "L40S": 0.02,
+    "A100-40GB": 0.02
+   },
+   "mu": -0.10536051565782628,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02349,
+     "nonequiv": 0.14883,
+     "fail": 0.64711,
+     "pending_at_abort": 0.18057
+    },
+    "T4:0.8": {
+     "pass": 0.023,
+     "nonequiv": 0.14627,
+     "fail": 0.64832,
+     "pending_at_abort": 0.18241
+    },
+    "L4:0.5": {
+     "pass": 0.02422,
+     "nonequiv": 0.09911,
+     "fail": 0.68299,
+     "pending_at_abort": 0.19368
+    },
+    "L4:0.8": {
+     "pass": 0.02441,
+     "nonequiv": 0.10161,
+     "fail": 0.67984,
+     "pending_at_abort": 0.19414
+    },
+    "A10:0.5": {
+     "pass": 0.02595,
+     "nonequiv": 0.08925,
+     "fail": 0.68434,
+     "pending_at_abort": 0.20046
+    },
+    "A10:0.8": {
+     "pass": 0.0263,
+     "nonequiv": 0.08918,
+     "fail": 0.68311,
+     "pending_at_abort": 0.20141
+    },
+    "L40S:0.5": {
+     "pass": 0.03091,
+     "nonequiv": 0.08301,
+     "fail": 0.67584,
+     "pending_at_abort": 0.21024
+    },
+    "L40S:0.8": {
+     "pass": 0.03107,
+     "nonequiv": 0.08097,
+     "fail": 0.67672,
+     "pending_at_abort": 0.21124
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.02982,
+     "nonequiv": 0.08015,
+     "fail": 0.67507,
+     "pending_at_abort": 0.21496
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.03045,
+     "nonequiv": 0.07976,
+     "fail": 0.67503,
+     "pending_at_abort": 0.21476
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.27148,
+   "mean_extra_k": {
+    "T4": 0.0,
+    "L4": 0.00169,
+    "A10": 0.216,
+    "L40S": 0.81991,
+    "A100-40GB": 0.81205
+   },
+   "topup_rate": 0.59612,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.02,
+   "sd_by_gpu": {
+    "T4": 0.02,
+    "L4": 0.02,
+    "A10": 0.02,
+    "L40S": 0.02,
+    "A100-40GB": 0.02
+   },
+   "mu": 0.0,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "T4:0.8": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.5": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.8": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "A10:0.5": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "A10:0.8": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.5": {
+     "pass": 0.99998,
+     "nonequiv": 0.0,
+     "fail": 2e-05,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.8": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.99999,
+     "nonequiv": 0.0,
+     "fail": 1e-05,
+     "pending_at_abort": 0.0
+    },
+    "A100-40GB:0.8": {
+     "pass": 1.0,
+     "nonequiv": 0.0,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    }
+   },
+   "family_pass": 0.99997,
+   "false_abort": 0.0,
+   "mean_extra_k": {
+    "T4": 0.0,
+    "L4": 0.0,
+    "A10": 0.00115,
+    "L40S": 0.04085,
+    "A100-40GB": 0.03955
+   },
+   "topup_rate": 0.01953,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.02,
+   "sd_by_gpu": {
+    "T4": 0.02,
+    "L4": 0.02,
+    "A10": 0.02,
+    "L40S": 0.02,
+    "A100-40GB": 0.02
+   },
+   "mu": 0.09531017980432493,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02309,
+     "nonequiv": 0.14812,
+     "fail": 0.64772,
+     "pending_at_abort": 0.18107
+    },
+    "T4:0.8": {
+     "pass": 0.02323,
+     "nonequiv": 0.14728,
+     "fail": 0.64942,
+     "pending_at_abort": 0.18007
+    },
+    "L4:0.5": {
+     "pass": 0.02444,
+     "nonequiv": 0.10136,
+     "fail": 0.68262,
+     "pending_at_abort": 0.19158
+    },
+    "L4:0.8": {
+     "pass": 0.02486,
+     "nonequiv": 0.10072,
+     "fail": 0.68196,
+     "pending_at_abort": 0.19246
+    },
+    "A10:0.5": {
+     "pass": 0.02603,
+     "nonequiv": 0.0896,
+     "fail": 0.68554,
+     "pending_at_abort": 0.19883
+    },
+    "A10:0.8": {
+     "pass": 0.02643,
+     "nonequiv": 0.09105,
+     "fail": 0.68392,
+     "pending_at_abort": 0.1986
+    },
+    "L40S:0.5": {
+     "pass": 0.0318,
+     "nonequiv": 0.08066,
+     "fail": 0.67763,
+     "pending_at_abort": 0.20991
+    },
+    "L40S:0.8": {
+     "pass": 0.03089,
+     "nonequiv": 0.08156,
+     "fail": 0.67751,
+     "pending_at_abort": 0.21004
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.03051,
+     "nonequiv": 0.07927,
+     "fail": 0.67564,
+     "pending_at_abort": 0.21458
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.03124,
+     "nonequiv": 0.07813,
+     "fail": 0.67631,
+     "pending_at_abort": 0.21432
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.27029,
+   "mean_extra_k": {
+    "T4": 0.0,
+    "L4": 0.00162,
+    "A10": 0.21711,
+    "L40S": 0.81763,
+    "A100-40GB": 0.81188
+   },
+   "topup_rate": 0.59598,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.05,
+   "sd_by_gpu": {
+    "T4": 0.05,
+    "L4": 0.05,
+    "A10": 0.05,
+    "L40S": 0.05,
+    "A100-40GB": 0.05
+   },
+   "mu": -0.10536051565782628,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02355,
+     "nonequiv": 0.1489,
+     "fail": 0.64615,
+     "pending_at_abort": 0.1814
+    },
+    "T4:0.8": {
+     "pass": 0.02309,
+     "nonequiv": 0.14635,
+     "fail": 0.64739,
+     "pending_at_abort": 0.18317
+    },
+    "L4:0.5": {
+     "pass": 0.03345,
+     "nonequiv": 0.11627,
+     "fail": 0.60528,
+     "pending_at_abort": 0.245
+    },
+    "L4:0.8": {
+     "pass": 0.03325,
+     "nonequiv": 0.11953,
+     "fail": 0.60241,
+     "pending_at_abort": 0.24481
+    },
+    "A10:0.5": {
+     "pass": 0.03763,
+     "nonequiv": 0.11802,
+     "fail": 0.57631,
+     "pending_at_abort": 0.26804
+    },
+    "A10:0.8": {
+     "pass": 0.03748,
+     "nonequiv": 0.11838,
+     "fail": 0.57526,
+     "pending_at_abort": 0.26888
+    },
+    "L40S:0.5": {
+     "pass": 0.04091,
+     "nonequiv": 0.11492,
+     "fail": 0.56172,
+     "pending_at_abort": 0.28245
+    },
+    "L40S:0.8": {
+     "pass": 0.04123,
+     "nonequiv": 0.1113,
+     "fail": 0.56375,
+     "pending_at_abort": 0.28372
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.04022,
+     "nonequiv": 0.11122,
+     "fail": 0.56013,
+     "pending_at_abort": 0.28843
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.04078,
+     "nonequiv": 0.11007,
+     "fail": 0.56026,
+     "pending_at_abort": 0.28889
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.38465,
+   "mean_extra_k": {
+    "T4": 0.02997,
+    "L4": 2.07076,
+    "A10": 2.98093,
+    "L40S": 3.27095,
+    "A100-40GB": 3.22969
+   },
+   "topup_rate": 0.74914,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.05,
+   "sd_by_gpu": {
+    "T4": 0.05,
+    "L4": 0.05,
+    "A10": 0.05,
+    "L40S": 0.05,
+    "A100-40GB": 0.05
+   },
+   "mu": 0.0,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.99996,
+     "nonequiv": 2e-05,
+     "fail": 2e-05,
+     "pending_at_abort": 0.0
+    },
+    "T4:0.8": {
+     "pass": 0.99999,
+     "nonequiv": 1e-05,
+     "fail": 0.0,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.5": {
+     "pass": 0.99711,
+     "nonequiv": 2e-05,
+     "fail": 0.00287,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.8": {
+     "pass": 0.99674,
+     "nonequiv": 0.0,
+     "fail": 0.00326,
+     "pending_at_abort": 0.0
+    },
+    "A10:0.5": {
+     "pass": 0.98914,
+     "nonequiv": 3e-05,
+     "fail": 0.01083,
+     "pending_at_abort": 0.0
+    },
+    "A10:0.8": {
+     "pass": 0.99324,
+     "nonequiv": 1e-05,
+     "fail": 0.00675,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.5": {
+     "pass": 0.97633,
+     "nonequiv": 1e-05,
+     "fail": 0.02366,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.8": {
+     "pass": 0.98241,
+     "nonequiv": 4e-05,
+     "fail": 0.01755,
+     "pending_at_abort": 0.0
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.97623,
+     "nonequiv": 1e-05,
+     "fail": 0.02376,
+     "pending_at_abort": 0.0
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.98264,
+     "nonequiv": 3e-05,
+     "fail": 0.01733,
+     "pending_at_abort": 0.0
+    }
+   },
+   "family_pass": 0.91702,
+   "false_abort": 0.0,
+   "mean_extra_k": {
+    "T4": 0.0,
+    "L4": 0.61123,
+    "A10": 2.15161,
+    "L40S": 3.7634,
+    "A100-40GB": 3.76377
+   },
+   "topup_rate": 0.90164,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.05,
+   "sd_by_gpu": {
+    "T4": 0.05,
+    "L4": 0.05,
+    "A10": 0.05,
+    "L40S": 0.05,
+    "A100-40GB": 0.05
+   },
+   "mu": 0.09531017980432493,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02324,
+     "nonequiv": 0.14816,
+     "fail": 0.64683,
+     "pending_at_abort": 0.18177
+    },
+    "T4:0.8": {
+     "pass": 0.02331,
+     "nonequiv": 0.14749,
+     "fail": 0.64838,
+     "pending_at_abort": 0.18082
+    },
+    "L4:0.5": {
+     "pass": 0.03299,
+     "nonequiv": 0.11911,
+     "fail": 0.6043,
+     "pending_at_abort": 0.2436
+    },
+    "L4:0.8": {
+     "pass": 0.03351,
+     "nonequiv": 0.11834,
+     "fail": 0.60468,
+     "pending_at_abort": 0.24347
+    },
+    "A10:0.5": {
+     "pass": 0.03834,
+     "nonequiv": 0.11929,
+     "fail": 0.57598,
+     "pending_at_abort": 0.26639
+    },
+    "A10:0.8": {
+     "pass": 0.03826,
+     "nonequiv": 0.11811,
+     "fail": 0.57692,
+     "pending_at_abort": 0.26671
+    },
+    "L40S:0.5": {
+     "pass": 0.04197,
+     "nonequiv": 0.11263,
+     "fail": 0.56229,
+     "pending_at_abort": 0.28311
+    },
+    "L40S:0.8": {
+     "pass": 0.04166,
+     "nonequiv": 0.11354,
+     "fail": 0.56163,
+     "pending_at_abort": 0.28317
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.04108,
+     "nonequiv": 0.11068,
+     "fail": 0.55869,
+     "pending_at_abort": 0.28955
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.04117,
+     "nonequiv": 0.1089,
+     "fail": 0.56018,
+     "pending_at_abort": 0.28975
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.38504,
+   "mean_extra_k": {
+    "T4": 0.03076,
+    "L4": 2.07674,
+    "A10": 2.99563,
+    "L40S": 3.25988,
+    "A100-40GB": 3.22201
+   },
+   "topup_rate": 0.75117,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.08,
+   "sd_by_gpu": {
+    "T4": 0.08,
+    "L4": 0.08,
+    "A10": 0.08,
+    "L40S": 0.08,
+    "A100-40GB": 0.08
+   },
+   "mu": -0.10536051565782628,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02839,
+     "nonequiv": 0.1569,
+     "fail": 0.59702,
+     "pending_at_abort": 0.21769
+    },
+    "T4:0.8": {
+     "pass": 0.02842,
+     "nonequiv": 0.15336,
+     "fail": 0.59863,
+     "pending_at_abort": 0.21959
+    },
+    "L4:0.5": {
+     "pass": 0.03551,
+     "nonequiv": 0.1312,
+     "fail": 0.56706,
+     "pending_at_abort": 0.26623
+    },
+    "L4:0.8": {
+     "pass": 0.03552,
+     "nonequiv": 0.1333,
+     "fail": 0.56599,
+     "pending_at_abort": 0.26519
+    },
+    "A10:0.5": {
+     "pass": 0.03566,
+     "nonequiv": 0.12284,
+     "fail": 0.57209,
+     "pending_at_abort": 0.26941
+    },
+    "A10:0.8": {
+     "pass": 0.03535,
+     "nonequiv": 0.12267,
+     "fail": 0.57078,
+     "pending_at_abort": 0.2712
+    },
+    "L40S:0.5": {
+     "pass": 0.03653,
+     "nonequiv": 0.11194,
+     "fail": 0.57867,
+     "pending_at_abort": 0.27286
+    },
+    "L40S:0.8": {
+     "pass": 0.03685,
+     "nonequiv": 0.10809,
+     "fail": 0.57994,
+     "pending_at_abort": 0.27512
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.03489,
+     "nonequiv": 0.10878,
+     "fail": 0.57851,
+     "pending_at_abort": 0.27782
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.03611,
+     "nonequiv": 0.10735,
+     "fail": 0.57815,
+     "pending_at_abort": 0.27839
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.40549,
+   "mean_extra_k": {
+    "T4": 1.5198,
+    "L4": 3.50236,
+    "A10": 3.20522,
+    "L40S": 2.73807,
+    "A100-40GB": 2.70615
+   },
+   "topup_rate": 0.74334,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.08,
+   "sd_by_gpu": {
+    "T4": 0.08,
+    "L4": 0.08,
+    "A10": 0.08,
+    "L40S": 0.08,
+    "A100-40GB": 0.08
+   },
+   "mu": 0.0,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.97803,
+     "nonequiv": 0.00096,
+     "fail": 0.021,
+     "pending_at_abort": 1e-05
+    },
+    "T4:0.8": {
+     "pass": 0.98409,
+     "nonequiv": 0.00093,
+     "fail": 0.01497,
+     "pending_at_abort": 1e-05
+    },
+    "L4:0.5": {
+     "pass": 0.76853,
+     "nonequiv": 0.00093,
+     "fail": 0.23054,
+     "pending_at_abort": 0.0
+    },
+    "L4:0.8": {
+     "pass": 0.76855,
+     "nonequiv": 0.00094,
+     "fail": 0.2305,
+     "pending_at_abort": 1e-05
+    },
+    "A10:0.5": {
+     "pass": 0.68879,
+     "nonequiv": 0.00089,
+     "fail": 0.31031,
+     "pending_at_abort": 1e-05
+    },
+    "A10:0.8": {
+     "pass": 0.69987,
+     "nonequiv": 0.00087,
+     "fail": 0.29925,
+     "pending_at_abort": 1e-05
+    },
+    "L40S:0.5": {
+     "pass": 0.6288,
+     "nonequiv": 0.00113,
+     "fail": 0.37007,
+     "pending_at_abort": 0.0
+    },
+    "L40S:0.8": {
+     "pass": 0.64037,
+     "nonequiv": 0.00096,
+     "fail": 0.35866,
+     "pending_at_abort": 1e-05
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.62914,
+     "nonequiv": 0.00111,
+     "fail": 0.36974,
+     "pending_at_abort": 1e-05
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.64052,
+     "nonequiv": 0.0011,
+     "fail": 0.35837,
+     "pending_at_abort": 1e-05
+    }
+   },
+   "family_pass": 0.12345,
+   "false_abort": 1e-05,
+   "mean_extra_k": {
+    "T4": 0.12662,
+    "L4": 4.04263,
+    "A10": 4.48742,
+    "L40S": 4.151,
+    "A100-40GB": 4.13882
+   },
+   "topup_rate": 0.95574,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.08,
+   "sd_by_gpu": {
+    "T4": 0.08,
+    "L4": 0.08,
+    "A10": 0.08,
+    "L40S": 0.08,
+    "A100-40GB": 0.08
+   },
+   "mu": 0.09531017980432493,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02869,
+     "nonequiv": 0.15538,
+     "fail": 0.59858,
+     "pending_at_abort": 0.21735
+    },
+    "T4:0.8": {
+     "pass": 0.02835,
+     "nonequiv": 0.15477,
+     "fail": 0.60075,
+     "pending_at_abort": 0.21613
+    },
+    "L4:0.5": {
+     "pass": 0.0357,
+     "nonequiv": 0.13315,
+     "fail": 0.56621,
+     "pending_at_abort": 0.26494
+    },
+    "L4:0.8": {
+     "pass": 0.03606,
+     "nonequiv": 0.13377,
+     "fail": 0.56598,
+     "pending_at_abort": 0.26419
+    },
+    "A10:0.5": {
+     "pass": 0.03647,
+     "nonequiv": 0.1238,
+     "fail": 0.57171,
+     "pending_at_abort": 0.26802
+    },
+    "A10:0.8": {
+     "pass": 0.03598,
+     "nonequiv": 0.12243,
+     "fail": 0.57264,
+     "pending_at_abort": 0.26895
+    },
+    "L40S:0.5": {
+     "pass": 0.03681,
+     "nonequiv": 0.10893,
+     "fail": 0.58134,
+     "pending_at_abort": 0.27292
+    },
+    "L40S:0.8": {
+     "pass": 0.03625,
+     "nonequiv": 0.11032,
+     "fail": 0.5805,
+     "pending_at_abort": 0.27293
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.03558,
+     "nonequiv": 0.10763,
+     "fail": 0.57931,
+     "pending_at_abort": 0.27748
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.03669,
+     "nonequiv": 0.10607,
+     "fail": 0.57946,
+     "pending_at_abort": 0.27778
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.40394,
+   "mean_extra_k": {
+    "T4": 1.5331,
+    "L4": 3.5134,
+    "A10": 3.20047,
+    "L40S": 2.76087,
+    "A100-40GB": 2.71952
+   },
+   "topup_rate": 0.74539,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.1,
+   "sd_by_gpu": {
+    "T4": 0.1,
+    "L4": 0.1,
+    "A10": 0.1,
+    "L40S": 0.1,
+    "A100-40GB": 0.1
+   },
+   "mu": -0.10536051565782628,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02722,
+     "nonequiv": 0.1542,
+     "fail": 0.62484,
+     "pending_at_abort": 0.19374
+    },
+    "T4:0.8": {
+     "pass": 0.02693,
+     "nonequiv": 0.15151,
+     "fail": 0.62608,
+     "pending_at_abort": 0.19548
+    },
+    "L4:0.5": {
+     "pass": 0.02941,
+     "nonequiv": 0.11916,
+     "fail": 0.63041,
+     "pending_at_abort": 0.22102
+    },
+    "L4:0.8": {
+     "pass": 0.0292,
+     "nonequiv": 0.12113,
+     "fail": 0.62887,
+     "pending_at_abort": 0.2208
+    },
+    "A10:0.5": {
+     "pass": 0.02841,
+     "nonequiv": 0.10957,
+     "fail": 0.63547,
+     "pending_at_abort": 0.22655
+    },
+    "A10:0.8": {
+     "pass": 0.02823,
+     "nonequiv": 0.1091,
+     "fail": 0.63482,
+     "pending_at_abort": 0.22785
+    },
+    "L40S:0.5": {
+     "pass": 0.02901,
+     "nonequiv": 0.09729,
+     "fail": 0.63994,
+     "pending_at_abort": 0.23376
+    },
+    "L40S:0.8": {
+     "pass": 0.02962,
+     "nonequiv": 0.09536,
+     "fail": 0.64,
+     "pending_at_abort": 0.23502
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.02819,
+     "nonequiv": 0.09625,
+     "fail": 0.63893,
+     "pending_at_abort": 0.23663
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02934,
+     "nonequiv": 0.09419,
+     "fail": 0.6392,
+     "pending_at_abort": 0.23727
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.34514,
+   "mean_extra_k": {
+    "T4": 0.8478,
+    "L4": 2.05252,
+    "A10": 1.85583,
+    "L40S": 1.64537,
+    "A100-40GB": 1.66246
+   },
+   "topup_rate": 0.63934,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.1,
+   "sd_by_gpu": {
+    "T4": 0.1,
+    "L4": 0.1,
+    "A10": 0.1,
+    "L40S": 0.1,
+    "A100-40GB": 0.1
+   },
+   "mu": 0.0,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.84327,
+     "nonequiv": 0.00362,
+     "fail": 0.15279,
+     "pending_at_abort": 0.00032
+    },
+    "T4:0.8": {
+     "pass": 0.86008,
+     "nonequiv": 0.00325,
+     "fail": 0.13632,
+     "pending_at_abort": 0.00035
+    },
+    "L4:0.5": {
+     "pass": 0.43497,
+     "nonequiv": 0.00355,
+     "fail": 0.56117,
+     "pending_at_abort": 0.00031
+    },
+    "L4:0.8": {
+     "pass": 0.4326,
+     "nonequiv": 0.00379,
+     "fail": 0.5633,
+     "pending_at_abort": 0.00031
+    },
+    "A10:0.5": {
+     "pass": 0.37398,
+     "nonequiv": 0.00354,
+     "fail": 0.62214,
+     "pending_at_abort": 0.00034
+    },
+    "A10:0.8": {
+     "pass": 0.38227,
+     "nonequiv": 0.00335,
+     "fail": 0.61404,
+     "pending_at_abort": 0.00034
+    },
+    "L40S:0.5": {
+     "pass": 0.33405,
+     "nonequiv": 0.00393,
+     "fail": 0.66171,
+     "pending_at_abort": 0.00031
+    },
+    "L40S:0.8": {
+     "pass": 0.34277,
+     "nonequiv": 0.00334,
+     "fail": 0.65358,
+     "pending_at_abort": 0.00031
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.33762,
+     "nonequiv": 0.00372,
+     "fail": 0.65834,
+     "pending_at_abort": 0.00032
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.34556,
+     "nonequiv": 0.00354,
+     "fail": 0.65055,
+     "pending_at_abort": 0.00035
+    }
+   },
+   "family_pass": 0.00376,
+   "false_abort": 0.00043,
+   "mean_extra_k": {
+    "T4": 0.20966,
+    "L4": 2.76426,
+    "A10": 2.74933,
+    "L40S": 2.54356,
+    "A100-40GB": 2.55827
+   },
+   "topup_rate": 0.79757,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.1,
+   "sd_by_gpu": {
+    "T4": 0.1,
+    "L4": 0.1,
+    "A10": 0.1,
+    "L40S": 0.1,
+    "A100-40GB": 0.1
+   },
+   "mu": 0.09531017980432493,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02656,
+     "nonequiv": 0.15319,
+     "fail": 0.62681,
+     "pending_at_abort": 0.19344
+    },
+    "T4:0.8": {
+     "pass": 0.02666,
+     "nonequiv": 0.15228,
+     "fail": 0.62848,
+     "pending_at_abort": 0.19258
+    },
+    "L4:0.5": {
+     "pass": 0.02951,
+     "nonequiv": 0.12165,
+     "fail": 0.62969,
+     "pending_at_abort": 0.21915
+    },
+    "L4:0.8": {
+     "pass": 0.0294,
+     "nonequiv": 0.12159,
+     "fail": 0.62997,
+     "pending_at_abort": 0.21904
+    },
+    "A10:0.5": {
+     "pass": 0.02923,
+     "nonequiv": 0.1101,
+     "fail": 0.63611,
+     "pending_at_abort": 0.22456
+    },
+    "A10:0.8": {
+     "pass": 0.02923,
+     "nonequiv": 0.109,
+     "fail": 0.63775,
+     "pending_at_abort": 0.22402
+    },
+    "L40S:0.5": {
+     "pass": 0.03003,
+     "nonequiv": 0.0953,
+     "fail": 0.64205,
+     "pending_at_abort": 0.23262
+    },
+    "L40S:0.8": {
+     "pass": 0.0294,
+     "nonequiv": 0.09705,
+     "fail": 0.64075,
+     "pending_at_abort": 0.2328
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.0286,
+     "nonequiv": 0.09441,
+     "fail": 0.64039,
+     "pending_at_abort": 0.2366
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.02989,
+     "nonequiv": 0.09299,
+     "fail": 0.63989,
+     "pending_at_abort": 0.23723
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.34319,
+   "mean_extra_k": {
+    "T4": 0.84402,
+    "L4": 2.06721,
+    "A10": 1.84538,
+    "L40S": 1.66689,
+    "A100-40GB": 1.67201
+   },
+   "topup_rate": 0.64096,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.15,
+   "sd_by_gpu": {
+    "T4": 0.15,
+    "L4": 0.15,
+    "A10": 0.15,
+    "L40S": 0.15,
+    "A100-40GB": 0.15
+   },
+   "mu": -0.10536051565782628,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02102,
+     "nonequiv": 0.14911,
+     "fail": 0.64857,
+     "pending_at_abort": 0.1813
+    },
+    "T4:0.8": {
+     "pass": 0.02057,
+     "nonequiv": 0.14653,
+     "fail": 0.64978,
+     "pending_at_abort": 0.18312
+    },
+    "L4:0.5": {
+     "pass": 0.01228,
+     "nonequiv": 0.10125,
+     "fail": 0.69035,
+     "pending_at_abort": 0.19612
+    },
+    "L4:0.8": {
+     "pass": 0.01217,
+     "nonequiv": 0.1037,
+     "fail": 0.6874,
+     "pending_at_abort": 0.19673
+    },
+    "A10:0.5": {
+     "pass": 0.01216,
+     "nonequiv": 0.09144,
+     "fail": 0.6945,
+     "pending_at_abort": 0.2019
+    },
+    "A10:0.8": {
+     "pass": 0.0122,
+     "nonequiv": 0.09016,
+     "fail": 0.69391,
+     "pending_at_abort": 0.20373
+    },
+    "L40S:0.5": {
+     "pass": 0.01272,
+     "nonequiv": 0.07942,
+     "fail": 0.69832,
+     "pending_at_abort": 0.20954
+    },
+    "L40S:0.8": {
+     "pass": 0.01337,
+     "nonequiv": 0.07682,
+     "fail": 0.69864,
+     "pending_at_abort": 0.21117
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.01277,
+     "nonequiv": 0.07721,
+     "fail": 0.69734,
+     "pending_at_abort": 0.21268
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.01311,
+     "nonequiv": 0.07587,
+     "fail": 0.69846,
+     "pending_at_abort": 0.21256
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.26641,
+   "mean_extra_k": {
+    "T4": 0.00927,
+    "L4": 0.21701,
+    "A10": 0.2742,
+    "L40S": 0.35641,
+    "A100-40GB": 0.35937
+   },
+   "topup_rate": 0.14622,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.15,
+   "sd_by_gpu": {
+    "T4": 0.15,
+    "L4": 0.15,
+    "A10": 0.15,
+    "L40S": 0.15,
+    "A100-40GB": 0.15
+   },
+   "mu": 0.0,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.28884,
+     "nonequiv": 0.01824,
+     "fail": 0.68569,
+     "pending_at_abort": 0.00723
+    },
+    "T4:0.8": {
+     "pass": 0.29611,
+     "nonequiv": 0.01646,
+     "fail": 0.68003,
+     "pending_at_abort": 0.0074
+    },
+    "L4:0.5": {
+     "pass": 0.06179,
+     "nonequiv": 0.017,
+     "fail": 0.91396,
+     "pending_at_abort": 0.00725
+    },
+    "L4:0.8": {
+     "pass": 0.06092,
+     "nonequiv": 0.01713,
+     "fail": 0.91463,
+     "pending_at_abort": 0.00732
+    },
+    "A10:0.5": {
+     "pass": 0.05289,
+     "nonequiv": 0.01659,
+     "fail": 0.92327,
+     "pending_at_abort": 0.00725
+    },
+    "A10:0.8": {
+     "pass": 0.05464,
+     "nonequiv": 0.01583,
+     "fail": 0.9218,
+     "pending_at_abort": 0.00773
+    },
+    "L40S:0.5": {
+     "pass": 0.04867,
+     "nonequiv": 0.01638,
+     "fail": 0.92754,
+     "pending_at_abort": 0.00741
+    },
+    "L40S:0.8": {
+     "pass": 0.05003,
+     "nonequiv": 0.01471,
+     "fail": 0.92774,
+     "pending_at_abort": 0.00752
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.05035,
+     "nonequiv": 0.01548,
+     "fail": 0.92653,
+     "pending_at_abort": 0.00764
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.05113,
+     "nonequiv": 0.01542,
+     "fail": 0.92593,
+     "pending_at_abort": 0.00752
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.00959,
+   "mean_extra_k": {
+    "T4": 0.0075,
+    "L4": 0.32352,
+    "A10": 0.42438,
+    "L40S": 0.56251,
+    "A100-40GB": 0.56685
+   },
+   "topup_rate": 0.20961,
+   "topup_refused_by_cap": 0.0
+  },
+  {
+   "sd": 0.15,
+   "sd_by_gpu": {
+    "T4": 0.15,
+    "L4": 0.15,
+    "A10": 0.15,
+    "L40S": 0.15,
+    "A100-40GB": 0.15
+   },
+   "mu": 0.09531017980432493,
+   "n_draws": 100000,
+   "seed": 6001873651,
+   "budget_usd": null,
+   "planned_usd": 35.09349305,
+   "conditions": {
+    "T4:0.5": {
+     "pass": 0.02037,
+     "nonequiv": 0.14834,
+     "fail": 0.64934,
+     "pending_at_abort": 0.18195
+    },
+    "T4:0.8": {
+     "pass": 0.02091,
+     "nonequiv": 0.14752,
+     "fail": 0.65075,
+     "pending_at_abort": 0.18082
+    },
+    "L4:0.5": {
+     "pass": 0.01272,
+     "nonequiv": 0.10385,
+     "fail": 0.68928,
+     "pending_at_abort": 0.19415
+    },
+    "L4:0.8": {
+     "pass": 0.01253,
+     "nonequiv": 0.10313,
+     "fail": 0.68943,
+     "pending_at_abort": 0.19491
+    },
+    "A10:0.5": {
+     "pass": 0.01209,
+     "nonequiv": 0.09185,
+     "fail": 0.69597,
+     "pending_at_abort": 0.20009
+    },
+    "A10:0.8": {
+     "pass": 0.01243,
+     "nonequiv": 0.09192,
+     "fail": 0.69519,
+     "pending_at_abort": 0.20046
+    },
+    "L40S:0.5": {
+     "pass": 0.0132,
+     "nonequiv": 0.07682,
+     "fail": 0.70054,
+     "pending_at_abort": 0.20944
+    },
+    "L40S:0.8": {
+     "pass": 0.01305,
+     "nonequiv": 0.07774,
+     "fail": 0.69968,
+     "pending_at_abort": 0.20953
+    },
+    "A100-40GB:0.5": {
+     "pass": 0.01293,
+     "nonequiv": 0.07535,
+     "fail": 0.70001,
+     "pending_at_abort": 0.21171
+    },
+    "A100-40GB:0.8": {
+     "pass": 0.01353,
+     "nonequiv": 0.07395,
+     "fail": 0.7008,
+     "pending_at_abort": 0.21172
+    }
+   },
+   "family_pass": 0.0,
+   "false_abort": 0.26456,
+   "mean_extra_k": {
+    "T4": 0.0089,
+    "L4": 0.21125,
+    "A10": 0.26829,
+    "L40S": 0.36226,
+    "A100-40GB": 0.36407
+   },
+   "topup_rate": 0.14606,
+   "topup_refused_by_cap": 0.0
+  }
+ ]
+}

@@ -197,3 +197,31 @@ def test_committed_l10_ucl_variant_fixes_l_at_10():
     for fam in var["families"].values():
         for g in fam["gpus"].values():
             assert g["L_min"] == 10 and (g.get("extrapolated") is None or g["extrapolated"]["L_min"] == 10)
+
+
+def test_plan_threads_alpha():
+    w, b = _within(0.03), _between(0.04)
+    out = vp.plan(w, b, _rates(), _prices(), target=0.978, l_grid=(10,), alpha=0.0294)
+    g = out["gpus"]["T4"]
+    se = math.sqrt(vp.within_se(0.03, 60, 10) ** 2 + 0.04 ** 2) / math.sqrt(g["k"])
+    assert g["min_power"] == pytest.approx(vp.tost_power(se, g["k"] - 1, alpha=0.0294))
+    k05 = vp.plan(w, b, _rates(), _prices(), target=0.978, l_grid=(10,))["gpus"]["T4"]["k"]
+    assert g["k"] > k05  # the stricter alpha needs more containers
+
+
+def test_l10_potvinB_variant_uses_alpha_0294():
+    import json
+    from pathlib import Path
+
+    doc = json.loads((Path(vp.ROOT) / "data" / "v2" / "validation_power.json").read_text())
+    var, l10 = doc["variants"]["L10_potvinB"], doc["variants"]["L10"]
+    assert var["alpha"] == vp.POTVIN_B_ALPHA == 0.0294 and l10["alpha"] == V.TOST_ALPHA
+    assert var["l_grid"] == [10] and var["between_sd"] == l10["between_sd"]
+    m10 = var["families"]["m10"]
+    for g, c in m10["gpus"].items():
+        assert c["k"] >= l10["families"]["m10"]["gpus"][g]["k"]
+        assert set(c) >= {"k", "cost_usd", "power"} and c["L_min"] == 10
+        assert c["infeasible"] or c["min_power"] >= 0.80 ** (1 / 10)
+    s = var["summary"]["m10"]
+    assert s["total_usd"] == pytest.approx(m10["total_usd"])
+    assert s["total_with_extrapolation_usd"] == m10["total_with_extrapolation_usd"]
