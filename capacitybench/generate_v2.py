@@ -41,10 +41,11 @@ SUBSECOND_FIT_PATH = REPO / "data" / "v2" / "subsecond_fit.json"
 PROFILES_V2 = ("embed-small", "rerank-large", "embed-large", "rerank-xl")
 
 
-@functools.lru_cache(maxsize=1)
-def load_v2_profiles() -> dict[str, dict[str, GpuOption]]:
-    """profile -> gpu -> GpuOption from data/v2/profiles.json (Modal list prices; tasks use them as is)."""
-    return load_profiles(V2_PROFILES_PATH)
+@functools.lru_cache(maxsize=4)
+def load_v2_profiles(path: Path | None = None) -> dict[str, dict[str, GpuOption]]:
+    """profile -> gpu -> GpuOption from data/v2/profiles.json (Modal list prices; tasks use them as is), or from an
+    explicit profiles file (`tune_v2 --profiles`; development readings only)."""
+    return load_profiles(V2_PROFILES_PATH if path is None else path)
 
 
 # Profile design (owner, 2026-12-23). Per-profile generator settings; the measured latency tables land in
@@ -73,10 +74,28 @@ def _profile_raw() -> dict:
     return json.loads(V2_PROFILES_PATH.read_text())
 
 
-def nonblocking_overhead_ms(profile: str) -> float:
+@functools.lru_cache(maxsize=4)
+def _profile_raw_at(path: Path) -> dict:
+    return json.loads(Path(path).read_text())
+
+
+def _measured_nonblocking_ms(raw_profile: dict) -> float:
+    """The measured schema (data/v2/profiles_measured.json) has `overhead_nonblocking_ms` per GPU and no profile
+    value: take the largest, rounded up to 0.1 ms, so a config that meets the simulated target meets the end-to-end
+    one on every GPU (Ruling, plan 2026-12-25 Task 5)."""
+    vals = [float(g.get("overhead_nonblocking_ms", 0.0)) for g in raw_profile.get("gpus", {}).values()]
+    return math.ceil(round(max(vals, default=0.0) * 10, 6)) / 10
+
+
+def nonblocking_overhead_ms(profile: str, path: Path | None = None) -> float:
     """The profile's per-call overhead that does not occupy a container (data/v2/profiles.json, 0.1 ms resolution;
-    0 for a profile without one). The simulated p95 target is the end-to-end target minus it."""
-    v = float(_profile_raw().get(profile, {}).get("nonblocking_overhead_ms", 0.0))
+    0 for a profile without one). The simulated p95 target is the end-to-end target minus it. With an explicit
+    profiles `path`, a profile without the profile-level value takes the per-GPU measured one."""
+    if path is None:
+        v = float(_profile_raw().get(profile, {}).get("nonblocking_overhead_ms", 0.0))
+    else:
+        raw = _profile_raw_at(Path(path)).get(profile, {})
+        v = float(raw["nonblocking_overhead_ms"]) if "nonblocking_overhead_ms" in raw else _measured_nonblocking_ms(raw)
     if v < 0 or round(v, 1) != v:
         raise ValueError(f"{profile}: nonblocking_overhead_ms={v} must be >= 0 at 0.1 ms resolution")
     return v
@@ -86,10 +105,10 @@ def profile_settings(profile: str) -> dict:
     return PROFILE_SETTINGS.get(profile, {})
 
 
-def profile_models(profile: str) -> dict:
+def profile_models(profile: str, path: Path | None = None) -> dict:
     """The profile's optional `gap_model` and `handler_model` (data/v2/profiles.json, written by lane D's
-    build_profiles), as TaskSpec fields; {} for a profile with neither."""
-    raw = _profile_raw().get(profile, {})
+    build_profiles, or the explicit profiles `path`), as TaskSpec fields; {} for a profile with neither."""
+    raw = (_profile_raw() if path is None else _profile_raw_at(Path(path))).get(profile, {})
     return {k: cls(**raw[k]) for k, cls in (("gap_model", GapModel), ("handler_model", HandlerModel))
             if raw.get(k) is not None}
 
@@ -110,14 +129,16 @@ N_CELLS = 48
 REPLICATES = 2
 
 
-def cells() -> list[tuple[str, str, float]]:
-    """The 48 (scenario, profile, tightness) cells, in slot order (tightness order as v1: {0.8, 1.0} first)."""
-    return [(sc, pr, t) for t in SLOT_TIGHTNESS_ORDER for sc in SCENARIOS_V2 for pr in PROFILES_V2]
+def cells(profiles: tuple[str, ...] = PROFILES_V2) -> list[tuple[str, str, float]]:
+    """The 48 (scenario, profile, tightness) cells, in slot order (tightness order as v1: {0.8, 1.0} first).
+    Another profile set (`tune_v2 --profile-set`, development readings only) gives 12 cells per profile."""
+    return [(sc, pr, t) for t in SLOT_TIGHTNESS_ORDER for sc in SCENARIOS_V2 for pr in profiles]
 
 
-def main_slots_v2b(replicates: int = REPLICATES, namespace: str = "v2b") -> list[Slot]:
+def main_slots_v2b(replicates: int = REPLICATES, namespace: str = "v2b",
+                   profiles: tuple[str, ...] = PROFILES_V2) -> list[Slot]:
     """`replicates` copies of the 48 cells; slot index 400 + k*48 + j. The namespace prefixes every task ID."""
-    cs = cells()
+    cs = cells(profiles)
     return [Slot(V2B_SLOT_BASE + k * len(cs) + j, sc, pr, t, replicate=k, namespace=namespace)
             for k in range(replicates) for j, (sc, pr, t) in enumerate(cs)]
 
@@ -555,13 +576,15 @@ def p95_target(tightness: float, ref_p95: float) -> float:
 
 def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightness: float, *,
                    task_id: str | None = None, gpus: dict[str, GpuOption] | None = None,
-                   params: V2Params = PARAMS, settings: dict | None = None) -> TaskSpec:
+                   params: V2Params = PARAMS, settings: dict | None = None,
+                   profiles_path: Path | None = None) -> TaskSpec:
     """Prices are the profile's list prices. `settings` defaults to profile_settings(profile) (rate range, target
     menu, non-blocking overhead). The task copies the profile's gap and handler models (profile_models) and stores
     their table hashes for every seed. Draw order is fixed: traffic, reference index (always drawn, from the wait-0
     members; low-rate tasks then use the waiting member), idle multiplier. Targets come from the chosen reference's
-    dev trace."""
-    gp = dict(gpus if gpus is not None else load_v2_profiles()[profile])
+    dev trace. `profiles_path` (tune_v2 --profiles; development readings only) replaces data/v2/profiles.json for the
+    GPUs, the non-blocking overhead and the profile models."""
+    gp = dict(gpus if gpus is not None else load_v2_profiles(profiles_path)[profile])
     st = profile_settings(profile) if settings is None else settings
     tid = task_id or gen.make_task_id(scenario, profile, tightness, 0)
     traffic, branch = draw_traffic_v2(rng, scenario, gp, params, low=slot_is_low_rate(tid, params), settings=st)
@@ -570,7 +593,7 @@ def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightn
         task_id=tid, scenario=scenario, profile=profile, gpus=gp, traffic=traffic,
         targets=Targets(p95_ms=math.inf, idle_budget_usd=math.inf),
         space=ConfigSpace(gpus=list(gp), max_containers=list(V2_MAX_CONTAINERS)),
-        **seeds, trace_sha256=gen.trace_hashes(traffic, seeds), **profile_models(profile),
+        **seeds, trace_sha256=gen.trace_hashes(traffic, seeds), **profile_models(profile, profiles_path),
     )
     if provisional.gap_model is not None or provisional.handler_model is not None:  # the grader refuses without them
         every = [seeds["dev_seed"], *(s for role in gen.SEED_ROLES for s in seeds[role])]
@@ -588,7 +611,8 @@ def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightn
     p95 = p95_target(tightness, ref.p95_ms)
     if st.get("p95_targets_ms") and math.isfinite(p95):
         # The calibrated target, made end-to-end, snapped UP to the profile's menu, then back to simulated time.
-        over = float(st.get("nonblocking_overhead_ms", nonblocking_overhead_ms(profile)))  # override: tests only
+        over = float(st.get("nonblocking_overhead_ms",  # override: tests only
+                            nonblocking_overhead_ms(profile, profiles_path)))
         p95 = round(snap_target(p95 + over, st["p95_targets_ms"]) - over, 1)  # inf above the menu: rejected
         if p95 <= 0:
             raise ValueError(f"{profile}: non-blocking overhead {over} ms >= the p95 target")

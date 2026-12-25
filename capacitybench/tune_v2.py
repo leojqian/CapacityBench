@@ -10,6 +10,9 @@ generator code and parameters. Diagnostics are set-level only: no task is kept o
 
 `--subsecond MODE` draws with V2Params(subsecond=True) and MODE as subsecond_mode ("default": the mode decided in
 data/v2/subsecond_fit.json); the row records the arm.
+
+`--profiles PATH --profile-set A,B` (development readings only; plan 2026-12-25 Task 5) draws from PATH instead of
+data/v2/profiles.json, on the cells of the given profiles (12 per profile, 2 replicates each); the row records both.
 """
 from __future__ import annotations
 
@@ -35,15 +38,16 @@ SCORED_NAMESPACE = "v2b"
 SUBSECOND_ARMS = ("default", "poisson", "tick", "gamma")
 
 
-def sampler_for(subsecond: str | None):
-    """The round's sampler: the v2 sampler with PARAMS, or with the sub-second arm switched on."""
-    if subsecond is None:
-        return g2.sample_task_v2
-    if subsecond not in SUBSECOND_ARMS:
-        raise ValueError(f"subsecond arm {subsecond!r} is not one of {SUBSECOND_ARMS}")
-    mode = None if subsecond == "default" else subsecond
-    return functools.partial(g2.sample_task_v2,
-                             params=dataclasses.replace(g2.PARAMS, subsecond=True, subsecond_mode=mode))
+def sampler_for(subsecond: str | None, profiles_path: Path | None = None):
+    """The round's sampler: the v2 sampler with PARAMS, or with the sub-second arm switched on, or reading an
+    explicit profiles file."""
+    kw = {} if profiles_path is None else {"profiles_path": Path(profiles_path)}
+    if subsecond is not None:
+        if subsecond not in SUBSECOND_ARMS:
+            raise ValueError(f"subsecond arm {subsecond!r} is not one of {SUBSECOND_ARMS}")
+        mode = None if subsecond == "default" else subsecond
+        kw["params"] = dataclasses.replace(g2.PARAMS, subsecond=True, subsecond_mode=mode)
+    return functools.partial(g2.sample_task_v2, **kw) if kw else g2.sample_task_v2
 
 
 def round_spec(n: int, confirm: bool = False) -> tuple[str, int]:
@@ -53,15 +57,20 @@ def round_spec(n: int, confirm: bool = False) -> tuple[str, int]:
     return (f"dev{n}c", 2000 + n) if confirm else (f"dev{n}", 1000 + n)
 
 
-def fingerprint(root: Path = REPO, subsecond: str | None = None) -> str:
+def fingerprint(root: Path = REPO, subsecond: str | None = None, profiles: str | None = None,
+                profile_set: tuple[str, ...] | None = None) -> str:
     """sha256 of the generator code and the v2 profiles file: what a round's parameters are.
 
-    A sub-second round also hashes data/v2/subsecond_fit.json; a round without it keeps its old fingerprint."""
+    A sub-second round also hashes data/v2/subsecond_fit.json; a round without it keeps its old fingerprint. An
+    override hashes the profiles file it uses (instead of data/v2/profiles.json) and the profile set; a round without
+    one keeps its old fingerprint."""
     h = hashlib.sha256()
     h.update((Path(root) / "capacitybench" / "generate_v2.py").read_bytes())
-    h.update((Path(root) / "data" / "v2" / "profiles.json").read_bytes())
+    h.update((Path(root) / (profiles or Path("data") / "v2" / "profiles.json")).read_bytes())
     if subsecond is not None:
         h.update((Path(root) / "data" / "v2" / "subsecond_fit.json").read_bytes())
+    if profile_set is not None:
+        h.update(("profile_set=" + ",".join(profile_set)).encode())
     return h.hexdigest()
 
 
@@ -82,9 +91,17 @@ def _rows(path: Path) -> list[dict]:
 
 
 def run_round(n: int, note: str, confirm: bool = False, workers: int | None = None, root: Path = REPO,
-              subsecond: str | None = None) -> dict:
+              subsecond: str | None = None, profiles: str | None = None,
+              profile_set: tuple[str, ...] | None = None) -> dict:
     root = Path(root)
-    sampler = sampler_for(subsecond)
+    pset = tuple(profile_set) if profile_set is not None else g2.PROFILES_V2
+    if profiles is not None:
+        if Path(profiles).is_absolute():  # the row records a path relative to the repo root, never a local one
+            profiles = str(Path(profiles).resolve().relative_to(root.resolve()))
+        have = {k for k in json.loads((root / profiles).read_text()) if not k.startswith("_")}
+        if not set(pset) <= have:
+            raise SystemExit(f"profiles {sorted(set(pset) - have)} are not in {profiles}")
+    sampler = sampler_for(subsecond, None if profiles is None else root / profiles)
     ns, seed = round_spec(n, confirm)
     if ns == SCORED_NAMESPACE:
         raise SystemExit(f"refusing namespace {ns!r}: it is the scored namespace")
@@ -92,7 +109,7 @@ def run_round(n: int, note: str, confirm: bool = False, workers: int | None = No
     rows = _rows(rounds_path)
     if any(r.get("namespace") == ns for r in rows):
         raise SystemExit(f"round {n} ({ns}) already exists in {rounds_path}; every round draws fresh seeds once")
-    fp = fingerprint(root, subsecond)
+    fp = fingerprint(root, subsecond, profiles, profile_set)
     if confirm:
         base = [r for r in rows if r.get("namespace") == f"dev{n}"]
         if not base:
@@ -110,14 +127,14 @@ def run_round(n: int, note: str, confirm: bool = False, workers: int | None = No
     out_dir.mkdir(parents=True, exist_ok=True)
     workers = workers or os.cpu_count() or 1
     t0 = time.perf_counter()
-    gen.generate(g2.main_slots_v2b(namespace=ns), [], seed=seed, out=out_dir / "tasks.jsonl", workers=workers,
+    gen.generate(g2.main_slots_v2b(namespace=ns, profiles=pset), [], seed=seed, out=out_dir / "tasks.jsonl", workers=workers,
                  log_path=out_dir / "generation_log.jsonl", sampler=sampler)
     gen_s = time.perf_counter() - t0
     check_lines: list[str] = []
     # the recorded path is relative to the repo root, never an absolute local path
     rc = gen.check(out_dir / "tasks.jsonl", echo=lambda ln: check_lines.append(ln.replace(f"{root}/", "")))
     # constant_loco (a shortcut-family member of Gamma) needs the cell map of this round's generation log.
-    slots = load_slots(out_dir / "generation_log.jsonl", base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS,
+    slots = load_slots(out_dir / "generation_log.jsonl", base=g2.V2B_SLOT_BASE, n_slots=len(g2.cells(pset)),
                        replicates=g2.REPLICATES)
     metrics = sd.set_metrics(gen.read_jsonl(out_dir / "tasks.jsonl"), check_rc=rc, workers=workers, slots=slots)
     verdict = sd.r5_verdict(metrics)
@@ -125,6 +142,8 @@ def run_round(n: int, note: str, confirm: bool = False, workers: int | None = No
            "git_head": _git_head(root), "note": note, "subsecond": subsecond, "metrics": metrics,
            "verdict": verdict, "all_pass": all(verdict.values()), "wall_s": round(time.perf_counter() - t0, 1),
            "generate_wall_s": round(gen_s, 1), "workers": workers}
+    if profiles is not None or profile_set is not None:
+        row.update(profiles=profiles, profile_set=list(pset))
     (out_dir / "diagnostics.json").write_text(json.dumps(
         {"metrics": metrics, "r5": sd.R5, "verdict": verdict, "check": check_lines}, indent=2, sort_keys=True) + "\n")
     rounds_path.parent.mkdir(parents=True, exist_ok=True)
@@ -142,8 +161,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workers", type=int, default=None)
     ap.add_argument("--subsecond", choices=SUBSECOND_ARMS, default=None,
                     help="draw with the sub-second steady layer on (default: the decided mode)")
+    ap.add_argument("--profiles", default=None,
+                    help="profiles file relative to the repo (default data/v2/profiles.json); development readings")
+    ap.add_argument("--profile-set", default=None, help="comma-separated profiles to draw (default generate_v2.PROFILES_V2)")
     a = ap.parse_args(argv)
-    row = run_round(a.round, a.note, confirm=a.confirm, workers=a.workers, subsecond=a.subsecond)
+    pset = tuple(a.profile_set.split(",")) if a.profile_set else None
+    row = run_round(a.round, a.note, confirm=a.confirm, workers=a.workers, subsecond=a.subsecond,
+                    profiles=a.profiles, profile_set=pset)
     print("\n".join(sd._table(row["metrics"], row["verdict"])))
     print(f"{row['namespace']}: all_pass={row['all_pass']} wall_s={row['wall_s']}", file=sys.stderr)
     return 0 if row["all_pass"] else 1

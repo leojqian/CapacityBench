@@ -148,3 +148,80 @@ def test_round_subsecond_arm_uses_params(tmp_path, monkeypatch):
             **{**tune.g2.PARAMS.__dict__, "subsecond": True, "subsecond_mode": mode})
     with pytest.raises(SystemExit, match="subsecond"):
         tune.run_round(7, "x", confirm=True, root=root, subsecond="tick")
+
+
+def test_fingerprint_profiles_override(tmp_path):
+    """Plan 2026-12-25 Task 5, Step 1 (Ruling P8): the default fingerprint is unchanged; an override hashes the file
+    actually used and the profile set."""
+    root = _root(tmp_path)
+    base = tune.fingerprint(root)
+    assert tune.fingerprint(root, profiles=None, profile_set=None) == base
+    (root / "data/v2/profiles_measured.json").write_bytes(b'{"m": 1}\n')
+    assert tune.fingerprint(root) == base  # the default never reads the other file
+    a = tune.fingerprint(root, profiles="data/v2/profiles_measured.json", profile_set=("rerank-std", "rerank-deep"))
+    b = tune.fingerprint(root, profiles="data/v2/profiles_measured.json", profile_set=("rerank-std",))
+    assert len({base, a, b}) == 3
+    (root / "data/v2/profiles.json").write_bytes(b"{} \n")  # the default file is not part of the override's hash
+    assert tune.fingerprint(root, profiles="data/v2/profiles_measured.json",
+                            profile_set=("rerank-std", "rerank-deep")) == a
+    (root / "data/v2/profiles_measured.json").write_bytes(b'{"m": 2}\n')
+    assert tune.fingerprint(root, profiles="data/v2/profiles_measured.json",
+                            profile_set=("rerank-std", "rerank-deep")) != a
+
+
+def test_round_with_profiles_override(tmp_path, monkeypatch):
+    """--profiles PATH --profile-set A,B: the sampler reads PATH, the slots cover only the set (24 cells x 2), the cell
+    map uses 24 cells, and the row records the relative path and the set. A profile not in the file is refused."""
+    root = _root(tmp_path)
+    (root / "data/v2/profiles_measured.json").write_text(json.dumps(
+        {"_meta": {}, "rerank-std": {"gpus": {}}, "rerank-deep": {"gpus": {}}, "embed-bge-m3": {"gpus": {}}}))
+    got = {}
+
+    def fake_generate(main, reserves, *, seed, out, workers, log_path, sampler, **kw):
+        got.update(n=len(main), profiles={s.profile for s in main}, sampler=sampler)
+        Path(out).write_text("")
+        Path(log_path).write_text("")
+        return {"main": 0, "wall_s": 0.0}
+
+    monkeypatch.setattr(gen, "generate", fake_generate)
+    monkeypatch.setattr(gen, "check", lambda *a, **k: 0)
+    monkeypatch.setattr(gen, "read_jsonl", lambda p: [])
+    monkeypatch.setattr(sd, "set_metrics", lambda *a, **k: {})
+    monkeypatch.setattr(sd, "r5_verdict", lambda m: {"x": True})
+    monkeypatch.setattr(tune, "load_slots", lambda path, **kw: got.setdefault("slots_kw", kw) and {})
+    monkeypatch.setattr(tune, "_git_clean", lambda root: True)
+    monkeypatch.setattr(tune, "_git_head", lambda root: "abc123")
+    row = tune.run_round(8, "measured", root=root, profiles="data/v2/profiles_measured.json",
+                         profile_set=("rerank-std", "rerank-deep"))
+    assert got["n"] == 48 and got["profiles"] == {"rerank-std", "rerank-deep"}
+    assert got["sampler"].func is tune.g2.sample_task_v2
+    assert Path(got["sampler"].keywords["profiles_path"]) == root / "data/v2/profiles_measured.json"
+    assert got["slots_kw"] == {"base": 400, "n_slots": 24, "replicates": 2}
+    assert row["profiles"] == "data/v2/profiles_measured.json" and row["profile_set"] == ["rerank-std", "rerank-deep"]
+    assert row["fingerprint"] == tune.fingerprint(root, profiles="data/v2/profiles_measured.json",
+                                                  profile_set=("rerank-std", "rerank-deep"))
+    assert str(root) not in (root / "results/v2/tuning/rounds.jsonl").read_text()
+    row = tune.run_round(11, "abs", root=root, profiles=str(root / "data/v2/profiles_measured.json"),
+                         profile_set=("rerank-std", "rerank-deep"))
+    assert row["profiles"] == "data/v2/profiles_measured.json" and row["fingerprint"] == tune.fingerprint(
+        root, profiles="data/v2/profiles_measured.json", profile_set=("rerank-std", "rerank-deep"))
+    with pytest.raises(SystemExit, match="embed-small"):
+        tune.run_round(9, "x", root=root, profiles="data/v2/profiles_measured.json")  # default set not in the file
+    # the override combines with a sub-second arm
+    (root / "data/v2/subsecond_fit.json").write_bytes(b"{}\n")
+    tune.run_round(10, "x", root=root, subsecond="tick", profiles="data/v2/profiles_measured.json",
+                   profile_set=("rerank-std",))
+    kw = got["sampler"].keywords
+    assert kw["params"].subsecond_mode == "tick" and Path(kw["profiles_path"]).name == "profiles_measured.json"
+
+
+def test_cli_parses_profiles_override(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(tune, "run_round", lambda n, note, **kw: seen.update(kw) or {
+        "metrics": {}, "verdict": {}, "namespace": "dev8", "all_pass": True, "wall_s": 0.0})
+    monkeypatch.setattr(sd, "_table", lambda m, v: [])
+    tune.main(["--round", "8", "--note", "n", "--profiles", "data/v2/profiles_measured.json",
+               "--profile-set", "rerank-std,rerank-deep"])
+    assert seen["profiles"] == "data/v2/profiles_measured.json" and seen["profile_set"] == ("rerank-std", "rerank-deep")
+    tune.main(["--round", "8", "--note", "n"])
+    assert seen["profiles"] is None and seen["profile_set"] is None
