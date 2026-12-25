@@ -575,17 +575,35 @@ def block_jitter(resid, size: int, rng: np.random.Generator, block: int) -> np.n
     return r[(starts[:, None] + np.arange(b)).ravel()[:size]]
 
 
+def startup_scale(startup_ms: dict, inrun_ms: dict) -> tuple[float, list[int]]:
+    """The per-container rescale of the start-up timings in cross-fitting: the median over the batch sizes in both
+    tables of in-run median / start-up timing, and those sizes; (1.0, []) when no size is shared."""
+    shared = sorted(set(int(b) for b in startup_ms) & set(int(b) for b in inrun_ms))
+    if not shared:
+        return 1.0, []
+    st = {int(b): float(v) for b, v in startup_ms.items()}
+    return float(np.median([inrun_ms[b] / st[b] for b in shared])), shared
+
+
 def crossfit_calibration(other: dict, warmup_s: float = WARMUP_S, fifo: dict | None = None) -> dict:
     """B1.8a cross-fit: the in-run calibration of one load phase, used to score the other load of the same container.
-    Its handler table (in-run medians over the start-up timings, as in _conditional), in-run gap, non-blocking
-    remainder, jitter residuals and their block length (jitter_block_len), read on its own fitted clock line."""
+    Its handler table: its in-run medians (sizes with at least 5 back-to-back batches) over its start-up timings
+    rescaled by startup_scale (that phase's own in-run / start-up ratio over the sizes both have; the start-up
+    timings run slow on real hosts, and the scored phase falls back on them for the sizes this phase rarely ran);
+    no shared size: factor 1.0 and startup_scale_flag True. Also its in-run gap, non-blocking remainder, jitter
+    residuals and their block length (jitter_block_len), read on its own fitted clock line."""
     arr, dur, _ = run_trace(other)
     _check_window(dur, warmup_s)
     line = fifo if fifo is not None else clock_line(other, arr)
     _, gaps, gap, _, nonblock = _conditional(other, "inrun", warmup_s, line)
     resid = _inrun_jitter(other, warmup_s, line)
-    return {"load": other.get("load"), "cal_ms": _handler_cal(other, "inrun", warmup_s, line), "gap_ms": gap,
-            "nonblocking_ms": nonblock, "resid": resid, "block": jitter_block_len(resid), "n_busy_gaps": int(len(gaps))}
+    inrun = inrun_handler_table(other, warmup_s, line)
+    factor, shared = startup_scale(other["host"]["cal_ms"], inrun)
+    cal = {int(b): float(v) * factor for b, v in other["host"]["cal_ms"].items()}
+    cal.update(inrun)
+    return {"load": other.get("load"), "cal_ms": cal, "gap_ms": gap, "nonblocking_ms": nonblock, "resid": resid,
+            "block": jitter_block_len(resid), "n_busy_gaps": int(len(gaps)), "startup_scale": factor,
+            "startup_scale_sizes": shared, "startup_scale_flag": not shared}
 
 
 def pit_from_calibration(entry: dict, cal: dict, n_draws: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_S,
@@ -615,6 +633,7 @@ def pit_from_calibration(entry: dict, cal: dict, n_draws: int = PIT_MIN_DRAWS, w
     v = float(np.random.default_rng(np.random.SeedSequence(seeds[0], spawn_key=(2,))).random())
     return {"pit": (below + v * (ties + 1)) / (n_draws + 1), "rank": below, "ties": ties, "v": v,
             "calibration": "crossfit", "calibration_load": cal.get("load"), "excluded": False, "seed_base": base,
+            "startup_scale": cal.get("startup_scale"), "startup_scale_flag": cal.get("startup_scale_flag"),
             "warmup_s": warmup_s, "n_draws": n_draws, "measured_p95_ms": float(meas),
             "jitter_n": int(len(cal["resid"])), "jitter_sd_ms": float(np.std(cal["resid"])),
             "jitter_block": int(cal["block"]), "draw_p95_ms": [float(np.percentile(d, 5)), float(np.percentile(d, 95))]}
@@ -637,6 +656,10 @@ def pit_value(entry: dict, n_draws: int = PIT_MIN_DRAWS, warmup_s: float = WARMU
     if other is None:  # reason: a registered cause (specs.B18A_REASONS); the free text goes in `detail`
         return {"pit": None, "calibration": "crossfit", "excluded": True, "reason": "incomplete_trace",
                 "detail": f"cross-fit: no other load phase of this container to calibrate load {entry.get('load')} on"}
+    if other.get("container_index") != entry.get("container_index") or other.get("load") == entry.get("load"):
+        raise ValueError(f"cross-fit needs the other load of the same container: got container "
+                         f"{other.get('container_index')} load {other.get('load')} for container "
+                         f"{entry.get('container_index')} load {entry.get('load')}")
     return pit_from_calibration(entry, crossfit_calibration(other, warmup_s, other_fifo), n_draws, warmup_s,
                                 seed_base, fifo)
 
@@ -1132,8 +1155,9 @@ def rank_histogram(u, bins: int = 10, conf: float = 0.99) -> dict:
             "band_99": list(binomial_band(len(x), 1 / bins, conf)) if len(x) else None}
 
 
-def pit_null_critical(path: str | None = None) -> float:
-    """The registered AD critical value: `registered.ad_critical` of data/v2/pit_null.json (analysis/pit_null.py)."""
+def pit_null_registered(path: str | None = None) -> dict:
+    """The registered PIT decision values, `registered` of data/v2/pit_null.json (analysis/pit_null.py): ad_critical,
+    use_synthetic_critical and ks_critical_d (the synthetic KS D 95th percentile)."""
     import json
     from pathlib import Path
 
@@ -1141,7 +1165,7 @@ def pit_null_critical(path: str | None = None) -> float:
     p = p if p.is_absolute() else Path(__file__).resolve().parent.parent / p
     if not p.exists():
         raise RuntimeError(f"no registered PIT critical value: {p} is missing (python -m analysis.pit_null)")
-    return float(json.loads(p.read_text())["registered"]["ad_critical"])
+    return json.loads(p.read_text())["registered"]
 
 
 def _textbook(u: np.ndarray) -> dict:
@@ -1150,12 +1174,14 @@ def _textbook(u: np.ndarray) -> dict:
             "ks": {**ks, "alpha": PIT_ALPHA, "ok_textbook": bool(ks["p"] >= PIT_ALPHA)}}
 
 
-def pooled_pit(pits, critical: float | None = None) -> dict:
+def pooled_pit(pits, critical: float | None = None, ks_critical: float | None = None) -> dict:
     """B1.8a PIT family over one {container, load, pit} row per container and load: Anderson-Darling on every value
-    pooled (primary; the two values of a container are never averaged), decided against `critical`, else the
-    registered synthetic-null critical value (pit_null_critical); KS against uniform as the secondary statistic, and
-    both at their textbook 5% values for comparison. `fallback`: the registered alternative pooling, one value per
-    container (load PIT_FALLBACK_LOAD only), at the textbook values. Rank histogram with its 99% binomial band."""
+    pooled (primary, `ok`; the two values of a container are never averaged), always decided against the synthetic
+    critical value: `critical`, else the registered one (pit_null_registered). KS against uniform is the secondary
+    statistic (`ks.ok`): judged at the textbook 5% value, unless a synthetic KS critical D applies (`ks_critical`;
+    with critical None, the registered ks_critical_d when use_synthetic_critical is true). Both statistics are also
+    reported at their textbook values. `fallback`: the registered alternative pooling, one value per container (load
+    PIT_FALLBACK_LOAD only), at the textbook values. Rank histogram with its 99% binomial band."""
     rows = list(pits)
     if not rows or not all(isinstance(r, dict) and {"container", "load", "pit"} <= set(r) for r in rows):
         raise ValueError("pooled_pit takes one {container, load, pit} row per container and load")
@@ -1163,8 +1189,16 @@ def pooled_pit(pits, critical: float | None = None) -> dict:
     if len(set(keys)) != len(keys):
         raise ValueError("one u per container and load: never average a container's PIT values (duplicate rows)")
     u = np.array([float(r["pit"]) for r in rows])
-    crit, src = (float(critical), "given") if critical is not None else (pit_null_critical(), PIT_NULL_JSON)
+    if critical is not None:
+        crit, src = float(critical), "given"
+    else:
+        reg, src = pit_null_registered(), PIT_NULL_JSON
+        crit = float(reg["ad_critical"])
+        ks_critical = float(reg["ks_critical_d"]) if reg["use_synthetic_critical"] else None
     out = _textbook(u)
+    ks = out["ks"]
+    ks.update({"basis": "textbook" if ks_critical is None else "synthetic", "critical_d": ks_critical,
+               "ok": ks["ok_textbook"] if ks_critical is None else bool(ks["D"] <= ks_critical)})
     fb = np.array([float(r["pit"]) for r in rows if r["load"] == PIT_FALLBACK_LOAD])
     return {**out, "n_containers": len({k[0] for k in keys}), "ad_critical": crit, "critical_source": src,
             "ok": bool(out["ad"] <= crit), "ad_textbook_critical": AD_TEXTBOOK_CRITICAL, "histogram": rank_histogram(u),

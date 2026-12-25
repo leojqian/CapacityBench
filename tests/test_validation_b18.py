@@ -1126,6 +1126,38 @@ def test_crossfit_uses_other_load():
         V.pit_value(a, other=b, calibration="sweep")
 
 
+def test_crossfit_rescales_the_startup_timings():
+    """Cross-fitting rescales the calibrating phase's start-up timings by its own median in-run / start-up ratio over
+    the sizes both have, so a slow start-up does not reach the sizes that phase rarely ran; none shared: 1.0, flagged."""
+    import copy
+
+    a, b = _pair()
+    ref = V.crossfit_calibration(b)
+    slow = copy.deepcopy(b)
+    slow["host"]["cal_ms"] = {k: v * 1.15 for k, v in b["host"]["cal_ms"].items()}  # start-up 15% slow
+    got = V.crossfit_calibration(slow)
+    assert got["startup_scale"] == pytest.approx(ref["startup_scale"] / 1.15) and not got["startup_scale_flag"]
+    assert got["startup_scale_sizes"] == [1, 2, 4] and got["cal_ms"] == pytest.approx(ref["cal_ms"])
+    assert {8, 16} <= set(got["cal_ms"]) and got["cal_ms"][16] == pytest.approx(95.0 * ref["startup_scale"])
+    assert V.pit_value(a, other=slow, seed_base="t5")["pit"] == V.pit_value(a, other=b, seed_base="t5")["pit"]
+    none = copy.deepcopy(b)
+    none["host"]["cal_ms"] = {"8": 55.0 * 1.15, "16": 95.0 * 1.15}  # no size in the in-run table
+    nc = V.crossfit_calibration(none)
+    assert nc["startup_scale"] == 1.0 and nc["startup_scale_flag"] and nc["startup_scale_sizes"] == []
+    assert nc["cal_ms"][16] == pytest.approx(95.0 * 1.15)
+    r = V.pit_value(a, other=none, seed_base="t5")
+    assert r["startup_scale_flag"] is True and r["startup_scale"] == 1.0
+    assert V.startup_scale({"1": 10.0, "2": 20.0, "4": 40.0}, {1: 9.0, 2: 19.0, 3: 30.0}) == (0.925, [1, 2])
+
+
+def test_crossfit_other_must_be_the_same_containers_other_load():
+    a, b = _pair()
+    with pytest.raises(ValueError, match="same container"):
+        V.pit_value(a, other=dict(b, load=0.5), seed_base="t5")  # the same load
+    with pytest.raises(ValueError, match="same container"):
+        V.pit_value(dict(a, container_index=0), other=dict(b, container_index=1), seed_base="t5")
+
+
 def test_inrun_pit_is_the_legacy_rule():
     """calibration="inrun" (and "startup") keep the B1.8 PIT: the plain share, i.i.d. jitter, seeds "validate"."""
     e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0, jitter_sd=3.0)
@@ -1204,10 +1236,29 @@ def test_pooled_pit_decision_uses_the_critical_value():
 
 def test_pooled_pit_reads_the_registered_critical(tmp_path, monkeypatch):
     p = tmp_path / "pit_null.json"
-    p.write_text(json.dumps({"registered": {"ad_critical": 1.75, "source_rho": 0.8}}))
+    p.write_text(json.dumps({"registered": {"ad_critical": 1.75, "ks_critical_d": 0.3, "use_synthetic_critical": False}}))
     monkeypatch.setattr(V, "PIT_NULL_JSON", str(p))
     r = V.pooled_pit(_pit_rows(np.random.default_rng(1).random((5, 2))))
     assert r["ad_critical"] == 1.75 and r["critical_source"] == str(p)
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_pooled_pit_ks_reads_use_synthetic_critical(tmp_path, monkeypatch, flag):
+    """AD always decides against the synthetic critical value. KS (secondary) is judged at the textbook 5% value
+    unless use_synthetic_critical is true; then against the synthetic KS critical D."""
+    p = tmp_path / "pit_null.json"
+    p.write_text(json.dumps({"registered": {"ad_critical": 12.0, "ks_critical_d": 0.4, "use_synthetic_critical": flag}}))
+    monkeypatch.setattr(V, "PIT_NULL_JSON", str(p))
+    bad = _pit_rows(np.random.default_rng(2).random((32, 2)) * 0.7)  # AD ~10, KS D ~0.32: textbook KS fails
+    r = V.pooled_pit(bad)
+    assert r["ok"] and r["ad_critical"] == 12.0 and not r["ok_ad_textbook"]  # AD: the synthetic value either way
+    assert not r["ks"]["ok_textbook"] and r["ks"]["D"] < 0.4
+    assert r["ks"]["ok"] is flag and r["ks"]["basis"] == ("synthetic" if flag else "textbook")
+    assert r["ks"]["critical_d"] == (0.4 if flag else None)
+    p.write_text(json.dumps({"registered": {"ad_critical": 5.0, "ks_critical_d": 0.4, "use_synthetic_critical": flag}}))
+    assert not V.pooled_pit(bad)["ok"]
+    g = V.pooled_pit(bad, critical=12.0)  # a given critical: KS textbook unless a KS critical is given too
+    assert not g["ks"]["ok"] and V.pooled_pit(bad, critical=12.0, ks_critical=0.4)["ks"]["ok"]
 
 
 def test_legacy_ks_family_is_kept():
@@ -1240,3 +1291,30 @@ def test_analyse_b18a_passes_the_other_load(tmp_path, monkeypatch):
     assert out[2]["pit"]["excluded"] and out[2]["pit"]["reason"] == "incomplete_trace"
     cont = V.b18a_containers({"gpus": {"T4": {"validation": out}}}, "T4")
     assert cont[0]["status"] == "usable" and cont[1]["status"] == "excluded" and cont[1]["reason"] == "incomplete_trace"
+
+
+def test_analyse_b18a_refuses_duplicate_load_phases(tmp_path, monkeypatch):
+    """Two B1.8a records of one container, host and load: analyse_b18a raises instead of keeping one of them. A
+    resumed container (its stale partial phase on the crashed host, both phases on the new host) cross-fits within
+    the new host."""
+    import functools
+
+    monkeypatch.setattr(V, "paired_log_ratio", functools.partial(V.paired_log_ratio, n_sim=3, n_boot=20))
+    def rec(x, ld, host):
+        return {**_b18a(x), "container_index": 0, "run_index": 0, "load": ld, "pinned_region": "us-west",
+                "pit_seed_base": V.b18a_seeds("T4", ld, 0)[1], "regions": {"gpu_region": "us-west"},
+                "where": {"fixed": {"container_ids": [host], "regions": ["us-west"]}}}
+
+    a, b = _pair()
+    stale = _pair(seeds=(17, 18))[0]
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps({"model": S.PRIMARY_MODEL,
+                                "gpus": {"T4": {"validation": [rec(a, 0.5, "h1"), rec(stale, 0.5, "h1")]}}}))
+    with pytest.raises(ValueError, match="two B1.8a records of container 0 load 0.5 on host h1"):
+        runner.analyse_b18a(path)
+    path.write_text(json.dumps({"model": S.PRIMARY_MODEL, "gpus": {"T4": {"validation": [
+        rec(stale, 0.5, "h0"), rec(a, 0.5, "h1"), rec(b, 0.8, "h1")]}}}))
+    assert runner.analyse_b18a(path) == 3
+    out = json.loads(path.read_text())["gpus"]["T4"]["validation"]
+    assert out[0]["pit"]["excluded"] and out[0]["pit"]["reason"] == "incomplete_trace"  # no other phase on h0
+    assert out[2]["pit"]["jitter_n"] == len(V._inrun_jitter(a, 60.0, V.clock_line(_b18a(a))))  # h1's 0.5 phase

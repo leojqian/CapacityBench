@@ -288,6 +288,10 @@ def record_b18a_exclusion(it: P.Item, reason: str, detail: str, out_dir: Path | 
     merge_measurement(measurement_path(it.model, out_dir), it.model, it.gpu, "validation", recs)
 
 
+def _b18a_host(e: dict) -> str:
+    return ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or [])
+
+
 def analyse_b18a(path: Path | str) -> int:
     """Run the B1.8 analysis (validate.apply_b18) on every B1.8a record still pending it, under the file lock, after
     the child has exited: the entrypoint stores B1.8a runs unanalysed so the GPU container is not kept up (and billed,
@@ -304,13 +308,20 @@ def analyse_b18a(path: Path | str) -> int:
         fcntl.flock(lf, fcntl.LOCK_EX)
         doc = json.loads(path.read_text())
         for g in doc.get("gpus", {}).values():
-            phases = {(e.get("container_index"), e.get("load")): e for e in g.get("validation", [])
-                      if e.get("protocol") == S.B18A_PROTOCOL and not e.get("excluded")
-                      and e.get("container_index") is not None}
+            # a load phase is keyed by container_index and host (a resumed container reruns on a new host, its stale
+            # partial phase staying stored); two records of one key are never resolved silently
+            phases = {}
+            for e in g.get("validation", []):
+                if e.get("protocol") == S.B18A_PROTOCOL and not e.get("excluded") and e.get("container_index") is not None:
+                    key = (e["container_index"], _b18a_host(e), e.get("load"))
+                    if key in phases:
+                        raise ValueError(f"two B1.8a records of container {key[0]} load {key[2]} on host "
+                                         f"{key[1] or '(none)'} in {path}")
+                    phases[key] = e
             for e in g.get("validation", []):
                 if (e.get("protocol") != S.B18A_PROTOCOL or e.get("excluded") or "paired" in e or "b18_error" in e):
                     continue
-                other = next((phases.get((e.get("container_index"), ld)) for ld in S.VALIDATION_LOADS
+                other = next((phases.get((e.get("container_index"), _b18a_host(e), ld)) for ld in S.VALIDATION_LOADS
                               if ld != e.get("load") and e.get("container_index") is not None), None)
                 try:
                     V.apply_b18(e, other=other)  # the PIT is cross-fitted on the container's other load phase

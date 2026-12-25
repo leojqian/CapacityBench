@@ -1461,7 +1461,8 @@ def test_resume_counts_containers(tmp_path, monkeypatch):
         runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", _b18a_rec("T4", ci))
     legacy = [{k: v for k, v in e.items() if k != "protocol"} for e in _b18a_rec("T4", 3)]  # unstamped: not a B1.8a run
     runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", legacy)
-    runner.merge_measurement(path, S.PRIMARY_MODEL, "L4", "validation", _b18a_rec("L4", 0)[:1])  # one load phase only
+    crashed = [{**_b18a_rec("L4", 0)[0], "where": {"fixed": {"container_ids": ["L4-0-crashed"], "regions": ["us-west"]}}}]
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "L4", "validation", crashed)  # one load phase only, its own host
     t4 = [i for i in plan.items if i.gpu == "T4"]
     assert [runner.item_done(i, tmp_path) for i in t4] == [True, True, True, False, False]
     assert not runner.item_done(next(i for i in plan.items if i.gpu == "L4"), tmp_path)  # both loads are needed
