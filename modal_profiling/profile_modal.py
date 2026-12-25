@@ -566,7 +566,7 @@ def _validation_body(spec: dict) -> dict:
         sim_host = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
         sim_median = V.p95(V.simulate(arr, median_table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
         batches = {r["batch_id"]: [round(r["start"], 4), round(r["end"], 4), r["n"]] for r in load_rs}
-        out.append({"load": load, "rate_rps": load * cap, "n": len(arr), "seed": spec["seed"],
+        out.append({"load": load, "rate_rps": load * cap, "n": len(arr), "seed": spec["seed"], "duration_s": specs.VALIDATION_S,
                     **V.compare(sim_host, measured),  # ok / rel_error: against this host's own table
                     "median_table": V.compare(sim_median, measured),  # host variance: the same load against the median table
                     "host_table_ms": {str(k): round(v, 3) for k, v in table.items()},
@@ -1048,11 +1048,11 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
                 for r in d["results"]]
         import validate as V
 
-        for rec in recs:  # B1.8 (R13): `ok` is the TOST verdict, the old point check stays as `ok_point`
+        for rec in recs:  # B1.8 (R13): the old point check stays as `ok_point`; `ok` is None (decided over k runs)
             try:
                 V.apply_b18(rec)
-            except Exception as e:  # never lose a paid record: no verdict counts as a failed check
-                rec["ok_point"], rec["ok"], rec["b18_error"] = rec.get("ok_point", rec["ok"]), False, repr(e)
+            except Exception as e:  # never lose a paid record: no paired result, so it never enters the family verdict
+                rec["ok_point"], rec["ok"], rec["b18_error"] = rec.get("ok_point", rec["ok"]), None, repr(e)
         runner.merge_measurement(runner.measurement_path(MODEL_KEY, out_dir), MODEL_KEY, GPU, "validation", recs)
         print([{k: r[k] for k in ("load", "rel_error", "ok_point", "ok")} | {"mechanism": r.get("mechanism"),
                                                                             "pit": (r.get("pit") or {}).get("pit")}

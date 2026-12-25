@@ -40,20 +40,23 @@ def simulate(arrivals_s: list[float], table_ms: dict[int, float], max_batch: int
     jitter_ms (optional): one extra service time per batch, in batch order (B1.8 PIT draws).
     Returns per-request latency in ms.
     """
-    lat, i, free_at, n, k = [], 0, 0.0, len(arrivals_s), 0
+    lat, i, free_at, n, nb = [], 0, 0.0, len(arrivals_s), 0
     while i < n:
         t_full = arrivals_s[i + max_batch - 1] if i + max_batch - 1 < n else float("inf")
         start = max(free_at, min(t_full, arrivals_s[i] + wait_ms / 1000))
         j = max(i + 1, min(bisect.bisect_right(arrivals_s, start, lo=i), i + max_batch))
-        end = start + (interp(table_ms, j - i) + (jitter_ms[k] if jitter_ms is not None else 0.0)) / 1000
-        k += 1
-        lat += [(end - arrivals_s[k]) * 1000 + nonblocking_ms for k in range(i, j)]
+        end = start + (interp(table_ms, j - i) + (jitter_ms[nb] if jitter_ms is not None else 0.0)) / 1000
+        nb += 1
+        lat += [(end - arrivals_s[r]) * 1000 + nonblocking_ms for r in range(i, j)]
         free_at, i = end, j
     return lat
 
 
-def p95(lat: list[float]) -> float:
-    return float(np.percentile(lat, 95, method="inverted_cdf"))
+def p95(lat, axis=None):
+    """Nearest-rank p95 (AGENTS.md rule 3). With axis, one value per row (an array)."""
+    if axis is None:
+        return float(np.percentile(lat, 95, method="inverted_cdf"))
+    return np.percentile(lat, 95, axis=axis, method="inverted_cdf")
 
 
 def compare(sim_p95_ms: float, measured_p95_ms: float, tol: float = S.VALIDATION_TOL) -> dict:
@@ -124,17 +127,6 @@ def busy_gaps_ms(arrivals_s, batches) -> np.ndarray:
     return ((b[1:, 0] - b[:-1, 1]) * 1000)[busy]
 
 
-def jitter_residuals_ms(arrivals_s, batches) -> np.ndarray:
-    """Measured within-run jitter per back-to-back batch: gap minus the median gap, plus handler time minus the median
-    handler time at that batch size."""
-    b, sizes, busy = _busy(arrivals_s, batches)
-    h = (b[:, 1] - b[:, 0]) * 1000
-    med_h = {s: float(np.median(h[sizes == s])) for s in np.unique(sizes)}
-    gaps = (b[1:, 0] - b[:-1, 1]) * 1000
-    k = np.flatnonzero(busy)
-    return (gaps[k] - np.median(gaps[k])) + (h[k] - np.array([med_h[s] for s in sizes[k]]))
-
-
 def measured_requests(entry: dict, arrivals_s) -> tuple[np.ndarray, np.ndarray, str]:
     """(scheduled arrival s, client latency ms, source) for every request of one validation run.
 
@@ -169,20 +161,62 @@ def tost(sim_p95_ms: float, boot_p95_ms, margin: float = TOST_MARGIN, alpha: flo
 
 
 WARMUP_S, INRUN_MIN_BATCHES = 60.0, 5
+# Records written before `duration_s` was stored all ran S.VALIDATION_S = 120 s; their own `n` confirms it (run_trace).
+LEGACY_VALIDATION_S, MIN_WINDOW_S, FIFO_TOL_MS = 120.0, 60.0, 2.0
 
 
-def _inrun_handlers(entry: dict, warmup_s: float):
-    """(sizes, handler ms) of the back-to-back batches (queued behind their predecessor) that start after warm-up."""
-    arr = poisson_arrivals(entry["rate_rps"], S.VALIDATION_S, entry["seed"])
+def run_trace(entry: dict) -> tuple[list[float], float, str]:
+    """The run's own arrival trace (scheduled s, sorted), its length (s) and its source: the stored `requests`, else the
+    seeded Poisson schedule rebuilt from the record's own rate, seed and duration ("reconstructed"). Never the current
+    S.VALIDATION_S: a record without `duration_s` is a 120 s run, and its `n` must match the rebuilt trace."""
+    dur = float(entry.get("duration_s", LEGACY_VALIDATION_S))
+    if entry.get("requests"):
+        return sorted(float(r[0]) for r in entry["requests"]), dur, "requests"
+    arr = poisson_arrivals(entry["rate_rps"], dur, entry["seed"])
+    if "n" in entry and len(arr) != entry["n"]:
+        raise ValueError(f"a {dur:g} s trace at {entry['rate_rps']:.3f} req/s, seed {entry['seed']} has {len(arr)} "
+                         f"requests; the record sent {entry['n']}")
+    return arr, dur, "reconstructed"
+
+
+def _check_window(duration_s: float, warmup_s: float) -> None:
+    if duration_s - warmup_s < MIN_WINDOW_S:
+        raise ValueError(f"run of {duration_s:g} s leaves {duration_s - warmup_s:g} s after the {warmup_s:g} s warm-up; "
+                         f"at least {MIN_WINDOW_S:g} s are needed")
+
+
+def fifo_slack_ms(arrivals_s, batches, max_batch: int = S.VALIDATION_BATCH) -> float:
+    """Feasibility of the FIFO assignment, ms: the clock offset's upper bound (every member had arrived when its batch
+    started) minus its lower bound (a batch that was not full started before the next request arrived). Negative means
+    infeasible by that much; the existing runs sit at -0.5 to -1.7 ms (batch formation precedes the handler start)."""
+    b, sizes, first, off = _fifo(arrivals_s, batches)
+    arr = np.asarray(arrivals_s, dtype=float)
+    nf = np.flatnonzero(sizes[:-1] < max_batch)
+    return float((off - np.max(b[nf, 0] - arr[first[nf + 1]])) * 1000) if len(nf) else float("inf")
+
+
+def _inrun(entry: dict, warmup_s: float):
+    """(sizes, handler ms, gap ms before it) of the back-to-back batches (queued behind their predecessor) that start
+    after warm-up, on the client's schedule clock."""
+    arr, _, _ = run_trace(entry)
     b, sizes, _, off = _fifo(arr, entry["batches"])
     _, _, busy = _busy(arr, entry["batches"])
-    keep = np.concatenate([[False], busy]) & (b[:, 0] - off >= warmup_s)  # start on the client's schedule clock
-    return sizes[keep], ((b[:, 1] - b[:, 0]) * 1000)[keep]
+    keep = np.concatenate([[False], busy]) & (b[:, 0] - off >= warmup_s)
+    gaps = np.concatenate([[np.nan], (b[1:, 0] - b[:-1, 1]) * 1000])
+    return sizes[keep], ((b[:, 1] - b[:, 0]) * 1000)[keep], gaps[keep]
+
+
+def _inrun_jitter(entry: dict, warmup_s: float) -> np.ndarray:
+    """Measured in-run jitter per back-to-back batch after warm-up: gap minus the median gap, plus handler time minus
+    the median handler time at that batch size (medians over the same batches)."""
+    sizes, h, gaps = _inrun(entry, warmup_s)
+    med_h = {s: float(np.median(h[sizes == s])) for s in np.unique(sizes)}
+    return (gaps - np.median(gaps)) + (h - np.array([med_h[s] for s in sizes]))
 
 
 def inrun_handler_table(entry: dict, warmup_s: float = WARMUP_S) -> dict[int, float]:
     """Median handler ms per batch size from back-to-back batches after warm-up; sizes with < 5 batches are omitted."""
-    sizes, h = _inrun_handlers(entry, warmup_s)
+    sizes, h, _ = _inrun(entry, warmup_s)
     return {int(s): float(np.median(h[sizes == s])) for s in np.unique(sizes) if np.sum(sizes == s) >= INRUN_MIN_BATCHES}
 
 
@@ -191,7 +225,7 @@ def profile_check(entry: dict, profile_table: dict[int, float], warmup_s: float 
     size in the in-run table (the profile linearly interpolated there), and the mean log ratio weighted two ways: by
     the batches at each size (batch_weighted_*: the decision rule) and by the requests each size served
     (weighted_*: n_batches x size). n_sizes == 0 means the in-run table is empty (the means are then NaN)."""
-    sizes, _ = _inrun_handlers(entry, warmup_s)
+    sizes, _, _ = _inrun(entry, warmup_s)
     inrun = inrun_handler_table(entry, warmup_s)
     prof = {int(k): float(v) for k, v in profile_table.items()}
     per = {s: {"profile_ms": interp(prof, s), "inrun_ms": v, "ratio": interp(prof, s) / v,
@@ -208,13 +242,14 @@ def profile_check(entry: dict, profile_table: dict[int, float], warmup_s: float 
 def _conditional(entry: dict, calibration: str = "startup", warmup_s: float = WARMUP_S):
     """The run's arrivals, the host's in-run gap, its table with that gap, and the non-blocking remainder.
 
-    calibration "startup": the host's start-up timings (cal_ms). "inrun": its in-run handler medians after warm-up,
-    with the start-up timings for the sizes the in-run table omits.
+    calibration "startup": the host's start-up timings (cal_ms) and the median gap over all back-to-back batches (the
+    registered B1.8 behaviour). "inrun": its in-run handler medians and gap, both from back-to-back batches after
+    warm-up, with the start-up timings for the sizes the in-run table omits.
     """
     if calibration not in ("inrun", "startup"):
         raise ValueError(f"calibration must be 'inrun' or 'startup', got {calibration!r}")
-    arr = poisson_arrivals(entry["rate_rps"], S.VALIDATION_S, entry["seed"])
-    gaps = busy_gaps_ms(arr, entry["batches"])
+    arr, _, _ = run_trace(entry)
+    gaps = busy_gaps_ms(arr, entry["batches"]) if calibration == "startup" else _inrun(entry, warmup_s)[2]
     if not len(gaps):
         raise ValueError("no back-to-back batches: the host's in-run gap cannot be measured")
     gap = float(np.median(gaps))
@@ -229,13 +264,20 @@ def mechanism_check(entry: dict, block_s: float = BOOT_BLOCK_S, n_boot: int = BO
                     calibration: Literal["inrun", "startup"] = "inrun", warmup_s: float = WARMUP_S) -> dict:
     """B1.8 mechanism check for one host and load: simulated p95 with the host's own table and measured in-run gap,
     against a block-bootstrap interval of the measured p95, decided by TOST (+-10%, alpha 0.05 each side).
-    calibration "inrun" (default) times the table from the run's own back-to-back batches after warm-up; "startup"
-    uses the host's start-up calibration (the registered B1.8 behaviour, kept for the record)."""
+    calibration "inrun" (default) times the table and gap from the run's own back-to-back batches after warm-up, and
+    compares the simulated and measured p95 over the requests arriving after warm-up; "startup" uses the host's start-up
+    calibration over the whole run (the registered B1.8 behaviour, kept for the record)."""
     arr, gaps, gap, table, nonblock = _conditional(entry, calibration, warmup_s)
-    sim = p95(simulate(arr, table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, nonblock))
+    sim_lat = np.asarray(simulate(arr, table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, nonblock))
     t, lat, src = measured_requests(entry, arr)
-    boot = block_bootstrap_p95(t, lat, block_s, n_boot, seed)
-    meas = float(entry["measured_p95_ms"])
+    if calibration == "startup":
+        keep, meas, warmup_s = np.ones(len(t), dtype=bool), float(entry["measured_p95_ms"]), 0.0
+    else:
+        _check_window(run_trace(entry)[1], warmup_s)
+        keep = t >= warmup_s
+        meas = p95(lat[keep])
+    sim = p95(sim_lat[keep])
+    boot = block_bootstrap_p95(t[keep], lat[keep], block_s, n_boot, seed)
     return {"calibration": calibration, "warmup_s": warmup_s, "host_gap_ms": gap, "n_busy_gaps": int(len(gaps)),
             "nonblocking_ms": nonblock, "sim_p95_ms": sim, "measured_p95_ms": meas, "rel_error": sim / meas - 1,
             "latency_source": src, "block_s": block_s,
@@ -243,32 +285,182 @@ def mechanism_check(entry: dict, block_s: float = BOOT_BLOCK_S, n_boot: int = BO
             **tost(sim, boot)}
 
 
-def pit_value(entry: dict, n_draws: int = PIT_MIN_DRAWS) -> dict:
-    """Share of simulated p95 draws below the measured p95. Draw i: arrivals from derive_seed("validate", "stability",
-    i), the host's table and in-run gap, and per-batch jitter resampled from the run's own residuals."""
+def pit_value(entry: dict, n_draws: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_S) -> dict:
+    """Share of simulated p95 draws below the measured p95, both over requests arriving after warm-up. Draw i: a trace
+    of the run's own length from derive_seed("validate", "stability", i), the host's in-run table and gap (the same
+    calibration as the mechanism check), and per-batch jitter resampled from the run's in-run residuals."""
     from capacitybench.schema import derive_seed  # local import: this module also runs inside the Modal image
 
     if n_draws < PIT_MIN_DRAWS:
         raise ValueError(f"B1.8 needs at least {PIT_MIN_DRAWS} draws, got {n_draws}")
-    arr, _, gap, table, nonblock = _conditional(entry)
-    resid = jitter_residuals_ms(arr, entry["batches"])
+    arr, dur, _ = run_trace(entry)
+    _check_window(dur, warmup_s)
+    _, _, gap, table, nonblock = _conditional(entry, "inrun", warmup_s)
+    resid = _inrun_jitter(entry, warmup_s)
+    t, lat, _ = measured_requests(entry, arr)
+    meas = p95(lat[t >= warmup_s])
     draws = []
     for i in range(n_draws):
         s = derive_seed("validate", "stability", i)
-        a = poisson_arrivals(entry["rate_rps"], S.VALIDATION_S, s)
+        a = poisson_arrivals(entry["rate_rps"], dur, s)
         jit = np.random.default_rng(np.random.SeedSequence(s, spawn_key=(1,))).choice(resid, size=len(a))
-        draws.append(p95(simulate(a, table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, nonblock, jitter_ms=jit)))
+        sl = np.asarray(simulate(a, table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, nonblock, jitter_ms=jit))
+        draws.append(p95(sl[np.asarray(a) >= warmup_s]))
     d = np.array(draws)
-    return {"pit": float(np.mean(d < entry["measured_p95_ms"])), "n_draws": n_draws, "jitter_n": int(len(resid)),
-            "jitter_sd_ms": float(np.std(resid)), "draw_p95_ms": [float(np.percentile(d, 5)), float(np.percentile(d, 95))]}
+    return {"pit": float(np.mean(d < meas)), "warmup_s": warmup_s, "n_draws": n_draws,
+            "jitter_n": int(len(resid)), "jitter_sd_ms": float(np.std(resid)),
+            "draw_p95_ms": [float(np.percentile(d, 5)), float(np.percentile(d, 95))]}
+
+
+# ---------------------------------------------------------------------------------------------- paired test over k runs
+EQ_MARGIN_LOG = (math.log(1 - TOST_MARGIN), math.log(1 + TOST_MARGIN))  # [log 0.90, log 1.10]
+OC_RATIOS, EQ_MIN_RUNS = (0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15), 3
+
+
+def paired_log_ratio(entry: dict, n_sim: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_S, block_s: float = BOOT_BLOCK_S,
+                     n_boot: int = BOOT_N, seed: int = BOOT_SEED) -> dict:
+    """One run's paired, trace-driven log(sim p95 / measured p95) over the requests arriving after warm-up.
+
+    The simulator replays the run's own arrival trace (`trace`: "requests", or "reconstructed" for records without
+    them) with the host's in-run table and gap; its n_sim replications differ only in the per-batch jitter draw
+    (seeds derive_seed("validate", "stability", i)), and the sim p95 is their mean. Within-run SE: a paired block
+    bootstrap, the same 10 s blocks of the post-warm-up window drawn for the simulated and the measured latencies.
+    se_unpaired draws the simulated blocks independently (for comparison only). A run whose FIFO reconstruction is
+    infeasible beyond FIFO_TOL_MS is returned with excluded=True and a reason; a window under 60 s raises.
+    """
+    from capacitybench.schema import derive_seed  # local import: this module also runs inside the Modal image
+
+    arr, dur, src = run_trace(entry)
+    _check_window(dur, warmup_s)
+    slack = fifo_slack_ms(arr, entry["batches"])
+    base = {"trace": src, "calibration": "inrun", "warmup_s": warmup_s, "window_s": dur - warmup_s,
+            "fifo_slack_ms": slack}
+    if slack < -FIFO_TOL_MS:
+        return {**base, "excluded": True, "reason": f"FIFO reconstruction infeasible by {-slack:.1f} ms, beyond the "
+                                                     f"{FIFO_TOL_MS:g} ms bracket: arrival trace and batch records disagree"}
+    _, gaps, gap, table, nonblock = _conditional(entry, "inrun", warmup_s)
+    resid = _inrun_jitter(entry, warmup_s)
+    t, lat, _ = measured_requests(entry, arr)
+    keep = t >= warmup_s
+    meas_lat, tw = lat[keep], t[keep]
+    sims = np.empty((n_sim, len(meas_lat)))
+    for i in range(n_sim):
+        jit = np.random.default_rng(np.random.SeedSequence(derive_seed("validate", "stability", i), spawn_key=(1,))
+                                    ).choice(resid, size=len(arr))
+        sims[i] = np.asarray(simulate(arr, table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, nonblock, jitter_ms=jit))[keep]
+    sim_p95, meas_p95 = float(np.mean(p95(sims, axis=1))), p95(meas_lat)
+    blk = np.floor((tw - warmup_s) / block_s).astype(int)
+    blocks = [np.flatnonzero(blk == k) for k in np.unique(blk)]
+    rng = np.random.default_rng(seed)
+    rng_u = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(1,)))
+
+    def draw(g):
+        return np.concatenate([blocks[j] for j in g.integers(0, len(blocks), len(blocks))])
+
+    paired, unpaired = np.empty(n_boot), np.empty(n_boot)
+    for r in range(n_boot):
+        j, ju = draw(rng), draw(rng_u)
+        m = p95(meas_lat[j])
+        paired[r] = math.log(float(np.mean(p95(sims[:, j], axis=1))) / m)
+        unpaired[r] = math.log(float(np.mean(p95(sims[:, ju], axis=1))) / m)
+    lr = math.log(sim_p95 / meas_p95)
+    return {**base, "excluded": False, "log_ratio": lr, "ratio": math.exp(lr), "se": float(np.std(paired, ddof=1)),
+            "interval_90": [float(np.percentile(paired, 5)), float(np.percentile(paired, 95))],
+            "se_unpaired": float(np.std(unpaired, ddof=1)), "sim_p95_ms": sim_p95, "measured_p95_ms": meas_p95,
+            "host_gap_ms": gap, "n_busy_gaps": int(len(gaps)), "nonblocking_ms": nonblock, "jitter_n": int(len(resid)),
+            "n_requests": int(keep.sum()), "n_sim": n_sim, "block_s": block_s, "n_blocks": len(blocks), "n_boot": n_boot}
+
+
+def _betacf(a: float, b: float, x: float) -> float:
+    """Continued fraction for the regularised incomplete beta function (modified Lentz)."""
+    tiny, c, d = 1e-300, 1.0, 1.0 - (a + b) * x / (a + 1)
+    d = 1 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 500):
+        for num in (m * (b - m) * x / ((a + 2 * m - 1) * (a + 2 * m)),
+                    -(a + m) * (a + b + m) * x / ((a + 2 * m) * (a + 2 * m + 1))):
+            d = 1 + num * d
+            d = 1 / (d if abs(d) > tiny else tiny)
+            c = 1 + num / c
+            c = c if abs(c) > tiny else tiny
+            h *= d * c
+        if abs(d * c - 1) < 1e-15:
+            break
+    return h
+
+
+def _betainc(a: float, b: float, x: float) -> float:
+    if x <= 0 or x >= 1:
+        return float(x >= 1)
+    front = math.exp(math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log(1 - x))
+    return front * _betacf(a, b, x) / a if x < (a + 1) / (a + b + 2) else 1 - front * _betacf(b, a, 1 - x) / b
+
+
+def t_cdf(x: float, df: int) -> float:
+    tail = 0.5 * _betainc(df / 2, 0.5, df / (df + x * x))
+    return 1 - tail if x > 0 else tail
+
+
+def t_ppf(q: float, df: int) -> float:
+    """Student t quantile by bisection on t_cdf (scipy is not a dependency)."""
+    lo, hi = -1e4, 1e4
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if t_cdf(mid, df) < q else (lo, mid)
+    return (lo + hi) / 2
+
+
+def _norm_cdf(x: float) -> float:
+    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
+def equivalence_over_runs(ratios: list[dict], alpha: float = TOST_ALPHA) -> dict:
+    """TOST on the mean log ratio over k runs: a t interval on k - 1 df from the between-run variance, at confidence
+    1 - 2 alpha, against [log 0.90, log 1.10]. Runs flagged `excluded` are left out and listed. k < 3: "not_testable".
+    oc: P(pass) at true ratios 0.85 ... 1.15, by normal approximation of the mean at the observed SE, with the test's
+    own critical value."""
+    used = [r for r in ratios if not r.get("excluded")]
+    x = np.array([r["log_ratio"] for r in used], dtype=float)
+    k, (lo_m, hi_m) = len(x), EQ_MARGIN_LOG
+    out = {"k": k, "n_excluded": len(ratios) - k, "excluded_reasons": [r.get("reason") for r in ratios if r.get("excluded")],
+           "alpha": alpha, "confidence": 1 - 2 * alpha, "margin_log": [lo_m, hi_m],
+           "mean_log_ratio": float(x.mean()) if k else None, "between_run_sd": float(x.std(ddof=1)) if k >= 2 else None}
+    if k < EQ_MIN_RUNS:
+        return {**out, "verdict": "not_testable", "reason": f"{k} usable run(s); the across-run interval needs at least "
+                                                             f"{EQ_MIN_RUNS}", "df": None, "se": None, "interval": None,
+                "oc": None}
+    se, c = out["between_run_sd"] / math.sqrt(k), t_ppf(1 - alpha, k - 1)
+    ci = [out["mean_log_ratio"] - c * se, out["mean_log_ratio"] + c * se]
+
+    def p_pass(mu):
+        if se == 0:
+            return float(lo_m < mu < hi_m)
+        return max(0.0, _norm_cdf((hi_m - c * se - mu) / se) - _norm_cdf((lo_m + c * se - mu) / se))
+
+    return {**out, "verdict": "pass" if lo_m < ci[0] and ci[1] < hi_m else "fail", "df": k - 1, "se": se, "t_crit": c,
+            "interval": ci, "oc": {f"{r:.2f}": p_pass(math.log(r)) for r in OC_RATIOS}}
+
+
+def gpu_verdicts(doc: dict) -> dict[str, bool | None]:
+    """Family verdict per GPU with validation runs, over the runs that carry a paired result (`paired`, written by
+    apply_b18): True pass, False fail, None not testable (k < 3, or no such runs). None never aborts."""
+    out = {}
+    for gpu, g in doc.get("gpus", {}).items():
+        if g.get("validation"):
+            v = equivalence_over_runs([e["paired"] for e in g["validation"] if e.get("paired")])["verdict"]
+            out[gpu] = {"pass": True, "fail": False}.get(v)
+    return out
 
 
 def apply_b18(entry: dict) -> dict:
-    """R13: `ok` becomes the TOST verdict; the old point check is kept as `ok_point`. Mutates and returns entry."""
-    entry["ok_point"] = entry["ok"]
+    """R13: the old point check is kept as `ok_point`; `ok` is None on a single run (not decided per run: the family
+    verdict over k runs is gpu_verdicts). Stores the mechanism check, the PIT and the paired log ratio. Mutates and
+    returns entry."""
+    entry["ok_point"] = entry.get("ok_point", entry["ok"])
     entry["mechanism"] = mechanism_check(entry)
     entry["pit"] = pit_value(entry)
-    entry["ok"] = entry["mechanism"]["ok_tost"]
+    entry["paired"] = paired_log_ratio(entry)
+    entry["ok"] = None
     return entry
 
 
@@ -317,7 +509,8 @@ def b18_report(doc: dict, region: str = "us-west") -> dict:
         for idx, e in enumerate(g.get("validation", [])):
             if e.get("pinned_region") != region or not e.get("batches"):
                 continue
-            conds.append({"gpu": gpu, "index": idx, "load": e["load"], "rate_rps": e["rate_rps"], "ok_point": e["ok"],
+            conds.append({"gpu": gpu, "index": idx, "load": e["load"], "rate_rps": e["rate_rps"],
+                          "ok_point": e.get("ok_point", e["ok"]),
                           "rel_error_point": e.get("rel_error"), **mechanism_check(e), **pit_value(e)})
     fam = pooled_pit([c["pit"] for c in conds])
     all_tost = all(c["ok_tost"] for c in conds)
@@ -348,7 +541,7 @@ def new_uswest_gaps(doc: dict) -> dict:
         for e in g.get("validation", []):
             cid = ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or [])
             if e.get("pinned_region") == "us-west" and e.get("batches") and cid and cid not in PREREG_GAP_CONTAINERS:
-                arr = poisson_arrivals(e["rate_rps"], S.VALIDATION_S, e["seed"])
+                arr, _, _ = run_trace(e)
                 hosts.setdefault(f"validation {gpu} {cid}", []).extend(busy_gaps_ms(arr, e["batches"]).tolist())
     out.update({k: float(np.median(v)) for k, v in hosts.items() if v})
     return out

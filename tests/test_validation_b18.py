@@ -199,8 +199,8 @@ def test_pit_uses_stability_seeds(monkeypatch):
     e = _entry()
     monkeypatch.setattr(V, "poisson_arrivals", spy)
     pit = V.pit_value(e)
-    assert seen[0] == e["seed"]  # the measured run's own arrivals (gaps and jitter come from it)
-    assert seen[1:] == [derive_seed("validate", "stability", i) for i in range(200)]
+    assert seen[0] == e["seed"] and set(seen[:-200]) == {e["seed"]}  # the run's own arrivals (gaps and jitter)
+    assert seen[-200:] == [derive_seed("validate", "stability", i) for i in range(200)]
     assert 0.0 <= pit["pit"] <= 1.0 and pit["n_draws"] == 200 and pit["jitter_n"] > 0
     with pytest.raises(ValueError):
         V.pit_value(e, n_draws=199)  # B1.8: at least 200 draws
@@ -210,7 +210,8 @@ def test_apply_b18_keeps_the_point_check_as_ok_point():
     e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)
     e["ok"] = False  # the old point verdict
     V.apply_b18(e)
-    assert e["ok_point"] is False and e["ok"] is e["mechanism"]["ok_tost"] is True and "pit" in e["pit"]
+    assert e["ok_point"] is False and e["ok"] is None  # not decided per run: the family verdict is gpu_verdicts
+    assert "ok_tost" in e["mechanism"] and "pit" in e["pit"] and abs(e["paired"]["log_ratio"]) < 0.02
 
 
 def test_b18_report_on_us_west_entries_and_family_verdict():
@@ -263,9 +264,10 @@ def test_probe_costs():
     assert P.Item("probe_inputplane", "CPU", "none").cost_usd() == pytest.approx(P.probe_cost_usd("probe_inputplane"))
 
 
-def test_probe_cli_dry_run_and_commands(capsys):
+def test_probe_cli_dry_run_and_commands(capsys, monkeypatch, tmp_path):
     from modal_profiling import run_plan
 
+    monkeypatch.setattr(runner, "LEDGER_PATH", tmp_path / "spend_ledger.json")  # never the live ledger
     for flag, kind in (("inputplane", "probe_inputplane"), ("wait", "waitprobe")):
         assert run_plan.main(["--probe", flag, "--budget-usd", "0.25", "--dry-run"]) == 0
         out = capsys.readouterr().out
@@ -292,9 +294,176 @@ def test_validation_records_requests_and_ok_is_the_tost_verdict():
     assert "V.apply_b18(" in val and val.index("V.apply_b18(") < val.index("runner.merge_measurement(")
 
 
-def test_post_check_still_reads_ok(tmp_path):
-    """R13: abort.check_validation keeps reading `ok`, which is now the TOST verdict; ok_point is ignored."""
-    e = {**_entry(), "ok": True, "ok_point": False}
-    doc = {"model": S.PRIMARY_MODEL, "gpus": {"T4": {"validation": [e, e]}, "L4": {"validation": [e, e]}}}
+def test_post_check_reads_the_family_verdict_not_ok(tmp_path):
+    """abort.check_validation gets its GPU list from gpu_verdicts; per-run ok and ok_point are ignored."""
+    doc = _paired_doc({"T4": [0.0, 0.01, -0.01], "L4": [0.0, 0.02, -0.02]})
+    for g in doc["gpus"].values():
+        for e in g["validation"]:
+            e["ok"] = False  # a stale per-run flag must not abort
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(doc))
-    runner.post_checks(P.Item("validate", "T4", S.PRIMARY_MODEL), tmp_path)  # no abort: ok is True everywhere
+    runner.post_checks(P.Item("validate", "T4", S.PRIMARY_MODEL), tmp_path)
+
+
+# ------------------------------------------------------------------ paired, multi-run equivalence (redesign Task 2)
+def test_paired_ratio_exact_sim_near_zero():
+    e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)  # produced by the simulator itself
+    r = V.paired_log_ratio(e, n_sim=20, n_boot=200)
+    assert not r["excluded"] and r["trace"] == "reconstructed" and r["calibration"] == "inrun"
+    assert abs(r["log_ratio"]) < 0.02 and r["warmup_s"] == 60.0 and r["window_s"] == pytest.approx(60.0)
+    assert r["n_sim"] == 20 and r["n_boot"] == 200 and r["block_s"] == 10.0 and r["n_blocks"] == 6
+    lo, hi = r["interval_90"]
+    assert lo <= r["log_ratio"] <= hi
+    assert V.paired_log_ratio(_entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0, with_requests=True),
+                              n_sim=5, n_boot=50)["trace"] == "requests"
+
+
+def test_paired_ratio_uses_the_stability_seeds_for_jitter(monkeypatch):
+    from capacitybench import schema
+
+    seen, real = [], schema.derive_seed
+
+    def spy(*parts):
+        seen.append(parts)
+        return real(*parts)
+
+    monkeypatch.setattr(schema, "derive_seed", spy)
+    V.paired_log_ratio(_entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0), n_sim=7, n_boot=20)
+    assert seen == [("validate", "stability", i) for i in range(7)]
+
+
+def test_paired_se_smaller_than_unpaired():
+    e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0, with_requests=True)
+    r = V.paired_log_ratio(e, n_sim=20, n_boot=400)
+    assert r["se"] < r["se_unpaired"] and r["se_unpaired"] > 0  # exact run: every paired resample gives ratio 1
+    rng = np.random.default_rng(5)  # measured latencies with independent per-request noise around the simulated ones
+    noisy = {**e, "requests": [[a, x * float(np.exp(rng.normal(0, 0.03)))] for a, x in e["requests"]]}
+    rn = V.paired_log_ratio(noisy, n_sim=20, n_boot=400)
+    assert 0 < rn["se"] < rn["se_unpaired"]
+
+
+def test_paired_rejects_a_window_under_60s_and_accepts_exactly_60s():
+    e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)
+    with pytest.raises(ValueError, match="leaves 59 s after the 61 s warm-up"):
+        V.paired_log_ratio(e, n_sim=2, n_boot=10, warmup_s=61.0)
+    with pytest.raises(ValueError, match="at least 60 s"):
+        V.mechanism_check(e, n_boot=10, warmup_s=61.0)
+    with pytest.raises(ValueError, match="at least 60 s"):
+        V.pit_value({**e, "duration_s": 100.0, "n": len(V.poisson_arrivals(e["rate_rps"], 100.0, e["seed"]))})
+    assert V.paired_log_ratio(e, n_sim=2, n_boot=10)["window_s"] == pytest.approx(60.0)  # 120 s run: exactly 60 s left
+    # a shorter warm-up is an explicit, labelled option (sensitivity), never a silent default
+    assert V.paired_log_ratio(e, n_sim=2, n_boot=10, warmup_s=30.0)["warmup_s"] == 30.0
+
+
+def test_paired_flags_an_infeasible_fifo_reconstruction():
+    e = _entry(rate=3.0)
+    arr = V.poisson_arrivals(e["rate_rps"], S.VALIDATION_S, e["seed"])
+    assert V.fifo_slack_ms(arr, e["batches"]) >= 0  # simulator-made: feasible
+    k = len(e["batches"]) // 2
+    e["batches"][k] = [e["batches"][k][0] + 0.5, e["batches"][k][1] + 0.5, e["batches"][k][2]]  # starts 0.5 s late
+    r = V.paired_log_ratio(e, n_sim=2, n_boot=10)
+    assert r["excluded"] and "FIFO" in r["reason"] and r["fifo_slack_ms"] < -V.FIFO_TOL_MS
+    eq = V.equivalence_over_runs([r] + [{"log_ratio": x, "excluded": False} for x in (0.0, 0.01, -0.01)])
+    assert eq["k"] == 3 and eq["n_excluded"] == 1 and "FIFO" in eq["excluded_reasons"][0]
+
+
+def test_old_entry_ignores_validation_s(monkeypatch):
+    """A record written before duration_s was stored keeps its own 120 s trace when the run length changes."""
+    e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)
+    before = (V.paired_log_ratio(e, n_sim=5, n_boot=50), V.mechanism_check(e, n_boot=50), V.inrun_handler_table(e))
+    monkeypatch.setattr(S, "VALIDATION_S", 600)
+    after = (V.paired_log_ratio(e, n_sim=5, n_boot=50), V.mechanism_check(e, n_boot=50), V.inrun_handler_table(e))
+    assert after == before
+    assert V.run_trace({**e, "duration_s": 120})[1] == 120
+    with pytest.raises(ValueError, match="requests"):
+        V.run_trace({**e, "duration_s": 600})  # the record's n contradicts a 600 s trace
+
+
+def test_mechanism_inrun_excludes_warmup_from_the_measured_p95():
+    e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)
+    arr = V.poisson_arrivals(e["rate_rps"], S.VALIDATION_S, e["seed"])
+    t, lat, _ = V.measured_requests(e, arr)
+    m = V.mechanism_check(e, n_boot=10)
+    assert m["measured_p95_ms"] == pytest.approx(V.p95(lat[t >= 60.0]))
+    assert V.mechanism_check(e, n_boot=10, calibration="startup")["measured_p95_ms"] == e["measured_p95_ms"]
+
+
+def test_t_quantile_matches_tables():
+    for df, q in ((1, 6.313752), (2, 2.919986), (5, 2.015048), (19, 1.729133)):
+        assert V.t_ppf(0.95, df) == pytest.approx(q, abs=1e-5)
+    assert V.t_ppf(0.975, 10) == pytest.approx(2.228139, abs=1e-5)
+
+
+def _ratios(xs):
+    return [{"log_ratio": float(x), "excluded": False} for x in xs]
+
+
+def test_equivalence_not_testable_k2():
+    for xs in ([], [0.0], [0.0, 0.01]):
+        r = V.equivalence_over_runs(_ratios(xs))
+        assert r["verdict"] == "not_testable" and r["k"] == len(xs) and r["oc"] is None and r["interval"] is None
+
+
+def test_equivalence_pass_and_fail():
+    z = np.array([-1.0, -0.6, -0.2, 0.2, 0.6, 1.0])
+    z = (z - z.mean()) / z.std(ddof=1)  # mean 0, SD 1 exactly
+    ok = V.equivalence_over_runs(_ratios(0.03 * z))
+    assert ok["verdict"] == "pass" and ok["k"] == 6 and ok["between_run_sd"] == pytest.approx(0.03)
+    assert ok["se"] == pytest.approx(0.03 / np.sqrt(6)) and ok["df"] == 5 and ok["confidence"] == pytest.approx(0.90)
+    c = V.t_ppf(0.95, 5)
+    assert ok["interval"] == [pytest.approx(-c * ok["se"]), pytest.approx(c * ok["se"])]
+    assert ok["margin_log"] == [pytest.approx(np.log(0.9)), pytest.approx(np.log(1.1))]
+    bad = V.equivalence_over_runs(_ratios(0.15 + 0.03 * z))
+    assert bad["verdict"] == "fail" and bad["mean_log_ratio"] == pytest.approx(0.15)
+    noisy = V.equivalence_over_runs(_ratios(0.15 * z))  # unbiased but too spread out to show equivalence
+    assert noisy["verdict"] == "fail"
+
+
+def test_oc_monotone():
+    z = np.array([-1.0, -0.6, -0.2, 0.2, 0.6, 1.0])
+    r = V.equivalence_over_runs(_ratios(0.04 * (z - z.mean()) / z.std(ddof=1)))
+    oc = r["oc"]
+    assert list(oc) == ["0.85", "0.90", "0.95", "1.00", "1.05", "1.10", "1.15"]
+    p = [oc[k] for k in oc]
+    assert all(0.0 <= x <= 1.0 for x in p)
+    assert p[0] <= p[1] <= p[2] <= p[3] and p[3] >= p[4] >= p[5] >= p[6]
+    assert p[3] > 0.8 and p[0] < 0.05 and p[6] < 0.05
+
+
+def _paired_doc(gpu_ratios):
+    return {"model": S.PRIMARY_MODEL, "gpus": {g: {"validation": [
+        {"load": 0.5, "ok": None, "ok_point": False, "paired": {"log_ratio": x, "excluded": False}} for x in xs]}
+        for g, xs in gpu_ratios.items()}}
+
+
+def test_gpu_verdict_none_never_aborts(tmp_path):
+    item = P.Item("validate", "T4", S.PRIMARY_MODEL)
+    path = tmp_path / f"{S.PRIMARY_MODEL}.json"
+    doc = _paired_doc({"T4": [0.5, 0.6], "L4": [0.5, 0.6]})  # far outside the margin, but k = 2: not testable
+    assert V.gpu_verdicts(doc) == {"T4": None, "L4": None}
+    path.write_text(json.dumps(doc))
+    runner.post_checks(item, tmp_path)  # None never aborts
+    legacy = {"gpus": {"T4": {"validation": [{"ok": False}] * 4}, "L4": {"validation": [{"ok": False}] * 4}}}
+    assert V.gpu_verdicts(legacy) == {"T4": None, "L4": None}  # runs without a paired result are not decided here
+    assert V.gpu_verdicts(_paired_doc({"T4": [0.0, 0.01, -0.01], "L4": [0.3, 0.32, 0.31]})) == {"T4": True, "L4": False}
+    path.write_text(json.dumps(_paired_doc({"T4": [0.3, 0.32, 0.31], "L4": [0.3, 0.32, 0.31]})))
+    with pytest.raises(runner.A.AbortRule):
+        runner.post_checks(item, tmp_path)  # two GPUs fail the family test: the abort rule fires
+
+
+def test_dry_runs_use_temp_ledger(monkeypatch, tmp_path):
+    from modal_profiling import run_plan
+
+    full = tmp_path / "full.json"
+    full.write_text(json.dumps({"total_usd": 49.99, "sessions": []}))
+    monkeypatch.setattr(runner, "LEDGER_PATH", full)
+    assert runner.ledger_total() == pytest.approx(49.99)  # the path is read at call time, not bound as a default
+    with pytest.raises(P.BudgetExceeded):
+        run_plan.main(["--pilot", "--budget-usd", "6", "--dry-run"])
+    monkeypatch.setattr(runner, "LEDGER_PATH", tmp_path / "absent.json")
+    assert run_plan.main(["--pilot", "--budget-usd", "6", "--dry-run"]) == 0
+
+
+def test_b18_report_reads_ok_point():
+    e = {**_entry(), "pinned_region": "us-west", "ok": None, "ok_point": False}
+    rep = V.b18_report({"gpus": {"T4": {"validation": [e]}}})
+    assert rep["conditions"][0]["ok_point"] is False and rep["old_point_rule"]["failed_gpus"] == ["T4"]

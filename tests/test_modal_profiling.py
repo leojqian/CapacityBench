@@ -262,9 +262,10 @@ def test_combo_commands_set_env_budget_region():
     assert pinned["env"]["CB_REGION"] == "us-east" and pinned["argv"][pinned["argv"].index("--out-dir") + 1].endswith("pinned")
 
 
-def test_run_plan_cli_dry_run_runs_nothing(capsys):
+def test_run_plan_cli_dry_run_runs_nothing(capsys, monkeypatch, tmp_path):
     from modal_profiling import run_plan
 
+    monkeypatch.setattr(runner, "LEDGER_PATH", tmp_path / "spend_ledger.json")  # never the live ledger
     assert run_plan.main(["--pilot", "--budget-usd", "6", "--dry-run"]) == 0
     assert "::sweep" in capsys.readouterr().out
     assert run_plan.main(["--budget-usd", "15", "--session", "1", "--dry-run"]) == 0
@@ -311,8 +312,9 @@ def test_post_checks_read_files(tmp_path):
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(m))
     with pytest.raises(A.AbortRule):
         runner.post_checks(P.Item("o3", "T4", S.PRIMARY_MODEL), tmp_path)
-    m["gpus"]["T4"]["validation"] = [{"ok": False}]
-    m["gpus"]["L4"] = {"validation": [{"ok": False}]}
+    bad = [{"ok": None, "paired": {"log_ratio": 0.3 + 0.01 * i, "excluded": False}} for i in range(3)]
+    m["gpus"]["T4"]["validation"] = bad  # the family test over k = 3 runs fails on two GPUs
+    m["gpus"]["L4"] = {"validation": bad}
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(m))
     with pytest.raises(A.AbortRule):
         runner.post_checks(P.Item("validate", "T4", S.PRIMARY_MODEL), tmp_path)
@@ -1069,18 +1071,19 @@ def test_item_done_is_pin_aware_and_gap_needs_all_cells(tmp_path):
     assert runner.item_done(gap, tmp_path)
 
 
-def test_post_check_validation_reads_only_this_runs_entries(tmp_path):
-    old_fail = [{"ok": False, "pinned_region": None}] * 2
-    new_ok = [{"ok": True, "pinned_region": "us-east"}] * 2
+def test_post_check_validation_reads_only_the_paired_runs(tmp_path):
+    old_fail = [{"ok": False, "pinned_region": None}] * 2  # point-rule runs: evidence, never part of the family verdict
+    new_ok = [{"ok": None, "pinned_region": "us-east", "paired": {"log_ratio": x, "excluded": False}}
+              for x in (0.0, 0.01, -0.01)]
     for gpu in ("T4", "A100-40GB"):
         _write_measured(tmp_path, gpu=gpu)
     doc = json.loads((tmp_path / f"{S.PRIMARY_MODEL}.json").read_text())
     for gpu in ("T4", "A100-40GB"):
-        doc["gpus"][gpu]["validation"] = old_fail + new_ok  # earlier failing runs are evidence, not a current failure
+        doc["gpus"][gpu]["validation"] = old_fail + new_ok
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(doc))
     runner.post_checks(P.Item("validate", "T4", S.PRIMARY_MODEL, pin="us-east"), tmp_path)  # does not raise
-    doc["gpus"]["T4"]["validation"][-1]["ok"] = False
-    doc["gpus"]["A100-40GB"]["validation"][-1]["ok"] = False
+    for gpu in ("T4", "A100-40GB"):
+        doc["gpus"][gpu]["validation"][-1]["paired"]["log_ratio"] = 0.5  # one run far off: the 90% interval leaves the margin
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(doc))
     with pytest.raises(A.AbortRule):
         runner.post_checks(P.Item("validate", "T4", S.PRIMARY_MODEL), tmp_path)

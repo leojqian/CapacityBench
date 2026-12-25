@@ -11,7 +11,7 @@ below spends money; the owner approves that separately.
 | `specs.py` | Models (pinned HF revisions), GPUs, list prices, protocol constants. Also mounted into the container. |
 | `plan.py` | Plan, cost estimator, `BudgetGuard` (session $15 / total $50), O3 verdict. No Modal import. |
 | `abort.py` | The mechanical abort rules (O1 range, container spread, validation, A100 scheduling, teardown). |
-| `validate.py` | Tier-1 validation helpers: Poisson arrivals, one-container batching simulation, p95 compare. |
+| `validate.py` | Tier-1 validation: Poisson arrivals, one-container batching simulation, B1.8 checks (TOST, PIT), the paired log-ratio test over k runs, probe statistics. Pure numpy. |
 | `profile_modal.py` | Modal app: `Sweeper` (latency sweep), `Cold`, `Overlap` (O1/O2/O3), `Fixed` (validation target); entrypoints `sweep`, `cold`, `o3`, `validate`. One process per (GPU, model) via `CB_GPU` / `CB_MODEL`. |
 | `runner.py`, `run_plan.py` | Driver: estimate, budget guard, runs the `modal run` commands, always calls `scripts/modal_teardown.sh`. |
 | `build_profiles.py` | Converter: `data/measured/<model>.json` to `data/v2/profiles_measured.json`. |
@@ -154,7 +154,7 @@ python -m modal_profiling.run_plan --region-exp --budget-usd 1             # aft
 - **T4 in us-east (about $0.26 + $0.23).** `o3` and `validate` with every overhead, driver and validation class pinned to `us-east` (1.75x booked). Sweep and cold-start classes are never pinned.
 - **Per-host validation.** The `Fixed` container times the table keys B = 1, 2, 4, 8, 16 (k = 20, 256 tokens) on its own GPU at start-up and returns per-batch timestamps. The simulation uses that host's table plus the blocking overhead and loads of 50% / 80% of that host's capacity; `ok` and `rel_error` refer to it. The same arrivals are also simulated against the median table (`median_table`) and `host_vs_median_ratio` gives the host variance.
 - **Converter fix.** `build_validation_profiles` no longer rebuilds `data/v2/profiles_measured.json` for the GPU being validated only; it merges every measured GPU, and a GPU with an unusable overhead is listed under `skipped_gpus` instead of dropping the others.
-- Validation abort checks look at the latest run's entries only; earlier runs stay in the file as evidence.
+- Validation abort checks read the family verdict per GPU (`validate.gpu_verdicts`, see below); point-rule runs stay in the file as evidence.
 
 Round 7 changes to the region experiment: the probe handler sleeps 150 ms (`GAP_HANDLER_MS`) so one driver can saturate a co-located class; each cell stores `capacity_rps` = batch / (handler + gap), `achieved_over_capacity` and `client_limited` (not saturated, or below 90% of capacity). The gap classes use `cpu=2`. `--region-exp` writes to `data/measured/region_exp/` (seeded with a copy of the baseline measurement files) and builds its own `region_exp/profiles_measured.json`; the tracked baseline `bge-reranker-v2-m3.json` and `data/v2/profiles_measured.json` are not touched. The spend ledger stays the shared `data/measured/spend_ledger.json` (passed to the entrypoints as `CB_LEDGER`).
 
@@ -168,4 +168,16 @@ Round 7 changes to the region experiment: the probe handler sleeps 150 ms (`GAP_
 
 ```
 python -m modal_profiling.run_plan --validate-only T4 --budget-usd 0.5 --dry-run
+```
+
+### B1.8 validation, the paired test over k runs, and the probes
+
+- **Offline B1.8 report (read only, $0).** `python -m modal_profiling.validate --b18 data/measured/bge-reranker-v2-m3.json` re-judges every us-west validation entry that kept its batch records: the mechanism check (TOST), the PIT values and their family KS rule, the old point rule, and the out-of-sample gap report.
+- **Paired log ratio per run** (`validate.paired_log_ratio`). The simulator replays the run's own arrival trace (the stored `requests`, else the seeded schedule rebuilt from the record's own rate, seed and `duration_s`; records without `duration_s` are 120 s runs, labelled `reconstructed`). It uses the host's in-run handler table and gap after the 60 s warm-up, and the mean p95 over 200 jitter replications. The result is log(sim p95 / measured p95) over the requests arriving after warm-up, with a within-run SE from a paired 10 s block bootstrap (2000 resamples, seed 0). A window under 60 s after warm-up raises; a FIFO reconstruction infeasible by more than 2 ms is flagged `excluded` with a reason.
+- **Family verdict per GPU** (`validate.equivalence_over_runs`, `validate.gpu_verdicts`). TOST on the mean log ratio over k runs: a 90% t interval on k - 1 df inside [log 0.90, log 1.10]. Fewer than 3 usable runs is `not_testable`. The result also gives the between-run SD and the P(pass) curve at true ratios 0.85 to 1.15. A single run's `ok` is `None` (not decided per run) and `ok_point` keeps the old point check. The validation abort rule fires only on GPUs whose verdict is a fail; `None` never aborts.
+- **Probes (CPU only, need the owner's go-ahead).** `--probe inputplane` (about $0.02) logs in-container arrival times under a 50 req/s Poisson client and writes `region_exp/inputplane_probe.json`; `--probe wait` (about $0.05) alternates wait_ms 10 / 100 blocks and writes `region_exp/wait_probe.json`. Both use the shared ledger.
+
+```
+python -m modal_profiling.run_plan --probe inputplane --budget-usd 0.1 --dry-run
+python -m modal_profiling.run_plan --probe wait --budget-usd 0.1 --dry-run
 ```

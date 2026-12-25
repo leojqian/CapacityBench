@@ -21,8 +21,8 @@ LEDGER_PATH = MEASURED_DIR / "spend_ledger.json"
 PINNED_DIR = MEASURED_DIR / "pinned"
 
 
-def ledger_total(path: Path | str = LEDGER_PATH) -> float:
-    p = Path(path)
+def ledger_total(path: Path | str | None = None) -> float:
+    p = Path(path if path is not None else LEDGER_PATH)  # read at call time, so tests can point it at a temp ledger
     return float(json.loads(p.read_text())["total_usd"]) if p.exists() else 0.0
 
 
@@ -211,11 +211,10 @@ def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
         A.check_overhead(oh["o1_median_ms"], oh.get("o1_iqr_ms", 0.0), pinned=bool(item.pin))
     if item.kind == "sweep":
         A.check_spread([c for c in g.get("containers", []) if not c.get("aborted")], item.gpu)
-    if item.kind == "validate":
-        n = len(S.VALIDATION_LOADS)  # only this run's entries: older runs (other regions or tables) are kept as evidence
-        failed = [gpu for gpu, d in doc.get("gpus", {}).items()
-                  if any(not v.get("ok", True) for v in d.get("validation", [])[-n:])]
-        A.check_validation(failed)
+    if item.kind == "validate":  # the family verdict over k runs per GPU; None (not testable) never aborts
+        from modal_profiling import validate as V
+
+        A.check_validation([gpu for gpu, v in V.gpu_verdicts(doc).items() if v is False])
 
 
 def item_wall_limit_s(it: P.Item, budget: float) -> float:
