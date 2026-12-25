@@ -579,11 +579,16 @@ On the three rerank tasks the oracle passes a new 5-trace set at ≥ 4 of 5 with
 - **Round 8** (`dev8`, seed 1008, git `1ec0f98`, fingerprint `b298ccee426c`): `python -m capacitybench.tune_v2 --round 8 --profiles data/v2/profiles_measured.json --profile-set rerank-std,rerank-deep`. Wall time 1336 s on 14 workers.
 - **Profiles as read.** Five measured GPUs (T4, L4, A10, L40S, A100-40GB; prices include 2 CPU cores and 8 GiB). The latency tables already include the blocking overhead.
 - **Non-blocking overhead.** The measured file has a non-blocking overhead per GPU but no value per profile (0–16.05 ms). The override takes the largest, rounded up to 16.1 ms (ruling in `1ec0f98`). Simulated targets are therefore the menu values minus 16.1 ms: 183.9, 333.9, 483.9 (std) and 483.9, 733.9, 983.9 (deep).
+  - **This is a bias (fix round 1).** The per-GPU values are A100 16.05, T4 12.29, A10 9.49, L4 0 and L40S 0 ms. One value per profile models only A100 exactly. L4 and L40S get simulated targets 16.1 ms tighter than their real end-to-end ones: 8% of the 200 ms std target. A10 gets targets 6.6 ms tighter and T4 3.8 ms tighter.
+  - The oracle GPU mix, and every R5 line computed from oracle configs, carry this bias. That is the largest GPU share, effective GPUs, distinct configs and the four off-template shares.
+  - Γ and the family means are graded against the same biased targets.
+  - The sensitivity below sizes the bias in part.
 - **Slot structure.** Kept as designed: 2 profiles give 24 cells × 2 = 48 slots, and the cell map uses 24 cells.
 - **Counts.**
   - 45 of 48 slots filled. 4 of the 45 are substitutions, all from a tighter slot to a looser tightness.
   - 3 slots are EMPTY after 15 attempts, all at t = 1.5 (steady-deep, ramp-deep, ramp-std).
   - Every "reference" rejection (168 of 251 rejected attempts) has an infinite target: tightness × the reference p95, plus the overhead, lands above the menu maximum (500 or 1000 ms). Most are at t = 1.5 (74) and deep t = 0.6 (28).
+  - Adding the overhead before snapping pushes a few draws over the top. At overhead 0, 138 of 301 attempts have a finite target, against 133 at 16.1 ms. The same 3 slots stay without any finite-target attempt, so the empty slots are not caused by the overhead (sensitivity below).
   - Per (profile, scenario): std 8 steady, 7 ramp, 8 burst; deep 7 steady, 7 ramp, 8 burst.
   - R5 lines that depend on the number of tasks are read against 45 tasks, not 96. This applies most to `distinct ≥ 40`.
 
@@ -626,6 +631,22 @@ Template_probe passes 0.69 of tasks. Its mean by profile is std 0.58 and deep 0.
 - Oracle batch sizes: 4 (16), 16 (15), 1 (9), 32 (5).
 - Oracle wait_ms is 0 on 43 of 45 tasks, and max_containers is 4 on 41.
 
+**Sensitivity: the overhead set to 0** (fix round 1; a sensitivity, not a re-tune; `probes/measured_overhead_sensitivity.py`, `dev8/overhead_sensitivity.json`).
+
+Method:
+- The same dev8 draws are re-drawn with the overhead at 0: every attempt in the generation log, at its own seed 1008, slot index, attempt and tightness. Re-drawing at 16.1 ms reproduces the logged targets (120 of 120 checked).
+- Traffic, reference and idle multiplier do not depend on the overhead; only the snapped target moves.
+- Overhead 0 bounds the bias from the other side.
+
+Results:
+- **Targets.** 41 of the 45 accepted draws keep their menu step, so their simulated target is 16.1 ms looser. 4 snap one step down (350 → 200 and 750 → 500, twice each), so their target is tighter.
+- **Slots.** 45 slots have a finite-target attempt at 0 ms, the same 45 as at 16.1 ms. Acceptance was not re-run, so this is an upper bound on the slots that could fill.
+- **Oracles: a subset only.** Re-solving all 45 oracles would cost about 40 CPU-minutes or more (56 CPU-s per task in this run; the generation log shows 50–180 s per oracle), which is over the 20-minute budget. So the oracle mix of the full set at overhead 0 is not sized.
+- Instead, the 6 accepted std draws at the 200 ms menu step at both overheads were re-solved (oracle only; 335 CPU-s). This is where the overhead is the largest share of the target.
+- **Every one of the 6 oracles changes GPU:** at 16.1 ms they are L40S 5 and A100 1; at 0 ms they are A10 6.
+- So on this subset the ruling does not move oracles from L40S to A100. It moves them off A10, whose real overhead is 9.49 ms, onto the faster L40S and A100.
+- **What this means.** The oracle GPU mix is not robust to the overhead within its measured range. The dev8 GPU-share, effective-GPU and distinct-config lines are therefore not a reading of the measured profiles alone. A correct reading needs a per-GPU overhead (per-GPU targets), which is an owner decision.
+
 **Oracle held-out passes (reported, never used to reject; rule 14).** 40 of 45 oracles pass at ≥ 4 of 5, mean 4.47 of 5. Histogram: 2 passes: 2, 3: 3, 4: 12, 5: 28. Round 7: 87 of 96, mean 4.71.
 
 **Realism labels** (`capacitybench.realism`, dev traces; `dev8/reading.json`):
@@ -659,12 +680,17 @@ Every re-solve found a passing config, so no zero here comes from a re-solve wit
 - **Γ** falls from 0.678 to 0.626. It still fails 0.60, and F* is still template_probe.
 - **fixed_template** stays low (0.130 to 0.125).
 - **Effective oracle GPUs** rise from 2.47 to 2.76. There are 5 GPUs now and L40S takes a third of the oracles, but A100 still holds 49%. It is still below 3.
+  - These numbers carry the overhead bias above. On the 200 ms subset, overhead 0 turns 6 L40S/A100 oracles into A10.
+  - So neither the A100 share nor the effective-GPU FAIL can be attributed to the measured latency curves alone.
 - **Off-template shares:** wait_ms falls from 0.156 to 0.044, because no task is sub-second here. buffer_containers rises from 0.188 to 0.222, max_containers from 0.031 to 0.089, and scaledown_window_s from 0.198 to 0.289, which now passes.
 - **Distinct oracle configs:** 33 of 45 against 46 of 96. The share is higher, but the absolute count fails a threshold sized for 96 tasks.
 - **Filling slots is harder:**
   - The menus (std 200/350/500 ms, deep 500/750/1000 ms) leave no target for many t = 1.5 and deep t = 0.6 draws.
+  - The overhead adds to this only at the margin: 5 more finite-target attempts at 0 ms, and the same 3 empty slots.
   - The measured T4 and L4 are slow at the targets: deep T4 is 918 ms at batch 1.
   - 3 slots are empty and 4 are substituted. Round 7 had no empty slot and 42 substitutions.
 - **Robustness:** two of the six audited tasks (both burst) show the fragility seen on the rerank tasks in round 7, more strongly. A noise floor of 0.5 from cheaper fragile re-solves, and an oracle with P(≥4/5) = 0.47.
 - **Realism:** the share labelled realistic is similar (0.31 against 0.30). Almost all tasks are at 1–10 req/s, because both profiles' rate ranges are low (std 5–40, deep 2–10).
 - **Caveat:** whether any of this carries over to the real re-tune depends on the profile set, which the owner has not chosen.
+
+**Note (fix round 1, Minor 1; no code change).** `prompts_v2.py:176-178` and `inspect_task_v2.py:95` call `nonblocking_overhead_ms(task.profile)` without a profiles path. For a profile that is not in `data/v2/profiles.json`, which includes every measured profile, they silently get 0.0. A measured-profile task served to an agent would then show an end-to-end target and latencies off by the overhead, with no error. This must be fixed (the path, or a per-GPU overhead, carried to the prompt and Inspect paths) before measured tasks reach an agent.

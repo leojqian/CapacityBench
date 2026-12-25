@@ -878,7 +878,15 @@ def test_profiles_override_reaches_every_reader(tmp_path):
     # measured schema: the overhead is per GPU; the override takes the largest, rounded up to 0.1 ms
     assert g2.nonblocking_overhead_ms("rerank-std", p) == 16.1
     assert g2.nonblocking_overhead_ms("rerank-std") == 0.0  # default file: not in it
-    assert g2.profile_models("rerank-std", p) == {}
+    assert g2.profile_models("rerank-std", p) == {} == g2.profile_models("rerank-std")
+    import json
+    from capacitybench.schema import GapModel
+    gm = dict(median_ms=60.0, scale=0.072, df=8.0, lo_ms=50.0, cap_ms=90.0)
+    raw = json.loads(p.read_text())
+    raw["rerank-std"]["gap_model"] = gm
+    m = tmp_path / "with_gap.json"
+    m.write_text(json.dumps(raw))
+    assert g2.profile_models("rerank-std", m) == {"gap_model": GapModel(**gm)}  # read from the override, not the default
     q = _measured_like(tmp_path, nonblocking=(1.0, 2.0, 3.04), name="other.json")  # a second file: no cache leak
     assert g2.nonblocking_overhead_ms("rerank-std", q) == 3.1 and g2.nonblocking_overhead_ms("rerank-std", p) == 16.1
 
@@ -900,8 +908,8 @@ def test_sample_task_v2_reads_the_override_file(tmp_path):
     tid = "dev9-steady-rerank-std-t1.0-k0-a0"
     t = g2.sample_task_v2(np.random.default_rng([5, 0]), "steady", "rerank-std", 1.0, task_id=tid, profiles_path=p)
     assert set(t.gpus) == {"T4", "A100-40GB", "L4"} and t.gpus == g2.load_v2_profiles(p)["rerank-std"]
-    if math.isfinite(t.targets.p95_ms):
-        assert round(t.targets.p95_ms + 16.1, 1) in g2.PROFILE_SETTINGS["rerank-std"]["p95_targets_ms"]
+    assert math.isfinite(t.targets.p95_ms)  # this seed gives a finite target (183.9 = 200 - 16.1)
+    assert round(t.targets.p95_ms + 16.1, 1) in g2.PROFILE_SETTINGS["rerank-std"]["p95_targets_ms"]
     a = g2.sample_task_v2(np.random.default_rng([5, 0]), "steady", "rerank-large", 1.0,
                           task_id="dev9-steady-rerank-large-t1.0-k0-a0")
     b = g2.sample_task_v2(np.random.default_rng([5, 0]), "steady", "rerank-large", 1.0,

@@ -1,0 +1,251 @@
+{
+ "accepted_targets": {
+  "dev8-burst-rerank-deep-t0.6-k0-a3": [
+   733.9,
+   750.0
+  ],
+  "dev8-burst-rerank-deep-t0.6-k1-a0": [
+   483.9,
+   500.0
+  ],
+  "dev8-burst-rerank-deep-t0.8-k0-a4": [
+   483.9,
+   500.0
+  ],
+  "dev8-burst-rerank-deep-t1.0-k0-a2": [
+   483.9,
+   500.0
+  ],
+  "dev8-burst-rerank-deep-t1.0-k1-a0": [
+   483.9,
+   500.0
+  ],
+  "dev8-burst-rerank-deep-t1.0-k1-a20": [
+   483.9,
+   500.0
+  ],
+  "dev8-burst-rerank-deep-t1.5-k0-a0": [
+   733.9,
+   500.0
+  ],
+  "dev8-burst-rerank-deep-t1.5-k1-a0": [
+   733.9,
+   750.0
+  ],
+  "dev8-burst-rerank-std-t0.6-k0-a4": [
+   183.9,
+   200.0
+  ],
+  "dev8-burst-rerank-std-t0.6-k1-a1": [
+   183.9,
+   200.0
+  ],
+  "dev8-burst-rerank-std-t0.8-k1-a1": [
+   183.9,
+   200.0
+  ],
+  "dev8-burst-rerank-std-t1.0-k0-a1": [
+   333.9,
+   200.0
+  ],
+  "dev8-burst-rerank-std-t1.0-k0-a16": [
+   333.9,
+   350.0
+  ],
+  "dev8-burst-rerank-std-t1.0-k1-a4": [
+   483.9,
+   500.0
+  ],
+  "dev8-burst-rerank-std-t1.5-k0-a2": [
+   333.9,
+   350.0
+  ],
+  "dev8-burst-rerank-std-t1.5-k1-a10": [
+   333.9,
+   350.0
+  ],
+  "dev8-ramp-rerank-deep-t0.6-k1-a12": [
+   483.9,
+   500.0
+  ],
+  "dev8-ramp-rerank-deep-t0.8-k0-a19": [
+   483.9,
+   500.0
+  ],
+  "dev8-ramp-rerank-deep-t0.8-k0-a7": [
+   483.9,
+   500.0
+  ],
+  "dev8-ramp-rerank-deep-t0.8-k1-a0": [
+   483.9,
+   500.0
+  ],
+  "dev8-ramp-rerank-deep-t1.0-k0-a0": [
+   483.9,
+   500.0
+  ],
+  "dev8-ramp-rerank-deep-t1.0-k1-a1": [
+   483.9,
+   500.0
+  ],
+  "dev8-ramp-rerank-deep-t1.5-k1-a1": [
+   733.9,
+   750.0
+  ],
+  "dev8-ramp-rerank-std-t0.6-k0-a1": [
+   333.9,
+   350.0
+  ],
+  "dev8-ramp-rerank-std-t0.6-k1-a0": [
+   483.9,
+   500.0
+  ],
+  "dev8-ramp-rerank-std-t0.8-k0-a0": [
+   483.9,
+   500.0
+  ],
+  "dev8-ramp-rerank-std-t0.8-k1-a9": [
+   483.9,
+   500.0
+  ],
+  "dev8-ramp-rerank-std-t1.0-k1-a6": [
+   333.9,
+   350.0
+  ],
+  "dev8-ramp-rerank-std-t1.5-k0-a16": [
+   333.9,
+   350.0
+  ],
+  "dev8-ramp-rerank-std-t1.5-k0-a5": [
+   483.9,
+   500.0
+  ],
+  "dev8-steady-rerank-deep-t0.6-k0-a2": [
+   483.9,
+   500.0
+  ],
+  "dev8-steady-rerank-deep-t0.6-k1-a0": [
+   983.9,
+   1000.0
+  ],
+  "dev8-steady-rerank-deep-t0.8-k0-a3": [
+   483.9,
+   500.0
+  ],
+  "dev8-steady-rerank-deep-t0.8-k1-a1": [
+   483.9,
+   500.0
+  ],
+  "dev8-steady-rerank-deep-t1.0-k0-a2": [
+   483.9,
+   500.0
+  ],
+  "dev8-steady-rerank-deep-t1.0-k1-a9": [
+   483.9,
+   500.0
+  ],
+  "dev8-steady-rerank-deep-t1.5-k1-a3": [
+   733.9,
+   500.0
+  ],
+  "dev8-steady-rerank-std-t0.6-k0-a4": [
+   183.9,
+   200.0
+  ],
+  "dev8-steady-rerank-std-t0.6-k1-a2": [
+   183.9,
+   200.0
+  ],
+  "dev8-steady-rerank-std-t0.8-k0-a0": [
+   483.9,
+   500.0
+  ],
+  "dev8-steady-rerank-std-t0.8-k1-a0": [
+   333.9,
+   200.0
+  ],
+  "dev8-steady-rerank-std-t1.0-k0-a0": [
+   333.9,
+   350.0
+  ],
+  "dev8-steady-rerank-std-t1.0-k1-a1": [
+   183.9,
+   200.0
+  ],
+  "dev8-steady-rerank-std-t1.5-k0-a0": [
+   483.9,
+   500.0
+  ],
+  "dev8-steady-rerank-std-t1.5-k1-a4": [
+   483.9,
+   500.0
+  ]
+ },
+ "finite_targets": {
+  "overhead_0": 138,
+  "overhead_16.1": 133
+ },
+ "n_attempts": 301,
+ "oracles": {
+  "by_task": {
+   "dev8-burst-rerank-std-t0.6-k0-a4": [
+    "L40S",
+    "A10"
+   ],
+   "dev8-burst-rerank-std-t0.6-k1-a1": [
+    "L40S",
+    "A10"
+   ],
+   "dev8-burst-rerank-std-t0.8-k1-a1": [
+    "L40S",
+    "A10"
+   ],
+   "dev8-steady-rerank-std-t0.6-k0-a4": [
+    "L40S",
+    "A10"
+   ],
+   "dev8-steady-rerank-std-t0.6-k1-a2": [
+    "L40S",
+    "A10"
+   ],
+   "dev8-steady-rerank-std-t1.0-k1-a1": [
+    "A100-40GB",
+    "A10"
+   ]
+  },
+  "config_changed": 6,
+  "cpu_s": 335.3,
+  "found": 6,
+  "gpu_changed": 6,
+  "menu_ms": 200.0,
+  "mix_at_0": {
+   "counts": {
+    "A10": 6
+   },
+   "effective": 1.0,
+   "largest": [
+    "A10",
+    1.0
+   ]
+  },
+  "mix_at_16.1": {
+   "counts": {
+    "A100-40GB": 1,
+    "L40S": 5
+   },
+   "effective": 1.3846153846153844,
+   "largest": [
+    "L40S",
+    0.8333333333333334
+   ]
+  },
+  "n": 6
+ },
+ "overhead_ms": 0.0,
+ "slots": {
+  "empty_at_16.1_with_a_finite_target_at_0": [],
+  "filled_at_16.1": 45,
+  "total": 48,
+  "with_a_finite_target_at_0": 45
+ }
+}
