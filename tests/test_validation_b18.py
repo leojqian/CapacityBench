@@ -57,12 +57,13 @@ def test_pit_pooling_uniform_pass():
     assert not bad["ok"] and bad["p"] < 0.05
 
 
-def _entry(rate=3.0, seed=7, gap=150.0, cal=None, o1=120.0, with_requests=False, jitter_sd=0.0):
+def _entry(rate=3.0, seed=7, gap=150.0, cal=None, o1=120.0, with_requests=False, jitter_sd=0.0, duration_s=None):
     """A validation record produced by the lane's own simulator, with container-clock batches (offset 500 s).
-    jitter_sd > 0 adds a normal per-batch handler jitter (ms) to the batch records and the latencies alike."""
+    jitter_sd > 0 adds a normal per-batch handler jitter (ms) to the batch records and the latencies alike.
+    duration_s (stored) replaces the legacy 120 s trace."""
     jrng = np.random.default_rng(11)
     cal = cal or {"1": 100.0, "2": 180.0, "4": 340.0, "8": 650.0, "16": 1270.0}
-    arr = V.poisson_arrivals(rate, S.VALIDATION_S, seed)
+    arr = V.poisson_arrivals(rate, duration_s or S.VALIDATION_S, seed)
     table = V.host_table(cal, gap)
     lat, batches, i, free, n = [], [], 0, 0.0, len(arr)
     while i < n:  # same rule as V.simulate, keeping the batch records
@@ -77,6 +78,8 @@ def _entry(rate=3.0, seed=7, gap=150.0, cal=None, o1=120.0, with_requests=False,
         free, i = end, j
     e = {"load": 0.5, "rate_rps": rate, "n": n, "seed": seed, "measured_p95_ms": V.p95(lat), "ok": True,
          "batches": batches, "host": {"cal_ms": cal}, "overheads": {"o1_driver_ms": o1}}
+    if duration_s:
+        e["duration_s"] = duration_s
     if with_requests:
         e["requests"] = [[a, x] for a, x in zip(arr, lat)]
     return e
@@ -169,9 +172,9 @@ def test_mechanism_threads_warmup_to_the_inrun_table(monkeypatch):
     seen = []
     real = V.inrun_handler_table
 
-    def spy(entry, warmup_s=V.WARMUP_S):
+    def spy(entry, warmup_s=V.WARMUP_S, line=None):
         seen.append(warmup_s)
-        return real(entry, warmup_s)
+        return real(entry, warmup_s, line)
 
     monkeypatch.setattr(V, "inrun_handler_table", spy)
     e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)
@@ -508,6 +511,55 @@ def test_paired_uses_the_share_rule_for_b18a_entries_only():
     assert V.paired_log_ratio(drift, n_sim=2, n_boot=10)["excluded"]
     d = V.paired_log_ratio(_b18a(drift), n_sim=2, n_boot=10)
     assert not d["excluded"] and abs(d["fifo"]["delta_ppm"] - 40.0) < 5.0
+
+
+@pytest.mark.parametrize("kind,shift", [("swap", 1.7e6), ("swap", 1.7e9), ("move", 1.7e6), ("move", 1.7e9)])
+def test_fifo_consistency_does_not_depend_on_the_container_clock_origin(kind, shift):
+    """Shifting every batch time by 1.7e6 s (a monotonic clock) or 1.7e9 s (an epoch clock) leaves the rule's result
+    unchanged: the counts, bounds, decision and flags exactly, the fitted values to the float64 spacing of the shifted
+    clock (2.4e-7 s at 1.7e9 s)."""
+    from analysis import fifo_rule_sizing as F
+
+    r = F.stored_runs()[0]
+    bad, _ = F.inject(r["batches"], kind, 0.03, np.random.default_rng(4))
+    far = [[x[0] + shift, x[1] + shift, x[2]] for x in bad]
+    a, b = (V.fifo_consistency(r["arrivals"], x, tau_ms=2.0, p_max=0.009) for x in (bad, far))
+    assert a["n_violating"] > 0  # the windows hold violators: the case that lost precision
+    for k in ("n_batches", "n_violating", "share", "cp_lower_99", "excluded", "review_flags"):
+        assert a[k] == b[k], k
+    assert b["theta0_ms"] - shift * 1000 == pytest.approx(a["theta0_ms"], abs=0.01)
+    assert b["delta_ppm"] == pytest.approx(a["delta_ppm"], abs=0.05)
+    for k in ("max_window_departure_ms", "min_max_slack_detrended_ms"):
+        assert b[k] == pytest.approx(a[k], abs=0.01), k
+    assert b["objective_ms"] == pytest.approx(a["objective_ms"], rel=1e-6, abs=0.01)
+
+
+def test_b18a_analysis_reads_a_skewed_clock_on_its_fitted_line():
+    """A 660 s B1.8a phase and its twin on a container clock 30 ppm fast (~20 ms by the end) classify the same busy
+    pairs (at most 0.5% differ: pairs within ~0.1 ms of the fitted line's error), give the same blocking gap (within
+    0.05 ms) and the same paired r (within 0.005). The single constant offset, read on the twin, does not."""
+    e = _b18a(_entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0, duration_s=660.0))
+    t0 = e["batches"][0][0]
+    twin = {**e, "batches": [[s + 30e-6 * (s - t0), x + 30e-6 * (x - t0), n] for s, x, n in e["batches"]]}
+    arr = V.run_trace(e)[0]
+    la, lb = V.clock_line(e, arr), V.clock_line(twin, arr)
+    assert abs(lb["delta_ppm"] - la["delta_ppm"] - 30.0) < 0.5 and not la["excluded"] and not lb["excluded"]
+    ba, bb = V._busy(arr, e["batches"], la)[2], V._busy(arr, twin["batches"], lb)[2]
+    assert ba.sum() > 1000 and np.mean(ba != bb) <= 0.005
+    assert np.mean(V._busy(arr, twin["batches"])[2] != V._busy(arr, e["batches"])[2]) > 0.02  # the twin bites
+    pa, pb = (V.paired_log_ratio(x, n_sim=3, n_boot=20) for x in (e, twin))
+    assert pb["host_gap_ms"] == pytest.approx(pa["host_gap_ms"], abs=0.05)
+    assert abs(pb["n_busy_gaps"] - pa["n_busy_gaps"]) <= 0.005 * pa["n_busy_gaps"]
+    assert pb["log_ratio"] == pytest.approx(pa["log_ratio"], abs=0.005)
+    assert V.inrun_handler_table(twin, line=lb) == pytest.approx(V.inrun_handler_table(e, line=la), abs=0.05)
+
+
+def test_legacy_records_keep_the_constant_offset():
+    e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)
+    assert V.clock_line(e) is None
+    arr = V.run_trace(e)[0]
+    b, sizes, first, off = V._fifo(arr, e["batches"])
+    assert isinstance(off, float) and off == float(np.min(b[:, 0] - np.asarray(arr)[first + sizes - 1]))
 
 
 def test_paired_excludes_a_reordered_b18a_run_with_a_registered_reason():

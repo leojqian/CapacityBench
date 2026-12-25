@@ -1523,5 +1523,8 @@
   "power_target_met": false,
   "rule": "p_max(tau) = 3 x the (c) bound rounded up to 0.001; tau = the largest grid value passing (d) and (f) whose 600 s power at 1% reorders is >= 0.9 on every run and kind; if none, 2 ms"
  },
+ "notes": [
+  "Warm-up: the FIFO rule counts every batch of a run, the 60 s warm-up included, both here and when it is applied (validate.fifo_consistency on the whole record)."
+ ],
  "runtime_note": "about 85 s on one laptop core (84 s measured): over the ~30 s limit, so the byte-for-byte regeneration test runs only with CB_SLOW=1 (ruling 4); sections a, b, c and f are regenerated in the suite"
 }

@@ -340,6 +340,8 @@ def build(measured: str = MEASURED, n_boot: int = N_BOOT, n_power: int = N_POWER
                    "eligible_tau_ms": eligible, "power_target_met": bool(meets),
                    "rule": "p_max(tau) = 3 x the (c) bound rounded up to 0.001; tau = the largest grid value passing (d) "
                            "and (f) whose 600 s power at 1% reorders is >= 0.9 on every run and kind; if none, 2 ms"},
+        "notes": ["Warm-up: the FIFO rule counts every batch of a run, the 60 s warm-up included, both here and when "
+                  "it is applied (validate.fifo_consistency on the whole record)."],
         "runtime_note": RUNTIME_NOTE,
     }
 

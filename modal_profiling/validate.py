@@ -98,10 +98,12 @@ PREREG_GAP_CONTAINERS = frozenset({
     "ta-01MAM2NWSW7AS8SVS720BKC74R", "ta-01MAJX2VZPBZ0JPMDG90APAVNR", "ta-01MAKF6ANH8567934DH0C2893R"})
 
 
-def _fifo(arrivals_s, batches):
+def _fifo(arrivals_s, batches, line: dict | None = None):
     """Assign the scheduled arrivals to the container's batches in FIFO order; returns (batches, sizes, first index, clock offset).
 
     The offset maps client schedule time to container clock: the tightest bound min_k(start_k - last member's arrival).
+    With `line` (a B1.8a record's fifo_consistency result) it is instead the fitted line theta0 + delta t, one value
+    per batch (s), so a skewed container clock does not bias what is read off the offset (busy pairs, the warm-up cut).
     """
     b = np.asarray(batches, dtype=float)
     sizes = b[:, 2].astype(int)
@@ -109,21 +111,24 @@ def _fifo(arrivals_s, batches):
         raise ValueError(f"batch sizes cover {sizes.sum()} requests, the run sent {len(arrivals_s)}")
     arr = np.asarray(arrivals_s, dtype=float)
     first = np.concatenate([[0], np.cumsum(sizes)[:-1]])
-    off = float(np.min(b[:, 0] - arr[first + sizes - 1]))
+    if line is None:
+        off = float(np.min(b[:, 0] - arr[first + sizes - 1]))
+    else:
+        off = (line["theta0_ms"] + line["delta_ppm"] * _PPM_S_TO_MS * (b[:, 0] - b[0, 0])) / 1000
     return b, sizes, first, off
 
 
-def _busy(arrivals_s, batches):
+def _busy(arrivals_s, batches, line: dict | None = None):
     """Pairs (k, k+1) where batch k+1's first request was already queued when batch k's handler ended."""
-    b, sizes, first, off = _fifo(arrivals_s, batches)
+    b, sizes, first, off = _fifo(arrivals_s, batches, line)
     arr = np.asarray(arrivals_s, dtype=float)
-    busy = arr[first[1:]] + off < b[:-1, 1]
+    busy = arr[first[1:]] + np.broadcast_to(off, len(b))[1:] < b[:-1, 1]
     return b, sizes, busy
 
 
-def busy_gaps_ms(arrivals_s, batches) -> np.ndarray:
+def busy_gaps_ms(arrivals_s, batches, line: dict | None = None) -> np.ndarray:
     """The host's in-run blocking gaps: idle time between back-to-back batches (no wait for arrivals), in ms."""
-    b, _, busy = _busy(arrivals_s, batches)
+    b, _, busy = _busy(arrivals_s, batches, line)
     return ((b[1:, 0] - b[:-1, 1]) * 1000)[busy]
 
 
@@ -136,7 +141,7 @@ def _requests(entry: dict) -> np.ndarray:
     return r
 
 
-def measured_requests(entry: dict, arrivals_s) -> tuple[np.ndarray, np.ndarray, str]:
+def measured_requests(entry: dict, arrivals_s, line: dict | None = None) -> tuple[np.ndarray, np.ndarray, str]:
     """(scheduled arrival s, client latency ms, source) for every request of one validation run.
 
     Runs from this commit on store `requests` [[t_sched_s, latency_ms], ...]. Older runs kept only the batch records:
@@ -146,9 +151,9 @@ def measured_requests(entry: dict, arrivals_s) -> tuple[np.ndarray, np.ndarray, 
     if entry.get("requests"):
         r = _requests(entry)
         return r[:, 0], r[:, 1], "requests"
-    b, sizes, first, off = _fifo(arrivals_s, entry["batches"])
+    b, sizes, first, off = _fifo(arrivals_s, entry["batches"], line)
     arr = np.asarray(arrivals_s, dtype=float)
-    lat = (np.repeat(b[:, 1], sizes) - arr - off) * 1000
+    lat = (np.repeat(b[:, 1], sizes) - arr - np.repeat(np.broadcast_to(off, len(b)), sizes)) * 1000
     return arr, lat + (entry["measured_p95_ms"] - p95(lat)), "batch_reconstruction"
 
 
@@ -306,18 +311,20 @@ def fifo_consistency(arrivals_s, batches, max_batch: int = S.VALIDATION_BATCH, *
     review_flags (manual review, never an exclusion): "skew_gt_50ppm" (|delta| > 50 ppm); "window_step" (some fixed
     60 s window's offset, refitted at the global delta, departs from the global line by more than tau_ms: a step or a
     slew); "clustered" (some fixed 60 s window holds at least 3 of the violators, more than a binomial spread over
-    the batches allows, p < 0.01 over the windows, Bonferroni). min_max_slack_detrended_ms, the old statistic after the fit, is a diagnostic."""
+    the batches allows, p < 0.01 over the windows, Bonferroni). min_max_slack_detrended_ms, the old statistic after
+    the fit, is a diagnostic. Every batch counts, the warm-up's included."""
     t, lo, hi = fifo_bounds(arrivals_s, batches, max_batch)
     fit = _fifo_fit(t, lo, hi, delta_max_ppm)
     viol = fit.pop("v_ms") > tau_ms
     n, m = len(t), int(viol.sum())
-    lo_d, hi_d = lo - _PPM_S_TO_MS * fit["delta_ppm"] * t, hi - _PPM_S_TO_MS * fit["delta_ppm"] * t
+    line = fit["theta0_ms"] + _PPM_S_TO_MS * fit["delta_ppm"] * t
+    lo_r, hi_r = lo - line, hi - line  # offsets about the fitted line: _theta_set stays exact on any container clock
     win = np.floor(t / FIFO_WINDOW_S).astype(int)
     departure, p_cluster = 0.0, 1.0
     for w in np.unique(win):
         sel = win == w
-        _, a, b = _theta_set(lo_d[sel], hi_d[sel])
-        departure = max(departure, a - fit["theta0_ms"], fit["theta0_ms"] - b)
+        _, a, b = _theta_set(lo_r[sel], hi_r[sel])
+        departure = max(departure, a, -b)  # distance from the global line (0) to the window's minimisers
         mw = int(viol[sel].sum())
         if mw >= FIFO_CLUSTER_MIN:
             p_cluster = min(p_cluster, _betainc(mw, m - mw + 1, sel.sum() / n))  # P(Bin(m, n_w / n) >= m_w)
@@ -332,38 +339,52 @@ def fifo_consistency(arrivals_s, batches, max_batch: int = S.VALIDATION_BATCH, *
             "tau_ms": tau_ms, "p_max": p_max, "delta_max_ppm": delta_max_ppm}
 
 
-def _inrun(entry: dict, warmup_s: float):
+def clock_line(entry: dict, arrivals_s=None) -> dict | None:
+    """A B1.8a record's fifo_consistency result at the registered tau and p_max: its fitted line theta0 + delta t is
+    the client-to-container clock offset everywhere that record is read (_fifo). None for a legacy record, which keeps
+    the single tightest offset (B1.8 as registered)."""
+    if entry.get("protocol") != S.B18A_PROTOCOL:
+        return None
+    if S.B18A_FIFO_TAU_MS is None or S.B18A_FIFO_PMAX is None:
+        raise RuntimeError("the B1.8a FIFO rule needs data/v2/fifo_rule_sizing.json (specs.B18A_FIFO_TAU_MS)")
+    arr = run_trace(entry)[0] if arrivals_s is None else arrivals_s
+    return fifo_consistency(arr, entry["batches"], tau_ms=S.B18A_FIFO_TAU_MS, p_max=S.B18A_FIFO_PMAX)
+
+
+def _inrun(entry: dict, warmup_s: float, line: dict | None = None):
     """(sizes, handler ms, gap ms before it) of the back-to-back batches (queued behind their predecessor) that start
-    after warm-up, on the client's schedule clock."""
+    after warm-up, on the client's schedule clock (`line`: the B1.8a fitted clock line, see _fifo)."""
     arr, _, _ = run_trace(entry)
-    b, sizes, _, off = _fifo(arr, entry["batches"])
-    _, _, busy = _busy(arr, entry["batches"])
+    b, sizes, _, off = _fifo(arr, entry["batches"], line)
+    _, _, busy = _busy(arr, entry["batches"], line)
     keep = np.concatenate([[False], busy]) & (b[:, 0] - off >= warmup_s)
     gaps = np.concatenate([[np.nan], (b[1:, 0] - b[:-1, 1]) * 1000])
     return sizes[keep], ((b[:, 1] - b[:, 0]) * 1000)[keep], gaps[keep]
 
 
-def _inrun_jitter(entry: dict, warmup_s: float) -> np.ndarray:
+def _inrun_jitter(entry: dict, warmup_s: float, line: dict | None = None) -> np.ndarray:
     """Measured in-run jitter per back-to-back batch after warm-up: gap minus the median gap, plus handler time minus
     the median handler time at that batch size (medians over the same batches)."""
-    sizes, h, gaps = _inrun(entry, warmup_s)
+    sizes, h, gaps = _inrun(entry, warmup_s, line)
     med_h = {s: float(np.median(h[sizes == s])) for s in np.unique(sizes)}
     return (gaps - np.median(gaps)) + (h - np.array([med_h[s] for s in sizes]))
 
 
-def inrun_handler_table(entry: dict, warmup_s: float = WARMUP_S) -> dict[int, float]:
+def inrun_handler_table(entry: dict, warmup_s: float = WARMUP_S, line: dict | None = None) -> dict[int, float]:
     """Median handler ms per batch size from back-to-back batches after warm-up; sizes with < 5 batches are omitted."""
-    sizes, h, _ = _inrun(entry, warmup_s)
+    sizes, h, _ = _inrun(entry, warmup_s, line)
     return {int(s): float(np.median(h[sizes == s])) for s in np.unique(sizes) if np.sum(sizes == s) >= INRUN_MIN_BATCHES}
 
 
-def profile_check(entry: dict, profile_table: dict[int, float], warmup_s: float = WARMUP_S) -> dict:
+def profile_check(entry: dict, profile_table: dict[int, float], warmup_s: float = WARMUP_S,
+                  fifo: dict | None = None) -> dict:
     """Ratio of a profile table (handler only: the blocking overhead removed) to the in-run handler median, per batch
     size in the in-run table (the profile linearly interpolated there), and the mean log ratio weighted two ways: by
     the batches at each size (batch_weighted_*: the decision rule) and by the requests each size served
     (weighted_*: n_batches x size). n_sizes == 0 means the in-run table is empty (the means are then NaN)."""
-    sizes, _, _ = _inrun(entry, warmup_s)
-    inrun = inrun_handler_table(entry, warmup_s)
+    line = fifo if fifo is not None else clock_line(entry)  # B1.8a: the fitted clock line
+    sizes, _, _ = _inrun(entry, warmup_s, line)
+    inrun = inrun_handler_table(entry, warmup_s, line)
     prof = {int(k): float(v) for k, v in profile_table.items()}
     per = {s: {"profile_ms": interp(prof, s), "inrun_ms": v, "ratio": interp(prof, s) / v,
                "n_batches": int(np.sum(sizes == s))} for s, v in inrun.items()}
@@ -376,7 +397,7 @@ def profile_check(entry: dict, profile_table: dict[int, float], warmup_s: float 
             "warmup_s": warmup_s}
 
 
-def _conditional(entry: dict, calibration: str = "startup", warmup_s: float = WARMUP_S):
+def _conditional(entry: dict, calibration: str = "startup", warmup_s: float = WARMUP_S, line: dict | None = None):
     """The run's arrivals, the host's in-run gap, its table with that gap, and the non-blocking remainder.
 
     calibration "startup": the host's start-up timings (cal_ms) and the median gap over all back-to-back batches (the
@@ -386,27 +407,30 @@ def _conditional(entry: dict, calibration: str = "startup", warmup_s: float = WA
     if calibration not in ("inrun", "startup"):
         raise ValueError(f"calibration must be 'inrun' or 'startup', got {calibration!r}")
     arr, _, _ = run_trace(entry)
-    gaps = busy_gaps_ms(arr, entry["batches"]) if calibration == "startup" else _inrun(entry, warmup_s)[2]
+    gaps = busy_gaps_ms(arr, entry["batches"], line) if calibration == "startup" else _inrun(entry, warmup_s, line)[2]
     if not len(gaps):
         raise ValueError("no back-to-back batches: the host's in-run gap cannot be measured")
     gap = float(np.median(gaps))
     nonblock = max(0.0, entry["overheads"]["o1_driver_ms"] - gap)  # same split as the driver (blocking part in the table)
     cal = {int(b): float(v) for b, v in entry["host"]["cal_ms"].items()}
     if calibration == "inrun":
-        cal.update(inrun_handler_table(entry, warmup_s))
+        cal.update(inrun_handler_table(entry, warmup_s, line))
     return arr, gaps, gap, host_table(cal, gap), nonblock
 
 
 def mechanism_check(entry: dict, block_s: float = BOOT_BLOCK_S, n_boot: int = BOOT_N, seed: int = BOOT_SEED,
-                    calibration: Literal["inrun", "startup"] = "inrun", warmup_s: float = WARMUP_S) -> dict:
+                    calibration: Literal["inrun", "startup"] = "inrun", warmup_s: float = WARMUP_S,
+                    fifo: dict | None = None) -> dict:
     """B1.8 mechanism check for one host and load: simulated p95 with the host's own table and measured in-run gap,
     against a block-bootstrap interval of the measured p95, decided by TOST (+-10%, alpha 0.05 each side).
     calibration "inrun" (default) times the table and gap from the run's own back-to-back batches after warm-up, and
     compares the simulated and measured p95 over the requests arriving after warm-up; "startup" uses the host's start-up
-    calibration over the whole run (the registered B1.8 behaviour, kept for the record)."""
-    arr, gaps, gap, table, nonblock = _conditional(entry, calibration, warmup_s)
+    calibration over the whole run (the registered B1.8 behaviour, kept for the record). A B1.8a record is read on
+    its fitted clock line (clock_line; `fifo` if already computed)."""
+    line = fifo if fifo is not None else clock_line(entry)
+    arr, gaps, gap, table, nonblock = _conditional(entry, calibration, warmup_s, line)
     sim_lat = np.asarray(simulate(arr, table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, nonblock))
-    t, lat, src = measured_requests(entry, arr)
+    t, lat, src = measured_requests(entry, arr, line)
     if calibration == "startup":
         keep, meas, warmup_s = np.ones(len(t), dtype=bool), float(entry["measured_p95_ms"]), 0.0
     else:
@@ -422,7 +446,7 @@ def mechanism_check(entry: dict, block_s: float = BOOT_BLOCK_S, n_boot: int = BO
             **tost(sim, boot)}
 
 
-def pit_value(entry: dict, n_draws: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_S) -> dict:
+def pit_value(entry: dict, n_draws: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_S, fifo: dict | None = None) -> dict:
     """Share of simulated p95 draws below the measured p95, both over requests arriving after warm-up. Draw i: a trace
     of the run's own length from derive_seed("validate", "stability", i), the host's in-run table and gap (the same
     calibration as the mechanism check), and per-batch jitter resampled from the run's in-run residuals."""
@@ -432,9 +456,10 @@ def pit_value(entry: dict, n_draws: int = PIT_MIN_DRAWS, warmup_s: float = WARMU
         raise ValueError(f"B1.8 needs at least {PIT_MIN_DRAWS} draws, got {n_draws}")
     arr, dur, _ = run_trace(entry)
     _check_window(dur, warmup_s)
-    _, _, gap, table, nonblock = _conditional(entry, "inrun", warmup_s)
-    resid = _inrun_jitter(entry, warmup_s)
-    t, lat, _ = measured_requests(entry, arr)
+    line = fifo if fifo is not None else clock_line(entry, arr)  # B1.8a: the fitted clock line
+    _, _, gap, table, nonblock = _conditional(entry, "inrun", warmup_s, line)
+    resid = _inrun_jitter(entry, warmup_s, line)
+    t, lat, _ = measured_requests(entry, arr, line)
     meas = p95(lat[t >= warmup_s])
     draws = []
     for i in range(n_draws):
@@ -455,7 +480,7 @@ OC_RATIOS, EQ_MIN_RUNS = (0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15), 3
 
 
 def paired_log_ratio(entry: dict, n_sim: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_S, block_s: float = BOOT_BLOCK_S,
-                     n_boot: int = BOOT_N, seed: int = BOOT_SEED) -> dict:
+                     n_boot: int = BOOT_N, seed: int = BOOT_SEED, fifo: dict | None = None) -> dict:
     """One run's paired, trace-driven log(sim p95 / measured p95) over the requests arriving after warm-up.
 
     The simulator replays the run's own arrival trace (`trace`: "requests", or "reconstructed" for records without
@@ -465,7 +490,8 @@ def paired_log_ratio(entry: dict, n_sim: int = PIT_MIN_DRAWS, warmup_s: float = 
     se_unpaired draws the simulated blocks independently (for comparison only). A run whose FIFO reconstruction is
     infeasible beyond FIFO_TOL_MS is returned with excluded=True and a reason; a window under 60 s raises. A B1.8a
     record (`protocol`) is judged instead by fifo_consistency at specs.B18A_FIFO_TAU_MS and B18A_FIFO_PMAX (stored as
-    `fifo`), and its min/max slack is only reported.
+    `fifo`; passed in when already computed), and its min/max slack is only reported; its in-run calibration and
+    busy pairs are read on that fitted clock line.
     """
     from capacitybench.schema import derive_seed  # local import: this module also runs inside the Modal image
 
@@ -474,10 +500,9 @@ def paired_log_ratio(entry: dict, n_sim: int = PIT_MIN_DRAWS, warmup_s: float = 
     slack = fifo_slack_ms(arr, entry["batches"])
     base = {"trace": src, "calibration": "inrun", "warmup_s": warmup_s, "window_s": dur - warmup_s,
             "fifo_slack_ms": slack}
+    line = None
     if entry.get("protocol") == S.B18A_PROTOCOL:  # B1.8a: the skew-fitted share rule; the slack is a diagnostic only
-        if S.B18A_FIFO_TAU_MS is None or S.B18A_FIFO_PMAX is None:
-            raise RuntimeError("the B1.8a FIFO rule needs data/v2/fifo_rule_sizing.json (specs.B18A_FIFO_TAU_MS)")
-        fifo = fifo_consistency(arr, entry["batches"], tau_ms=S.B18A_FIFO_TAU_MS, p_max=S.B18A_FIFO_PMAX)
+        fifo = line = fifo if fifo is not None else clock_line(entry, arr)
         base["fifo"] = fifo
         if fifo["excluded"]:  # reason: a registered cause (specs.B18A_REASONS); the free text goes in `detail`
             return {**base, "excluded": True, "reason": "fifo",
@@ -488,9 +513,9 @@ def paired_log_ratio(entry: dict, n_sim: int = PIT_MIN_DRAWS, warmup_s: float = 
         return {**base, "excluded": True, "reason": "fifo",
                 "detail": f"FIFO reconstruction infeasible by {-slack:.1f} ms, beyond the {FIFO_TOL_MS:g} ms bracket: "
                           "arrival trace and batch records disagree"}
-    _, gaps, gap, table, nonblock = _conditional(entry, "inrun", warmup_s)
-    resid = _inrun_jitter(entry, warmup_s)
-    t, lat, _ = measured_requests(entry, arr)
+    _, gaps, gap, table, nonblock = _conditional(entry, "inrun", warmup_s, line)
+    resid = _inrun_jitter(entry, warmup_s, line)
+    t, lat, _ = measured_requests(entry, arr, line)
     keep = t >= warmup_s
     meas_lat, tw = lat[keep], t[keep]
     sims = np.empty((n_sim, len(meas_lat)))
@@ -839,9 +864,10 @@ def apply_b18(entry: dict) -> dict:
     verdict over k runs is gpu_verdicts). Stores the mechanism check, the PIT and the paired log ratio. Mutates and
     returns entry."""
     entry["ok_point"] = entry.get("ok_point", entry["ok"])
-    entry["mechanism"] = mechanism_check(entry)
-    entry["pit"] = pit_value(entry)
-    entry["paired"] = paired_log_ratio(entry)
+    fifo = clock_line(entry)  # B1.8a: fitted once, shared by the three checks; None for a legacy record
+    entry["mechanism"] = mechanism_check(entry, fifo=fifo)
+    entry["pit"] = pit_value(entry, fifo=fifo)
+    entry["paired"] = paired_log_ratio(entry, fifo=fifo)
     entry["ok"] = None
     return entry
 
@@ -924,7 +950,8 @@ def new_uswest_gaps(doc: dict) -> dict:
             cid = ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or [])
             if e.get("pinned_region") == "us-west" and e.get("batches") and cid and cid not in PREREG_GAP_CONTAINERS:
                 arr, _, _ = run_trace(e)
-                hosts.setdefault(f"validation {gpu} {cid}", []).extend(busy_gaps_ms(arr, e["batches"]).tolist())
+                gaps = busy_gaps_ms(arr, e["batches"], clock_line(e, arr))
+                hosts.setdefault(f"validation {gpu} {cid}", []).extend(gaps.tolist())
     out.update({k: float(np.median(v)) for k, v in hosts.items() if v})
     return out
 
