@@ -477,7 +477,9 @@ def condition_state(ratios: list[dict], planned_k: int, topped_up: bool, stopped
                     first_look_final: bool | None = None) -> dict:
     """B1.8a state of one (GPU, load) condition over its usable hosts' log ratios (Potvin Method B, two looks).
 
-    NONEQUIV (terminal): at any k >= 3, the 90% interval (`noneq_interval`, t at 0.95) lies wholly outside the margin.
+    NONEQUIV (terminal): the first prefix k = 3..n of `ratios` (in the order given: run order) whose 90% interval (t at
+    0.95) lies wholly outside the margin; `noneq_at_k` is that k and `noneq_interval` its interval (else the interval
+    at the current k). Once hit it wins over PASS, PENDING and FAIL, as in analysis/two_stage_sim.py.
     PASS: at the planned k, or once the top-up decision is made, the 94.12% interval (alpha 0.0294) lies inside.
     FAIL: `topped_up` (the top-up ran, was refused by the cap, or the GPU is underpowered) and neither of the above;
     or at the planned k when the power at the observed SD already meets B18A_TARGET (the first look is final); or,
@@ -490,13 +492,19 @@ def condition_state(ratios: list[dict], planned_k: int, topped_up: bool, stopped
     k, (lo_m, hi_m) = eq["k"], EQ_MARGIN_LOG
     used = [r for r in ratios if not r.get("excluded")]
     w = math.sqrt(sum((r.get("se") or 0.0) ** 2 for r in used) / len(used)) if used else 0.0
-    out = {**eq, "noneq_interval": ne["interval"], "planned_k": planned_k, "topped_up": topped_up,
+    noneq_at_k, noneq_iv = None, ne["interval"]
+    for j in range(EQ_MIN_RUNS, k + 1):  # every prefix of the usable runs, in run order
+        iv = ne["interval"] if j == k else equivalence_over_runs(used[:j], alpha=TOST_ALPHA)["interval"]
+        if iv[1] < lo_m or iv[0] > hi_m:
+            noneq_at_k, noneq_iv = j, iv
+            break
+    out = {**eq, "noneq_interval": noneq_iv, "noneq_at_k": noneq_at_k, "planned_k": planned_k, "topped_up": topped_up,
            "awaiting_topup": False, "within_se_rms": w, "between_sd_hat": None, "power_at_sd": None, "state_reason": None}
     first_look = k >= max(planned_k, EQ_MIN_RUNS)
     if first_look:
         out["between_sd_hat"] = math.sqrt(max(0.0, eq["between_run_sd"] ** 2 - w ** 2))
         out["power_at_sd"] = _potvin_power(w, out["between_sd_hat"], k)
-    if k >= EQ_MIN_RUNS and (ne["interval"][1] < lo_m or ne["interval"][0] > hi_m):
+    if noneq_at_k is not None:
         return {**out, "state": "NONEQUIV", "state_reason": "90% interval wholly outside the margin"}
     if eq["verdict"] == "pass" and (first_look or topped_up):
         return {**out, "state": "PASS"}
@@ -541,15 +549,20 @@ def condition_verdicts(doc: dict, planned_k: dict[str, int] | None = None) -> di
                 val = e["paired"]
             else:
                 continue
-            groups.setdefault((gpu, e.get("load")), {}).setdefault(host, []).append(val)
+            groups.setdefault((gpu, e.get("load")), {}).setdefault(host, []).append((e.get("container_index"), val))
     if stopped:
         for gpu in pk:
             for load in S.VALIDATION_LOADS:
                 groups.setdefault((gpu, load), {})
     per = {}
     for (gpu, load), hosts in groups.items():
+        # Run order for the NONEQUIV prefixes: by container_index when every entry carries it (B1.8a records from
+        # Task 3 on), otherwise the entries' stored order in the doc (the order they were appended).
+        if all(ci is not None for xs in hosts.values() for ci, _ in xs):
+            hosts = dict(sorted(hosts.items(), key=lambda h: min(ci for ci, _ in h[1])))
         vals = []
-        for rs in hosts.values():
+        for xs in hosts.values():
+            rs = [r for _, r in xs]
             use = [r for r in rs if not r.get("excluded")]
             if not use:
                 vals.append({"excluded": True, "reason": rs[0].get("reason")})

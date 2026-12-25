@@ -719,3 +719,30 @@ def test_first_look_is_decided_per_gpu():
     assert {c["state"] for c in both.values()} == {"FAIL"}
     only = V.condition_verdicts(_b18a_doc({"T4": tight}), {"T4": k})  # the other load not yet at its planned k
     assert only["T4 load=0.5"]["state"] == "PENDING"
+
+
+def test_nonequiv_is_terminal(tmp_path):
+    """NONEQUIV at k = 3, then ten containers near -0.03 bring the 94.12% interval inside the margin by T4's planned
+    k = 13: the condition stays NONEQUIV (the reviewer's probe), and its GPU still counts toward the 2-GPU abort."""
+    xs = [0.12, 0.125, 0.13] + [-0.03 + 0.005 * (i - 4.5) for i in range(10)]
+    st = V.condition_state(_ratios(xs), planned_k=13, topped_up=False)
+    assert V.equivalence_over_runs(_ratios(xs), alpha=S.B18A_ALPHA)["verdict"] == "pass"  # PASS if judged on all 13
+    assert st["state"] == "NONEQUIV" and st["noneq_at_k"] == 3 and st["noneq_interval"][0] > np.log(1.10)
+    assert V.condition_state(_ratios(xs), planned_k=13, topped_up=True)["state"] == "NONEQUIV"
+    assert V.condition_state(_ratios(xs[3:]), planned_k=10, topped_up=False)["noneq_at_k"] is None
+    # run order is container_index, not the stored order: the same entries appended in reverse still hit at k = 3
+    rows = [(i, ld, x) for i, x in enumerate(xs) for ld in S.VALIDATION_LOADS]
+    doc = _b18a_doc({"T4": rows[::-1], "L4": rows})
+    cv = V.condition_verdicts(doc)
+    assert all(c["state"] == "NONEQUIV" and c["noneq_at_k"] == 3 for c in cv.values())
+    assert cv["T4 load=0.5"]["hosts"][:3] == ["c0", "c1", "c2"]
+    assert V.gpu_verdicts(doc, cv) == {"T4": False, "L4": False}
+    unindexed = json.loads(json.dumps(doc))
+    for g in unindexed["gpus"].values():
+        for e in g["validation"]:
+            del e["container_index"]
+    ucv = V.condition_verdicts(unindexed)  # stored order: T4 was stored reversed, so its first prefixes are in range
+    assert ucv["T4 load=0.5"]["noneq_at_k"] is None and ucv["L4 load=0.5"]["noneq_at_k"] == 3
+    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(doc))
+    with pytest.raises(runner.A.AbortRule, match="NONEQUIV"):
+        runner.post_checks(P.Item("validate", "T4", S.PRIMARY_MODEL, pin="us-west"), tmp_path)
