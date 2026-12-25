@@ -185,3 +185,15 @@ def test_committed_summary_carries_total_with_extrapolation():
     t4 = m10["gpus"]["T4"]
     assert m10["total_with_extrapolation_usd"] == pytest.approx(
         m10["total_usd"] - t4["cost_usd"] + t4["extrapolated"]["cost_usd"])
+
+
+def test_committed_l10_ucl_variant_fixes_l_at_10():
+    import json
+    from pathlib import Path
+
+    doc = json.loads((Path(vp.ROOT) / "data" / "v2" / "validation_power.json").read_text())
+    var, ucl = doc["variants"]["L10_sd_ucl80"], doc["variants"]["sd_ucl80"]
+    assert var["l_grid"] == [10] and var["between_sd"] == ucl["between_sd"]
+    for fam in var["families"].values():
+        for g in fam["gpus"].values():
+            assert g["L_min"] == 10 and (g.get("extrapolated") is None or g["extrapolated"]["L_min"] == 10)

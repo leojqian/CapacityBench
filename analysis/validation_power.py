@@ -322,6 +322,7 @@ def _variants(doc: dict, weights: dict, within: dict, between: dict):
            for g, v in between.items()}
     yield ("sd_ucl80", "between-host SD at its 80% one-sided chi-square upper confidence limit, "
            "sd * sqrt((n - 1) / chi2_{0.20, n - 1}), n = containers used", within, ucl, L_GRID)
+    yield "L10_sd_ucl80", "sd_ucl80 with L fixed at 10 measured minutes (the registered L)", within, ucl, (10,)
 
 
 def dumps(res: dict) -> str:
