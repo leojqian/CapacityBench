@@ -571,3 +571,100 @@ Report-only diagnostics on 6 sub-second tasks of `dev7` (the first 2 per band in
 | steady-rerank-large-t1.5-k0-a0 | 50.74 | 0.91 (0.84–0.96) | 0.933 | 108 | 0.991 | 0.5 | 0.788 / 0 |
 
 On the three rerank tasks the oracle passes a new 5-trace set at ≥ 4 of 5 with probability 0.82–0.93, and on each of them 2 of 10 alternative oracles score 0 on the stability evaluation set. Of those 6 zeros, 2 are no-oracle re-solves (on `rerank-large-t1.0`, 2 of 10 re-solves found no passing config, scored 0) and 4 are found oracles that fail the stability set. The oracle-versus-oracle noise floor is a mean score of about 0.8 on `rerank-xl-t1.0` and `rerank-large-t1.5` (0.800 and 0.788, all re-solves found an oracle) and 0.8 on `rerank-large-t1.0` counting the no-oracle re-solves, but 1.0 over the 8 re-solves that found an oracle there; it is 1.0 on the embed-small tasks. Oracle-cost quantiles of the re-solves are within 4% of the registered oracle's cost.
+
+## Measured-profile reading (plan 2026-12-25 Task 5; a reading, not a re-tune)
+
+**Reading only.** No tuned parameter changed (`PARAMS` as in round 7, sub-second off). Development seeds only. The profile set {rerank-std, rerank-deep} comes from controller ruling P8. The real re-tune's profile set is an open owner decision. `data/v2/profiles.json` is not replaced. qwen3 and bge-m3 are not drawn.
+
+- **Round 8** (`dev8`, seed 1008, git `1ec0f98`, fingerprint `b298ccee426c`): `python -m capacitybench.tune_v2 --round 8 --profiles data/v2/profiles_measured.json --profile-set rerank-std,rerank-deep`. Wall time 1336 s on 14 workers.
+- **Profiles as read.** Five measured GPUs (T4, L4, A10, L40S, A100-40GB; prices include 2 CPU cores and 8 GiB). The latency tables already include the blocking overhead.
+- **Non-blocking overhead.** The measured file has a non-blocking overhead per GPU but no value per profile (0–16.05 ms). The override takes the largest, rounded up to 16.1 ms (ruling in `1ec0f98`). Simulated targets are therefore the menu values minus 16.1 ms: 183.9, 333.9, 483.9 (std) and 483.9, 733.9, 983.9 (deep).
+- **Slot structure.** Kept as designed: 2 profiles give 24 cells × 2 = 48 slots, and the cell map uses 24 cells.
+- **Counts.**
+  - 45 of 48 slots filled. 4 of the 45 are substitutions, all from a tighter slot to a looser tightness.
+  - 3 slots are EMPTY after 15 attempts, all at t = 1.5 (steady-deep, ramp-deep, ramp-std).
+  - Every "reference" rejection (168 of 251 rejected attempts) has an infinite target: tightness × the reference p95, plus the overhead, lands above the menu maximum (500 or 1000 ms). Most are at t = 1.5 (74) and deep t = 0.6 (28).
+  - Per (profile, scenario): std 8 steady, 7 ramp, 8 burst; deep 7 steady, 7 ramp, 8 burst.
+  - R5 lines that depend on the number of tasks are read against 45 tasks, not 96. This applies most to `distinct ≥ 40`.
+
+R5 lines (round 8):
+
+| metric | value | threshold | verdict |
+|---|---|---|---|
+| Γ = max family mean (F* = template_probe) | 0.626 | ≤ 0.60 | FAIL |
+| fixed template mean | 0.125 | ≤ 0.30 | PASS |
+| off-template wait_ms ≠ 0 | 0.044 | ≥ 0.25 | FAIL |
+| off-template buffer_containers ≠ 0 | 0.222 | ≥ 0.25 | FAIL |
+| off-template max_containers ≠ 4 | 0.089 | ≥ 0.25 | FAIL |
+| off-template scaledown_window_s ≠ 10 | 0.289 | ≥ 0.25 | PASS |
+| largest oracle GPU share (A100-40GB) | 0.489 | ≤ 0.50 | PASS |
+| effective oracle GPUs 1/Σp² | 2.76 | ≥ 3 | FAIL |
+| distinct oracle configs | 33 (of 45) | ≥ 40 | FAIL |
+| generate --check | 0 | == 0 | PASS |
+
+**Family means.**
+
+| member | mean |
+|---|---|
+| template_probe | 0.626 |
+| template_probe_long | 0.585 |
+| heuristic | 0.318 |
+| constant_loco | 0.191 |
+| fixed_template | 0.125 |
+| random_uniform | 0.047 |
+| reference_rule | 0.039 |
+| naive | 0 |
+| over_provision | 0 |
+
+Template_probe passes 0.69 of tasks. Its mean by profile is std 0.58 and deep 0.67. By scenario it is steady 0.59, ramp 0.72 and burst 0.57.
+
+**Oracle GPUs and configs.**
+- Oracle GPUs: A100-40GB 22, L40S 15, L4 4, A10 3, T4 1.
+- By profile:
+  - std: L40S 10, A100 8, L4 4, T4 1.
+  - deep: A100 14, L40S 5, A10 3.
+- Oracle batch sizes: 4 (16), 16 (15), 1 (9), 32 (5).
+- Oracle wait_ms is 0 on 43 of 45 tasks, and max_containers is 4 on 41.
+
+**Oracle held-out passes (reported, never used to reject; rule 14).** 40 of 45 oracles pass at ≥ 4 of 5, mean 4.47 of 5. Histogram: 2 passes: 2, 3: 3, 4: 12, 5: 28. Round 7: 87 of 96, mean 4.71.
+
+**Realism labels** (`capacitybench.realism`, dev traces; `dev8/reading.json`):
+- **dev8:** 14 realistic, 31 stress, and Layer 5 alone calls all 45 realistic. By rate class: 1 below 1 req/s, 34 at 1–10, 10 at 10–100.
+- **Cells failing Layer 1:**
+  - 1–10 burst: n_ge12, idle_ge12_frac.
+  - 1–10 steady: trough60.
+  - 10–100 ramp: idc_1.
+  - below 1 req/s burst: iat_cv, idc_10, idc_60, lag1.
+- **dev7, for comparison** (sub-second on): 29 of 96 realistic. By rate class: 18 below 1 req/s, 37 at 1–10, 41 at 10–100.
+
+Report-only diagnostics on 6 tasks of `dev8`: the first task with an oracle per (profile, scenario), in slot order. `reliability_audit` uses m = 100 and `resolve_spread` n = 10, both on stability seeds (`probes/measured_profiles_reading.py`, `dev8/reading.json`).
+
+| task | peak rps | sim target ms | oracle GPU | oracle p̂ (95% CI) | P(≥4/5) | near-oracle configs | ceiling | re-solves changed | alt-oracle score mean / min |
+|---|---|---|---|---|---|---|---|---|---|
+| steady-rerank-std-t0.8-k0-a0 | 13.78 | 483.9 | A100-40GB | 1.00 (0.96–1.00) | 1.000 | 24 | 1.000 | 0.0 | 1.000 / 1.000 |
+| steady-rerank-deep-t0.8-k0-a3 | 8.09 | 483.9 | L40S | 1.00 (0.96–1.00) | 1.000 | 336 | 1.000 | 0.0 | 1.000 / 1.000 |
+| ramp-rerank-std-t0.8-k0-a0 | 19.97 | 483.9 | L40S | 1.00 (0.96–1.00) | 1.000 | 522 | 1.000 | 0.1 | 0.998 / 0.977 |
+| ramp-rerank-deep-t0.8-k0-a7 | 2.72 | 483.9 | A100-40GB | 0.91 (0.84–0.96) | 0.933 | 8 | 0.933 | 0.7 | 0.881 / 0 |
+| burst-rerank-std-t1.0-k0-a16 | 8.19 | 333.9 | A100-40GB | 1.00 (0.96–1.00) | 1.000 | 48 | 1.000 | 0.5 | 0.500 / 0 |
+| burst-rerank-deep-t0.8-k0-a4 | 3.72 | 483.9 | A100-40GB | 0.67 (0.57–0.76) | 0.468 | 176 | 0.853 | 0.8 | 0.978 / 0.838 |
+
+Every re-solve found a passing config, so no zero here comes from a re-solve without an oracle.
+
+- **burst-rerank-std-t1.0:** the registered oracle is robust (p̂ 1.00). But 5 of 10 re-solves pick cheaper configs, at 0.475–0.527 against a registered cost of 0.548. Those configs pass only 2–3 of 5 on the evaluation set, so they score 0. The noise floor there is 0.5.
+- **burst-rerank-deep-t0.8:** the registered oracle passes a new 5-trace set at ≥ 4 of 5 with probability 0.47 only. Its ceiling is 0.853.
+- **The other two failures:** the 0 on ramp-rerank-deep is one re-solve that passes 0 of 5. The 0.838 is a dearer alternative that passes 5 of 5.
+- **Oracle costs:** the re-solves' oracle costs are within 3% of the registered cost on the steady tasks and ramp-std. They range from −3% to +20% on ramp-deep, from −13% to −1% on burst-std (all cheaper) and from 0% to +21% on burst-deep.
+
+**Comparison with round 7** (synthetic profiles, 4 profiles × 3 GPUs, 96 tasks, sub-second on).
+- **Γ** falls from 0.678 to 0.626. It still fails 0.60, and F* is still template_probe.
+- **fixed_template** stays low (0.130 to 0.125).
+- **Effective oracle GPUs** rise from 2.47 to 2.76. There are 5 GPUs now and L40S takes a third of the oracles, but A100 still holds 49%. It is still below 3.
+- **Off-template shares:** wait_ms falls from 0.156 to 0.044, because no task is sub-second here. buffer_containers rises from 0.188 to 0.222, max_containers from 0.031 to 0.089, and scaledown_window_s from 0.198 to 0.289, which now passes.
+- **Distinct oracle configs:** 33 of 45 against 46 of 96. The share is higher, but the absolute count fails a threshold sized for 96 tasks.
+- **Filling slots is harder:**
+  - The menus (std 200/350/500 ms, deep 500/750/1000 ms) leave no target for many t = 1.5 and deep t = 0.6 draws.
+  - The measured T4 and L4 are slow at the targets: deep T4 is 918 ms at batch 1.
+  - 3 slots are empty and 4 are substituted. Round 7 had no empty slot and 42 substitutions.
+- **Robustness:** two of the six audited tasks (both burst) show the fragility seen on the rerank tasks in round 7, more strongly. A noise floor of 0.5 from cheaper fragile re-solves, and an oracle with P(≥4/5) = 0.47.
+- **Realism:** the share labelled realistic is similar (0.31 against 0.30). Almost all tasks are at 1–10 req/s, because both profiles' rate ranges are low (std 5–40, deep 2–10).
+- **Caveat:** whether any of this carries over to the real re-tune depends on the profile set, which the owner has not chosen.

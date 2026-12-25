@@ -1,0 +1,103 @@
+{
+  "check": [
+    "45 tasks in results/v2/tuning/dev8/tasks.jsonl (0 reserve)",
+    "by scenario/profile/tightness: ('burst', 'rerank-deep', '0.6')=2, ('burst', 'rerank-deep', '0.8')=1, ('burst', 'rerank-deep', '1.0')=3, ('burst', 'rerank-deep', '1.5')=2, ('burst', 'rerank-std', '0.6')=2, ('burst', 'rerank-std', '0.8')=1, ('burst', 'rerank-std', '1.0')=3, ('burst', 'rerank-std', '1.5')=2, ('ramp', 'rerank-deep', '0.6')=1, ('ramp', 'rerank-deep', '0.8')=3, ('ramp', 'rerank-deep', '1.0')=2, ('ramp', 'rerank-deep', '1.5')=1, ('ramp', 'rerank-std', '0.6')=2, ('ramp', 'rerank-std', '0.8')=2, ('ramp', 'rerank-std', '1.0')=1, ('ramp', 'rerank-std', '1.5')=2, ('steady', 'rerank-deep', '0.6')=2, ('steady', 'rerank-deep', '0.8')=2, ('steady', 'rerank-deep', '1.0')=2, ('steady', 'rerank-deep', '1.5')=1, ('steady', 'rerank-std', '0.6')=2, ('steady', 'rerank-std', '0.8')=2, ('steady', 'rerank-std', '1.0')=2, ('steady', 'rerank-std', '1.5')=2",
+    "oracle GPU distribution: T4=1, A100-40GB=22, L4=4, A10=3, L40S=15",
+    "distinct oracle configs: 33 of 45",
+    "  most common config (4x): {'gpu': 'A100-40GB', 'max_batch_size': 4, 'wait_ms': 0, 'min_containers': 1, 'buffer_containers': 0, 'max_containers': 4, 'scaledown_window_s': 10}",
+    "  gpu: A100-40GB=22, L40S=15, L4=4, A10=3, T4=1",
+    "  max_batch_size: 4=16, 16=15, 1=9, 32=5",
+    "  wait_ms: 0=43, 20=2",
+    "  min_containers: 0=21, 1=17, 2=7",
+    "  buffer_containers: 0=35, 1=10",
+    "  max_containers: 4=41, 8=4",
+    "  scaledown_window_s: 10=32, 60=9, 180=4",
+    "substitutions: 4",
+    "  dev8-burst-rerank-std-t0.8-k0 -> dev8-burst-rerank-std-t1.0-k0-a16",
+    "  dev8-ramp-rerank-std-t1.0-k0 -> dev8-ramp-rerank-std-t1.5-k0-a16",
+    "  dev8-ramp-rerank-deep-t0.6-k0 -> dev8-ramp-rerank-deep-t0.8-k0-a19",
+    "  dev8-burst-rerank-deep-t0.8-k1 -> dev8-burst-rerank-deep-t1.0-k1-a20",
+    "trace-hash check: 675 traces match; 0 missing or mismatched",
+    "oracle held-out pass rate: 40/45 tasks with >= 4 of 5; mean 4.47 of 5 traces; histogram {2: 2, 3: 3, 4: 12, 5: 28}",
+    "  below 4: dev8-ramp-rerank-deep-t1.0-k0-a0 heldout_passes=3",
+    "  below 4: dev8-burst-rerank-std-t1.0-k0-a1 heldout_passes=2",
+    "  below 4: dev8-steady-rerank-deep-t0.6-k0-a2 heldout_passes=3",
+    "  below 4: dev8-ramp-rerank-std-t1.5-k0-a5 heldout_passes=3",
+    "  below 4: dev8-steady-rerank-std-t1.0-k1-a1 heldout_passes=2",
+    "baselines: naive pass 0.00 score 0.000; over pass 0.00 score 0.000; heuristic pass 0.38 score 0.318; random pass 0.06 score 0.047",
+    "problems: 0"
+  ],
+  "metrics": {
+    "by_stratum": {
+      "profile": {
+        "rerank-deep": 0.6743307140405332,
+        "rerank-std": 0.5791695842066084
+      },
+      "scenario": {
+        "burst": 0.5732521327520843,
+        "ramp": 0.719933465982326,
+        "steady": 0.593671566523854
+      },
+      "tightness": {
+        "0.6": 0.506097010233642,
+        "0.8": 0.5896349827328389,
+        "1.0": 0.540839656536622,
+        "1.5": 0.907220868803635
+      }
+    },
+    "check_rc": 0,
+    "distinct_oracle_configs": 33,
+    "family_means": {
+      "constant_loco": 0.19143188863914054,
+      "fixed_template": 0.12500114278742425,
+      "heuristic": 0.3182377361615772,
+      "naive": 0.0,
+      "over_provision": 0.0,
+      "random_uniform": 0.04706568824039236,
+      "reference_rule": 0.03858268208240746,
+      "template_probe": 0.6256928032365271,
+      "template_probe_long": 0.5848607355751911
+    },
+    "family_missing": {},
+    "fixed_template_mean": 0.12500114278742425,
+    "fstar": "template_probe",
+    "gamma": 0.6256928032365271,
+    "gpu_share": {
+      "A10": 0.06666666666666667,
+      "A100-40GB": 0.4888888888888889,
+      "L4": 0.08888888888888889,
+      "L40S": 0.3333333333333333,
+      "T4": 0.022222222222222223
+    },
+    "n_tasks": 45,
+    "off_template_share": {
+      "buffer_containers": 0.2222222222222222,
+      "max_containers": 0.08888888888888889,
+      "scaledown_window_s": 0.28888888888888886,
+      "wait_ms": 0.044444444444444446
+    },
+    "substitutions": 4,
+    "template_probe_mean": 0.6256928032365271,
+    "template_probe_pass": 0.6888888888888889
+  },
+  "r5": {
+    "distinct_min": 40,
+    "fixed_template_max": 0.3,
+    "gamma_max": 0.6,
+    "gpu_effective_min": 3.0,
+    "gpu_max_share": 0.5,
+    "off_template_min": 0.25
+  },
+  "verdict": {
+    "acceptance": true,
+    "distinct": false,
+    "fixed_template": true,
+    "gamma": false,
+    "gpu_effective": false,
+    "gpu_max_share": true,
+    "off_buffer_containers": false,
+    "off_max_containers": false,
+    "off_scaledown_window_s": true,
+    "off_wait_ms": false
+  }
+}
