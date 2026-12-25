@@ -42,6 +42,18 @@ def check_validation(failed_gpus: list[str]) -> None:
         raise AbortRule(f"tier-1 validation missed +-{S.VALIDATION_TOL:.0%} on {sorted(failed_gpus)}; fix the overhead model first")
 
 
+def check_validation_analysis(gpu: str, entries: list[dict]) -> None:
+    """The latest validate run must have been analysed: a B1.8 error or a run excluded from the paired test leaves the
+    family verdict without that run, so the plan stops instead of spending on runs that cannot count."""
+    for e in entries:
+        if e.get("b18_error"):
+            raise AbortRule(f"{gpu}: B1.8 analysis failed on the latest validation run (load {e.get('load')}): "
+                            f"{e['b18_error'][:300]}; fix the analysis before more runs")
+        if (e.get("paired") or {}).get("excluded"):
+            raise AbortRule(f"{gpu}: the latest validation run (load {e.get('load')}) is excluded from the paired test: "
+                            f"{e['paired'].get('reason')}")
+
+
 def check_scheduled(gpu: str, ok: bool) -> None:
     if not ok and gpu.startswith("A100"):
         raise AbortRule(f"{gpu} could not be scheduled within {S.A100_SCHEDULE_TIMEOUT_S // 60} min; "

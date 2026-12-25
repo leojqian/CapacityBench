@@ -127,6 +127,15 @@ def busy_gaps_ms(arrivals_s, batches) -> np.ndarray:
     return ((b[1:, 0] - b[:-1, 1]) * 1000)[busy]
 
 
+def _requests(entry: dict) -> np.ndarray:
+    """The stored per-request [t_sched_s, latency_ms] rows, sorted by arrival once (run_trace and measured_requests
+    agree); their count must be the record's n."""
+    r = np.asarray(sorted(entry["requests"], key=lambda x: x[0]), dtype=float)
+    if "n" in entry and len(r) != entry["n"]:
+        raise ValueError(f"the record stores {len(r)} requests; it sent {entry['n']}")
+    return r
+
+
 def measured_requests(entry: dict, arrivals_s) -> tuple[np.ndarray, np.ndarray, str]:
     """(scheduled arrival s, client latency ms, source) for every request of one validation run.
 
@@ -135,7 +144,7 @@ def measured_requests(entry: dict, arrivals_s) -> tuple[np.ndarray, np.ndarray, 
     constant so its nearest-rank p95 equals the recorded client p95 (the return path is not in the batch records).
     """
     if entry.get("requests"):
-        r = np.asarray(entry["requests"], dtype=float)
+        r = _requests(entry)
         return r[:, 0], r[:, 1], "requests"
     b, sizes, first, off = _fifo(arrivals_s, entry["batches"])
     arr = np.asarray(arrivals_s, dtype=float)
@@ -171,7 +180,7 @@ def run_trace(entry: dict) -> tuple[list[float], float, str]:
     S.VALIDATION_S: a record without `duration_s` is a 120 s run, and its `n` must match the rebuilt trace."""
     dur = float(entry.get("duration_s", LEGACY_VALIDATION_S))
     if entry.get("requests"):
-        return sorted(float(r[0]) for r in entry["requests"]), dur, "requests"
+        return _requests(entry)[:, 0].tolist(), dur, "requests"
     arr = poisson_arrivals(entry["rate_rps"], dur, entry["seed"])
     if "n" in entry and len(arr) != entry["n"]:
         raise ValueError(f"a {dur:g} s trace at {entry['rate_rps']:.3f} req/s, seed {entry['seed']} has {len(arr)} "
@@ -441,15 +450,51 @@ def equivalence_over_runs(ratios: list[dict], alpha: float = TOST_ALPHA) -> dict
             "interval": ci, "oc": {f"{r:.2f}": p_pass(math.log(r)) for r in OC_RATIOS}}
 
 
-def gpu_verdicts(doc: dict) -> dict[str, bool | None]:
-    """Family verdict per GPU with validation runs, over the runs that carry a paired result (`paired`, written by
-    apply_b18): True pass, False fail, None not testable (k < 3, or no such runs). None never aborts."""
+def condition_verdicts(doc: dict) -> dict[str, dict]:
+    """equivalence_over_runs per condition (GPU, load, the host's region), over the runs that carry a paired result
+    (`paired`, written by apply_b18). One value per host: entries of the same container (where.fixed.container_ids)
+    in a condition are averaged, since a reused container is not a fresh host; a host whose every entry is excluded
+    counts as excluded. Key: "<GPU> load=<load> region=<region>"."""
+    groups: dict = {}
+    for gpu, g in doc.get("gpus", {}).items():
+        for i, e in enumerate(g.get("validation", [])):
+            if not e.get("paired"):
+                continue
+            fixed = (e.get("where") or {}).get("fixed") or {}
+            region = ",".join(fixed.get("regions") or []) or e.get("pinned_region")
+            host = ",".join(fixed.get("container_ids") or []) or f"entry {i}"
+            groups.setdefault((gpu, e.get("load"), region), {}).setdefault(host, []).append(e["paired"])
+    out = {}
+    for (gpu, load, region), hosts in groups.items():
+        per_host = []
+        for rs in hosts.values():
+            use = [r["log_ratio"] for r in rs if not r.get("excluded")]
+            per_host.append({"log_ratio": float(np.mean(use)), "excluded": False} if use else
+                            {"excluded": True, "reason": rs[0].get("reason")})
+        out[f"{gpu} load={load} region={region}"] = {"gpu": gpu, "load": load, "region": region, "hosts": list(hosts),
+                                                       **equivalence_over_runs(per_host)}
+    return out
+
+
+def gpu_verdicts(doc: dict, conditions: dict | None = None) -> dict[str, bool | None]:
+    """Family verdict per GPU with validation runs: False if any condition fails, True only if every condition
+    passes, otherwise None (not testable, or no paired runs). None never aborts."""
+    cv = condition_verdicts(doc) if conditions is None else conditions
     out = {}
     for gpu, g in doc.get("gpus", {}).items():
         if g.get("validation"):
-            v = equivalence_over_runs([e["paired"] for e in g["validation"] if e.get("paired")])["verdict"]
-            out[gpu] = {"pass": True, "fail": False}.get(v)
+            vs = [c["verdict"] for c in cv.values() if c["gpu"] == gpu]
+            out[gpu] = False if "fail" in vs else (True if vs and all(v == "pass" for v in vs) else None)
     return out
+
+
+def next_run(prior_entries: list[dict]) -> tuple[int, int]:
+    """(run_index, arrival seed) for the next validation run of one GPU: one past the highest stored run_index (entries
+    from before run_index was recorded, all seed 7, do not count), seed derive_seed("validate", "run", run_index)."""
+    from capacitybench.schema import derive_seed
+
+    idx = max([e["run_index"] for e in prior_entries if e.get("run_index") is not None] + [-1]) + 1
+    return idx, derive_seed("validate", "run", idx)
 
 
 def apply_b18(entry: dict) -> dict:

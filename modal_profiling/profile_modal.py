@@ -993,12 +993,19 @@ def o3(budget_usd: float, noop_calls: int = specs.NOOP_CALLS, out_dir: str = "da
 
 @app.local_entrypoint()
 def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = "data/v2/profiles_measured.json",
-             seed: int = 7):
+             seed: int = -1):
     """Tier 1: one fixed container at 50% and 80% load. The load generator runs in a Modal CPU function; the
-    driver builds `profiles` from the measured records first."""
+    driver builds `profiles` from the measured records first. seed -1: a fresh arrival seed per run (V.next_run, from
+    the run_index stored in this GPU's earlier entries); runs before run_index was stored all used seed 7."""
     import json
 
+    import validate as V
+
     plan, runner = _plan()
+    mpath = runner.measurement_path(MODEL_KEY, out_dir)
+    prior = (json.load(open(mpath)).get("gpus", {}).get(GPU, {}).get("validation", [])) if os.path.exists(mpath) else []
+    run_index, derived = V.next_run(prior)
+    seed = derived if seed < 0 else seed
     guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.environ.get("CB_LEDGER") or os.path.join(out_dir, "spend_ledger.json")))
     mult = specs.region_mult(OH_REGION)  # the Fixed, O1Noop and driver functions are all pinned together
     try:
@@ -1044,9 +1051,8 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
         runner.check_model_record(d["model"], MODEL_KEY)
         recs = [{**r, "client": d["client"], "overheads": d["overheads"], "where": d["where"],
                  "host": d["host"], "region_mismatch": d["where"]["region_mismatch"], "regions": d["region"],
-                 "pinned_region": OH_REGION or None}
+                 "pinned_region": OH_REGION or None, "run_index": run_index}
                 for r in d["results"]]
-        import validate as V
 
         for rec in recs:  # B1.8 (R13): the old point check stays as `ok_point`; `ok` is None (decided over k runs)
             try:

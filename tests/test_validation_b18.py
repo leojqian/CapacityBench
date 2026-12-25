@@ -57,8 +57,10 @@ def test_pit_pooling_uniform_pass():
     assert not bad["ok"] and bad["p"] < 0.05
 
 
-def _entry(rate=3.0, seed=7, gap=150.0, cal=None, o1=120.0, with_requests=False):
-    """A validation record produced by the lane's own simulator, with container-clock batches (offset 500 s)."""
+def _entry(rate=3.0, seed=7, gap=150.0, cal=None, o1=120.0, with_requests=False, jitter_sd=0.0):
+    """A validation record produced by the lane's own simulator, with container-clock batches (offset 500 s).
+    jitter_sd > 0 adds a normal per-batch handler jitter (ms) to the batch records and the latencies alike."""
+    jrng = np.random.default_rng(11)
     cal = cal or {"1": 100.0, "2": 180.0, "4": 340.0, "8": 650.0, "16": 1270.0}
     arr = V.poisson_arrivals(rate, S.VALIDATION_S, seed)
     table = V.host_table(cal, gap)
@@ -67,9 +69,10 @@ def _entry(rate=3.0, seed=7, gap=150.0, cal=None, o1=120.0, with_requests=False)
         t_full = arr[i + S.VALIDATION_BATCH - 1] if i + S.VALIDATION_BATCH - 1 < n else float("inf")
         start = max(free, min(t_full, arr[i] + S.VALIDATION_WAIT_MS / 1000))
         j = max(i + 1, min(int(np.searchsorted(arr, start, side="right")), i + S.VALIDATION_BATCH))
-        h = V.interp({int(k): v for k, v in cal.items()}, j - i) / 1000
+        jit = float(jrng.normal(0, jitter_sd)) / 1000 if jitter_sd else 0.0
+        h = V.interp({int(k): v for k, v in cal.items()}, j - i) / 1000 + jit
         batches.append([500 + start, 500 + start + h, j - i])
-        end = start + V.interp(table, j - i) / 1000
+        end = start + V.interp(table, j - i) / 1000 + jit
         lat += [(end - arr[k]) * 1000 for k in range(i, j)]
         free, i = end, j
     e = {"load": 0.5, "rate_rps": rate, "n": n, "seed": seed, "measured_p95_ms": V.p95(lat), "ok": True,
@@ -315,6 +318,9 @@ def test_paired_ratio_exact_sim_near_zero():
     assert lo <= r["log_ratio"] <= hi
     assert V.paired_log_ratio(_entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0, with_requests=True),
                               n_sim=5, n_boot=50)["trace"] == "requests"
+    # with per-batch jitter in the run, the replications resample it: still near zero, and the SE is no longer trivial
+    j = V.paired_log_ratio(_entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0, jitter_sd=4.0), n_sim=50, n_boot=200)
+    assert j["jitter_n"] > 100 and abs(j["log_ratio"]) < 0.05 and j["se"] > 0
 
 
 def test_paired_ratio_uses_the_stability_seeds_for_jitter(monkeypatch):
@@ -364,6 +370,16 @@ def test_paired_flags_an_infeasible_fifo_reconstruction():
     assert r["excluded"] and "FIFO" in r["reason"] and r["fifo_slack_ms"] < -V.FIFO_TOL_MS
     eq = V.equivalence_over_runs([r] + [{"log_ratio": x, "excluded": False} for x in (0.0, 0.01, -0.01)])
     assert eq["k"] == 3 and eq["n_excluded"] == 1 and "FIFO" in eq["excluded_reasons"][0]
+
+
+def test_requests_are_sorted_once_and_counted():
+    e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0, with_requests=True)
+    shuffled = {**e, "requests": list(reversed(e["requests"]))}
+    arr, _, src = V.run_trace(shuffled)
+    t, lat, _ = V.measured_requests(shuffled, arr)
+    assert src == "requests" and list(t) == arr and list(lat) == [x for _, x in e["requests"]]
+    with pytest.raises(ValueError, match="requests"):
+        V.run_trace({**e, "requests": e["requests"][:-1]})  # the record sent n
 
 
 def test_old_entry_ignores_validation_s(monkeypatch):
@@ -467,3 +483,65 @@ def test_b18_report_reads_ok_point():
     e = {**_entry(), "pinned_region": "us-west", "ok": None, "ok_point": False}
     rep = V.b18_report({"gpus": {"T4": {"validation": [e]}}})
     assert rep["conditions"][0]["ok_point"] is False and rep["old_point_rule"]["failed_gpus"] == ["T4"]
+
+
+def _cond_doc(spec):
+    """spec: {gpu: [(container id, load, log ratio), ...]}; one entry per (host, load), region us-west."""
+    return {"model": S.PRIMARY_MODEL, "gpus": {g: {"validation": [
+        {"load": load, "ok": None, "pinned_region": "us-west",
+         "where": {"fixed": {"container_ids": [cid], "regions": ["us-west"]}},
+         "paired": {"log_ratio": x, "excluded": False}} for cid, load, x in rows]} for g, rows in spec.items()}}
+
+
+def test_conditions_group_by_load_and_host():
+    two_runs = _cond_doc({"T4": [(c, load, 0.0) for c in ("h1", "h2") for load in (0.5, 0.8)]})
+    cv = V.condition_verdicts(two_runs)
+    assert sorted(cv) == ["T4 load=0.5 region=us-west", "T4 load=0.8 region=us-west"]
+    assert all(c["verdict"] == "not_testable" and c["k"] == 2 for c in cv.values())  # 2 runs x 2 loads: not k = 4
+    assert V.gpu_verdicts(two_runs) == {"T4": None}
+    hosts = [(f"h{i}", 0.002 * (i - 4.5)) for i in range(10)]  # 10 hosts, -15% at load 0.5 and +15% at load 0.8
+    opposite = _cond_doc({"T4": [(c, load, (-0.15 if load == 0.5 else 0.15) + d) for c, d in hosts for load in (0.5, 0.8)]})
+    assert V.equivalence_over_runs([{"log_ratio": e["paired"]["log_ratio"]} for e in
+                                    opposite["gpus"]["T4"]["validation"]])["verdict"] == "pass"  # pooled k = 20 would pass
+    assert {c["verdict"] for c in V.condition_verdicts(opposite).values()} == {"fail"}
+    assert V.gpu_verdicts(opposite) == {"T4": False}
+    reused = _cond_doc({"T4": [("h1", 0.5, 0.0), ("h1", 0.5, 0.04), ("h2", 0.5, 0.01), ("h3", 0.5, -0.01)]})
+    c = V.condition_verdicts(reused)["T4 load=0.5 region=us-west"]
+    assert c["k"] == 3 and c["hosts"] == ["h1", "h2", "h3"] and c["mean_log_ratio"] == pytest.approx((0.02 + 0.01 - 0.01) / 3)  # h1 averaged to 0.02
+    mixed = _cond_doc({"T4": [(c, 0.5, 0.0) for c in ("h1", "h2", "h3")] + [(c, 0.8, 0.0) for c in ("h1", "h2")]})
+    assert V.gpu_verdicts(mixed) == {"T4": None}  # one condition passes, one is not testable
+
+
+def test_latest_run_analysis_error_or_exclusion_stops_the_plan(tmp_path, capsys):
+    item = P.Item("validate", "T4", S.PRIMARY_MODEL)
+    path = tmp_path / f"{S.PRIMARY_MODEL}.json"
+    doc = _cond_doc({"T4": [(c, load, 0.0) for c in ("h1", "h2") for load in S.VALIDATION_LOADS]})
+    path.write_text(json.dumps(doc))
+    runner.post_checks(item, tmp_path)
+    out = capsys.readouterr().out
+    assert "T4 load=0.5 region=us-west" in out and "not_testable" in out and "excluded_reasons" in out
+    err = json.loads(json.dumps(doc))
+    err["gpus"]["T4"]["validation"][-1] = {"load": 0.8, "ok": None, "b18_error": "ValueError('boom')"}
+    path.write_text(json.dumps(err))
+    with pytest.raises(runner.A.AbortRule, match="B1.8 analysis failed"):
+        runner.post_checks(item, tmp_path)
+    exc = json.loads(json.dumps(doc))
+    exc["gpus"]["T4"]["validation"][-1]["paired"] = {"excluded": True, "reason": "FIFO reconstruction infeasible by 9 ms"}
+    path.write_text(json.dumps(exc))
+    with pytest.raises(runner.A.AbortRule, match="FIFO"):
+        runner.post_checks(item, tmp_path)
+    old = json.loads(json.dumps(doc))
+    old["gpus"]["T4"]["validation"][0]["b18_error"] = "old"  # an earlier run's error is evidence, not the latest run
+    path.write_text(json.dumps(old))
+    runner.post_checks(item, tmp_path)
+
+
+def test_validation_run_seed_varies_per_run():
+    assert V.next_run([]) == (0, derive_seed("validate", "run", 0))
+    legacy = [{"seed": 7, "load": 0.5}, {"seed": 7, "load": 0.8}]
+    assert V.next_run(legacy) == (0, derive_seed("validate", "run", 0))  # old entries keep seed 7 and no run_index
+    assert V.next_run(legacy + [{"run_index": 0}, {"run_index": 0}])[0] == 1
+    assert V.next_run([{"run_index": 3}]) == (4, derive_seed("validate", "run", 4))
+    val = SRC[SRC.index("def validate("):SRC.index("def gap(")]
+    assert "V.next_run(" in val and '"run_index"' in val and "seed: int = -1" in val
+

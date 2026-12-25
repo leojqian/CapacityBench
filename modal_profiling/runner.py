@@ -211,10 +211,14 @@ def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
         A.check_overhead(oh["o1_median_ms"], oh.get("o1_iqr_ms", 0.0), pinned=bool(item.pin))
     if item.kind == "sweep":
         A.check_spread([c for c in g.get("containers", []) if not c.get("aborted")], item.gpu)
-    if item.kind == "validate":  # the family verdict over k runs per GPU; None (not testable) never aborts
+    if item.kind == "validate":  # the family verdict per condition and GPU; None (not testable) never aborts
         from modal_profiling import validate as V
 
-        A.check_validation([gpu for gpu, v in V.gpu_verdicts(doc).items() if v is False])
+        A.check_validation_analysis(item.gpu, g.get("validation", [])[-len(S.VALIDATION_LOADS):])  # the latest run
+        cv = V.condition_verdicts(doc)
+        print(json.dumps({k: {f: c[f] for f in ("k", "verdict", "mean_log_ratio", "interval", "excluded_reasons")}
+                          for k, c in cv.items()}, indent=1))
+        A.check_validation([gpu for gpu, v in V.gpu_verdicts(doc, cv).items() if v is False])
 
 
 def item_wall_limit_s(it: P.Item, budget: float) -> float:
