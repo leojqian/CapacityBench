@@ -122,9 +122,10 @@ def plan(within_se_120s: dict, between_sd: dict, rates: dict, prices: dict, *, t
     within_se_120s: {gpu: {load: {"se", "window_s", "source"}}}, the paired within-run SE of the existing runs (window_s
     scored seconds). between_sd: {gpu: {"sd", "source", ...}}. rates: {gpu: {load: arrival rps}} (scored requests per
     run are reported). prices: {gpu: USD per container-second}. An infeasible GPU reports its best grid point (the
-    total counts that point) and, separately, `extrapolated`: the cheapest k beyond the grid that meets the target."""
+    total counts that point) and, separately, `extrapolated`: the cheapest k beyond the grid that meets the target.
+    total_with_extrapolation_usd counts the extrapolated point instead (None if an infeasible GPU has none)."""
     gpus = tuple(gpus or within_se_120s)
-    out, total, powers = {}, 0.0, []
+    out, total, total_ext, powers = {}, 0.0, 0.0, []
     for g in gpus:
         b, w = between_sd[g]["sd"], within_se_120s[g]
         cells = [_cell(w, b, L, k, prices[g]) for L in l_grid for k in K_GRID]
@@ -142,9 +143,12 @@ def plan(within_se_120s: dict, between_sd: dict, rates: dict, prices: dict, *, t
                   "container_hours": k * container_seconds(L) / 3600}
         if not ok:
             out[g]["extrapolated"] = extrapolate_k(w, b, prices[g], target, l_grid)
+        ex = best if ok else out[g]["extrapolated"]
+        total_ext = None if total_ext is None or ex is None else total_ext + ex["cost_usd"]
         total += best["cost_usd"]
         powers += list(best["power"].values())
     return {"target_power": target, "n_conditions": len(powers), "gpus": out, "total_usd": total,
+            "total_with_extrapolation_usd": total_ext,
             "infeasible": any(v["infeasible"] for v in out.values()),
             "family_power_if_independent": float(np.prod(powers))}
 
@@ -266,7 +270,9 @@ def build(measured: str = "data/measured/bge-reranker-v2-m3.json",
         variants[name] = {
             "description": desc, "l_grid": list(lg),
             "between_sd": {g: b[g] for g in S.DEFAULT_GPUS}, "within_se": w,
-            "summary": {f: {"total_usd": v["total_usd"], "infeasible": v["infeasible"],
+            "summary": {f: {"total_usd": v["total_usd"],
+                            "total_with_extrapolation_usd": v["total_with_extrapolation_usd"],
+                            "infeasible": v["infeasible"],
                             "L_min": {g: c["L_min"] for g, c in v["gpus"].items()},
                             "k": {g: c["k"] for g, c in v["gpus"].items()}} for f, v in fams.items()},
             "families": fams}
@@ -316,6 +322,7 @@ def _variants(doc: dict, weights: dict, within: dict, between: dict):
            for g, v in between.items()}
     yield ("sd_ucl80", "between-host SD at its 80% one-sided chi-square upper confidence limit, "
            "sd * sqrt((n - 1) / chi2_{0.20, n - 1}), n = containers used", within, ucl, L_GRID)
+    yield "L10_sd_ucl80", "sd_ucl80 with L fixed at 10 measured minutes (the registered L)", within, ucl, (10,)
 
 
 def dumps(res: dict) -> str:

@@ -159,3 +159,41 @@ def test_build_regenerates_committed_json():
 
     committed = (Path(vp.ROOT) / "data" / "v2" / "validation_power.json").read_text()
     assert vp.dumps(vp.build()) == committed
+
+
+def test_total_with_extrapolation_uses_extrapolated_k_where_infeasible():
+    gpus = ("T4", "L4")
+    between = {"T4": {"sd": 0.5, "source": "own"}, "L4": {"sd": 0.04, "source": "own"}}
+    out = vp.plan(_within(0.05, gpus), between, _rates(gpus), _prices(gpus), target=0.95)
+    t4, l4 = out["gpus"]["T4"], out["gpus"]["L4"]
+    assert t4["infeasible"] and not l4["infeasible"]
+    assert out["total_usd"] == pytest.approx(t4["cost_usd"] + l4["cost_usd"])  # the grid total is unchanged
+    assert out["total_with_extrapolation_usd"] == pytest.approx(t4["extrapolated"]["cost_usd"] + l4["cost_usd"])
+    ok = vp.plan(_within(0.03), _between(0.04), _rates(), _prices())
+    assert ok["total_with_extrapolation_usd"] == ok["total_usd"]
+
+
+def test_committed_summary_carries_total_with_extrapolation():
+    import json
+    from pathlib import Path
+
+    doc = json.loads((Path(vp.ROOT) / "data" / "v2" / "validation_power.json").read_text())
+    for var in doc["variants"].values():
+        for name, fam in var["families"].items():
+            assert var["summary"][name]["total_with_extrapolation_usd"] == fam["total_with_extrapolation_usd"]
+    m10 = doc["variants"]["sd_ucl80"]["families"]["m10"]
+    t4 = m10["gpus"]["T4"]
+    assert m10["total_with_extrapolation_usd"] == pytest.approx(
+        m10["total_usd"] - t4["cost_usd"] + t4["extrapolated"]["cost_usd"])
+
+
+def test_committed_l10_ucl_variant_fixes_l_at_10():
+    import json
+    from pathlib import Path
+
+    doc = json.loads((Path(vp.ROOT) / "data" / "v2" / "validation_power.json").read_text())
+    var, ucl = doc["variants"]["L10_sd_ucl80"], doc["variants"]["sd_ucl80"]
+    assert var["l_grid"] == [10] and var["between_sd"] == ucl["between_sd"]
+    for fam in var["families"].values():
+        for g in fam["gpus"].values():
+            assert g["L_min"] == 10 and (g.get("extrapolated") is None or g["extrapolated"]["L_min"] == 10)
