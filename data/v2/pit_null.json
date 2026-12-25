@@ -2,7 +2,7 @@
  "description": "Synthetic null and power study of the B1.8a pooled PIT check (prerequisites Task 5; analysis/pit_null.py). Regenerates byte for byte at the same seed.",
  "method": {
   "pit": "randomised PIT u = (r + V) / (M + 1), r = #{simulated p95 < measured p95} over M = 200 draws, V ~ U(0, 1) from SeedSequence(derive_seed(base, 'stability', 0), spawn_key=(2,))",
-  "calibration": "cross-fit: calibrate on the other load phase of the same container (in-run handler medians over the start-up timings, in-run gap, non-blocking remainder, jitter residuals), score this one; a missing other phase excludes the container ('incomplete_trace')",
+  "calibration": "cross-fit: calibrate on the other load phase of the same container (in-run handler medians over its start-up timings rescaled by its own median in-run / start-up ratio over the sizes both have, 1.0 and a flag when none; in-run gap, non-blocking remainder, jitter residuals), score this one; a missing other phase excludes the container ('incomplete_trace')",
   "jitter": "moving-block bootstrap of the calibrating phase's residuals; block length = the first lag at which the residual ACF falls below 2 / sqrt(n), capped at 50",
   "seeds": "PIT draw i of a run: derive_seed(pit_seed_base, 'stability', i); arrivals from that seed, jitter from SeedSequence(it, spawn_key=(1,))",
   "statistic": "Anderson-Darling on the 2k pooled values (one per container and load, never averaged), primary; KS secondary; fallback pooling: load 0.5 only (k values), reported",
@@ -47,15 +47,15 @@
   "n_draws": 200,
   "seed": 20261225,
   "n_studies": {
-   "null_per_rho": 1000,
+   "null_per_s_d": 1000,
    "power_per_scenario": 500
   },
-  "rho_values": [
+  "s_d_values": [
    0.0,
-   -0.0358836387056321,
-   0.8
+   0.013158674123337006,
+   0.026317348246674012
   ],
-  "power_rho": -0.0358836387056321,
+  "power_s_d": 0.013158674123337006,
   "gpu_params": {
    "T4": {
     "cal_ms": {
@@ -118,21 +118,143 @@
     "between_sd": 0.01342958271483346
    }
   },
-  "rho_hat": {
-   "rho_hat": -0.0358836387056321,
-   "rho_method": "Pearson correlation of a container's two in-run jitter residual series (validate._inrun_jitter, after the 60 s warm-up), aligned by back-to-back batch order and cut to the shorter; the two stored us-west containers (T4, L4; 120 s runs, seed 7) pooled by Fisher z with weights n - 3",
-   "rho_per_container": [
+  "s_d_hat": {
+   "s_d_hat": 0.013158674123337006,
+   "s_d_n_containers": 2,
+   "s_d_method": "per stored us-west container, d = the mean over the batch sizes both load phases ran in-run (validate.inrun_handler_table, at least 5 back-to-back batches after the 60 s warm-up) of log(in-run median at 0.8 / at 0.5); s_d-hat = sqrt(mean d^2) over the containers",
+   "s_d_per_container": [
     {
      "gpu": "T4",
-     "n": 53,
-     "r": 0.01783252369646789
+     "sizes": [
+      1,
+      2,
+      3
+     ],
+     "log_ratio_08_over_05": [
+      0.008175445014880012,
+      0.012757337693364573,
+      0.016107113066645022
+     ],
+     "d": 0.012346631924963202
     },
     {
      "gpu": "L4",
-     "n": 69,
-     "r": -0.07645672001113975
+     "sizes": [
+      1,
+      2,
+      3
+     ],
+     "log_ratio_08_over_05": [
+      0.014184634991466227,
+      0.006896579059126173,
+      0.020689096042828443
+     ],
+     "d": 0.013923436697806948
     }
    ]
+  },
+  "startup": {
+   "startup_ratios": [
+    {
+     "gpu": "T4",
+     "load": 0.5,
+     "startup_over_inrun": 1.043056606144889,
+     "sizes": [
+      1,
+      2
+     ]
+    },
+    {
+     "gpu": "T4",
+     "load": 0.8,
+     "startup_over_inrun": 1.0162840099982566,
+     "sizes": [
+      1,
+      2,
+      4
+     ]
+    },
+    {
+     "gpu": "L4",
+     "load": 0.5,
+     "startup_over_inrun": 1.1482757670600376,
+     "sizes": [
+      1,
+      2
+     ]
+    },
+    {
+     "gpu": "L4",
+     "load": 0.8,
+     "startup_over_inrun": 1.099025320733107,
+     "sizes": [
+      1,
+      2,
+      4
+     ]
+    }
+   ],
+   "startup_method": "per stored us-west run: start-up timing / in-run median, the median over the batch sizes in both (1 / validate.startup_scale)",
+   "residual_bias": {
+    "per_size": [
+     {
+      "gpu": "T4",
+      "calibration_load": 0.5,
+      "scored_load": 0.8,
+      "batch": 4,
+      "log_bias_rescaled": -0.05411230035335185,
+      "log_bias_unscaled": -0.01195685337702899
+     },
+     {
+      "gpu": "T4",
+      "calibration_load": 0.5,
+      "scored_load": 0.8,
+      "batch": 6,
+      "log_bias_rescaled": -0.08169131637606196,
+      "log_bias_unscaled": -0.03953586939973906
+     },
+     {
+      "gpu": "L4",
+      "calibration_load": 0.5,
+      "scored_load": 0.8,
+      "batch": 4,
+      "log_bias_rescaled": -0.07246578779201848,
+      "log_bias_unscaled": 0.06579569646739444
+     },
+     {
+      "gpu": "L4",
+      "calibration_load": 0.5,
+      "scored_load": 0.8,
+      "batch": 5,
+      "log_bias_rescaled": -0.07845740188633285,
+      "log_bias_unscaled": 0.05980408237308021
+     },
+     {
+      "gpu": "L4",
+      "calibration_load": 0.5,
+      "scored_load": 0.8,
+      "batch": 6,
+      "log_bias_rescaled": -0.07878281975895789,
+      "log_bias_unscaled": 0.05947866450045498
+     },
+     {
+      "gpu": "L4",
+      "calibration_load": 0.5,
+      "scored_load": 0.8,
+      "batch": 9,
+      "log_bias_rescaled": -0.07592076623493567,
+      "log_bias_unscaled": 0.06234071802447715
+     }
+    ],
+    "rescaled_range": [
+     -0.08169131637606196,
+     -0.05411230035335185
+    ],
+    "unscaled_range": [
+     -0.03953586939973906,
+     0.06579569646739444
+    ]
+   }
   },
   "jitter": {
    "jitter_sd_ms": 6.195561720857452,
@@ -171,9 +293,9 @@
   }
  },
  "null": {
-  "rho=0": {
+  "s_d=0": {
    "scenario": "null",
-   "rho": 0.0,
+   "s_d": 0.0,
    "seed": 20261225,
    "n_studies": 1000,
    "k": {
@@ -187,43 +309,45 @@
    "duration_s": 660.0,
    "warmup_s": 60.0,
    "n_draws": 200,
-   "fail_rate_ks_textbook": 0.053,
-   "fail_rate_ad_textbook": 0.05,
-   "ad_q95": 2.484747805882023,
+   "fail_rate_ks_textbook": 0.055,
+   "fail_rate_ad_textbook": 0.056,
+   "ad_q95": 2.583251536952332,
    "ad_quantiles": {
-    "0.5": 0.7752176957265391,
-    "0.9": 1.8570583475414821,
-    "0.95": 2.484747805882023,
-    "0.99": 3.9845480514492237
+    "0.5": 0.7701675275446433,
+    "0.9": 2.0441201468442216,
+    "0.95": 2.583251536952332,
+    "0.99": 3.8713531754901567
    },
-   "ad_mean": 1.0053031127907568,
+   "ad_mean": 1.0210225184077364,
+   "ks_d_q95": 0.1673405848350764,
    "mc_se_at_5pct": 0.006892024376045111,
    "fallback": {
     "load": 0.5,
     "n_values": 32,
-    "fail_rate_ks_textbook": 0.053,
-    "fail_rate_ad_textbook": 0.053,
-    "ad_q95": 2.544639642720142
+    "fail_rate_ks_textbook": 0.045,
+    "fail_rate_ad_textbook": 0.054,
+    "ad_q95": 2.5486405099522074
    },
    "u_histogram_10": [
-    6510,
-    6379,
-    6225,
-    6327,
-    6339,
-    6358,
-    6549,
-    6359,
-    6497,
-    6457
+    6451,
+    6363,
+    6400,
+    6251,
+    6250,
+    6463,
+    6426,
+    6295,
+    6446,
+    6655
    ],
-   "u_mean": 0.5013745816880433,
-   "u_sd": 0.2896619902945508,
-   "pair_corr_u": 0.0023759862309394968
+   "u_mean": 0.5020812048223716,
+   "u_sd": 0.29013503066585333,
+   "pair_corr_u": -0.00791581251035885,
+   "startup_scale_flags": 0
   },
-  "rho=-0.0358836": {
+  "s_d=0.0131587": {
    "scenario": "null",
-   "rho": -0.0358836387056321,
+   "s_d": 0.013158674123337006,
    "seed": 20261225,
    "n_studies": 1000,
    "k": {
@@ -237,43 +361,45 @@
    "duration_s": 660.0,
    "warmup_s": 60.0,
    "n_draws": 200,
-   "fail_rate_ks_textbook": 0.052,
-   "fail_rate_ad_textbook": 0.047,
-   "ad_q95": 2.423877755348542,
+   "fail_rate_ks_textbook": 0.078,
+   "fail_rate_ad_textbook": 0.205,
+   "ad_q95": 3.708740044906989,
    "ad_quantiles": {
-    "0.5": 0.7596152683213404,
-    "0.9": 1.8957697444226653,
-    "0.95": 2.423877755348542,
-    "0.99": 3.5016799765749056
+    "0.5": 1.3986569678626495,
+    "0.9": 3.1965880392277484,
+    "0.95": 3.708740044906989,
+    "0.99": 5.344403020178376
    },
-   "ad_mean": 0.9897394118081553,
+   "ad_mean": 1.6870165374953412,
+   "ks_d_q95": 0.17800041703045372,
    "mc_se_at_5pct": 0.006892024376045111,
    "fallback": {
     "load": 0.5,
     "n_values": 32,
-    "fail_rate_ks_textbook": 0.046,
-    "fail_rate_ad_textbook": 0.044,
-    "ad_q95": 2.38000186015109
+    "fail_rate_ks_textbook": 0.076,
+    "fail_rate_ad_textbook": 0.139,
+    "ad_q95": 3.3796588531867258
    },
    "u_histogram_10": [
-    6424,
-    6333,
-    6449,
-    6307,
-    6462,
-    6404,
-    6475,
-    6397,
-    6331,
-    6418
+    9196,
+    6200,
+    5649,
+    5438,
+    5414,
+    5399,
+    5523,
+    5817,
+    6332,
+    9032
    ],
-   "u_mean": 0.5001620166297382,
-   "u_sd": 0.2885807712710979,
-   "pair_corr_u": -0.005122963454527793
+   "u_mean": 0.5003013998315623,
+   "u_sd": 0.31640683194409774,
+   "pair_corr_u": -0.268913051332213,
+   "startup_scale_flags": 0
   },
-  "rho=0.8": {
+  "s_d=0.0263173": {
    "scenario": "null",
-   "rho": 0.8,
+   "s_d": 0.026317348246674012,
    "seed": 20261225,
    "n_studies": 1000,
    "k": {
@@ -287,45 +413,47 @@
    "duration_s": 660.0,
    "warmup_s": 60.0,
    "n_draws": 200,
-   "fail_rate_ks_textbook": 0.057,
-   "fail_rate_ad_textbook": 0.06,
-   "ad_q95": 2.6986566415319544,
+   "fail_rate_ks_textbook": 0.456,
+   "fail_rate_ad_textbook": 0.922,
+   "ad_q95": 10.958789524537735,
    "ad_quantiles": {
-    "0.5": 0.8115352843696542,
-    "0.9": 2.0947204390878937,
-    "0.95": 2.6986566415319544,
-    "0.99": 3.6913034335008206
+    "0.5": 5.503587732275804,
+    "0.9": 9.365637498543094,
+    "0.95": 10.958789524537735,
+    "0.99": 13.902539749904719
    },
-   "ad_mean": 1.0375150310018704,
+   "ad_mean": 5.904582659631021,
+   "ks_d_q95": 0.22354392209489027,
    "mc_se_at_5pct": 0.006892024376045111,
    "fallback": {
     "load": 0.5,
     "n_values": 32,
-    "fail_rate_ks_textbook": 0.058,
-    "fail_rate_ad_textbook": 0.049,
-    "ad_q95": 2.4607405224180354
+    "fail_rate_ks_textbook": 0.241,
+    "fail_rate_ad_textbook": 0.598,
+    "ad_q95": 6.976942529975261
    },
    "u_histogram_10": [
-    6486,
-    6461,
-    6337,
-    6274,
-    6371,
-    6285,
-    6393,
-    6398,
-    6478,
-    6517
+    13409,
+    5429,
+    4633,
+    4248,
+    4033,
+    4233,
+    4285,
+    4726,
+    5760,
+    13244
    ],
-   "u_mean": 0.5007752343037942,
-   "u_sd": 0.2903600543643707,
-   "pair_corr_u": 0.00045196361792755705
+   "u_mean": 0.5005786254205224,
+   "u_sd": 0.35528875859117126,
+   "pair_corr_u": -0.540411600665515,
+   "startup_scale_flags": 0
   }
  },
  "power": {
   "table+10": {
    "scenario": "table+10",
-   "rho": -0.0358836387056321,
+   "s_d": 0.013158674123337006,
    "seed": 20261225,
    "n_studies": 500,
    "k": {
@@ -341,42 +469,44 @@
    "n_draws": 200,
    "fail_rate_ks_textbook": 1.0,
    "fail_rate_ad_textbook": 1.0,
-   "ad_q95": 287.3042738198076,
+   "ad_q95": 281.5522594974452,
    "ad_quantiles": {
-    "0.5": 270.6970163335626,
-    "0.9": 284.4407019515004,
-    "0.95": 287.3042738198076,
-    "0.99": 293.7804435724755
+    "0.5": 259.361359913864,
+    "0.9": 276.9892801353626,
+    "0.95": 281.5522594974452,
+    "0.99": 288.4246651174212
    },
-   "ad_mean": 270.31374584110847,
+   "ad_mean": 260.1714335577794,
+   "ks_d_q95": 0.9571273495095793,
    "mc_se_at_5pct": 0.009746794344808964,
    "fallback": {
     "load": 0.5,
     "n_values": 32,
     "fail_rate_ks_textbook": 1.0,
     "fail_rate_ad_textbook": 1.0,
-    "ad_q95": 140.73774946276552
+    "ad_q95": 137.30281983618113
    },
    "u_histogram_10": [
-    31382,
-    310,
-    134,
-    69,
-    64,
-    26,
-    7,
-    4,
-    3,
-    1
+    31100,
+    448,
+    215,
+    105,
+    51,
+    42,
+    15,
+    14,
+    8,
+    2
    ],
-   "u_mean": 0.009891564130894502,
-   "u_sd": 0.040231015724070555,
-   "pair_corr_u": 0.03554280514677059,
+   "u_mean": 0.013046673387526294,
+   "u_sd": 0.04978441079312618,
+   "pair_corr_u": 0.01166181387704704,
+   "startup_scale_flags": 0,
    "power_registered": 1.0
   },
   "table-10": {
    "scenario": "table-10",
-   "rho": -0.0358836387056321,
+   "s_d": 0.013158674123337006,
    "seed": 20261225,
    "n_studies": 500,
    "k": {
@@ -392,42 +522,44 @@
    "n_draws": 200,
    "fail_rate_ks_textbook": 1.0,
    "fail_rate_ad_textbook": 1.0,
-   "ad_q95": 294.5191738799248,
+   "ad_q95": 286.72844680582403,
    "ad_quantiles": {
-    "0.5": 278.04837143756293,
-    "0.9": 290.7760219880995,
-    "0.95": 294.5191738799248,
-    "0.99": 301.6404872716424
+    "0.5": 268.8249184092173,
+    "0.9": 282.568779921206,
+    "0.95": 286.72844680582403,
+    "0.99": 295.7055387068126
    },
-   "ad_mean": 277.24889218040147,
+   "ad_mean": 269.3193395052868,
+   "ks_d_q95": 0.9659134633225218,
    "mc_se_at_5pct": 0.009746794344808964,
    "fallback": {
     "load": 0.5,
     "n_values": 32,
     "fail_rate_ks_textbook": 1.0,
     "fail_rate_ad_textbook": 1.0,
-    "ad_q95": 145.72670329248191
+    "ad_q95": 142.47758196252028
    },
    "u_histogram_10": [
     0,
-    0,
-    1,
     2,
     1,
-    4,
+    8,
     14,
-    48,
-    284,
-    31646
+    19,
+    37,
+    87,
+    290,
+    31542
    ],
-   "u_mean": 0.9932410860672001,
-   "u_sd": 0.02140433600129819,
-   "pair_corr_u": 0.07778777498132886,
+   "u_mean": 0.9913993949099288,
+   "u_sd": 0.03130246557830083,
+   "pair_corr_u": 0.006421381124385713,
+   "startup_scale_flags": 0,
    "power_registered": 1.0
   },
   "jitter*0.75": {
    "scenario": "jitter*0.75",
-   "rho": -0.0358836387056321,
+   "s_d": 0.013158674123337006,
    "seed": 20261225,
    "n_studies": 500,
    "k": {
@@ -441,44 +573,46 @@
    "duration_s": 660.0,
    "warmup_s": 60.0,
    "n_draws": 200,
-   "fail_rate_ks_textbook": 0.032,
-   "fail_rate_ad_textbook": 0.042,
-   "ad_q95": 2.29238678039016,
+   "fail_rate_ks_textbook": 0.07,
+   "fail_rate_ad_textbook": 0.182,
+   "ad_q95": 3.7137254731945006,
    "ad_quantiles": {
-    "0.5": 0.7685236909681379,
-    "0.9": 1.7925923778864217,
-    "0.95": 2.29238678039016,
-    "0.99": 3.9056052474354317
+    "0.5": 1.4254079568398055,
+    "0.9": 3.031798914402316,
+    "0.95": 3.7137254731945006,
+    "0.99": 4.897363372250609
    },
-   "ad_mean": 0.9793394258761265,
+   "ad_mean": 1.6921371979975175,
+   "ks_d_q95": 0.17233264789449765,
    "mc_se_at_5pct": 0.009746794344808964,
    "fallback": {
     "load": 0.5,
     "n_values": 32,
-    "fail_rate_ks_textbook": 0.048,
-    "fail_rate_ad_textbook": 0.042,
-    "ad_q95": 2.326972397421727
+    "fail_rate_ks_textbook": 0.078,
+    "fail_rate_ad_textbook": 0.132,
+    "ad_q95": 3.3887226069637535
    },
    "u_histogram_10": [
-    3090,
-    3271,
-    3190,
-    3165,
-    3148,
-    3183,
-    3158,
-    3253,
-    3243,
-    3299
+    4502,
+    3100,
+    2859,
+    2733,
+    2666,
+    2617,
+    2764,
+    2926,
+    3284,
+    4549
    ],
-   "u_mean": 0.5028723782043849,
-   "u_sd": 0.2890832732936179,
-   "pair_corr_u": 0.00032071745583608685,
-   "power_registered": 0.032
+   "u_mean": 0.5031837559854038,
+   "u_sd": 0.316772691523626,
+   "pair_corr_u": -0.2587096674195917,
+   "startup_scale_flags": 0,
+   "power_registered": 0.0
   },
   "jitter*1.25": {
    "scenario": "jitter*1.25",
-   "rho": -0.0358836387056321,
+   "s_d": 0.013158674123337006,
    "seed": 20261225,
    "n_studies": 500,
    "k": {
@@ -492,44 +626,46 @@
    "duration_s": 660.0,
    "warmup_s": 60.0,
    "n_draws": 200,
-   "fail_rate_ks_textbook": 0.05,
-   "fail_rate_ad_textbook": 0.058,
-   "ad_q95": 2.5830459261673013,
+   "fail_rate_ks_textbook": 0.086,
+   "fail_rate_ad_textbook": 0.202,
+   "ad_q95": 3.620931021848932,
    "ad_quantiles": {
-    "0.5": 0.7688131464830548,
-    "0.9": 1.9659611835804753,
-    "0.95": 2.5830459261673013,
-    "0.99": 3.7195256850187945
+    "0.5": 1.4682294470200077,
+    "0.9": 3.19595797976109,
+    "0.95": 3.620931021848932,
+    "0.99": 4.858151579270242
    },
-   "ad_mean": 1.001785507596231,
+   "ad_mean": 1.702925737706751,
+   "ks_d_q95": 0.17747412581094235,
    "mc_se_at_5pct": 0.009746794344808964,
    "fallback": {
     "load": 0.5,
     "n_values": 32,
-    "fail_rate_ks_textbook": 0.054,
-    "fail_rate_ad_textbook": 0.048,
-    "ad_q95": 2.4268210034197466
+    "fail_rate_ks_textbook": 0.084,
+    "fail_rate_ad_textbook": 0.118,
+    "ad_q95": 3.329106409214468
    },
    "u_histogram_10": [
-    3377,
-    3321,
-    3175,
-    3238,
-    3291,
-    3045,
-    3069,
-    3132,
-    3078,
-    3274
+    4755,
+    3050,
+    2921,
+    2697,
+    2644,
+    2754,
+    2875,
+    2938,
+    3044,
+    4322
    ],
-   "u_mean": 0.49440914740254566,
-   "u_sd": 0.2907551895495019,
-   "pair_corr_u": -0.002126869822906208,
-   "power_registered": 0.04
+   "u_mean": 0.4943689859010524,
+   "u_sd": 0.315663530428583,
+   "pair_corr_u": -0.2630425213227133,
+   "startup_scale_flags": 0,
+   "power_registered": 0.0
   },
   "gap+20": {
    "scenario": "gap+20",
-   "rho": -0.0358836387056321,
+   "s_d": 0.013158674123337006,
    "seed": 20261225,
    "n_studies": 500,
    "k": {
@@ -545,42 +681,44 @@
    "n_draws": 200,
    "fail_rate_ks_textbook": 1.0,
    "fail_rate_ad_textbook": 1.0,
-   "ad_q95": 169.43517507214307,
+   "ad_q95": 181.23031152102055,
    "ad_quantiles": {
-    "0.5": 143.46188602041798,
-    "0.9": 162.6784406665541,
-    "0.95": 169.43517507214307,
-    "0.99": 178.41294476330063
+    "0.5": 155.57082260751324,
+    "0.9": 176.69064874415628,
+    "0.95": 181.23031152102055,
+    "0.99": 190.92280438226027
    },
-   "ad_mean": 143.76858301091696,
+   "ad_mean": 155.1817560880197,
+   "ks_d_q95": 0.7867861714723251,
    "mc_se_at_5pct": 0.009746794344808964,
    "fallback": {
     "load": 0.5,
     "n_values": 32,
     "fail_rate_ks_textbook": 1.0,
     "fail_rate_ad_textbook": 1.0,
-    "ad_q95": 114.93105438193072
+    "ad_q95": 123.34679246893398
    },
    "u_histogram_10": [
-    24792,
-    2305,
-    1306,
-    935,
-    688,
-    555,
-    447,
-    417,
-    314,
-    241
+    25373,
+    1991,
+    1211,
+    871,
+    699,
+    519,
+    418,
+    362,
+    296,
+    260
    ],
-   "u_mean": 0.09424164510019026,
-   "u_sd": 0.18945291891584365,
-   "pair_corr_u": 0.19959155874321227,
+   "u_mean": 0.08819363250214127,
+   "u_sd": 0.18663485885032824,
+   "pair_corr_u": 0.10489316913278394,
+   "startup_scale_flags": 0,
    "power_registered": 1.0
   },
   "gap-20": {
    "scenario": "gap-20",
-   "rho": -0.0358836387056321,
+   "s_d": 0.013158674123337006,
    "seed": 20261225,
    "n_studies": 500,
    "k": {
@@ -596,58 +734,62 @@
    "n_draws": 200,
    "fail_rate_ks_textbook": 1.0,
    "fail_rate_ad_textbook": 1.0,
-   "ad_q95": 155.38616155582702,
+   "ad_q95": 167.33144033839858,
    "ad_quantiles": {
-    "0.5": 135.49195939316198,
-    "0.9": 150.2125519071104,
-    "0.95": 155.38616155582702,
-    "0.99": 165.9535779623746
+    "0.5": 148.31010482547185,
+    "0.9": 162.71760872641536,
+    "0.95": 167.33144033839858,
+    "0.99": 173.56441490017937
    },
-   "ad_mean": 135.22535774647164,
+   "ad_mean": 147.8465149562739,
+   "ks_d_q95": 0.7770160837136659,
    "mc_se_at_5pct": 0.009746794344808964,
    "fallback": {
     "load": 0.5,
     "n_values": 32,
     "fail_rate_ks_textbook": 1.0,
     "fail_rate_ad_textbook": 1.0,
-    "ad_q95": 111.6801889631158
+    "ad_q95": 113.53431795732445
    },
    "u_histogram_10": [
-    38,
-    110,
-    194,
-    314,
-    476,
-    680,
-    1192,
-    1675,
-    2828,
-    24493
+    56,
+    138,
+    204,
+    320,
+    436,
+    628,
+    974,
+    1341,
+    2552,
+    25351
    ],
-   "u_mean": 0.9167325870833314,
-   "u_sd": 0.15170054849979006,
-   "pair_corr_u": 0.2719549135920631,
+   "u_mean": 0.9236724869041332,
+   "u_sd": 0.15179076393466764,
+   "pair_corr_u": 0.13773641942648418,
+   "startup_scale_flags": 0,
    "power_registered": 1.0
   }
  },
  "registered": {
-  "ad_critical": 2.6986566415319544,
-  "source_rho": 0.8,
-  "rule": "the largest synthetic-null 95th percentile of AD over rho in {0, rho-hat, 0.8} (inverted-CDF quantile over the 1,000 studies at each rho); the validation's PIT family fails when the pooled AD exceeds it",
-  "use_synthetic_critical": false,
-  "switch_rule": "true if the textbook KS false-fail rate exceeds 7.5% at any rho (pre-declared switch)",
+  "ad_critical": 10.958789524537735,
+  "source_s_d": 0.026317348246674012,
+  "rule": "the largest synthetic-null 95th percentile of AD over s_d in {0, s_d-hat, 2 s_d-hat} (inverted-CDF quantile over the 1,000 studies at each s_d); the validation's PIT family fails when the pooled AD exceeds it (always: the primary statistic is decided against the synthetic value)",
+  "ks_critical_d": 0.22354392209489027,
+  "ks_rule": "the largest synthetic-null 95th percentile of KS D over the same arms; the KS secondary is judged against it when use_synthetic_critical is true, else at the textbook 5% p-value",
+  "use_synthetic_critical": true,
+  "switch_rule": "true if the textbook KS false-fail rate exceeds 7.5% at any s_d (pre-declared switch)",
   "textbook_ad_critical": 2.492,
   "textbook_ks_alpha": 0.05,
-  "fallback_ad_q95_max": 2.544639642720142
+  "fallback_ad_q95_max": 6.976942529975261
  },
  "notes": [
   "Truth per GPU: the rerank-std sweep handler table (profiles_measured.json, blocking overhead removed) at keys 1-16, times one speed factor per container exp(between_sd z), z ~ N(0, 1), shared by its two loads (between_sd: validation_power.json L10_potvinB); gap = the profile's blocking overhead; non-blocking overhead = the profile's; o1_driver_ms = gap + non-blocking.",
-  "Shortcut: the start-up timings (host cal_ms) equal the true handler table. On the stored hosts the start-up timings ran 5-19% slower than the in-run medians at b = 1; cross-fitting falls back on them for batch sizes the calibrating load ran fewer than 5 times. That bias is not in this null (the table+10 power scenario is its analogue).",
-  "Jitter: one Gaussian AR(1) series per load phase, added per batch to the handler time (the gap is constant), with the SD and lag-1 autocorrelation pooled over the four stored us-west runs (residuals after the 60 s warm-up) and borrowed by every GPU, the same at both loads. Shortcut: the stored runs' residual SD is about 3-4 ms at load 0.5 and 7.5 ms at 0.8; that load dependence is not in this null (the jitter power scenarios bracket it).",
-  "Shared host effect rho: the two loads' jitter series share an AR(1) component, so that their correlation, aligned by batch index, is rho (negative rho flips the shared component's sign at load 0.8).",
+  "Phase speed: each load phase's truth is the container's table times exp(e_l), e_l ~ N(0, s_d^2 / 2) independent per phase. s_d-hat: per stored us-west container (T4, L4; 120 s paired runs, 60 s warm-up), d_c = the mean over the batch sizes both phases ran in-run (validate.inrun_handler_table: at least 5 back-to-back batches) of log(median at 0.8 / median at 0.5); s_d-hat = sqrt(mean d_c^2) over the n = 2 containers (zero-mean RMS; the medians' own sampling noise inflates it, the conservative direction).",
+  "Start-up timings (host cal_ms, which also set the arrival rate as in the runner): the container's table (at f, without e_l) times one factor per container drawn uniformly from the four stored us-west runs' start-up / in-run ratios (the inverse of validate.startup_scale on each run), the same at every batch size. Shortcut: on the stored hosts the ratio is size-dependent, so the rescale is exact here but not there; the residual start-up bias on the stored hosts, with and without the rescale, is in inputs.startup.residual_bias.",
+  "Jitter: one Gaussian AR(1) series per load phase (independent), added per batch to the handler time (the gap is constant), with the SD and lag-1 autocorrelation pooled over the four stored us-west runs (residuals after the 60 s warm-up) and borrowed by every GPU, the same at both loads. Shortcut: the stored runs' residual SD is about 3-4 ms at load 0.5 and 7.5 ms at 0.8; that load dependence is not in this null (the jitter power scenarios bracket it).",
   "Records: container clock = schedule + 500 s, no skew and no network delay (the FIFO rule never excludes); batch times rounded to 0.1 ms, scheduled arrivals to 1 us and latencies to 1 us, as the runner stores them. Each record's clock line is fitted once (validate.clock_line) and passed to both of its uses, as apply_b18 does.",
   "The first 60 s run on the same process (no warm-up transient); only the PIT is computed (not the mechanism check or the paired ratio); a study with an excluded or failed PIT would raise (none did).",
   "Power scenarios perturb the simulated side (the calibration handed to the PIT draws), the pseudo-measured truth staying the null truth, so each measures the check's power against a simulator error of that size.",
-  "Seeds: every study draws from SeedSequence(seed, spawn_key=(scenario index, rho key, study, GPU index, container)); the PIT seed bases are 'pit_null:...', disjoint from the real runs' 'validate:...' bases; the result does not depend on the worker count."
+  "Seeds: every study draws from SeedSequence(seed, spawn_key=(scenario index, round(s_d x 1e6), study, GPU index, container)); the PIT seed bases are 'pit_null:...', disjoint from the real runs' 'validate:...' bases; the result does not depend on the worker count."
  ]
 }
