@@ -130,3 +130,21 @@ def test_study_seeds_are_disjoint_from_real_runs():
     real = {V.b18a_seeds(g, ld, j)[1] for g in S.DEFAULT_GPUS for ld in S.VALIDATION_LOADS for j in range(40)}
     assert len(bases) == 2 and all(b.startswith("pit_null:") for b in bases) and not bases & real
     assert all(e["protocol"] == S.B18A_PROTOCOL and e["requests"] and e["batches"] for e in pair.values())
+
+
+def test_registered_critical_in_json():
+    """data/v2/pit_null.json: the registered AD critical value is the largest synthetic-null 95th percentile over
+    rho in {0, rho-hat, 0.8}; use_synthetic_critical is set when textbook KS false-fails above 7.5% at any rho; and
+    pooled_pit reads it when no critical value is given."""
+    d = json.loads((ROOT / "data" / "v2" / "pit_null.json").read_text())
+    null = d["null"]
+    assert len(null) == 3 and {s["n_studies"] for s in null.values()} == {1000}
+    assert {s["rho"] for s in null.values()} == {0.0, d["inputs"]["rho_hat"]["rho_hat"], 0.8}
+    best = max(null.values(), key=lambda s: s["ad_q95"])
+    reg = d["registered"]
+    assert reg["ad_critical"] == best["ad_q95"] and reg["source_rho"] == best["rho"]
+    assert reg["use_synthetic_critical"] == any(s["fail_rate_ks_textbook"] > 0.075 for s in null.values())
+    assert set(d["power"]) == set(N.SCENARIOS) - {"null"} and {s["n_studies"] for s in d["power"].values()} == {500}
+    assert all(0 <= s["power_registered"] <= 1 for s in d["power"].values())
+    assert d["inputs"]["k"] == V.planned_containers() and d["inputs"]["phase_s"] == S.B18A_PHASE_S
+    assert V.pooled_pit([{"container": 0, "load": 0.5, "pit": 0.3}])["ad_critical"] == reg["ad_critical"]
