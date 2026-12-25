@@ -11,7 +11,7 @@ import numpy as np
 from pydantic import ValidationError
 
 from capacitybench.schema import Answer, Config, GradeResult, SimResult, TaskSpec
-from capacitybench.sim import meets, p95, simulate  # noqa: F401  (p95 re-exported for callers)
+from capacitybench.sim import meets, model_tables_sha256, p95, simulate  # noqa: F401  (p95 re-exported for callers)
 from capacitybench.traffic import arrivals
 
 TARGETS = ("p95", "served", "idle")
@@ -73,8 +73,24 @@ def _trace(task: TaskSpec, seed: int):
     return arr
 
 
+def _has_models(task: TaskSpec) -> bool:
+    return task.gap_model is not None or task.handler_model is not None
+
+
+def _check_tables(task: TaskSpec, seed: int) -> None:
+    """Refuse a seed whose regenerated gap/handler tables do not match the stored gap_sha256 (preregistration B1.4)."""
+    want = task.gap_sha256.get(seed)
+    if want is not None and _has_models(task) and model_tables_sha256(task, seed) != want:
+        raise TraceMismatchError(f"{task.task_id}: gap/handler table hash mismatch for seed {seed}")
+
+
 def evaluate(task: TaskSpec, config: Config, seeds: list[int], *, fail_fast: bool = False) -> list[SimResult]:
-    return [simulate(task, config, _trace(task, s), fail_fast=fail_fast) for s in seeds]
+    out = []
+    for s in seeds:
+        arr = _trace(task, s)
+        _check_tables(task, s)
+        out.append(simulate(task, config, arr, fail_fast=fail_fast, trace_seed=s))
+    return out
 
 
 def _rel_err(pred: float | None, actual: float) -> float | None:
@@ -95,6 +111,10 @@ def grade(task: TaskSpec, raw_answer: str) -> GradeResult:
     missing = [s for s in task.heldout_seeds if s not in task.trace_sha256]
     if missing:
         raise TraceMismatchError(f"{task.task_id}: no trace_sha256 for held-out seeds {missing}")
+    if _has_models(task):
+        missing = [s for s in task.heldout_seeds if s not in task.gap_sha256]
+        if missing:
+            raise TraceMismatchError(f"{task.task_id}: no gap_sha256 for held-out seeds {missing}")
     try:
         ans = parse_answer(raw_answer, task)
     except AnswerError as e:

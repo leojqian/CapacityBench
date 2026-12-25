@@ -129,3 +129,21 @@ def test_final_label_combines_layer_1():
     assert lab["devs1-steady-x-t1.0-k0-a0"] == "stress"
     rep = rl.report([], ref)
     assert set(rep) >= {"labels", "layer5_labels", "label_counts", "cell_failures", "label_exempt"}
+
+
+def test_realism_exemption_scoped():
+    """Plan 2026-12-24 Task 5: the 10-100 iat_cv exemption does not apply to tasks with sub-second traffic."""
+    from capacitybench.schema import SubsecondSpec
+
+    ref = rl.load_reference()
+    rows = [_inside_row("10-100", "steady", ref, f"devr1-steady-y-t1.0-k{i}-a0", iat_cv=1.0, subsecond=i % 2 == 1)
+            for i in range(10)]
+    env = rl.envelope(rows, ref)
+    lab, fails = rl.final_labels(rows, env, ref)
+    assert fails[("10-100", "steady")] == []  # the exempt list is unchanged for plain tasks
+    assert all(lab[r["task_id"]] == ("stress" if r["subsecond"] else "realistic") for r in rows)
+    tid = "devr0-steady-embed-small-t1.0-k0-a0"
+    plain = TrafficSpec(kind="steady", horizon_s=600, base_rps=20.0)
+    assert rl.dev_window(_task(tid, plain))["subsecond"] is False
+    sub = plain.model_copy(update={"subsecond": SubsecondSpec(mode="poisson")})
+    assert rl.dev_window(_task(tid, sub))["subsecond"] is True

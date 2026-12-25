@@ -13,9 +13,10 @@ its class is not represented (>= 100 real windows from >= 2 streams). Disclosed 
 inter-arrival CV at 10-100 req/s. Searches of integer-second rate modulation (two-level MMPP over contrast, sojourn
 and level share at 10-80 req/s; rare deep one-second dips) found no setting inside on every core statistic.
 Rare-dip modulation fits CV and IDC-1 near 10-12 req/s but misses IDC-60, nothing came close at 20-80 req/s, and
-one-second near-outages are a doubtful traffic model (fix round 1, tuning_log). Disclosed: 10-100 counts as
-represented through 4 Azure Functions windows as its second stream (289 of 293 are Azure LLM 2024). Tasks of the
-stress namespaces are always stress.
+one-second near-outages are a doubtful traffic model (fix round 1, tuning_log). The exemption does not apply to a task
+with sub-second steady traffic (`TrafficSpec.subsecond`, plan 2026-12-24 Task 5): that layer is meant to reach the real
+CV, so a miss counts. Disclosed: 10-100 counts as represented through 4 Azure Functions windows as its second stream
+(289 of 293 are Azure LLM 2024). Tasks of the stress namespaces are always stress.
 
 Layers 3 (coverage) and 4 (decision equivalence) need the downloaded public traces. They stay as the documented
 scripts in docs/research/2026-12-23-traffic-realism-validation/scripts/ and are not part of pytest.
@@ -98,7 +99,8 @@ def dev_window(task: TaskSpec) -> dict:
     H = task.traffic.horizon_s
     a = arrivals(task.traffic, seed, warmup_s=60) / 1000.0
     r = window_stats(a[(a >= 0) & (a < H)], H)
-    r.update(task_id=task.task_id, scenario=task.scenario, profile=task.profile, cls=rate_class(r["rate"]))
+    r.update(task_id=task.task_id, scenario=task.scenario, profile=task.profile, cls=rate_class(r["rate"]),
+             subsecond=task.traffic.subsecond is not None)
     return r
 
 
@@ -148,21 +150,25 @@ def envelope(rows: list[dict], ref: dict) -> dict:
 
 
 def final_labels(rows: list[dict], env: dict, ref: dict) -> tuple[dict, dict]:
-    """(task_id -> final label, (class, shape) -> core statistics failing Layer 1, exemptions excluded)."""
+    """(task_id -> final label, (class, shape) -> core statistics failing Layer 1, exemptions excluded). A row with
+    `subsecond` set is labelled against every core statistic (LABEL_EXEMPT does not apply to it)."""
     fails: dict = {}
+    fails_all: dict = {}
     for cls, shapes in env.items():
         for shape, cell in shapes.items():
             if shape == "all":
                 continue
             ex = LABEL_EXEMPT.get(cls, ())
-            fails[(cls, shape)] = [k for k in CORE_STATS if k not in ex
-                                   and (k not in cell or cell[k]["inside"] is None or cell[k]["inside"] < INSIDE)]
+            fails_all[(cls, shape)] = [k for k in CORE_STATS
+                                       if k not in cell or cell[k]["inside"] is None or cell[k]["inside"] < INSIDE]
+            fails[(cls, shape)] = [k for k in fails_all[(cls, shape)] if k not in ex]
     out = {}
     for r in rows:
         lab = plausibility(r, ref)
+        cell_fails = (fails_all if r.get("subsecond") else fails).get((r["cls"], r["scenario"]))
         if stratum(r["task_id"]) == "stress":
             lab = "stress"
-        elif lab == "realistic" and (not represented(ref["classes"].get(r["cls"])) or fails.get((r["cls"], r["scenario"]))):
+        elif lab == "realistic" and (not represented(ref["classes"].get(r["cls"])) or cell_fails):
             lab = "stress"
         out[r["task_id"]] = lab
     return out, fails

@@ -40,9 +40,9 @@
   - `"gamma"`: renewal gaps with shape 0.36 and mean 1/λ̄. This is a stress arm only, never the graded default.
 - **Scope:** `kind == "steady"` and 10 ≤ base_rps ≤ 100. Below 10 req/s, steady stays plain Poisson.
 - **Gap model:**
-  - g = lo + exp(ln(median − lo) + scale·T), where T is Student-t with df degrees of freedom, capped at `cap_ms`;
+  - g = clip(exp(ln median + scale·T), lo_ms, cap_ms), where T is Student-t with df degrees of freedom; stragglers multiply after the clip (Ruling R3);
   - graded defaults: family `"log_t"`, median 134.0 ms, scale 0.072, df 8, lo 111.0 ms, cap 201.0 ms (1.5 × median).
-  - `"lognormal"` is the same with T standard normal, used for the σ sensitivity arms (scale 0.046 and 0.131);
+  - `"lognormal"` is the same with T standard normal (the lognormal arm), used for the σ sensitivity arms (scale 0.046 and 0.131);
   - an optional straggler mixture: with probability p the gap is multiplied by (1 + boost). Sensitivity arm only, p ∈ {0.05, 0.10}, boost 0.30.
 - **Handler model** (optional, sensitivity arm): a per-container multiplier m on h(b), lognormal with median 1.0 and σ_log 0.05, clipped to [0.85, 1.15]. With either model set, service time on container k is h(b)·m_k + g_k.
 - **Lower bound with either model:** per-item ms = min over b' in 1..B of (h(b')·m_lo + g_lo)/b', where:
@@ -290,9 +290,10 @@
   - **`V2Params.subsecond: bool = False`.**
     - When it is True, a steady draw with 10 ≤ top ≤ 100 returns `TrafficSpec(kind="steady", base_rps=top, subsecond=<the decided default mode with that band's fitted params>)`. Bands: [10, 25), [25, 50) and [50, 100].
     - The tasks copy the profile's models and store `gap_sha256` for every seed.
+  - **`V2Params.subsecond_mode: Literal["poisson","tick","gamma"] | None = None`** (Ruling R7). `None` means the fit's `default_mode.decision`.
   - **`realism`:** the `"10-100": ("iat_cv",)` exemption no longer applies to tasks with `subsecond` set.
   - **`prompts_v2`:**
-    - For a steady task with `subsecond`, the render shows the mean rate and a plain sentence for the mode: tick is "arrivals come in sub-second clumps; the rate drifts slowly by about ±5%"; poisson gives only the drift.
+    - For a steady task with `subsecond`, the render shows the mean rate and a plain sentence for the mode: tick is "arrivals come in sub-second clumps; the rate drifts slowly by about ±X%" with X = round(100·sqrt(ou_s/rate)), the computed drift (Ruling R8); poisson gives only the drift.
     - It shows the expected CV and IDC at 1, 10 and 60 s, computed from `derive_seed(task_id, "realism", 0..4)` draws, never a grading trace.
     - With a gap model, it states the gap's median and its 5–95% range.
   - **`set_diagnostics.reliability_audit(task, m=100) -> dict`.** For the oracle and every passing config within 10% of its cost, it gives the per-trace pass p̂ with a Clopper–Pearson 95% interval, P(≥ 4 of 5) = Σ_{k≥4} C(5,k) p̂^k (1−p̂)^{5−k}, and the expected-score ceiling (the maximum over those configs of P(≥4/5) × min(1, oracle cost / cost)). Seeds: `derive_seed(task_id, "stability", i)`.

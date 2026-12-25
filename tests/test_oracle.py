@@ -10,7 +10,7 @@ import pytest
 
 from capacitybench import oracle
 from capacitybench.oracle import lower_bound_cost, measured_n_min, solve
-from capacitybench.schema import ConfigSpace, GpuOption, SimResult, Targets, interp_latency
+from capacitybench.schema import ConfigSpace, GapModel, GpuOption, HandlerModel, SimResult, Targets, interp_latency
 from capacitybench.traffic import arrivals
 
 # A faster, pricier second GPU for 2-GPU spaces. Per-item latency is non-increasing in b.
@@ -38,6 +38,15 @@ def two_gpu_task(tiny_task, hand_gpu):
     return tiny_task.model_copy(
         update={"task_id": "two-gpu", "gpus": {"HAND": hand_gpu, "FAST": FAST}, "space": REDUCED_SPACE}
     )
+
+
+# Rule 8 parametrisation (plan Task 4): the bound and the pruned search are checked with and without the models.
+MODELS = {
+    "none": {},
+    "gap": {"gap_model": GapModel()},
+    "gap+handler": {"gap_model": GapModel(), "handler_model": HandlerModel()},
+    "gap+stragglers": {"gap_model": GapModel(straggler_p=0.10)},
+}
 
 
 @pytest.fixture
@@ -116,6 +125,27 @@ def test_lower_bound_formula(two_gpu_task):
     c0 = c.model_copy(update={"gpu": "HAND", "max_batch_size": 1, "min_containers": 0})
     busy0 = 0.8 * 0.995 * n * 100 / 1 / 1000
     assert lower_bound_cost(t, c0, n) == pytest.approx(0.0002 * busy0, rel=1e-12)
+
+
+def test_lower_bound_floor_formula(two_gpu_task):
+    """With either model: per-item ms = min over b' <= B of (h(b') * m_lo + g_lo) / b' (preregistration B1.6)."""
+    n = 1500
+    for models, g_lo, m_lo in (
+        ({"gap_model": GapModel()}, 111.0, 1.0),
+        ({"handler_model": HandlerModel()}, 0.0, 0.85),
+        ({"gap_model": GapModel(lo_ms=50.0, median_ms=60.0, cap_ms=90.0), "handler_model": HandlerModel(lo=0.9)}, 50.0, 0.9),
+    ):
+        t = two_gpu_task.model_copy(update=models)
+        for c in t.space.enumerate(t.gpus):
+            gpu = t.gpus[c.gpu]
+            per = min((interp_latency(gpu, k) * m_lo + g_lo) / k for k in range(1, c.max_batch_size + 1))
+            want = gpu.price_per_s * max(c.min_containers * 300, 0.8 * 0.995 * n * per / 1000)
+            assert lower_bound_cost(t, c, n) == pytest.approx(want, rel=1e-12)
+    # Not the median gap: the floor lo_ms enters, so a larger median leaves the bound unchanged.
+    c = next(c for c in two_gpu_task.space.enumerate(two_gpu_task.gpus) if c.min_containers == 0)
+    a = lower_bound_cost(two_gpu_task.model_copy(update={"gap_model": GapModel()}), c, n)
+    b = lower_bound_cost(two_gpu_task.model_copy(update={"gap_model": GapModel(median_ms=180.0, cap_ms=300.0)}), c, n)
+    assert a == b > lower_bound_cost(two_gpu_task, c, n)
 
 
 def test_measured_n_min_counts_only_t_ge_0(tiny_task):
@@ -239,11 +269,12 @@ def _mean_cost(results):
     return float(np.mean([r.cost_usd for r in results]))
 
 
-def test_pruned_equals_exhaustive(real, two_gpu_task):
+@pytest.mark.parametrize("models", sorted(MODELS))
+def test_pruned_equals_exhaustive(real, two_gpu_task, models):
     from capacitybench.grade import evaluate
     from capacitybench.sim import meets
 
-    t = two_gpu_task
+    t = two_gpu_task.model_copy(update=MODELS[models])
     configs = list(t.space.enumerate(t.gpus))
     pruned = solve(t)
     exhaustive = solve(t, exhaustive=True)
@@ -271,7 +302,8 @@ def test_parallel_waves_equal_sequential(real, two_gpu_task):
     assert par.heldout_cost_usd == seq.heldout_cost_usd
 
 
-def test_lower_bound_valid(real, tiny_task, hand_gpu):
+@pytest.mark.parametrize("models", sorted(MODELS))
+def test_lower_bound_valid(real, tiny_task, hand_gpu, models):
     """LB <= simulated mean oracle-seed cost for every config that passes >= 4 of 5 oracle seeds."""
     from capacitybench.grade import evaluate
     from capacitybench.sim import meets
@@ -288,6 +320,7 @@ def test_lower_bound_valid(real, tiny_task, hand_gpu):
             }
         ),
     ]
+    tasks = [t.model_copy(update=MODELS[models]) for t in tasks]
     checked = 0
     for t in tasks:
         n_min = measured_n_min(t)

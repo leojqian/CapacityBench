@@ -42,6 +42,30 @@ unprompted in oneshot. V2 is positive by construction for any pair where A is mo
   prefer a NEW `data/v2/profiles.json` so v1's frozen `data/profiles.json` stays byte-identical), `capacitybench/generate.py`
   (prefer new v2 functions/params so v1 generation still reproduces byte-for-byte), and one sentence in
   `capacitybench/prompts_v2.py`.
+  Amended 2026-12-24 (owner-approved sub-second traffic and gap-variance design, round 8): the following frozen-file
+  changes are approved. All are additive and off by default, so v1 and v2 tasks, traces, simulations and grades stay
+  byte-identical when the new fields are absent:
+  - `schema.py`: `SubsecondSpec`, `GapModel`, `HandlerModel`, and the optional `TrafficSpec.subsecond`,
+    `TaskSpec.gap_model`, `TaskSpec.handler_model` and `TaskSpec.gap_sha256`;
+  - `traffic.py`: the sub-second steady modes (`poisson`, `tick`, `gamma`) on a slow OU time change;
+  - `sim.py`: a per-container gap and handler factor, keyed by trace seed and container ordinal, a `trace_seed` keyword, and a `routing=` keyword on `sim._simulate_run` ("mru" by default, for grading; "random" for the diagnostic only, stream k = 5);
+  - `grade.py`, `oracle.py` and `search.py`: pass the trace seed, check the gap hash, and add the floor term to the lower bound;
+  - `prompts_v2.py`: one rendering block.
+  They are pre-registered in `docs/v2/preregistration.md` section 3.2 (Amendment B1) and disclosed in thesis A9 at the tag.
+  Owner decision (2026-12-24): Poisson plus the slow OU drift is the graded sub-second mode, as the pre-registered
+  rule decides; tick release is a sensitivity arm reported next to every result, and Gamma is a stress arm. Two
+  disclosures go with it:
+  - Graded sub-second traffic is smoother than real traffic below 1 s. The share of inter-arrival gaps under 1 ms is
+    about 0.02 in the generator, against 0.13–0.14 in Azure LLM 2024 replay (fit 0.140, check 0.127), in the
+    10–25 req/s band. The gap widens with rate: 0.03 against 0.28–0.31 in the 25–50 band, and 0.06 against 0.40 in
+    the 50–100 band (`data/v2/subsecond_fit.json`, fit and check halves).
+  - Sub-second traffic is off in the current graded parameters (`PARAMS.subsecond = False`); it is switched on only
+    at the re-tune with measured profiles.
+  - Under the current realism scope every sub-second steady task at 10–100 req/s is labelled stress in every arm
+    (Poisson+OU fails the iat_cv cell and peak60; tick fails iat_cv; gamma fails idc_1), while the current MMPP
+    steady is labelled realistic. How the label scope is set for the scored draw is an open owner decision.
+  - Task targets are calibrated on that smoother traffic. On real-window replay about half of the oracle configs fail:
+    6 of 12 tasks in `data/v2/subsecond_fit.json` (`cross_evaluation_on_bootstrap`).
 
 ## Generator changes (doc section "Generator redesign")
 - max_containers: draw each peak as a multiple (≈3–12×) of one container's throughput on the task's GPUs, so 4 is too
@@ -57,6 +81,8 @@ unprompted in oneshot. V2 is positive by construction for any pair where A is mo
   (sim.py), oracle (oracle.py), grader (grade.py), traffic generation semantics already validated (traffic.py) must NOT
   change, except where a new traffic kind/parameter is strictly needed — then it is additive, with its own tests, and
   `test_pruned_equals_exhaustive` / `test_lower_bound_valid` must still pass. AGENTS.md section 6 rules all hold.
+  The R6 amendment of 2026-12-24 (above) is such an approved exception: the sub-second traffic modes and the gap and
+  handler models are additive and off by default.
 - Tuning protocol: tune only on development seeds (a disjoint seed namespace); when R5 holds on a development draw,
   freeze generator code + params, then draw the scored set ONCE with fresh seeds and verify R5 again on it (report,
   do not re-draw unless a hard check fails; if it fails, record and re-tune on dev seeds only; the gate line is

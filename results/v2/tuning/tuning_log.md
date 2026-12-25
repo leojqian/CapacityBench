@@ -518,3 +518,56 @@ The `devr1` smoke draw was re-run after the multiplier removal (new RNG stream; 
 **Every burst task is now labelled stress.** The on/off generator has too many long gaps at 1–10 req/s, and too little clustering below 1 req/s. Recalibrating the on/off gap, duration and rate mix is design work, left for after the profile re-base.
 
 The stress comparison (`devs1`, `STRESS`, 48 tasks) labels all 48 as stress by namespace. Layer 5 alone gives 32 extrapolated, 6 time-compressed, 5 stress and 5 plausible.
+
+
+## Sub-second dev-arm reading (plan 2026-12-24 Task 5, Step 4; a reading, not a re-tune)
+
+No tuned parameter changed. Current profiles (no gap or handler model). Development seeds only.
+
+- **Round 7** (`dev7`, seed 1007, git `0f5afa3`): `python -m capacitybench.tune_v2 --round 7 --subsecond default`, so `V2Params(subsecond=True)` with the decided mode (poisson + OU, from `data/v2/subsecond_fit.json`). 96 tasks, 42 substitutions, 0 empty slots, wall 1168 s on 14 workers. 17 of the 32 steady tasks are sub-second (10–25: 7, 25–50: 6, 50–100: 4); the rest are below 10 req/s and stay plain Poisson.
+- **Same-top-rate arms** (`probes/subsecond_reading.py`, files in `dev7/arms/`): the 32 steady slots re-drawn with the same namespace and seed under `tick`, `gamma` and `off` (PARAMS, the current rate-modulated steady). Slot rngs depend only on (seed, slot, attempt), so the arms share task IDs, seeds and top rates; acceptance can still settle on a different attempt, so 21 of 32 task IDs are common to all four arms. The sub-second path skips the MMPP draw, so the reference index, idle multiplier and targets also differ between arms.
+
+R5 lines (round 7):
+
+| metric | value | threshold | verdict |
+|---|---|---|---|
+| Γ = max family mean (F* = template_probe) | 0.678 | ≤ 0.60 | FAIL |
+| fixed template mean | 0.130 | ≤ 0.30 | PASS |
+| off-template wait_ms ≠ 0 | 0.156 | ≥ 0.25 | FAIL |
+| off-template buffer_containers ≠ 0 | 0.188 | ≥ 0.25 | FAIL |
+| off-template max_containers ≠ 4 | 0.031 | ≥ 0.25 | FAIL |
+| off-template scaledown_window_s ≠ 10 | 0.198 | ≥ 0.25 | FAIL |
+| largest oracle GPU share (A100-40GB) | 0.458 | ≤ 0.50 | PASS |
+| effective oracle GPUs 1/Σp² | 2.47 | ≥ 3 | FAIL |
+| distinct oracle configs | 46 | ≥ 40 | PASS |
+| generate --check | 0 | == 0 | PASS |
+
+Family means: template_probe 0.678, template_probe_long 0.661, fixed_template 0.130, constant_loco 0.129, heuristic 0.082, reference_rule 0.082, random_uniform 0.032, naive 0, over_provision 0. Template_probe by scenario: steady 0.81, ramp 0.79, burst 0.43.
+
+No plain-Poisson reference arm was run: the "off" arm is the MMPP steady (mean rate top/(1+a)), and the wait_ms = 20 comparison is against Poisson+OU and the off arm.
+
+Oracle wait_ms = 20 share on the steady tasks, by arm:
+
+| arm | all steady (n = 32) | steady at 10–100 req/s |
+|---|---|---|
+| poisson + OU (graded default) | 5/32 = 0.16 | 2/17 = 0.12 |
+| tick | 8/32 = 0.25 | 5/18 = 0.28 |
+| gamma (stress) | 7/32 = 0.22 | 5/19 = 0.26 |
+| off (current rate-modulated steady) | 4/32 = 0.13 | 1/17 = 0.06 |
+
+On the 21 common task IDs the oracle config equals the default arm's on 17 (tick), 14 (gamma) and 18 (off). Tick and gamma raise the wait_ms = 20 share at 10–100 req/s from about 0.1 to about 0.27: the `wait_ms` = 20 coincidence (preregistration B1) is visible, on small counts.
+
+Realism label at 10–100 req/s steady (the iat_cv exemption no longer covers sub-second tasks): every sub-second task in every arm is stress. Core statistics below 0.80 inside: poisson iat_cv 0.00 and peak60 0.77; tick iat_cv 0.61; gamma idc_1 0.00. The off arm is realistic (iat_cv 0.00 but exempt).
+
+Report-only diagnostics on 6 sub-second tasks of `dev7` (the first 2 per band in slot order; `reliability_audit` m = 100, `resolve_spread` n = 10, stability seeds; `dev7/arms/reading.json`):
+
+| task | rate | oracle p̂ (95% CI) | P(≥4/5) | near-oracle configs | ceiling | re-solves changed | alt-oracle score mean / min |
+|---|---|---|---|---|---|---|---|
+| steady-embed-small-t1.0-k0-a28 | 20.16 | 1.00 (0.96–1.00) | 1.000 | 104 | 1.000 | 0.0 | 1.000 / 1.000 |
+| steady-embed-small-t1.0-k0-a1 | 18.88 | 1.00 (0.96–1.00) | 1.000 | 104 | 1.000 | 0.1 | 0.999 / 0.994 |
+| steady-rerank-xl-t1.0-k0-a19 | 28.24 | 0.91 (0.84–0.96) | 0.933 | 27 | 0.946 | 0.2 | 0.800 / 0 |
+| steady-embed-small-t1.5-k0-a2 | 48.20 | 1.00 (0.96–1.00) | 1.000 | 96 | 1.000 | 0.1 | 1.000 / 1.000 |
+| steady-rerank-large-t1.0-k0-a12 | 64.50 | 0.84 (0.75–0.91) | 0.817 | 42 | 0.817 | 0.3 | 0.800 / 0 |
+| steady-rerank-large-t1.5-k0-a0 | 50.74 | 0.91 (0.84–0.96) | 0.933 | 108 | 0.991 | 0.5 | 0.788 / 0 |
+
+On the three rerank tasks the oracle passes a new 5-trace set at ≥ 4 of 5 with probability 0.82–0.93, and on each of them 2 of 10 alternative oracles score 0 on the stability evaluation set. Of those 6 zeros, 2 are no-oracle re-solves (on `rerank-large-t1.0`, 2 of 10 re-solves found no passing config, scored 0) and 4 are found oracles that fail the stability set. The oracle-versus-oracle noise floor is a mean score of about 0.8 on `rerank-xl-t1.0` and `rerank-large-t1.5` (0.800 and 0.788, all re-solves found an oracle) and 0.8 on `rerank-large-t1.0` counting the no-oracle re-solves, but 1.0 over the 8 re-solves that found an oracle there; it is 1.0 on the embed-small tasks. Oracle-cost quantiles of the re-solves are within 4% of the registered oracle's cost.

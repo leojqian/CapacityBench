@@ -36,10 +36,20 @@ def lower_bound_cost(task: TaskSpec, config: Config, n_arrivals: int) -> float:
     LB = price * max(min_containers * horizon_s, 0.8 * 0.995 * n_min * latency(b)/b / 1000),
     b = max_batch_size, n_arrivals = the smallest measured arrival count over the oracle seeds.
     Needs per-item latency latency(b)/b non-increasing in b (a profile check).
+
+    With a gap or handler model (preregistration B1.6) the per-item term is
+    min over b' in 1..b of (latency(b') * m_lo + g_lo) / b', with g_lo = gap_model.lo_ms (0 without a gap model)
+    and m_lo = handler_model.lo (1 without a handler model): the support floors, never the median or mean.
     """
     gpu = task.gpus[config.gpu]
     b = config.max_batch_size
-    per_item_ms = interp_latency(gpu, b) / b
+    gm, hm = task.gap_model, task.handler_model
+    if gm is None and hm is None:
+        per_item_ms = interp_latency(gpu, b) / b
+    else:
+        g_lo = gm.lo_ms if gm is not None else 0.0
+        m_lo = hm.lo if hm is not None else 1.0
+        per_item_ms = min((interp_latency(gpu, k) * m_lo + g_lo) / k for k in range(1, b + 1))
     floor_term = config.min_containers * task.traffic.horizon_s
     busy_term = LB_FRAC * task.targets.served_frac * n_arrivals * per_item_ms / 1000.0
     return gpu.price_per_s * max(floor_term, busy_term)

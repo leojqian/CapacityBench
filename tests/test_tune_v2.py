@@ -61,6 +61,17 @@ def test_fingerprint_changes_with_params(tmp_path):
     assert len({a, b, tune.fingerprint(root)}) == 3
 
 
+def test_fingerprint_includes_subsecond_fit_only_when_on(tmp_path):
+    root = _root(tmp_path)
+    base = tune.fingerprint(root)
+    (root / "data/v2/subsecond_fit.json").write_bytes(b'{"a": 1}\n')
+    assert tune.fingerprint(root) == base == tune.fingerprint(root, subsecond=None)  # off: unchanged
+    on = tune.fingerprint(root, subsecond="default")
+    assert on != base
+    (root / "data/v2/subsecond_fit.json").write_bytes(b'{"a": 2}\n')
+    assert tune.fingerprint(root, subsecond="tick") != on and tune.fingerprint(root) == base
+
+
 def test_round_end_to_end_with_fakes(tmp_path, monkeypatch):
     root = _root(tmp_path, _row(1, "dev1"))
     calls = {}
@@ -75,8 +86,12 @@ def test_round_end_to_end_with_fakes(tmp_path, monkeypatch):
              template_probe_mean=0.5, fixed_template_mean=0.2, distinct_oracle_configs=45, check_rc=0, n_tasks=96,
              off_template_share={k: 0.3 for k in sd.TEMPLATE_VALUES},
              gpu_share={"T4": 0.25, "L4": 0.25, "A10": 0.25, "A100-40GB": 0.25})
+    def fake_check(path, echo=print):
+        echo(f"0 tasks in {path} (0 reserve)")
+        return 0
+
     monkeypatch.setattr(gen, "generate", fake_generate)
-    monkeypatch.setattr(gen, "check", lambda *a, **k: 0)
+    monkeypatch.setattr(gen, "check", fake_check)
     monkeypatch.setattr(gen, "read_jsonl", lambda p: [])
     seen = {}
 
@@ -99,5 +114,37 @@ def test_round_end_to_end_with_fakes(tmp_path, monkeypatch):
     assert len(lines) == 2 and json.loads(lines[1])["round"] == 2
     diag = json.loads((root / "results/v2/tuning/dev2/diagnostics.json").read_text())
     assert diag["verdict"] == row["verdict"] and diag["metrics"] == m
+    assert str(root) not in json.dumps(diag) and diag["check"] == ["0 tasks in results/v2/tuning/dev2/tasks.jsonl (0 reserve)"]
     with pytest.raises(SystemExit, match="round 2"):
         tune.run_round(2, "again", root=root)
+
+
+def test_round_subsecond_arm_uses_params(tmp_path, monkeypatch):
+    """Plan 2026-12-24 Task 5, Step 4: `--subsecond MODE` runs the round with V2Params(subsecond=True, mode) and records
+    the arm in the row; "default" leaves the mode to subsecond_fit.json."""
+    root = _root(tmp_path)
+    (root / "data/v2/subsecond_fit.json").write_bytes(b"{}\n")
+    got = {}
+
+    def fake_generate(main, reserves, *, seed, out, workers, log_path, sampler, **kw):
+        got["sampler"] = sampler
+        Path(out).write_text("")
+        Path(log_path).write_text("")
+        return {"main": 0, "wall_s": 0.0}
+
+    monkeypatch.setattr(gen, "generate", fake_generate)
+    monkeypatch.setattr(gen, "check", lambda *a, **k: 0)
+    monkeypatch.setattr(gen, "read_jsonl", lambda p: [])
+    monkeypatch.setattr(sd, "set_metrics", lambda *a, **k: {})
+    monkeypatch.setattr(sd, "r5_verdict", lambda m: {"x": True})
+    monkeypatch.setattr(tune, "load_slots", lambda path, **kw: {})
+    monkeypatch.setattr(tune, "_git_clean", lambda root: True)
+    monkeypatch.setattr(tune, "_git_head", lambda root: "abc123")
+    for n, arm, mode in ((7, "default", None), (8, "tick", "tick")):
+        row = tune.run_round(n, "arm", root=root, subsecond=arm)
+        p = got["sampler"].keywords["params"]
+        assert got["sampler"].func is tune.g2.sample_task_v2 and row["subsecond"] == arm
+        assert p.subsecond and p.subsecond_mode == mode and p.realistic and p == tune.g2.V2Params(
+            **{**tune.g2.PARAMS.__dict__, "subsecond": True, "subsecond_mode": mode})
+    with pytest.raises(SystemExit, match="subsecond"):
+        tune.run_round(7, "x", confirm=True, root=root, subsecond="tick")

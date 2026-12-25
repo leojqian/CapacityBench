@@ -10,10 +10,14 @@ Never shows seeds, traces or the oracle.
 """
 from __future__ import annotations
 
+import math
 from typing import Literal
 
+import numpy as np
+
 from capacitybench import prompts as v1
-from capacitybench.schema import TaskSpec
+from capacitybench import traffic
+from capacitybench.schema import TaskSpec, derive_seed
 
 VARIANTS = (0, 1, 2)
 
@@ -84,9 +88,55 @@ SEMANTICS_V2 = v1.SEMANTICS.replace(_HORIZON_OLD, "the {horizon_s} s horizon")
 
 
 
+N_STAT_DRAWS = 5  # realism-role draws behind the rendered traffic statistics
+
+
+def _realism_draws(task: TaskSpec) -> list[np.ndarray]:
+    """Measured arrival times (s) of derive_seed(task_id, "realism", 0..4): never a dev, oracle or grading trace."""
+    H = task.traffic.horizon_s
+    out = []
+    for i in range(N_STAT_DRAWS):
+        a = traffic.arrivals(task.traffic, derive_seed(task.task_id, "realism", i)) / 1000.0
+        out.append(a[(a >= 0) & (a < H)])
+    return out
+
+
+def _subsecond_text(task: TaskSpec) -> str:
+    """Sub-second steady traffic (plan 2026-12-24 Task 5): the mean rate, a plain sentence for the mode, the drift
+    (Ruling R8: about +-round(100 sigma)%, sigma = sqrt(ou_s / rate)), and the expected CV and IDC at 1, 10 and 60 s
+    (means over the realism-role draws). Ruling: gamma (a stress arm) gets the tick sentence; its gaps clump too."""
+    from capacitybench.realism import window_stats  # lazy: realism imports generate_v2
+
+    t, sub = task.traffic, task.traffic.subsecond
+    drift = f"the rate drifts slowly by about ±{round(100 * math.sqrt(sub.ou_s / t.base_rps))}%"
+    mode = drift if sub.mode == "poisson" else "arrivals come in sub-second clumps; " + drift
+    rows = [window_stats(a, t.horizon_s) for a in _realism_draws(task)]
+    m = {k: float(np.mean([r[k] for r in rows])) for k in ("iat_cv", "idc_1", "idc_10", "idc_60")}
+    return (
+        f"Traffic (steady): arrivals at a mean rate of {t.base_rps:g} requests/s; {mode}. "
+        f"Expected statistics of a trace: inter-arrival CV {m['iat_cv']:.2f}; index of dispersion of counts "
+        f"{m['idc_1']:.2f} in 1 s windows, {m['idc_10']:.2f} in 10 s and {m['idc_60']:.2f} in 60 s. "
+        f"Each trace has {t.horizon_s} s of measured traffic after the 60 s warm-up. "
+        "Individual arrival times are random and are not shown."
+    )
+
+
+def _gap_line(task: TaskSpec) -> str:
+    """The per-container gap's median and 5-95% range, from its tables under the realism-role seeds."""
+    from capacitybench.sim import gap_table
+
+    g = np.concatenate([gap_table(task.gap_model, derive_seed(task.task_id, "realism", i))
+                        for i in range(N_STAT_DRAWS)])
+    lo, med, hi = np.percentile(g, [5, 50, 95])
+    return (f"Each container also adds a fixed gap to every batch it runs, on top of the table latency; the gap is "
+            f"drawn once per container: median {med:.0f} ms, 5-95% range {lo:.0f}-{hi:.0f} ms.")
+
+
 def _traffic_v2(task: TaskSpec) -> str:
     """v1's traffic text, with the v2b labels: "ramp" for the ramp scenario, and the rate-modulated steady process
     (two levels, encoded as windows) described as such rather than as bursts. Other tasks: v1's text verbatim."""
+    if task.traffic.subsecond is not None:
+        return _subsecond_text(task)
     t, text = task.traffic, v1._traffic(task)
     if task.scenario == "ramp" and t.kind == "diurnal":
         return text.replace("Traffic (diurnal):", "Traffic (ramp):", 1)
@@ -131,7 +181,9 @@ def render(
     parts = [
         _INTRO[variant],
         f"Endpoint profile: {task.profile}. Scenario: {task.scenario}.",
-        "GPU options:\n" + v1._gpu_table(task) + "\n" + NO_SNAPSHOTS + ("\n" + _overhead_line(over, mode) if over else ""),
+        "GPU options:\n" + v1._gpu_table(task) + "\n" + NO_SNAPSHOTS
+        + ("\n" + _overhead_line(over, mode) if over else "")
+        + ("\n" + _gap_line(task) if task.gap_model is not None else ""),
         _traffic_v2(task),
         f"Targets (per trace): p95 latency <= {p95_shown:g} ms; served fraction >= {tg.served_frac:g}; "
         f"idle spend <= ${tg.idle_budget_usd:g}.",
