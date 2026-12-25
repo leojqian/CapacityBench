@@ -1,0 +1,123 @@
+"""Offline power analysis and cost for the validation runs (analysis/validation_power.py). No Modal calls."""
+import math
+from statistics import NormalDist
+
+import numpy as np
+import pytest
+
+from analysis import validation_power as vp
+from modal_profiling import plan as P
+from modal_profiling import specs as S
+from modal_profiling import validate as V
+
+SYM = (math.log(1 / 1.1), math.log(1.1))
+
+
+def _within(se=0.03, gpus=("T4",)):
+    return {g: {str(load): {"se": se, "window_s": 60.0, "source": "measured"} for load in S.VALIDATION_LOADS}
+            for g in gpus}
+
+
+def _between(sd=0.04, gpus=("T4",)):
+    return {g: {"sd": sd, "n_containers": 5, "source": "own"} for g in gpus}
+
+
+def _rates(gpus=("T4",)):
+    return {g: {str(load): 3.0 * load for load in S.VALIDATION_LOADS} for g in gpus}
+
+
+def _prices(gpus=("T4",)):
+    return {g: vp.usd_per_container_s(g) for g in gpus}
+
+
+def test_power_monotone_in_k():
+    sd_run = 0.06
+    pw = [vp.tost_power(sd_run / math.sqrt(k), k - 1) for k in range(3, 21)]
+    assert all(b >= a for a, b in zip(pw, pw[1:]))
+    assert pw[0] < 0.5 < pw[-1]
+
+
+def test_power_exact_value():
+    # k -> infinity, normal approximation: SE 0.033 gives ~0.80 at the log-symmetric +-10% margin (Lakens 2017; the
+    # literature report's 3.3% figure) ...
+    assert vp.tost_power(0.033, None, margin=SYM) == pytest.approx(0.80, abs=0.02)
+    # ... and the closed form at the registered margin [log 0.90, log 1.10]
+    z, lo, hi = NormalDist().inv_cdf(0.95), *V.EQ_MARGIN_LOG
+    closed = NormalDist().cdf((hi - z * 0.033) / 0.033) - NormalDist().cdf((lo + z * 0.033) / 0.033)
+    assert vp.tost_power(0.033, None) == pytest.approx(closed, abs=1e-9)
+    # the t-based power tends to the normal limit as df grows
+    assert vp.tost_power(0.033, 10_000) == pytest.approx(vp.tost_power(0.033, None), abs=0.005)
+
+
+def test_power_matches_monte_carlo_tost():
+    """The t-based power equals the pass rate of equivalence_over_runs' rule (mean +- t * s / sqrt(k)) at small k."""
+    k, sd_run = 4, 0.05
+    x = np.random.default_rng(0).normal(0.0, sd_run, size=(200_000, k))
+    m, se = x.mean(1), x.std(1, ddof=1) / math.sqrt(k)
+    c = V.t_ppf(1 - V.TOST_ALPHA, k - 1)
+    lo, hi = V.EQ_MARGIN_LOG
+    mc = float(np.mean((m - c * se > lo) & (m + c * se < hi)))
+    assert vp.tost_power(sd_run / math.sqrt(k), k - 1) == pytest.approx(mc, abs=0.005)
+
+
+def test_within_se_scales_with_scored_seconds():
+    # Ruling: the existing runs scored 60 s after warm-up, so L measured minutes scale the SE by sqrt(60 / (L * 60))
+    assert vp.within_se(0.06, 60.0, 10) == pytest.approx(0.06 / math.sqrt(10))
+    assert vp.within_se(0.06, 60.0, 1) == pytest.approx(0.06)
+
+
+def test_infeasible_flag():
+    out = vp.plan(_within(0.05), _between(0.5), _rates(), _prices(), target=0.95)
+    g = out["gpus"]["T4"]
+    assert g["infeasible"] is True and out["infeasible"] is True
+    assert g["status"] == "infeasible at budget"
+    best = max(vp.tost_power(math.sqrt((vp.within_se(0.05, 60, L) ** 2 + 0.25) / k), k - 1)
+               for L in vp.L_GRID for k in vp.K_GRID)  # both loads share the SE here
+    assert g["min_power"] == pytest.approx(best) and g["min_power"] < 0.95
+    assert g["cost_usd"] == pytest.approx(g["k"] * vp.container_seconds(g["L_min"]) * vp.usd_per_container_s("T4"))
+    assert out["total_usd"] == pytest.approx(g["cost_usd"])
+
+
+def test_feasible_cheapest():
+    out = vp.plan(_within(0.03), _between(0.04), _rates(), _prices(), target=0.80)
+    g = out["gpus"]["T4"]
+    assert g["infeasible"] is False and g["status"] == "ok"
+    assert all(p >= 0.80 for p in g["power"].values())
+    cheaper = [(L, k) for L in vp.L_GRID for k in vp.K_GRID
+               if k * vp.container_seconds(L) < g["k"] * vp.container_seconds(g["L_min"])]
+    for L, k in cheaper:  # nothing cheaper on the grid meets the target on both loads
+        se = math.sqrt((vp.within_se(0.03, 60, L) ** 2 + 0.04 ** 2) / k)
+        assert vp.tost_power(se, k - 1) < 0.80
+
+
+def test_cost_uses_plan_prices(monkeypatch):
+    # one validate item of today's runner (2 loads x VALIDATION_S) is container_seconds at 60 + 60 L = VALIDATION_S
+    L_today = (S.VALIDATION_S - vp.WARMUP_S) / 60
+    assert vp.container_seconds(L_today) == pytest.approx(P.VALIDATE_BILLED_S)
+    item = P.Item("validate", "L4", S.PRIMARY_MODEL, pin="us-west")
+    assert vp.usd_per_container_s("L4") * P.VALIDATE_BILLED_S == pytest.approx(item.cost_usd())
+    assert vp.container_seconds(10) == pytest.approx(P.VALIDATE_BILLED_S + 2 * (60 + 600 - S.VALIDATION_S))
+    before = vp.usd_per_container_s("T4")
+    monkeypatch.setitem(S.GPU_PRICE_PER_S, "T4", 2 * S.GPU_PRICE_PER_S["T4"])
+    assert vp.usd_per_container_s("T4") - before == pytest.approx(S.GPU_PRICE_PER_S["T4"] / 2 * S.REGION_MULT_PINNED)
+
+
+def test_between_sd_fallback_labelled():
+    def cont(level):
+        return {"shapes": {"256": {"points": {str(b * 20): {"handler": {"median": level * b}} for b in S.BATCH_KEYS}}}}
+
+    doc = {"gpus": {"T4": {"containers": [cont(100), cont(110), cont(120)]},
+                    "A10": {"containers": [cont(50), cont(60)]}}}
+    sds = vp.between_sd(doc, {1: 1, 2: 3})
+    assert sds["T4"]["source"] == "own" and sds["T4"]["n_containers"] == 3
+    assert sds["T4"]["sd"] == pytest.approx(float(np.std(np.log([100, 110, 120]), ddof=1)))
+    assert sds["A10"]["source"].startswith("fallback") and sds["A10"]["sd"] == pytest.approx(sds["T4"]["sd"])
+
+
+def test_borrowed_within_se_labelled():
+    w = vp.borrow_within({"T4": {"0.5": {"se": 0.06, "window_s": 60.0, "source": "measured"},
+                                 "0.8": {"se": 0.02, "window_s": 60.0, "source": "measured"}},
+                          "L4": {"0.5": {"se": 0.03, "window_s": 60.0, "source": "measured"},
+                                 "0.8": {"se": 0.03, "window_s": 60.0, "source": "measured"}}}, ("T4", "L4", "A10"))
+    assert w["A10"]["0.5"]["se"] == 0.06 and w["A10"]["0.8"]["se"] == 0.03
+    assert w["A10"]["0.5"]["source"] == "borrowed from T4" and w["T4"]["0.5"]["source"] == "measured"
