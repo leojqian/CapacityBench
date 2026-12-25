@@ -379,6 +379,7 @@
    "summary": {
     "m10": {
      "total_usd": 20.90579575,
+     "total_with_extrapolation_usd": 20.90579575,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -397,6 +398,7 @@
     },
     "m6": {
      "total_usd": 10.909000899999999,
+     "total_with_extrapolation_usd": 10.909000899999999,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -411,6 +413,7 @@
     },
     "m4": {
      "total_usd": 7.15409975,
+     "total_with_extrapolation_usd": 7.15409975,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -423,6 +426,7 @@
     },
     "per_condition_0.80": {
      "total_usd": 15.0914834,
+     "total_with_extrapolation_usd": 15.0914834,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -617,6 +621,7 @@
       }
      },
      "total_usd": 20.90579575,
+     "total_with_extrapolation_usd": 20.90579575,
      "infeasible": false,
      "family_power_if_independent": 0.9252400266646457
     },
@@ -728,6 +733,7 @@
       }
      },
      "total_usd": 10.909000899999999,
+     "total_with_extrapolation_usd": 10.909000899999999,
      "infeasible": false,
      "family_power_if_independent": 0.9155577595850642
     },
@@ -805,6 +811,7 @@
       }
      },
      "total_usd": 7.15409975,
+     "total_with_extrapolation_usd": 7.15409975,
      "infeasible": false,
      "family_power_if_independent": 0.8993462109865502
     },
@@ -984,6 +991,7 @@
       }
      },
      "total_usd": 15.0914834,
+     "total_with_extrapolation_usd": 15.0914834,
      "infeasible": false,
      "family_power_if_independent": 0.43849461883631846
     }
@@ -1137,6 +1145,7 @@
    "summary": {
     "m10": {
      "total_usd": 17.35030255,
+     "total_with_extrapolation_usd": 17.35030255,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -1155,6 +1164,7 @@
     },
     "m6": {
      "total_usd": 7.79794435,
+     "total_with_extrapolation_usd": 7.79794435,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -1169,6 +1179,7 @@
     },
     "m4": {
      "total_usd": 4.48747985,
+     "total_with_extrapolation_usd": 4.48747985,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -1181,6 +1192,7 @@
     },
     "per_condition_0.80": {
      "total_usd": 13.3137368,
+     "total_with_extrapolation_usd": 13.3137368,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -1375,6 +1387,7 @@
       }
      },
      "total_usd": 17.35030255,
+     "total_with_extrapolation_usd": 17.35030255,
      "infeasible": false,
      "family_power_if_independent": 0.9440722442172169
     },
@@ -1486,6 +1499,7 @@
       }
      },
      "total_usd": 7.79794435,
+     "total_with_extrapolation_usd": 7.79794435,
      "infeasible": false,
      "family_power_if_independent": 0.9510626949283731
     },
@@ -1563,6 +1577,7 @@
       }
      },
      "total_usd": 4.48747985,
+     "total_with_extrapolation_usd": 4.48747985,
      "infeasible": false,
      "family_power_if_independent": 0.9633973037933031
     },
@@ -1742,6 +1757,7 @@
       }
      },
      "total_usd": 13.3137368,
+     "total_with_extrapolation_usd": 13.3137368,
      "infeasible": false,
      "family_power_if_independent": 0.5782840539804303
     }
@@ -1891,6 +1907,7 @@
    "summary": {
     "m10": {
      "total_usd": 28.97172355,
+     "total_with_extrapolation_usd": 28.97172355,
      "infeasible": false,
      "L_min": {
       "T4": 10,
@@ -1909,6 +1926,7 @@
     },
     "m6": {
      "total_usd": 15.713509349999999,
+     "total_with_extrapolation_usd": 15.713509349999999,
      "infeasible": false,
      "L_min": {
       "T4": 10,
@@ -1923,6 +1941,7 @@
     },
     "m4": {
      "total_usd": 11.46812975,
+     "total_with_extrapolation_usd": 11.46812975,
      "infeasible": false,
      "L_min": {
       "T4": 10,
@@ -1935,6 +1954,7 @@
     },
     "per_condition_0.80": {
      "total_usd": 24.1918754,
+     "total_with_extrapolation_usd": 24.1918754,
      "infeasible": false,
      "L_min": {
       "T4": 10,
@@ -2129,6 +2149,7 @@
       }
      },
      "total_usd": 28.97172355,
+     "total_with_extrapolation_usd": 28.97172355,
      "infeasible": false,
      "family_power_if_independent": 0.9155886926050036
     },
@@ -2240,6 +2261,7 @@
       }
      },
      "total_usd": 15.713509349999999,
+     "total_with_extrapolation_usd": 15.713509349999999,
      "infeasible": false,
      "family_power_if_independent": 0.8849440592663074
     },
@@ -2317,6 +2339,7 @@
       }
      },
      "total_usd": 11.46812975,
+     "total_with_extrapolation_usd": 11.46812975,
      "infeasible": false,
      "family_power_if_independent": 0.9171896374312707
     },
@@ -2496,6 +2519,7 @@
       }
      },
      "total_usd": 24.1918754,
+     "total_with_extrapolation_usd": 24.1918754,
      "infeasible": false,
      "family_power_if_independent": 0.5768549425225723
     }
@@ -2649,6 +2673,7 @@
    "summary": {
     "m10": {
      "total_usd": 34.2800584,
+     "total_with_extrapolation_usd": 34.2800584,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -2667,6 +2692,7 @@
     },
     "m6": {
      "total_usd": 14.770536199999999,
+     "total_with_extrapolation_usd": 14.770536199999999,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -2681,6 +2707,7 @@
     },
     "m4": {
      "total_usd": 8.487409699999999,
+     "total_with_extrapolation_usd": 8.487409699999999,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -2693,6 +2720,7 @@
     },
     "per_condition_0.80": {
      "total_usd": 22.525158249999997,
+     "total_with_extrapolation_usd": 22.525158249999997,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -2887,6 +2915,7 @@
       }
      },
      "total_usd": 34.2800584,
+     "total_with_extrapolation_usd": 34.2800584,
      "infeasible": false,
      "family_power_if_independent": 0.92015069549181
     },
@@ -2998,6 +3027,7 @@
       }
      },
      "total_usd": 14.770536199999999,
+     "total_with_extrapolation_usd": 14.770536199999999,
      "infeasible": false,
      "family_power_if_independent": 0.9150099530862174
     },
@@ -3075,6 +3105,7 @@
       }
      },
      "total_usd": 8.487409699999999,
+     "total_with_extrapolation_usd": 8.487409699999999,
      "infeasible": false,
      "family_power_if_independent": 0.8620548872514183
     },
@@ -3254,6 +3285,7 @@
       }
      },
      "total_usd": 22.525158249999997,
+     "total_with_extrapolation_usd": 22.525158249999997,
      "infeasible": false,
      "family_power_if_independent": 0.3795655211683976
     }
@@ -3412,6 +3444,7 @@
    "summary": {
     "m10": {
      "total_usd": 59.991419949999994,
+     "total_with_extrapolation_usd": 34.96896655,
      "infeasible": true,
      "L_min": {
       "T4": 30,
@@ -3430,6 +3463,7 @@
     },
     "m6": {
      "total_usd": 49.355168449999994,
+     "total_with_extrapolation_usd": 23.443841749999997,
      "infeasible": true,
      "L_min": {
       "T4": 30,
@@ -3444,6 +3478,7 @@
     },
     "m4": {
      "total_usd": 15.3920928,
+     "total_with_extrapolation_usd": 15.3920928,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -3456,6 +3491,7 @@
     },
     "per_condition_0.80": {
      "total_usd": 22.8985519,
+     "total_with_extrapolation_usd": 22.8985519,
      "infeasible": false,
      "L_min": {
       "T4": 5,
@@ -3665,6 +3701,7 @@
       }
      },
      "total_usd": 59.991419949999994,
+     "total_with_extrapolation_usd": 34.96896655,
      "infeasible": true,
      "family_power_if_independent": 0.845759782236715
     },
@@ -3791,6 +3828,7 @@
       }
      },
      "total_usd": 49.355168449999994,
+     "total_with_extrapolation_usd": 23.443841749999997,
      "infeasible": true,
      "family_power_if_independent": 0.8306735961571586
     },
@@ -3868,6 +3906,7 @@
       }
      },
      "total_usd": 15.3920928,
+     "total_with_extrapolation_usd": 15.3920928,
      "infeasible": false,
      "family_power_if_independent": 0.819877007383718
     },
@@ -4047,6 +4086,7 @@
       }
      },
      "total_usd": 22.8985519,
+     "total_with_extrapolation_usd": 22.8985519,
      "infeasible": false,
      "family_power_if_independent": 0.2793301418176699
     }
