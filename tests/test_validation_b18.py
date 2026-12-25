@@ -447,7 +447,9 @@ def test_oc_monotone():
 
 def _paired_doc(gpu_ratios):
     return {"model": S.PRIMARY_MODEL, "gpus": {g: {"validation": [
-        {"load": 0.5, "ok": None, "ok_point": False, "paired": {"log_ratio": x, "excluded": False}} for x in xs]}
+        {"protocol": "B1.8a", "load": 0.5, "ok": None, "ok_point": False,
+         "where": {"fixed": {"container_ids": [f"c{i}"], "regions": ["us-west"]}},
+         "paired": {"log_ratio": x, "excluded": False}} for i, x in enumerate(xs)]}
         for g, xs in gpu_ratios.items()}}
 
 
@@ -460,10 +462,12 @@ def test_gpu_verdict_none_never_aborts(tmp_path):
     runner.post_checks(item, tmp_path)  # None never aborts
     legacy = {"gpus": {"T4": {"validation": [{"ok": False}] * 4}, "L4": {"validation": [{"ok": False}] * 4}}}
     assert V.gpu_verdicts(legacy) == {"T4": None, "L4": None}  # runs without a paired result are not decided here
-    assert V.gpu_verdicts(_paired_doc({"T4": [0.0, 0.01, -0.01], "L4": [0.3, 0.32, 0.31]})) == {"T4": True, "L4": False}
+    three = _paired_doc({"T4": [0.0, 0.01, -0.01], "L4": [0.3, 0.32, 0.31]})
+    assert V.gpu_verdicts(three) == {"T4": None, "L4": False}  # T4 pending below its planned k; L4 NONEQUIV
+    assert V.gpu_verdicts(three, V.condition_verdicts(three, {"T4": 3, "L4": 3})) == {"T4": True, "L4": False}
     path.write_text(json.dumps(_paired_doc({"T4": [0.3, 0.32, 0.31], "L4": [0.3, 0.32, 0.31]})))
     with pytest.raises(runner.A.AbortRule):
-        runner.post_checks(item, tmp_path)  # two GPUs fail the family test: the abort rule fires
+        runner.post_checks(item, tmp_path)  # two GPUs NONEQUIV: the abort rule fires
 
 
 def test_dry_runs_use_temp_ledger(monkeypatch, tmp_path):
@@ -485,10 +489,12 @@ def test_b18_report_reads_ok_point():
     assert rep["conditions"][0]["ok_point"] is False and rep["old_point_rule"]["failed_gpus"] == ["T4"]
 
 
-def _cond_doc(spec):
-    """spec: {gpu: [(container id, load, log ratio), ...]}; one entry per (host, load), region us-west."""
+def _cond_doc(spec, protocol="B1.8a"):
+    """spec: {gpu: [(container id, load, log ratio), ...]}; one entry per (host, load), region us-west.
+    protocol None: legacy entries (no stamp)."""
+    stamp = {"protocol": protocol} if protocol else {}
     return {"model": S.PRIMARY_MODEL, "gpus": {g: {"validation": [
-        {"load": load, "ok": None, "pinned_region": "us-west",
+        {**stamp, "load": load, "ok": None, "pinned_region": "us-west",
          "where": {"fixed": {"container_ids": [cid], "regions": ["us-west"]}},
          "paired": {"log_ratio": x, "excluded": False}} for cid, load, x in rows]} for g, rows in spec.items()}}
 
@@ -496,7 +502,7 @@ def _cond_doc(spec):
 def test_conditions_group_by_load_and_host():
     two_runs = _cond_doc({"T4": [(c, load, 0.0) for c in ("h1", "h2") for load in (0.5, 0.8)]})
     cv = V.condition_verdicts(two_runs)
-    assert sorted(cv) == ["T4 load=0.5 region=us-west", "T4 load=0.8 region=us-west"]
+    assert sorted(cv) == ["T4 load=0.5", "T4 load=0.8"]
     assert all(c["verdict"] == "not_testable" and c["k"] == 2 for c in cv.values())  # 2 runs x 2 loads: not k = 4
     assert V.gpu_verdicts(two_runs) == {"T4": None}
     hosts = [(f"h{i}", 0.002 * (i - 4.5)) for i in range(10)]  # 10 hosts, -15% at load 0.5 and +15% at load 0.8
@@ -504,33 +510,42 @@ def test_conditions_group_by_load_and_host():
     assert V.equivalence_over_runs([{"log_ratio": e["paired"]["log_ratio"]} for e in
                                     opposite["gpus"]["T4"]["validation"]])["verdict"] == "pass"  # pooled k = 20 would pass
     assert {c["verdict"] for c in V.condition_verdicts(opposite).values()} == {"fail"}
-    assert V.gpu_verdicts(opposite) == {"T4": False}
+    assert V.gpu_verdicts(opposite) == {"T4": False}  # both conditions NONEQUIV
     reused = _cond_doc({"T4": [("h1", 0.5, 0.0), ("h1", 0.5, 0.04), ("h2", 0.5, 0.01), ("h3", 0.5, -0.01)]})
-    c = V.condition_verdicts(reused)["T4 load=0.5 region=us-west"]
+    c = V.condition_verdicts(reused)["T4 load=0.5"]
     assert c["k"] == 3 and c["hosts"] == ["h1", "h2", "h3"] and c["mean_log_ratio"] == pytest.approx((0.02 + 0.01 - 0.01) / 3)  # h1 averaged to 0.02
     mixed = _cond_doc({"T4": [(c, 0.5, 0.0) for c in ("h1", "h2", "h3")] + [(c, 0.8, 0.0) for c in ("h1", "h2")]})
     assert V.gpu_verdicts(mixed) == {"T4": None}  # one condition passes, one is not testable
 
 
 def test_latest_run_analysis_error_or_exclusion_stops_the_plan(tmp_path, capsys):
+    """Legacy (unstamped) runs keep the old stop; a B1.8a run's single error or exclusion is replaced once instead."""
     item = P.Item("validate", "T4", S.PRIMARY_MODEL)
     path = tmp_path / f"{S.PRIMARY_MODEL}.json"
-    doc = _cond_doc({"T4": [(c, load, 0.0) for c in ("h1", "h2") for load in S.VALIDATION_LOADS]})
-    path.write_text(json.dumps(doc))
+    rows = {"T4": [(c, load, 0.0) for c in ("h1", "h2") for load in S.VALIDATION_LOADS]}
+    path.write_text(json.dumps(_cond_doc(rows)))
     runner.post_checks(item, tmp_path)
     out = capsys.readouterr().out
-    assert "T4 load=0.5 region=us-west" in out and "not_testable" in out and "excluded_reasons" in out
-    err = json.loads(json.dumps(doc))
-    err["gpus"]["T4"]["validation"][-1] = {"load": 0.8, "ok": None, "b18_error": "ValueError('boom')"}
-    path.write_text(json.dumps(err))
-    with pytest.raises(runner.A.AbortRule, match="B1.8 analysis failed"):
-        runner.post_checks(item, tmp_path)
-    exc = json.loads(json.dumps(doc))
-    exc["gpus"]["T4"]["validation"][-1]["paired"] = {"excluded": True, "reason": "FIFO reconstruction infeasible by 9 ms"}
-    path.write_text(json.dumps(exc))
-    with pytest.raises(runner.A.AbortRule, match="FIFO"):
-        runner.post_checks(item, tmp_path)
-    old = json.loads(json.dumps(doc))
+    assert "T4 load=0.5" in out and "PENDING" in out and "not_testable" in out and "excluded_reasons" in out
+    for proto in (None, "B1.8a"):
+        doc = _cond_doc(rows, protocol=proto)
+        err = json.loads(json.dumps(doc))
+        err["gpus"]["T4"]["validation"][-1] = {**({"protocol": proto} if proto else {}), "load": 0.8, "ok": None,
+                                               "b18_error": "ValueError('boom')"}
+        path.write_text(json.dumps(err))
+        exc = json.loads(json.dumps(doc))
+        exc["gpus"]["T4"]["validation"][-1]["paired"] = {"excluded": True, "reason": "FIFO reconstruction infeasible by 9 ms"}
+        if proto is None:
+            with pytest.raises(runner.A.AbortRule, match="B1.8 analysis failed"):
+                runner.post_checks(item, tmp_path)
+            path.write_text(json.dumps(exc))
+            with pytest.raises(runner.A.AbortRule, match="FIFO"):
+                runner.post_checks(item, tmp_path)
+        else:
+            runner.post_checks(item, tmp_path)  # one error: no stop
+            path.write_text(json.dumps(exc))
+            runner.post_checks(item, tmp_path)  # one exclusion: no stop
+    old = _cond_doc(rows, protocol=None)
     old["gpus"]["T4"]["validation"][0]["b18_error"] = "old"  # an earlier run's error is evidence, not the latest run
     path.write_text(json.dumps(old))
     runner.post_checks(item, tmp_path)
@@ -545,3 +560,162 @@ def test_validation_run_seed_varies_per_run():
     val = SRC[SRC.index("def validate("):SRC.index("def gap(")]
     assert "V.next_run(" in val and '"run_index"' in val and "seed: int = -1" in val
 
+
+
+# ------------------------------------------------------------------ B1.8a condition states (validation prerequisites Task 2)
+def _b18a_entry(i, load, x, region="us-west", se=0.02, **kw):
+    """One B1.8a load phase of container i: protocol stamp, recorded host and region, a paired log ratio."""
+    return {"protocol": "B1.8a", "load": load, "ok": None, "container_index": i, "pinned_region": "us-west",
+            "where": {"fixed": {"container_ids": [f"c{i}"], "regions": [region]}},
+            "paired": {"log_ratio": float(x), "se": se, "excluded": False}, **kw}
+
+
+def _b18a_doc(spec):
+    """spec: {gpu: [(container index, load, log ratio[, region]), ...]}."""
+    return {"model": S.PRIMARY_MODEL, "gpus": {g: {"validation": [_b18a_entry(*row) for row in rows]}
+                                               for g, rows in spec.items()}}
+
+
+def _z(k):
+    z = np.linspace(-1, 1, k)
+    return (z - z.mean()) / z.std(ddof=1)  # mean 0, SD 1 exactly
+
+
+def test_b18a_constants():
+    from analysis import validation_power as vp
+
+    assert S.B18A_ALPHA == 0.0294 == vp.POTVIN_B_ALPHA and S.B18A_REGION == "us-west" and S.B18A_PROTOCOL == "B1.8a"
+    assert S.B18A_REASONS == ("did_not_start", "wrong_gpu", "loadgen_error", "incomplete_trace", "fifo", "region",
+                              "schedule_timeout")
+    pj = json.loads((ROOT / "data" / "v2" / "validation_power.json").read_text())["variants"]["L10_potvinB"]
+    assert pj["alpha"] == S.B18A_ALPHA and V.planned_containers() == pj["summary"]["m10"]["k"]
+    assert V.planned_containers() == {"T4": 13, "L4": 6, "A10": 5, "L40S": 4, "A100-40GB": 4}
+
+
+def test_pending_never_aborts(tmp_path):
+    """An exact simulator at 3 containers per GPU, between-host SD 0.08: the TOST has not passed, nothing is decided."""
+    rng = np.random.default_rng(0)
+    gpus = ("T4", "L4", "A10", "L40S")
+    doc = _b18a_doc({g: [(i, ld, rng.normal(0.0, 0.08)) for i in range(3) for ld in S.VALIDATION_LOADS] for g in gpus})
+    cv = V.condition_verdicts(doc)
+    assert len(cv) == 8 and all(c["k"] == 3 for c in cv.values())
+    for g in gpus:  # no GPU's TOST passes yet (the old rule, fail at any k >= 3, aborted here)
+        assert not all(c["verdict"] == "pass" for c in cv.values() if c["gpu"] == g)
+    assert "pass" in {c["verdict"] for c in cv.values()}  # an interim pass by chance is not decided either
+    assert {c["state"] for c in cv.values()} == {"PENDING"} and not any(c["awaiting_topup"] for c in cv.values())
+    assert V.gpu_verdicts(doc, cv) == {g: None for g in gpus}
+    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(doc))
+    runner.post_checks(P.Item("validate", "T4", S.PRIMARY_MODEL, pin="us-west"), tmp_path)  # does not raise
+
+
+def test_nonequiv_two_gpus_aborts(tmp_path):
+    item = P.Item("validate", "T4", S.PRIMARY_MODEL, pin="us-west")
+    off = [(i, ld, 0.30 + 0.01 * i) for i in range(3) for ld in S.VALIDATION_LOADS]  # 90% interval wholly above ln 1.10
+    good = [(i, ld, 0.01 * (i - 1)) for i in range(3) for ld in S.VALIDATION_LOADS]
+    one = _b18a_doc({"T4": off, "L4": good})
+    cv = V.condition_verdicts(one)
+    assert {c["state"] for k, c in cv.items() if k.startswith("T4")} == {"NONEQUIV"}
+    assert all(c["noneq_interval"][0] > np.log(1.10) for k, c in cv.items() if k.startswith("T4"))
+    assert V.gpu_verdicts(one, cv) == {"T4": False, "L4": None}
+    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(one))
+    runner.post_checks(item, tmp_path)  # one NONEQUIV GPU: no abort
+    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(_b18a_doc({"T4": off, "L4": off, "A10": good})))
+    with pytest.raises(runner.A.AbortRule, match="NONEQUIV"):
+        runner.post_checks(item, tmp_path)
+
+
+def test_pass_at_planned_k_uses_0294():
+    k, sd = 4, 0.02
+    st = V.condition_state(_ratios(sd * _z(k)), planned_k=k, topped_up=False)
+    assert st["state"] == "PASS" and st["alpha"] == 0.0294 and st["confidence"] == pytest.approx(0.9412)
+    se = sd / np.sqrt(k)
+    assert st["interval"][1] - st["interval"][0] == pytest.approx(2 * V.t_ppf(1 - 0.0294, k - 1) * se)
+    assert st["noneq_interval"][1] - st["noneq_interval"][0] == pytest.approx(2 * V.t_ppf(0.95, k - 1) * se)
+    assert V.condition_state(_ratios(sd * _z(k)), planned_k=k + 1, topped_up=False)["state"] == "PENDING"  # below plan
+    # inside the margin at the 90% level, not at the 94.12% level: not PASS; too noisy for the first look to be final
+    mid = V.condition_state(_ratios(0.075 * _z(k)), planned_k=k, topped_up=False)
+    assert V.equivalence_over_runs(_ratios(0.075 * _z(k)))["verdict"] == "pass" and mid["verdict"] == "fail"
+    assert mid["state"] == "PENDING" and mid["awaiting_topup"] and mid["power_at_sd"] < V.B18A_TARGET
+
+
+def test_fail_after_topup():
+    k = 4
+    st = V.condition_state(_ratios(0.075 * _z(k)), planned_k=k, topped_up=True)
+    assert st["state"] == "FAIL" and st["state_reason"] == "equivalence not demonstrated" and not st["awaiting_topup"]
+    assert V.condition_state(_ratios(0.02 * _z(k)), planned_k=k, topped_up=True)["state"] == "PASS"
+    # Potvin B: not PASS at the planned k, yet already powered at the observed SD, so the first look is final
+    tight = V.condition_state(_ratios(0.09 + 0.01 * _z(k)), planned_k=k, topped_up=False)
+    assert tight["verdict"] == "fail" and tight["power_at_sd"] >= V.B18A_TARGET
+    assert tight["state"] == "FAIL" and tight["state_reason"] == "equivalence not demonstrated"
+    assert V.condition_state(_ratios([0.0, 0.01]), planned_k=k, topped_up=True)["state"] == "FAIL"  # not testable
+
+
+def test_non_uswest_is_excluded_not_a_condition():
+    rows = [(i, ld, 0.01 * (i - 1)) for i in range(3) for ld in S.VALIDATION_LOADS]
+    rows += [(3, ld, 0.0, "ap-southeast") for ld in S.VALIDATION_LOADS]
+    doc = _b18a_doc({"T4": rows})
+    doc["gpus"]["T4"]["validation"].append({"load": 0.5, "ok": None, "seed": 7, "pinned_region": "us-west",
+                                            "paired": {"log_ratio": 0.5, "excluded": False}})  # legacy: never counted
+    cv = V.condition_verdicts(doc)
+    assert sorted(cv) == ["T4 load=0.5", "T4 load=0.8"]
+    for c in cv.values():
+        assert c["k"] == 3 and c["n_excluded"] == 1 and c["excluded_reasons"] == ["region"]
+        assert c["mean_log_ratio"] == pytest.approx(0.0)
+    assert "region" in S.B18A_REASONS
+
+
+def _err_entry(i, load):
+    return {"protocol": "B1.8a", "load": load, "ok": None, "container_index": i, "pinned_region": "us-west",
+            "where": {"fixed": {"container_ids": [f"c{i}"], "regions": ["us-west"]}}, "b18_error": "ValueError('boom')"}
+
+
+def test_second_analysis_error_stops(tmp_path):
+    first = [{**_err_entry(0, ld), "gpu": "T4"} for ld in S.VALIDATION_LOADS]  # one container, both loads
+    runner.A.check_analysis_errors(first)  # one container with an analysis error: replaced once, no stop
+    repl = {**_err_entry(13, 0.5), "gpu": "T4"}  # its replacement (index planned k + 0) errors too
+    with pytest.raises(runner.A.AbortRule, match="analysis error"):
+        runner.A.check_analysis_errors(first + [repl])
+    item = P.Item("validate", "T4", S.PRIMARY_MODEL, pin="us-west")
+    path = tmp_path / f"{S.PRIMARY_MODEL}.json"
+    doc = _b18a_doc({"T4": [(i, ld, 0.0) for i in range(1, 3) for ld in S.VALIDATION_LOADS]})
+    doc["gpus"]["T4"]["validation"] += [_err_entry(0, ld) for ld in S.VALIDATION_LOADS]
+    path.write_text(json.dumps(doc))
+    runner.post_checks(item, tmp_path)  # the latest run's single analysis error is not a stop under B1.8a
+    assert V.STOP_KEY not in json.loads(path.read_text())
+    doc["gpus"]["L4"] = {"validation": [_err_entry(0, 0.5)]}  # a second container, on another GPU
+    path.write_text(json.dumps(doc))
+    with pytest.raises(runner.A.AbortRule, match="analysis error"):
+        runner.post_checks(item, tmp_path)
+    stop = json.loads(path.read_text())[V.STOP_KEY]
+    assert stop["reason"] == "analysis_errors" and stop["containers"] == [["T4", 0], ["L4", 0]]
+
+
+def test_error_stop_marks_short_conditions_not_passed():
+    pk = V.planned_containers()
+    doc = _b18a_doc({"T4": [(i, ld, 0.0) for i in range(3) for ld in S.VALIDATION_LOADS],
+                     "L4": [(i, ld, 0.01 * z) for i, z in enumerate(_z(pk["L4"])) for ld in S.VALIDATION_LOADS]})
+    assert V.gpu_verdicts(doc) == {"T4": None, "L4": True}
+    doc[V.STOP_KEY] = {"reason": "analysis_errors", "containers": [["T4", 0], ["L4", 0]]}
+    cv = V.condition_verdicts(doc)
+    t4 = [c for c in cv.values() if c["gpu"] == "T4"]
+    assert len(t4) == 2 and all(c["state"] == "FAIL" and c["state_reason"] == "stopped_short" for c in t4)
+    assert {c["state"] for c in cv.values() if c["gpu"] == "L4"} == {"PASS"}  # at its planned k: decided as usual
+    assert sorted(cv) == sorted(f"{g} load={ld}" for g in pk for ld in S.VALIDATION_LOADS)  # never-run GPUs too
+    assert V.gpu_verdicts(doc, cv) == {"T4": False, "L4": True, "A10": False, "L40S": False, "A100-40GB": False}
+
+
+def test_first_look_is_decided_per_gpu():
+    """As in analysis/two_stage_sim.py: the first look is final only if every load of the GPU is powered at the GPU's
+    re-estimated between-host SD (the larger over its loads); otherwise its not-PASS conditions await the top-up."""
+    k, z = 4, _z(4)
+    tight = [(i, 0.5, 0.09 + 0.01 * z[i]) for i in range(k)]  # offset, not PASS, powered on its own
+    noisy = [(i, 0.8, 0.075 * z[i]) for i in range(k)]
+    alone = V.condition_state([{"log_ratio": x, "se": 0.02} for _, _, x in tight], k, False)
+    assert alone["state"] == "FAIL" and alone["power_at_sd"] >= V.B18A_TARGET
+    cv = V.condition_verdicts(_b18a_doc({"T4": tight + noisy}), {"T4": k})
+    assert cv["T4 load=0.5"]["state"] == "PENDING" and cv["T4 load=0.5"]["awaiting_topup"]
+    assert cv["T4 load=0.8"]["state"] == "PENDING" and cv["T4 load=0.8"]["awaiting_topup"]
+    both = V.condition_verdicts(_b18a_doc({"T4": tight + [(i, 0.8, x) for i, _, x in tight]}), {"T4": k})
+    assert {c["state"] for c in both.values()} == {"FAIL"}
+    only = V.condition_verdicts(_b18a_doc({"T4": tight}), {"T4": k})  # the other load not yet at its planned k
+    assert only["T4 load=0.5"]["state"] == "PENDING"

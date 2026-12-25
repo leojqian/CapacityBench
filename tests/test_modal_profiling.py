@@ -344,8 +344,10 @@ def test_post_checks_read_files(tmp_path):
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(m))
     with pytest.raises(A.AbortRule):
         runner.post_checks(P.Item("o3", "T4", S.PRIMARY_MODEL), tmp_path)
-    bad = [{"ok": None, "paired": {"log_ratio": 0.3 + 0.01 * i, "excluded": False}} for i in range(3)]
-    m["gpus"]["T4"]["validation"] = bad  # the family test over k = 3 runs fails on two GPUs
+    bad = [{"protocol": "B1.8a", "load": 0.5, "ok": None,
+            "where": {"fixed": {"container_ids": [f"c{i}"], "regions": ["us-west"]}},
+            "paired": {"log_ratio": 0.3 + 0.01 * i, "excluded": False}} for i in range(3)]
+    m["gpus"]["T4"]["validation"] = bad  # B1.8a: over k = 3 runs two GPUs are NONEQUIV
     m["gpus"]["L4"] = {"validation": bad}
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(m))
     with pytest.raises(A.AbortRule):
@@ -1109,19 +1111,21 @@ def test_item_done_is_pin_aware_and_gap_needs_all_cells(tmp_path):
 
 def test_post_check_validation_reads_only_the_paired_runs(tmp_path):
     old_fail = [{"ok": False, "pinned_region": None}] * 2  # point-rule runs: evidence, never part of the family verdict
-    new_ok = [{"ok": None, "pinned_region": "us-east", "paired": {"log_ratio": x, "excluded": False}}
-              for x in (0.0, 0.01, -0.01)]
+    new_ok = [{"protocol": "B1.8a", "load": 0.5, "ok": None, "pinned_region": "us-west",
+               "where": {"fixed": {"container_ids": [f"c{i}"], "regions": ["us-west"]}},
+               "paired": {"log_ratio": x, "excluded": False}} for i, x in enumerate((0.0, 0.01, -0.01))]
     for gpu in ("T4", "A100-40GB"):
         _write_measured(tmp_path, gpu=gpu)
     doc = json.loads((tmp_path / f"{S.PRIMARY_MODEL}.json").read_text())
     for gpu in ("T4", "A100-40GB"):
-        doc["gpus"][gpu]["validation"] = old_fail + new_ok
+        doc["gpus"][gpu]["validation"] = json.loads(json.dumps(old_fail + new_ok))
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(doc))
-    runner.post_checks(P.Item("validate", "T4", S.PRIMARY_MODEL, pin="us-east"), tmp_path)  # does not raise
+    runner.post_checks(P.Item("validate", "T4", S.PRIMARY_MODEL, pin="us-west"), tmp_path)  # does not raise
     for gpu in ("T4", "A100-40GB"):
-        doc["gpus"][gpu]["validation"][-1]["paired"]["log_ratio"] = 0.5  # one run far off: the 90% interval leaves the margin
+        for e, x in zip(doc["gpus"][gpu]["validation"][-3:], (0.5, 0.51, 0.49)):
+            e["paired"]["log_ratio"] = x  # every run far off: the 90% interval lies wholly outside the margin
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(doc))
-    with pytest.raises(A.AbortRule):
+    with pytest.raises(A.AbortRule, match="NONEQUIV"):
         runner.post_checks(P.Item("validate", "T4", S.PRIMARY_MODEL), tmp_path)
 
 

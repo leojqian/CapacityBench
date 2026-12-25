@@ -155,6 +155,12 @@ VALIDATION_LOADS, VALIDATION_S, VALIDATION_BATCH, VALIDATION_WAIT_MS = (0.5, 0.8
 # FIFO rule (registered in a further addendum); I4 the offline PIT false-fail check and distinct PIT seeds per run;
 # M1 arrival seeds keyed by (GPU, load, run index).
 B18A_READY = False
+# B1.8a decision constants (validation prerequisites, Task 2). Potvin et al. (2008) Method B: alpha 0.0294 per side
+# (a 94.12% interval) at the planned look and after the top-up. A condition is (GPU, load) in B18A_REGION only.
+B18A_PROTOCOL, B18A_ALPHA, B18A_REGION = "B1.8a", 0.0294, "us-west"
+# The only causes for excluding a run, each decided before its log ratio r is computed.
+B18A_REASONS = ("did_not_start", "wrong_gpu", "loadgen_error", "incomplete_trace", "fifo", "region", "schedule_timeout")
+B18A_ANALYSIS_ERROR_STOP = 2  # containers with an analysis error in one session (replacements included): the plan stops
 A100_SCHEDULE_TIMEOUT_S = 15 * 60  # queue time before the container reports "started"
 SCHEDULE_TIMEOUT_S = 600  # first call to any GPU container (O1Noop warm-up, O2/O3 server, Fixed, Cold): queue + boot limit
 SCHEDULE_MSG = "CB_SCHEDULE_TIMEOUT"  # in the exception text and printed as CB_SCHEDULE_TIMEOUT=1 for the runner

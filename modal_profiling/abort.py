@@ -37,21 +37,48 @@ def check_spread(containers: list[dict], gpu: str) -> None:
         raise AbortRule(f"{gpu}: spread across containers {sp:.0%} exceeds {S.SPREAD_MAX:.0%}; raise the container count")
 
 
-def check_validation(failed_gpus: list[str]) -> None:
-    if len(failed_gpus) >= S.VALIDATION_FAIL_GPUS:
-        raise AbortRule(f"tier-1 validation missed +-{S.VALIDATION_TOL:.0%} on {sorted(failed_gpus)}; fix the overhead model first")
+def check_validation(noneq_gpus: list[str]) -> None:
+    """B1.8a session abort (non-binding): conditions on 2 or more GPUs are NONEQUIV (90% interval wholly outside the
+    margin). PENDING, PASS and FAIL never abort here; the abort only stops spending and never changes a verdict."""
+    if len(noneq_gpus) >= S.VALIDATION_FAIL_GPUS:
+        raise AbortRule(f"B1.8a: conditions on {sorted(noneq_gpus)} are NONEQUIV (90% interval wholly outside "
+                        f"[0.90, 1.10]); the simulator is not equivalent there, stop spending")
 
 
 def check_validation_analysis(gpu: str, entries: list[dict]) -> None:
-    """The latest validate run must have been analysed: a B1.8 error or a run excluded from the paired test leaves the
-    family verdict without that run, so the plan stops instead of spending on runs that cannot count."""
+    """Legacy (non-B1.8a) runs only: the latest validate run must have been analysed: a B1.8 error or a run excluded
+    from the paired test leaves the family verdict without that run, so the plan stops. B1.8a runs are skipped: an
+    excluded B1.8a container is replaced once, and analysis errors stop the plan only at the second container
+    (check_analysis_errors)."""
     for e in entries:
+        if e.get("protocol") == S.B18A_PROTOCOL:
+            continue
         if e.get("b18_error"):
             raise AbortRule(f"{gpu}: B1.8 analysis failed on the latest validation run (load {e.get('load')}): "
                             f"{e['b18_error'][:300]}; fix the analysis before more runs")
         if (e.get("paired") or {}).get("excluded"):
             raise AbortRule(f"{gpu}: the latest validation run (load {e.get('load')}) is excluded from the paired test: "
                             f"{e['paired'].get('reason')}")
+
+
+def analysis_error_containers(session_entries: list[dict]) -> list[list]:
+    """[gpu, container] per distinct container with an analysis error (`b18_error`) among a session's entries, in
+    entry order. The container is `container_index`, else `run_index`; each entry carries its `gpu`."""
+    out = []
+    for e in session_entries:
+        c = [e.get("gpu"), e.get("container_index", e.get("run_index"))]
+        if e.get("b18_error") and c not in out:
+            out.append(c)
+    return out
+
+
+def check_analysis_errors(session_entries: list[dict]) -> None:
+    """B1.8a addendum item 4 safeguard: 2 or more containers with an analysis error in a session (replacements
+    included, owner decision 2) stop the plan, since a repeated analysis error is a code defect, not a host property."""
+    bad = analysis_error_containers(session_entries)
+    if len(bad) >= S.B18A_ANALYSIS_ERROR_STOP:
+        raise AbortRule(f"B1.8a: {len(bad)} containers ended with an analysis error ({bad}); fix the analysis "
+                        "before more runs. Conditions short of their planned k are not passed (owner decision 2)")
 
 
 def check_scheduled(gpu: str, ok: bool) -> None:

@@ -450,41 +450,137 @@ def equivalence_over_runs(ratios: list[dict], alpha: float = TOST_ALPHA) -> dict
             "interval": ci, "oc": {f"{r:.2f}": p_pass(math.log(r)) for r in OC_RATIOS}}
 
 
-def condition_verdicts(doc: dict) -> dict[str, dict]:
-    """equivalence_over_runs per condition (GPU, load, the host's region), over the runs that carry a paired result
-    (`paired`, written by apply_b18). One value per host: entries of the same container (where.fixed.container_ids)
-    in a condition are averaged, since a reused container is not a fresh host; a host whose every entry is excluded
-    counts as excluded. Key: "<GPU> load=<load> region=<region>"."""
+# ---------------------------------------------------------------------------------------------- B1.8a condition states
+B18A_TARGET = 0.80 ** (1 / 10)  # per-condition TOST power at true r = 0 (family m10)
+STOP_KEY = "b18a_stop"  # doc-level session stop record, written by runner.post_checks when the error stop fires
+POWER_JSON, POWER_VARIANT = "data/v2/validation_power.json", "L10_potvinB"
+
+
+def planned_containers(path=None) -> dict[str, int]:
+    """Planned containers per GPU: variant L10_potvinB (alpha 0.0294, L = 10, family m10) of validation_power.json."""
+    import json
+    from pathlib import Path
+
+    p = Path(path) if path else Path(__file__).resolve().parent.parent / POWER_JSON
+    return {g: int(k) for g, k in json.loads(p.read_text())["variants"][POWER_VARIANT]["summary"]["m10"]["k"].items()}
+
+
+def _potvin_power(within: float, between: float, k: int) -> float:
+    """TOST power at alpha 0.0294 and true r = 0 with k containers of per-run SD sqrt(within^2 + between^2)."""
+    from analysis.validation_power import tost_power  # local import: analysis imports this module; not in the image
+
+    sd = math.sqrt(within ** 2 + between ** 2)
+    return 1.0 if sd == 0 else tost_power(sd / math.sqrt(k), k - 1, alpha=S.B18A_ALPHA)
+
+
+def condition_state(ratios: list[dict], planned_k: int, topped_up: bool, stopped: bool = False,
+                    first_look_final: bool | None = None) -> dict:
+    """B1.8a state of one (GPU, load) condition over its usable hosts' log ratios (Potvin Method B, two looks).
+
+    NONEQUIV (terminal): at any k >= 3, the 90% interval (`noneq_interval`, t at 0.95) lies wholly outside the margin.
+    PASS: at the planned k, or once the top-up decision is made, the 94.12% interval (alpha 0.0294) lies inside.
+    FAIL: `topped_up` (the top-up ran, was refused by the cap, or the GPU is underpowered) and neither of the above;
+    or at the planned k when the power at the observed SD already meets B18A_TARGET (the first look is final); or,
+    under a session stop (`stopped`), any condition short of its planned k ("stopped_short", owner decision 2).
+    PENDING: otherwise, never FAIL at an interim k; at the planned k it is `awaiting_topup`.
+    The observed SD (B1.8a top-up step 1): w = RMS of the runs' within-run SEs (`se`, 0 if absent), between-host SD
+    sqrt(max(0, s^2 - w^2)); condition_verdicts sets `first_look_final` per GPU (the larger SD over its loads, every
+    load powered), as analysis/two_stage_sim.py does. The fields of equivalence_over_runs are at alpha 0.0294."""
+    eq, ne = equivalence_over_runs(ratios, alpha=S.B18A_ALPHA), equivalence_over_runs(ratios, alpha=TOST_ALPHA)
+    k, (lo_m, hi_m) = eq["k"], EQ_MARGIN_LOG
+    used = [r for r in ratios if not r.get("excluded")]
+    w = math.sqrt(sum((r.get("se") or 0.0) ** 2 for r in used) / len(used)) if used else 0.0
+    out = {**eq, "noneq_interval": ne["interval"], "planned_k": planned_k, "topped_up": topped_up,
+           "awaiting_topup": False, "within_se_rms": w, "between_sd_hat": None, "power_at_sd": None, "state_reason": None}
+    first_look = k >= max(planned_k, EQ_MIN_RUNS)
+    if first_look:
+        out["between_sd_hat"] = math.sqrt(max(0.0, eq["between_run_sd"] ** 2 - w ** 2))
+        out["power_at_sd"] = _potvin_power(w, out["between_sd_hat"], k)
+    if k >= EQ_MIN_RUNS and (ne["interval"][1] < lo_m or ne["interval"][0] > hi_m):
+        return {**out, "state": "NONEQUIV", "state_reason": "90% interval wholly outside the margin"}
+    if eq["verdict"] == "pass" and (first_look or topped_up):
+        return {**out, "state": "PASS"}
+    if stopped and k < planned_k:
+        return {**out, "state": "FAIL", "state_reason": "stopped_short"}
+    if topped_up:
+        return {**out, "state": "FAIL", "state_reason": "equivalence not demonstrated"}
+    if not first_look:
+        return {**out, "state": "PENDING"}
+    final = out["power_at_sd"] >= B18A_TARGET if first_look_final is None else first_look_final
+    if final:
+        return {**out, "state": "FAIL", "state_reason": "equivalence not demonstrated"}
+    return {**out, "state": "PENDING", "awaiting_topup": True}
+
+
+def _run_region(e: dict) -> str | None:
+    """The recorded GPU region of a run: the fixed container's response regions, else the probe's gpu_region."""
+    regs = ((e.get("where") or {}).get("fixed") or {}).get("regions") or []
+    return ",".join(regs) if regs else (e.get("regions") or {}).get("gpu_region")
+
+
+def condition_verdicts(doc: dict, planned_k: dict[str, int] | None = None) -> dict[str, dict]:
+    """condition_state per B1.8a condition (GPU, load), keyed "<GPU> load=<load>". Only entries with protocol B1.8a
+    count; legacy entries are ignored here (b18_report reads them). A run whose recorded GPU region is not exactly
+    us-west is an excluded run with reason "region" and forms no condition. Entries without a paired result (an
+    analysis error) give no value; abort.check_analysis_errors counts them. One value per host: entries of the same
+    container (where.fixed.container_ids) in a condition are averaged; a host whose every entry is excluded counts as
+    excluded. planned_k: per GPU, None reads L10_potvinB. Under a session stop (doc[STOP_KEY]) every planned
+    condition is listed, those short of their planned k FAIL ("stopped_short"). The top-up decision is not recorded
+    yet, so topped_up is False here."""
+    pk = planned_containers() if planned_k is None else planned_k
+    stopped = bool(doc.get(STOP_KEY))
     groups: dict = {}
     for gpu, g in doc.get("gpus", {}).items():
         for i, e in enumerate(g.get("validation", [])):
-            if not e.get("paired"):
+            if e.get("protocol") != S.B18A_PROTOCOL:
                 continue
-            fixed = (e.get("where") or {}).get("fixed") or {}
-            region = ",".join(fixed.get("regions") or []) or e.get("pinned_region")
-            host = ",".join(fixed.get("container_ids") or []) or f"entry {i}"
-            groups.setdefault((gpu, e.get("load"), region), {}).setdefault(host, []).append(e["paired"])
-    out = {}
-    for (gpu, load, region), hosts in groups.items():
-        per_host = []
+            host = ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or []) or f"entry {i}"
+            if _run_region(e) != S.B18A_REGION:
+                val = {"excluded": True, "reason": "region"}
+            elif e.get("paired"):
+                val = e["paired"]
+            else:
+                continue
+            groups.setdefault((gpu, e.get("load")), {}).setdefault(host, []).append(val)
+    if stopped:
+        for gpu in pk:
+            for load in S.VALIDATION_LOADS:
+                groups.setdefault((gpu, load), {})
+    per = {}
+    for (gpu, load), hosts in groups.items():
+        vals = []
         for rs in hosts.values():
-            use = [r["log_ratio"] for r in rs if not r.get("excluded")]
-            per_host.append({"log_ratio": float(np.mean(use)), "excluded": False} if use else
-                            {"excluded": True, "reason": rs[0].get("reason")})
-        out[f"{gpu} load={load} region={region}"] = {"gpu": gpu, "load": load, "region": region, "hosts": list(hosts),
-                                                       **equivalence_over_runs(per_host)}
-    return out
+            use = [r for r in rs if not r.get("excluded")]
+            if not use:
+                vals.append({"excluded": True, "reason": rs[0].get("reason")})
+                continue
+            v = {"log_ratio": float(np.mean([r["log_ratio"] for r in use])), "excluded": False}
+            if all(r.get("se") is not None for r in use):
+                v["se"] = math.sqrt(sum(r["se"] ** 2 for r in use)) / len(use)
+            vals.append(v)
+        per[(gpu, load)] = (list(hosts), vals)
+    first = {key: condition_state(vals, pk[key[0]], False, stopped) for key, (_, vals) in per.items()}
+    final = {}
+    for gpu in dict.fromkeys(key[0] for key in per):  # the first look is per GPU: the larger SD over its loads, every load powered
+        cs = [first.get((gpu, load)) for load in S.VALIDATION_LOADS]
+        if all(c is not None and c["power_at_sd"] is not None for c in cs):
+            b = max(c["between_sd_hat"] for c in cs)
+            final[gpu] = all(_potvin_power(c["within_se_rms"], b, c["k"]) >= B18A_TARGET for c in cs)
+    return {f"{gpu} load={load}": {"gpu": gpu, "load": load, "hosts": hosts,
+                                   **condition_state(vals, pk[gpu], False, stopped, final.get(gpu, False))}
+            for (gpu, load), (hosts, vals) in per.items()}
 
 
 def gpu_verdicts(doc: dict, conditions: dict | None = None) -> dict[str, bool | None]:
-    """Family verdict per GPU with validation runs: False if any condition fails, True only if every condition
-    passes, otherwise None (not testable, or no paired runs). None never aborts."""
+    """Family verdict per GPU (with validation runs, or with a B1.8a condition): False if any condition is NONEQUIV or
+    FAIL, True only if every condition is PASS, otherwise None (pending, or no B1.8a runs). None never aborts."""
     cv = condition_verdicts(doc) if conditions is None else conditions
+    gpus = [g for g, x in doc.get("gpus", {}).items() if x.get("validation")]
+    gpus += [c["gpu"] for c in cv.values() if c["gpu"] not in gpus]
     out = {}
-    for gpu, g in doc.get("gpus", {}).items():
-        if g.get("validation"):
-            vs = [c["verdict"] for c in cv.values() if c["gpu"] == gpu]
-            out[gpu] = False if "fail" in vs else (True if vs and all(v == "pass" for v in vs) else None)
+    for gpu in dict.fromkeys(gpus):
+        st = [c["state"] for c in cv.values() if c["gpu"] == gpu]
+        out[gpu] = False if {"NONEQUIV", "FAIL"} & set(st) else (True if st and all(s == "PASS" for s in st) else None)
     return out
 
 

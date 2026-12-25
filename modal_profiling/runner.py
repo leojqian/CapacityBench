@@ -211,14 +211,37 @@ def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
         A.check_overhead(oh["o1_median_ms"], oh.get("o1_iqr_ms", 0.0), pinned=bool(item.pin))
     if item.kind == "sweep":
         A.check_spread([c for c in g.get("containers", []) if not c.get("aborted")], item.gpu)
-    if item.kind == "validate":  # the family verdict per condition and GPU; None (not testable) never aborts
+    if item.kind == "validate":  # B1.8a states per condition and GPU; only NONEQUIV on 2+ GPUs aborts
         from modal_profiling import validate as V
 
-        A.check_validation_analysis(item.gpu, g.get("validation", [])[-len(S.VALIDATION_LOADS):])  # the latest run
+        A.check_validation_analysis(item.gpu, g.get("validation", [])[-len(S.VALIDATION_LOADS):])  # legacy runs only
+        session = [{**e, "gpu": gpu} for gpu, x in doc.get("gpus", {}).items() for e in x.get("validation", [])
+                   if e.get("protocol") == S.B18A_PROTOCOL]
+        try:
+            A.check_analysis_errors(session)
+        except A.AbortRule:
+            record_b18a_stop(path, {"reason": "analysis_errors", "containers": A.analysis_error_containers(session)})
+            raise
         cv = V.condition_verdicts(doc)
-        print(json.dumps({k: {f: c[f] for f in ("k", "verdict", "mean_log_ratio", "interval", "excluded_reasons")}
+        print(json.dumps({k: {f: c[f] for f in ("state", "state_reason", "k", "planned_k", "verdict", "mean_log_ratio",
+                                               "interval", "noneq_interval", "excluded_reasons")}
                           for k, c in cv.items()}, indent=1))
-        A.check_validation([gpu for gpu, v in V.gpu_verdicts(doc, cv).items() if v is False])
+        A.check_validation(sorted({c["gpu"] for c in cv.values() if c["state"] == "NONEQUIV"}))
+
+
+def record_b18a_stop(path: Path | str, stop: dict) -> None:
+    """Write the B1.8a session stop record (validate.STOP_KEY) into the measured file, under its lock. From then on
+    condition_verdicts marks every condition short of its planned k FAIL ("stopped_short")."""
+    from modal_profiling import validate as V
+
+    path = Path(path)
+    with open(path.with_suffix(".lock"), "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        doc = json.loads(path.read_text())
+        doc[V.STOP_KEY] = stop
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, indent=1))
+        os.replace(tmp, path)
 
 
 def item_wall_limit_s(it: P.Item, budget: float) -> float:
