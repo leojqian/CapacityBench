@@ -11,7 +11,7 @@ from modal_profiling import specs as S
 from modal_profiling import validate as V
 
 ROOT = Path(__file__).resolve().parent.parent
-SMALL = {"k": {"T4": 1, "L4": 1}, "duration_s": 120.0}
+SMALL = {"k": {"T4": 2, "L4": 2}, "duration_s": 120.0}  # 2 per condition: T needs n - 1 >= 1
 
 
 def test_generator_is_the_lanes_simulator():
@@ -29,34 +29,32 @@ def test_generator_is_the_lanes_simulator():
     assert np.all(b[1:, 0] >= b[:-1, 1] + g["gap_ms"] / 1000 - 1e-9)  # the blocking gap after every handler
 
 
-def test_phase_speed_and_startup_offset():
-    """Phase l runs the table times f exp(e_l), e_l ~ N(0, s_d^2 / 2): the SD of a container's log speed difference
-    between its phases is s_d. The start-up timings are the table times f and one stored start-up / in-run ratio, the
-    same at every size, and they set the arrival rate."""
+def test_phase_drift_and_startup_offset():
+    """Phase l runs the table times f exp(e_l), e_0.8 - e_0.5 ~ N(mu, s^2): container_drift (in-run medians) recovers
+    mu and s across containers. The start-up timings are the table times f plus one stored offset, the same ms at
+    every size (so the ratio is largest at small b), one per container, and they set the arrival rate."""
     g, h = N.gpu_params()["T4"], N.host_params()
-    ratios = [r["startup_over_inrun"] for r in h["startup_ratios"]]
-    d, seen = [], set()
+    d = []
     for c in range(80):
-        pair = N.synthetic_container("T4", c, np.random.SeedSequence(5, spawn_key=(c,)), 0.2, g, h, 90.0, f"t:{c}")
-        t = {ld: V.inrun_handler_table(e, 0.0) for ld, e in pair.items()}
-        if set(t[0.5]) & set(t[0.8]):
-            d.append(np.mean([np.log(t[0.8][k] / t[0.5][k]) for k in set(t[0.5]) & set(t[0.8])]))
+        pair = N.synthetic_container("T4", c, np.random.SeedSequence(5, spawn_key=(c,)), 0.05, 0.2, g, h, 120.0, f"t:{c}")
+        x = V.container_drift(list(pair.values()), 0.0)
+        if x is not None:
+            d.append(x)
         st = {int(b): v for b, v in pair[0.5]["host"]["cal_ms"].items()}
         assert pair[0.8]["host"] == pair[0.5]["host"]  # one container, one start-up
-        fo = st[1] / g["cal_ms"][1]
-        assert all(st[b] / g["cal_ms"][b] == pytest.approx(fo) for b in st)
+        f = (st[16] - st[1]) / (g["cal_ms"][16] - g["cal_ms"][1])
+        off = st[1] - f * g["cal_ms"][1]
+        assert min(abs(off - o) for o in h["startup_offsets_ms"]) < 1e-6
+        assert all(st[b] == pytest.approx(f * g["cal_ms"][b] + off) for b in st)
         cap = V.capacity_rps(V.host_table(st, g["gap_ms"]), S.VALIDATION_BATCH)
         assert pair[0.8]["rate_rps"] == pytest.approx(0.8 * cap)
-        if t[0.5]:
-            f = V.startup_scale(pair[0.5]["host"]["cal_ms"], t[0.5])[0]  # in-run / start-up = exp(e_l) / ratio
-            seen.add(min(ratios, key=lambda r: abs(np.log(r * f))))
-    assert len(d) > 60 and np.std(d) == pytest.approx(0.2, rel=0.25)
-    assert len(seen) >= 3  # the ratio is drawn from the stored ones
+    assert len(d) > 60 and np.std(d, ddof=1) == pytest.approx(0.2, rel=0.25)
+    assert np.mean(d) == pytest.approx(0.05, abs=0.06)
 
 
-def test_s_d_hat_from_the_paired_runs():
-    """s_d-hat: per stored us-west container (T4, L4), the mean over the batch sizes both phases ran in-run of
-    log(median at 0.8 / at 0.5); the zero-mean RMS over the containers. And the start-up ratios and residual bias."""
+def test_host_params_from_the_stored_runs():
+    """The stored us-west pairs (T4, L4): the phase drift mu-hat, s-hat (validate.phase_drift, in-run medians only),
+    each run's start-up minus in-run offset, the chosen start-up form and the leave-one-size-out residuals."""
     h = N.host_params()
     doc = json.loads((ROOT / N.MEASURED).read_text())
     ds = []
@@ -65,12 +63,17 @@ def test_s_d_hat_from_the_paired_runs():
                      and e.get("batches")), key=lambda e: e["load"])
         a, b = (V.inrun_handler_table(e, V.WARMUP_S) for e in es)
         ds.append(np.mean([np.log(b[k] / a[k]) for k in sorted(set(a) & set(b))]))
-    assert [c["gpu"] for c in h["s_d_per_container"]] == ["T4", "L4"] and h["s_d_n_containers"] == 2
-    assert h["s_d_hat"] == pytest.approx(float(np.sqrt(np.mean(np.square(ds)))), abs=1e-12)
-    assert 0.005 < h["s_d_hat"] < 0.05 and "sqrt(mean d^2)" in h["s_d_method"]
-    assert len(h["startup_ratios"]) == 4 and all(1.0 < r["startup_over_inrun"] < 1.25 for r in h["startup_ratios"])
-    rb = h["residual_bias"]
-    assert rb["per_size"] and rb["rescaled_range"][0] <= rb["rescaled_range"][1]
+    pd = h["phase_drift"]
+    assert pd["gpus"] == ["T4", "L4"] and pd["n_containers"] == 2
+    assert pd["mu_hat"] == pytest.approx(np.mean(ds), abs=1e-12) and pd["s_hat"] == pytest.approx(np.std(ds, ddof=1))
+    st = h["startup"]
+    assert len(h["startup_offsets_ms"]) == 4 and all(o > 0 for o in h["startup_offsets_ms"])
+    assert set(st["winners"].values()) <= {"additive", "affine"} and len(st["winners"]) == 4
+    for r in st["runs"]:
+        assert r["fit"]["form"] == ("affine" if r["fit"]["loo_rmse"]["affine"] is not None
+                                    and r["fit"]["loo_rmse"]["affine"] < r["fit"]["loo_rmse"]["additive"] else "additive")
+        assert len(r["loo"]) == len(r["sizes"])
+    assert st["loo_range"]["affine"][0] <= st["loo_range"]["affine"][1]
     assert h["jitter_sd_ms"] > 0 and 0 <= h["jitter_phi"] < 1
 
 
@@ -79,8 +82,8 @@ def _crossfit_pits(n_containers, perturb=None, warmup_s=0.0, duration_s=60.0):
     h = N.host_params()
     for c in range(n_containers):
         gpu = gpus[c % len(gpus)]
-        pair = N.synthetic_container(gpu, c, np.random.SeedSequence(99, spawn_key=(c,)), 0.0, N.gpu_params()[gpu], h,
-                                     duration_s, f"pit_null:test:{c}")
+        pair = N.synthetic_container(gpu, c, np.random.SeedSequence(99, spawn_key=(c,)), 0.0, 0.0, N.gpu_params()[gpu],
+                                     h, duration_s, f"pit_null:test:{c}")
         lines = {ld: V.clock_line(e) for ld, e in pair.items()}  # fitted once per record, as apply_b18 does
         for ld, other in ((0.5, 0.8), (0.8, 0.5)):
             cal = V.crossfit_calibration(pair[other], warmup_s, lines[other])
@@ -125,50 +128,67 @@ def test_perturbations_change_the_simulated_side_only():
 
 
 def test_pit_null_deterministic():
-    a = N.study(20, 0.02, "null", seed=11, **SMALL)
-    b = N.study(20, 0.02, "null", seed=11, **SMALL)
+    a = N.study(20, 0.013, 0.013, "null", seed=11, **SMALL)
+    b = N.study(20, 0.013, 0.013, "null", seed=11, **SMALL)
     assert json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
-    for key in ("fail_rate_ks_textbook", "fail_rate_ad_textbook", "ad_q95", "ks_d_q95", "fallback", "n_values",
-                "pair_corr_u", "startup_scale_flags"):
+    for key in ("T", "pooled", "per_load", "n_values", "pair_corr_u", "phase_drift_estimates", "startup_scale_flags",
+                "startup_forms", "drift_law_flags"):
         assert key in a
-    assert a["n_studies"] == 20 and a["n_values"] == 4 and 0 <= a["fail_rate_ad_textbook"] <= 1
-    assert N.study(20, 0.02, "null", seed=12, **SMALL)["ad_quantiles"] != a["ad_quantiles"]
-    assert a["s_d"] == 0.02 and a["startup_scale_flags"] == 0
+    assert a["n_studies"] == 20 and a["n_values"] == 8 and 0 <= a["pooled"]["fail_rate_ad_textbook"] <= 1
+    assert set(a["per_load"]) == {"0.5", "0.8"} and a["per_load"]["0.5"]["quantile"] == 0.975
+    assert a["drift_law_flags"] == 0  # 4 containers: each sees 3 others
+    assert N.study(20, 0.013, 0.013, "null", seed=12, **SMALL)["T"] != a["T"]
+    assert a["mu"] == 0.013 and a["s"] == 0.013 and a["startup_scale_flags"] == 0
 
 
 def test_pit_null_worker_count_independent():
-    one = N.study(4, 0.05, "gap+20", seed=3, workers=1, **SMALL)
-    two = N.study(4, 0.05, "gap+20", seed=3, workers=2, **SMALL)
+    one = N.study(4, 0.013, 0.0, "gap+20", seed=3, workers=1, **SMALL)
+    two = N.study(4, 0.013, 0.0, "gap+20", seed=3, workers=2, **SMALL)
     assert json.dumps(one, sort_keys=True) == json.dumps(two, sort_keys=True)
 
 
 def test_study_seeds_are_disjoint_from_real_runs():
-    pair = N.synthetic_container("T4", 0, np.random.SeedSequence(0), 0.0, N.gpu_params()["T4"], N.host_params(),
-                                 120.0, N.pit_base(0, "null", 0.0, 0, "T4", 0))
+    pair = N.synthetic_container("T4", 0, np.random.SeedSequence(0), 0.0, 0.0, N.gpu_params()["T4"], N.host_params(),
+                                 120.0, N.pit_base(0, "null", 0.0, 0.0, 0, "T4", 0))
     bases = {e["pit_seed_base"] for e in pair.values()}
     real = {V.b18a_seeds(g, ld, j)[1] for g in S.DEFAULT_GPUS for ld in S.VALIDATION_LOADS for j in range(40)}
     assert len(bases) == 2 and all(b.startswith("pit_null:") for b in bases) and not bases & real
     assert all(e["protocol"] == S.B18A_PROTOCOL and e["requests"] and e["batches"] for e in pair.values())
 
 
-def test_registered_critical_in_json():
-    """data/v2/pit_null.json: the registered AD critical value is the largest synthetic-null 95th percentile over
-    s_d in {0, s_d-hat, 2 s_d-hat}, the KS critical D likewise; use_synthetic_critical is set when textbook KS
-    false-fails above 7.5% at any s_d; and pooled_pit reads them when no critical value is given."""
+def _fake_arm(t95):
+    per = {"ad_q": 3.0, "ks_d_q": 0.2, "area_q": 0.1, "fail_rate_ks_textbook": 0.02}
+    return {"T": {"q95": t95}, "pooled": dict(per), "per_load": {"0.5": dict(per), "0.8": dict(per)}}
+
+
+def test_registered_values_rules():
+    """T critical = the largest arm q95, registered only if every arm lies within 20% of it; the report-only
+    reference values come from the (0, 0) arm."""
+    null = {N.arm_key(m, s): _fake_arm(t) for (m, s), t in zip(N.ARMS, (0.35, 0.33, 0.36, 0.34, 0.30))}
+    r = N.registered_values(null)
+    assert r["dispersion"]["T_critical"] == 0.36 and not r["dispersion"]["needs_context"]
+    assert r["diagnostics"]["ad_critical"] == 3.0 and r["diagnostics"]["source_arm"] == [0.0, 0.0]
+    assert r["diagnostics"]["use_synthetic_critical"] is False
+    null[N.arm_key(0.0, 0.026)] = _fake_arm(0.25)  # 31% below the max
+    bad = N.registered_values(null)
+    assert bad["dispersion"]["T_critical"] is None and bad["dispersion"]["needs_context"]
+
+
+def test_registered_values_in_json():
+    """data/v2/pit_null.json: T critical per the rule over the five drift arms; the diagnostics' reference values
+    from the (0, 0) arm; power at the power arm; pooled_pit and dispersion_check read them."""
     d = json.loads((ROOT / "data" / "v2" / "pit_null.json").read_text())
-    null, sd = d["null"], d["inputs"]["s_d_hat"]["s_d_hat"]
-    assert len(null) == 3 and {s["n_studies"] for s in null.values()} == {1000}
-    assert sorted(s["s_d"] for s in null.values()) == [0.0, sd, 2 * sd] == sorted(d["inputs"]["s_d_values"])
-    best = max(null.values(), key=lambda s: s["ad_q95"])
-    reg = d["registered"]
-    assert reg["ad_critical"] == best["ad_q95"] and reg["source_s_d"] == best["s_d"]
-    assert reg["ks_critical_d"] == max(s["ks_d_q95"] for s in null.values())
-    assert reg["use_synthetic_critical"] == any(s["fail_rate_ks_textbook"] > 0.075 for s in null.values())
-    assert set(d["power"]) == set(N.SCENARIOS) - {"null"} and {s["n_studies"] for s in d["power"].values()} == {500}
-    assert all(0 <= s["power_registered"] <= 1 and s["s_d"] == sd for s in d["power"].values())
-    assert all(s["pair_corr_u"] is not None for s in null.values())
+    null, reg = d["null"], d["registered"]
+    assert set(null) == {N.arm_key(m, s) for m, s in N.ARMS} and {x["n_studies"] for x in null.values()} == {1000}
+    assert reg["dispersion"] == N.registered_values(null)["dispersion"]
+    assert reg["diagnostics"] == N.registered_values(null)["diagnostics"]
+    assert set(d["power"]) == set(N.SCENARIOS) - {"null"} and {x["n_studies"] for x in d["power"].values()} == {500}
+    assert all((x["mu"], x["s"]) == N.POWER_ARM for x in d["power"].values())
+    assert all(0 <= x["at_registered"]["pooled_ad_reject"] <= 1 for x in list(null.values()) + list(d["power"].values()))
     assert d["inputs"]["k"] == V.planned_containers() and d["inputs"]["phase_s"] == S.B18A_PHASE_S
-    assert d["inputs"]["startup"]["residual_bias"] == N.host_params()["residual_bias"]
+    assert d["inputs"]["phase_drift"] == N.host_params()["phase_drift"]
     r = V.pooled_pit([{"container": 0, "load": 0.5, "pit": 0.3}])
-    assert r["ad_critical"] == reg["ad_critical"]
-    assert r["ks"]["basis"] == ("synthetic" if reg["use_synthetic_critical"] else "textbook")
+    assert r["pooled"]["ad_reference_critical"] == reg["diagnostics"]["ad_critical"]
+    if reg["dispersion"]["T_critical"] is not None:
+        rows = [{"gpu": "T4", "container": i, "load": 0.5, "pit": u} for i, u in enumerate((0.2, 0.5, 0.7))]
+        assert V.dispersion_check(rows, {("T4", 0.5)})["T_critical"] == reg["dispersion"]["T_critical"]

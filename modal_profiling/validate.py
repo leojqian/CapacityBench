@@ -65,12 +65,13 @@ def simulate(arrivals_s: list[float], table_ms: dict[int, float], max_batch: int
     return lat
 
 
-def simulate_many(arrivals, table_ms: dict[int, float], max_batch: int, wait_ms: float, nonblocking_ms: float = 0.0,
+def simulate_many(arrivals, table_ms, max_batch: int, wait_ms: float, nonblocking_ms: float = 0.0,
                   jitter_ms=None) -> list[np.ndarray]:
     """simulate() on several arrival traces at once, stepping all of them one batch at a time: the same floating-point
-    operations in the same order, so each result equals simulate()'s exactly (B1.8a PIT draws). jitter_ms: one array
-    per trace, one value per batch in batch order (at least as many as that trace has batches). A trace that has run
-    out keeps stepping on its +inf padding; those steps are never read."""
+    operations in the same order, so each result equals simulate()'s exactly (B1.8a PIT draws). table_ms: one table
+    for every trace, or a list with one table per trace. jitter_ms: one array per trace, one value per batch in batch
+    order (at least as many as that trace has batches). A trace that has run out keeps stepping on its +inf padding;
+    those steps are never read."""
     R = len(arrivals)
     n = np.array([len(a) for a in arrivals], dtype=np.int64)
     N = int(n.max()) if R else 0
@@ -81,15 +82,17 @@ def simulate_many(arrivals, table_ms: dict[int, float], max_batch: int, wait_ms:
         if jitter_ms is not None:
             m = min(len(jitter_ms[r]), N + 1)
             J[r, :m] = np.asarray(jitter_ms[r], dtype=float)[:m]
-    tab = np.array([0.0] + [interp(table_ms, b) for b in range(1, max_batch + 1)])
+    tables = table_ms if isinstance(table_ms, (list, tuple)) else [table_ms] * R
+    tab = np.array([[0.0] + [interp(t, b) for b in range(1, max_batch + 1)] for t in tables]).reshape(R, max_batch + 1)
     ends, sizes = np.empty((R, N)), np.empty((R, N), dtype=np.int64)
     i, free, lane, w, step = np.zeros(R, dtype=np.int64), np.zeros(R), np.arange(max_batch), wait_ms / 1000, 0
     flat, row0 = A.ravel(), np.arange(R, dtype=np.int64)[:, None] * (N + max_batch) + lane
+    row1 = np.arange(R)
     while step < N and np.any(i < n):
         win = flat.take(row0 + i[:, None])
         start = np.maximum(free, np.minimum(win[:, -1], win[:, 0] + w))
         size = np.maximum(1, (win <= start[:, None]).sum(axis=1))
-        free = start + (tab[size] + (J[:, step] if jitter_ms is not None else 0.0)) / 1000
+        free = start + (tab[row1, size] + (J[:, step] if jitter_ms is not None else 0.0)) / 1000
         ends[:, step], sizes[:, step] = free, size
         i, step = np.minimum(i + size, N), step + 1
     out = []
@@ -530,7 +533,8 @@ def _pit_legacy(entry: dict, n_draws: int, warmup_s: float, calibration: str, fi
 # the other load of the same container; jitter by a moving-block bootstrap of the calibrating load's residuals.
 # Pooled: Anderson-Darling primary (critical value from the synthetic null, data/v2/pit_null.json), KS secondary.
 PIT_CALIBRATIONS = ("crossfit", "inrun", "startup")
-PIT_BLOCK_MAX, PIT_FALLBACK_LOAD, AD_TEXTBOOK_CRITICAL = 50, 0.5, 2.492  # AD: Stephens (1974), case 0, 5%
+PIT_BLOCK_MAX, AD_TEXTBOOK_CRITICAL, AD_TEXTBOOK_CRITICAL_025 = 50, 2.492, 3.070  # AD: Stephens (1974), case 0, 5%, 2.5%
+PIT_PER_LOAD_ALPHA = PIT_ALPHA / len(S.VALIDATION_LOADS)  # per-load tests: Bonferroni over the loads
 PIT_NULL_JSON = "data/v2/pit_null.json"
 
 
@@ -575,44 +579,87 @@ def block_jitter(resid, size: int, rng: np.random.Generator, block: int) -> np.n
     return r[(starts[:, None] + np.arange(b)).ravel()[:size]]
 
 
-def startup_scale(startup_ms: dict, inrun_ms: dict) -> tuple[float, list[int]]:
-    """The per-container rescale of the start-up timings in cross-fitting: the median over the batch sizes in both
-    tables of in-run median / start-up timing, and those sizes; (1.0, []) when no size is shared."""
-    shared = sorted(set(int(b) for b in startup_ms) & set(int(b) for b in inrun_ms))
-    if not shared:
-        return 1.0, []
+def _startup_line(x: np.ndarray, y: np.ndarray, form: str) -> tuple[float, float] | None:
+    """h_start = a + beta h_inrun by least squares: `additive` fixes beta = 1 (a = mean difference); `affine` needs
+    2 points with distinct in-run values."""
+    if form == "additive":
+        return float(np.mean(y - x)), 1.0
+    sxx = float(np.sum((x - x.mean()) ** 2))
+    if len(x) < 2 or sxx <= 0:
+        return None
+    beta = float(np.sum((x - x.mean()) * (y - y.mean())) / sxx)
+    return float(y.mean() - beta * x.mean()), beta
+
+
+def startup_fit(startup_ms: dict, inrun_ms: dict) -> dict:
+    """The per-container start-up calibration used by cross-fitting, h_start = a + beta h_inrun over the batch sizes
+    both tables hold (start-up costs are largely a fixed cost per new shape, so the start-up / in-run ratio is largest
+    at small b and one scale factor over-corrects the large sizes). Two forms: additive (beta = 1) and affine; each
+    is scored by leave-one-batch-size-out prediction error, the RMS over the shared sizes of log((h_start(b) - a) /
+    beta / h_inrun(b)) with (a, beta) fitted on the other sizes (affine only where 2 remain, i.e. 3 or more shared
+    sizes), and the lower error wins (a tie, or no affine score: additive, the form the mechanism predicts). `flag`
+    (no rescale): fewer than 2 shared sizes, or the chosen fit gives a non-positive or degenerate timing."""
     st = {int(b): float(v) for b, v in startup_ms.items()}
-    return float(np.median([inrun_ms[b] / st[b] for b in shared])), shared
+    shared = sorted(set(st) & set(int(b) for b in inrun_ms))
+    out = {"form": None, "a_ms": None, "beta": None, "sizes": shared, "loo_rmse": {"additive": None, "affine": None},
+           "flag": True, "reason": None}
+    if len(shared) < 2:
+        return {**out, "reason": f"{len(shared)} batch size(s) in both the start-up and in-run tables (need 2)"}
+    x = np.array([float(inrun_ms[b]) for b in shared])
+    y = np.array([st[b] for b in shared])
+    loo = {}
+    for form in ("additive", "affine"):
+        errs = []
+        for i in range(len(shared)):
+            keep = np.arange(len(shared)) != i
+            line = _startup_line(x[keep], y[keep], form)
+            if line is None or line[1] <= 0 or y[i] - line[0] <= 0:
+                errs = None
+                break
+            errs.append(math.log((y[i] - line[0]) / line[1] / x[i]))
+        loo[form] = float(np.sqrt(np.mean(np.square(errs)))) if errs else None
+    form = "affine" if loo["affine"] is not None and loo["affine"] < loo["additive"] else "additive"
+    line = _startup_line(x, y, form)
+    out = {**out, "loo_rmse": loo, "form": form}
+    if line is None or line[1] <= 0 or any(v - line[0] <= 0 for v in st.values()):
+        return {**out, "reason": f"the {form} fit gives a non-positive or degenerate rescaled timing"}
+    return {**out, "a_ms": line[0], "beta": line[1], "flag": False}
 
 
 def crossfit_calibration(other: dict, warmup_s: float = WARMUP_S, fifo: dict | None = None) -> dict:
     """B1.8a cross-fit: the in-run calibration of one load phase, used to score the other load of the same container.
-    Its handler table: its in-run medians (sizes with at least 5 back-to-back batches) over its start-up timings
-    rescaled by startup_scale (that phase's own in-run / start-up ratio over the sizes both have; the start-up
-    timings run slow on real hosts, and the scored phase falls back on them for the sizes this phase rarely ran);
-    no shared size: factor 1.0 and startup_scale_flag True. Also its in-run gap, non-blocking remainder, jitter
-    residuals and their block length (jitter_block_len), read on its own fitted clock line."""
+    Its handler table: its in-run medians (sizes with at least 5 back-to-back batches) wherever they exist, else its
+    start-up timings mapped to in-run speed by startup_fit (additive or affine, chosen by leave-one-size-out error)
+    on this phase's own shared sizes, (h_start - a) / beta (the start-up timings run slow on real hosts, and the
+    scored phase falls back on them for the sizes this phase rarely ran); no fit (startup_scale_flag True): the raw
+    start-up timings. Also its in-run gap,
+    non-blocking remainder, jitter residuals and their block length (jitter_block_len), read on its own fitted
+    clock line."""
     arr, dur, _ = run_trace(other)
     _check_window(dur, warmup_s)
     line = fifo if fifo is not None else clock_line(other, arr)
     _, gaps, gap, _, nonblock = _conditional(other, "inrun", warmup_s, line)
     resid = _inrun_jitter(other, warmup_s, line)
     inrun = inrun_handler_table(other, warmup_s, line)
-    factor, shared = startup_scale(other["host"]["cal_ms"], inrun)
-    cal = {int(b): float(v) * factor for b, v in other["host"]["cal_ms"].items()}
+    fit = startup_fit(other["host"]["cal_ms"], inrun)
+    cal = {int(b): float(v) if fit["flag"] else (float(v) - fit["a_ms"]) / fit["beta"]
+           for b, v in other["host"]["cal_ms"].items()}
     cal.update(inrun)
     return {"load": other.get("load"), "cal_ms": cal, "gap_ms": gap, "nonblocking_ms": nonblock, "resid": resid,
-            "block": jitter_block_len(resid), "n_busy_gaps": int(len(gaps)), "startup_scale": factor,
-            "startup_scale_sizes": shared, "startup_scale_flag": not shared}
+            "block": jitter_block_len(resid), "n_busy_gaps": int(len(gaps)), "startup_fit": fit,
+            "startup_scale_flag": fit["flag"]}
 
 
 def pit_from_calibration(entry: dict, cal: dict, n_draws: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_S,
-                         seed_base: str | None = None, fifo: dict | None = None) -> dict:
+                         seed_base: str | None = None, fifo: dict | None = None, drift: dict | None = None) -> dict:
     """Randomised PIT of one load phase under the calibration `cal` (crossfit_calibration). Draw i: a Poisson trace at
     the run's rate and length from s_i = derive_seed(base, "stability", i) (base: pit_seed_base), jitter by
     block_jitter from _jitter_rng(s_i); the simulated and measured p95 over requests arriving after warm-up.
     u = (r + V (t + 1)) / (M + 1) with r draws below and t draws equal to the measured p95 (t = 0 almost surely:
-    then u = (r + V) / (M + 1)); V ~ U(0, 1) from SeedSequence(s_0, spawn_key=(2,))."""
+    then u = (r + V) / (M + 1)); V ~ U(0, 1) from SeedSequence(s_0, spawn_key=(2,)). drift (drift_law, the phase drift
+    law of the other containers): draw i multiplies the calibrated handler times by exp(sign d_i), d_i ~ N(mu, s^2)
+    from SeedSequence(s_i, spawn_key=(3,)), sign + when the lower load calibrates the higher (d = log(h at the higher
+    load / at the lower)), - the other way; a flagged law (fewer than 3 containers) or None: no drift."""
     from capacitybench.schema import derive_seed  # local import: this module also runs inside the Modal image
 
     if n_draws < PIT_MIN_DRAWS:
@@ -626,14 +673,22 @@ def pit_from_calibration(entry: dict, cal: dict, n_draws: int = PIT_MIN_DRAWS, w
     seeds = [derive_seed(base, "stability", i) for i in range(n_draws)]
     arrs = [_arrivals(entry["rate_rps"], dur, s) for s in seeds]
     jit = [block_jitter(cal["resid"], len(a), _jitter_rng(s), cal["block"]) for a, s in zip(arrs, seeds)]
-    lats = simulate_many(arrs, host_table(cal["cal_ms"], cal["gap_ms"]), S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS,
-                         cal["nonblocking_ms"], jit)
+    use = drift is not None and not drift["flag"]
+    if use:
+        sign = 1.0 if float(cal["load"]) < float(entry["load"]) else -1.0
+        ds = [float(np.random.default_rng(np.random.SeedSequence(x, spawn_key=(3,))).normal(drift["mu"], drift["s"]))
+              for x in seeds]
+        tables = [host_table({b: v * math.exp(sign * d) for b, v in cal["cal_ms"].items()}, cal["gap_ms"]) for d in ds]
+    else:
+        tables = host_table(cal["cal_ms"], cal["gap_ms"])
+    lats = simulate_many(arrs, tables, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, cal["nonblocking_ms"], jit)
     d = np.array([p95(x[a >= warmup_s]) for x, a in zip(lats, arrs)])
     below, ties = int(np.sum(d < meas)), int(np.sum(d == meas))
     v = float(np.random.default_rng(np.random.SeedSequence(seeds[0], spawn_key=(2,))).random())
     return {"pit": (below + v * (ties + 1)) / (n_draws + 1), "rank": below, "ties": ties, "v": v,
             "calibration": "crossfit", "calibration_load": cal.get("load"), "excluded": False, "seed_base": base,
-            "startup_scale": cal.get("startup_scale"), "startup_scale_flag": cal.get("startup_scale_flag"),
+            "startup_fit": cal.get("startup_fit"), "startup_scale_flag": cal.get("startup_scale_flag"),
+            "drift": None if drift is None else {k: drift[k] for k in ("mu", "s", "n", "flag")},
             "warmup_s": warmup_s, "n_draws": n_draws, "measured_p95_ms": float(meas),
             "jitter_n": int(len(cal["resid"])), "jitter_sd_ms": float(np.std(cal["resid"])),
             "jitter_block": int(cal["block"]), "draw_p95_ms": [float(np.percentile(d, 5)), float(np.percentile(d, 95))]}
@@ -641,11 +696,11 @@ def pit_from_calibration(entry: dict, cal: dict, n_draws: int = PIT_MIN_DRAWS, w
 
 def pit_value(entry: dict, n_draws: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_S, calibration: str = "crossfit",
               seed_base: str | None = None, fifo: dict | None = None, other: dict | None = None,
-              other_fifo: dict | None = None) -> dict:
+              other_fifo: dict | None = None, drift: dict | None = None) -> dict:
     """PIT of one load phase. "crossfit" (B1.8a, the default): calibrate on `other`, the other load of the same
-    container, and score this one (pit_from_calibration); without `other` the record is excluded with reason
-    "incomplete_trace". "inrun" and "startup": the legacy B1.8 PIT, unchanged (_pit_legacy). `fifo` / `other_fifo`:
-    the records' clock lines, if already fitted (clock_line)."""
+    container, and score this one (pit_from_calibration), with the phase drift law of the other containers (`drift`,
+    drift_law); without `other` the record is excluded with reason "incomplete_trace". "inrun" and "startup": the
+    legacy B1.8 PIT, unchanged (_pit_legacy). `fifo` / `other_fifo`: the records' clock lines, if already fitted."""
     if calibration not in PIT_CALIBRATIONS:
         raise ValueError(f"calibration must be one of {PIT_CALIBRATIONS}, got {calibration!r}")
     if n_draws < PIT_MIN_DRAWS:
@@ -661,7 +716,7 @@ def pit_value(entry: dict, n_draws: int = PIT_MIN_DRAWS, warmup_s: float = WARMU
                          f"{other.get('container_index')} load {other.get('load')} for container "
                          f"{entry.get('container_index')} load {entry.get('load')}")
     return pit_from_calibration(entry, crossfit_calibration(other, warmup_s, other_fifo), n_draws, warmup_s,
-                                seed_base, fifo)
+                                seed_base, fifo, drift)
 
 
 # ---------------------------------------------------------------------------------------------- paired test over k runs
@@ -896,20 +951,24 @@ def _run_region(e: dict) -> str | None:
 
 def b18a_containers(doc: dict, gpu: str) -> dict:
     """The B1.8a containers of one GPU, keyed by container_index (else by host: container_ids, else "entry <i>"), in
-    the order their first record was stored. Per container: `label` (the host), `loads` {load: [paired, ...]},
+    the order their first record was stored. Records are grouped by container_index and host, as analyse_b18a pairs
+    them: a container_index run on several hosts (a --resume rerun after a failed host left a partial phase) is the
+    one host group with every load phase recorded, the others listed in `superseded` (two complete host groups of
+    one index raise). Per container: `label` (the host), `loads` {load: [paired, ...]},
     `complete` (every load phase recorded) and `status`, decided over all its entries (one container is one replicate
     across its two loads; addendum item 4): "excluded" (a stored exclusion record, a GPU region other than us-west, or
     a paired exclusion; `reason` must be one of specs.B18A_REASONS, free text in `detail`), else "error" (an analysis
     error), else "pending" (recorded, not analysed yet), else "usable". Legacy entries (no protocol) are never read."""
-    out: dict = {}
+    groups: dict = {}
     for i, e in enumerate(doc.get("gpus", {}).get(gpu, {}).get("validation", [])):
         if e.get("protocol") != S.B18A_PROTOCOL:
             continue
         ci = e.get("container_index")
-        label = (",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or [])
-                 or (f"container {ci}" if ci is not None else f"entry {i}"))
-        c = out.setdefault(ci if ci is not None else label, {"label": label, "loads": {}, "status": "usable",
-                                                            "reason": None, "detail": None, "_err": False, "_pend": False})
+        host = ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or [])
+        label = host or (f"container {ci}" if ci is not None else f"entry {i}")
+        c = groups.setdefault((ci if ci is not None else label, host),
+                              {"label": label, "loads": {}, "status": "usable", "reason": None, "detail": None,
+                               "_err": False, "_pend": False})
         if e.get("excluded"):
             why = (e.get("reason"), e.get("detail"))
         elif _run_region(e) != S.B18A_REGION:
@@ -932,12 +991,21 @@ def b18a_containers(doc: dict, gpu: str) -> dict:
             c["loads"].setdefault(e.get("load"), [])
             if c["status"] != "excluded":
                 c["status"], c["reason"], c["detail"] = "excluded", why[0], why[1]
-    for c in out.values():
+    for c in groups.values():
         if c["status"] != "excluded":
             c["status"] = "error" if c.pop("_err") else "pending" if c["_pend"] else "usable"
         c.pop("_err", None)
         c.pop("_pend", None)
         c["complete"] = all(ld in c["loads"] for ld in S.VALIDATION_LOADS)
+    out: dict = {}
+    for key in dict.fromkeys(k for k, _ in groups):
+        gs = [c for (k, _), c in groups.items() if k == key]
+        full = [c for c in gs if c["complete"]]
+        if len(full) > 1:
+            raise ValueError(f"{gpu} container {key}: complete B1.8a records on {len(full)} hosts "
+                             f"({', '.join(c['label'] for c in full)}); one container index is one container")
+        chosen = full[0] if full else gs[-1]
+        out[key] = {**chosen, "superseded": [c["label"] for c in gs if c is not chosen]}
     return out
 
 
@@ -1065,15 +1133,18 @@ def next_run(prior_entries: list[dict], gpu: str | None = None, container_index:
 def apply_b18(entry: dict, other: dict | None = None) -> dict:
     """R13: the old point check is kept as `ok_point`; `ok` is None on a single run (not decided per run: the family
     verdict over k runs is gpu_verdicts). Stores the mechanism check, the PIT and the paired log ratio. A B1.8a record
-    gets the cross-fitted PIT, calibrated on `other` (the other load phase of its container; None: excluded,
-    "incomplete_trace"), and its own seed base (pit_seed_base) for the PIT draws and the paired jitter replications;
-    a legacy record keeps the B1.8 in-run PIT. Mutates and returns entry."""
+    uses its own seed base (pit_seed_base) for the paired jitter replications; its cross-fitted PIT needs the drift
+    law of the other containers, so it is computed over the whole validation by b18a_pits (here it is marked
+    deferred, or excluded with reason "incomplete_trace" when `other`, the other load phase of its container, is
+    None). A legacy record keeps the B1.8 in-run PIT. Mutates and returns entry."""
     entry["ok_point"] = entry.get("ok_point", entry["ok"])
     fifo = clock_line(entry)  # B1.8a: fitted once, shared by the three checks; None for a legacy record
     entry["mechanism"] = mechanism_check(entry, fifo=fifo)
     if entry.get("protocol") == S.B18A_PROTOCOL:
         base = pit_seed_base(entry)
-        entry["pit"] = pit_value(entry, fifo=fifo, other=other, seed_base=base)
+        entry["pit"] = (pit_value(entry, fifo=fifo, seed_base=base) if other is None else
+                        {"pit": None, "calibration": "crossfit", "excluded": False, "deferred": True,
+                         "detail": "computed over the whole validation by b18a_pits (leave-one-container-out drift)"})
         entry["paired"] = paired_log_ratio(entry, fifo=fifo, seed_base=base)
     else:
         entry["pit"] = pit_value(entry, calibration="inrun", fifo=fifo)
@@ -1156,8 +1227,9 @@ def rank_histogram(u, bins: int = 10, conf: float = 0.99) -> dict:
 
 
 def pit_null_registered(path: str | None = None) -> dict:
-    """The registered PIT decision values, `registered` of data/v2/pit_null.json (analysis/pit_null.py): ad_critical,
-    use_synthetic_critical and ks_critical_d (the synthetic KS D 95th percentile)."""
+    """The registered PIT values, `registered` of data/v2/pit_null.json (analysis/pit_null.py): `dispersion` (the
+    secondary test's T_critical) and `diagnostics` (the report-only reference values: pooled ad_critical and
+    ks_critical_d, per_load_ad_critical and per_load_ks_critical_d by load as strings, use_synthetic_critical)."""
     import json
     from pathlib import Path
 
@@ -1168,41 +1240,238 @@ def pit_null_registered(path: str | None = None) -> dict:
     return json.loads(p.read_text())["registered"]
 
 
-def _textbook(u: np.ndarray) -> dict:
-    ad, ks = anderson_darling_uniform(u), ks_uniform(u)
-    return {"n": int(len(u)), "ad": ad, "ok_ad_textbook": bool(ad <= AD_TEXTBOOK_CRITICAL),
-            "ks": {**ks, "alpha": PIT_ALPHA, "ok_textbook": bool(ks["p"] >= PIT_ALPHA)}}
+_ACKLAM = ((-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02,
+            -3.066479806614716e+01, 2.506628277459239e+00),
+           (-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02, 6.680131188771972e+01,
+            -1.328068155288572e+01),
+           (-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00, -2.549732539343734e+00,
+            4.374664141464968e+00, 2.938163982698783e+00),
+           (7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00, 3.754408661907416e+00))
 
 
-def pooled_pit(pits, critical: float | None = None, ks_critical: float | None = None) -> dict:
-    """B1.8a PIT family over one {container, load, pit} row per container and load: Anderson-Darling on every value
-    pooled (primary, `ok`; the two values of a container are never averaged), always decided against the synthetic
-    critical value: `critical`, else the registered one (pit_null_registered). KS against uniform is the secondary
-    statistic (`ks.ok`): judged at the textbook 5% value, unless a synthetic KS critical D applies (`ks_critical`;
-    with critical None, the registered ks_critical_d when use_synthetic_critical is true). Both statistics are also
-    reported at their textbook values. `fallback`: the registered alternative pooling, one value per container (load
-    PIT_FALLBACK_LOAD only), at the textbook values. Rank histogram with its 99% binomial band."""
+def norm_ppf(p) -> np.ndarray:
+    """The standard normal quantile function: Acklam's rational approximation, refined by one Halley step on
+    math.erfc (relative error about 1e-15 on (0, 1)). numpy only; p must lie strictly inside (0, 1)."""
+    a, b, c, d = _ACKLAM
+    q = np.atleast_1d(np.asarray(p, dtype=float))
+    if np.any((q <= 0) | (q >= 1)):
+        raise ValueError("norm_ppf needs 0 < p < 1")
+    x = np.empty_like(q)
+    lo, hi = q < 0.02425, q > 1 - 0.02425
+    mid = ~(lo | hi)
+    r = q[mid] - 0.5
+    t = r * r
+    x[mid] = ((((((a[0] * t + a[1]) * t + a[2]) * t + a[3]) * t + a[4]) * t + a[5]) * r /
+              (((((b[0] * t + b[1]) * t + b[2]) * t + b[3]) * t + b[4]) * t + 1))
+    for m, sign, pp in ((lo, 1.0, q[lo]), (hi, -1.0, 1 - q[hi])):
+        t = np.sqrt(-2 * np.log(pp))
+        x[m] = sign * ((((((c[0] * t + c[1]) * t + c[2]) * t + c[3]) * t + c[4]) * t + c[5]) /
+                       ((((d[0] * t + d[1]) * t + d[2]) * t + d[3]) * t + 1))
+    e = np.array([0.5 * math.erfc(-v / math.sqrt(2)) for v in x]) - q
+    u = e * math.sqrt(2 * math.pi) * np.exp(x * x / 2)
+    return x - u / (1 + x * u / 2)
+
+
+def u_pooled_area(u) -> float:
+    """The u-pooled area metric: the integral over (0, 1) of |G_n(x) - x|, G_n the empirical CDF of u (exact)."""
+    x = np.concatenate([[0.0], np.sort(np.asarray(u, dtype=float)), [1.0]])
+    n, area = len(x) - 2, 0.0
+    for i in range(n + 1):
+        lo, hi, c = x[i], x[i + 1], i / n
+        if c <= lo:
+            area += ((hi - c) ** 2 - (lo - c) ** 2) / 2
+        elif c >= hi:
+            area += ((c - lo) ** 2 - (c - hi) ** 2) / 2
+        else:
+            area += ((c - lo) ** 2 + (hi - c) ** 2) / 2
+    return float(area)
+
+
+def _pit_stats(u: np.ndarray) -> dict:
+    return {"n": int(len(u)), "ad": anderson_darling_uniform(u), "ks": ks_uniform(u), "area": u_pooled_area(u),
+            "mean_u_minus_half": float(u.mean() - 0.5), "histogram": rank_histogram(u)}
+
+
+def _pit_rows(pits) -> list[dict]:
     rows = list(pits)
     if not rows or not all(isinstance(r, dict) and {"container", "load", "pit"} <= set(r) for r in rows):
-        raise ValueError("pooled_pit takes one {container, load, pit} row per container and load")
+        raise ValueError("the PIT family takes one {container, load, pit} row per container and load")
     keys = [(r["container"], r["load"]) for r in rows]
     if len(set(keys)) != len(keys):
         raise ValueError("one u per container and load: never average a container's PIT values (duplicate rows)")
+    return rows
+
+
+def pit_statistics(pits) -> dict:
+    """The report-only PIT statistics over one {container, load, pit} row per container and load (never averaged):
+    pooled and per load, Anderson-Darling and KS against U(0, 1), the u-pooled area, mean(u) - 0.5 and the rank
+    histogram."""
+    rows = _pit_rows(pits)
     u = np.array([float(r["pit"]) for r in rows])
-    if critical is not None:
-        crit, src = float(critical), "given"
-    else:
-        reg, src = pit_null_registered(), PIT_NULL_JSON
-        crit = float(reg["ad_critical"])
-        ks_critical = float(reg["ks_critical_d"]) if reg["use_synthetic_critical"] else None
-    out = _textbook(u)
-    ks = out["ks"]
-    ks.update({"basis": "textbook" if ks_critical is None else "synthetic", "critical_d": ks_critical,
-               "ok": ks["ok_textbook"] if ks_critical is None else bool(ks["D"] <= ks_critical)})
-    fb = np.array([float(r["pit"]) for r in rows if r["load"] == PIT_FALLBACK_LOAD])
-    return {**out, "n_containers": len({k[0] for k in keys}), "ad_critical": crit, "critical_source": src,
-            "ok": bool(out["ad"] <= crit), "ad_textbook_critical": AD_TEXTBOOK_CRITICAL, "histogram": rank_histogram(u),
-            "fallback": {"load": PIT_FALLBACK_LOAD, **(_textbook(fb) if len(fb) else {"n": 0})}}
+    per = {str(ld): _pit_stats(np.array([float(r["pit"]) for r in rows if r["load"] == ld]))
+           for ld in S.VALIDATION_LOADS if any(r["load"] == ld for r in rows)}
+    return {"n": int(len(u)), "n_containers": len({r["container"] for r in rows}), "pooled": _pit_stats(u),
+            "per_load": per}
+
+
+def _judge(st: dict, ad_crit: float, ks_crit_d: float, alpha: float, ad_textbook: float, synthetic: bool) -> None:
+    ks = st["ks"]
+    st.update({"ad_reference_critical": float(ad_crit), "ad_reference_reject": bool(st["ad"] > ad_crit),
+               "ad_textbook_critical": ad_textbook, "ad_reject_textbook": bool(st["ad"] > ad_textbook)})
+    ks.update({"alpha": alpha, "reject_textbook": bool(ks["p"] < alpha), "basis": "synthetic" if synthetic else "textbook",
+               "critical_d": float(ks_crit_d) if synthetic else None})
+    ks["reference_reject"] = bool(ks["D"] > ks_crit_d) if synthetic else ks["reject_textbook"]
+
+
+def pooled_pit(pits, registered: dict | None = None) -> dict:
+    """The B1.8a PIT report-only diagnostics (preregistered; they never fail a condition or the validation and feed
+    no verdict): pit_statistics, set against the reference critical values of the (mu, s) = (0, 0) synthetic null
+    (`registered`["diagnostics"], else pit_null_registered). Pooled: AD against its reference value, KS at the textbook
+    5% p-value, or against the reference D when use_synthetic_critical is true. Per load (Bonferroni over the loads,
+    2.5% each): the same against the per-load values. The registered secondary test is dispersion_check."""
+    out = pit_statistics(pits)
+    reg, src = (registered, "given") if registered is not None else (pit_null_registered(), PIT_NULL_JSON)
+    dg = reg["diagnostics"]
+    syn = bool(dg["use_synthetic_critical"])
+    _judge(out["pooled"], dg["ad_critical"], dg["ks_critical_d"], PIT_ALPHA, AD_TEXTBOOK_CRITICAL, syn)
+    for ld, st in out["per_load"].items():
+        _judge(st, dg["per_load_ad_critical"][ld], dg["per_load_ks_critical_d"][ld], PIT_PER_LOAD_ALPHA,
+               AD_TEXTBOOK_CRITICAL_025, syn)
+    return {**out, "role": "report_only", "decides": False, "critical_source": src}
+
+
+def dispersion_statistic(pits) -> dict:
+    """The registered secondary statistic: z = norm_ppf(u), centred within each condition (GPU, load), v = the pooled
+    within-condition variance (sum of squares over sum of n - 1), T = |ln v|. Location-free by construction: a level
+    bias per condition (the TOST's business) does not move it. v > 1: the measured p95s spread wider than the
+    predictive (the predictive is too narrow); v < 1: too wide. Rows carry `gpu` (else one condition per load)."""
+    rows = _pit_rows(pits)
+    groups: dict = {}
+    for r in rows:
+        groups.setdefault((r.get("gpu"), r["load"]), []).append(float(r["pit"]))
+    ss, df = 0.0, 0
+    for us in groups.values():
+        z = norm_ppf(us)
+        ss += float(np.sum((z - z.mean()) ** 2))
+        df += len(z) - 1
+    if df < 1:
+        raise ValueError("the dispersion statistic needs a condition with at least 2 values")
+    v = ss / df
+    return {"T": abs(math.log(v)), "v": v, "df": df, "n_conditions": len(groups),
+            "direction": "predictive too narrow" if v > 1 else "predictive too wide"}
+
+
+DISPERSION_CLAIMS = {True: "p95 level within +-10% and trace-to-trace spread consistent with measurement",
+                     False: "p95 level within +-10% (the spread of p95 across traces is not consistent with "
+                            "measurement: disclosed with its direction; the TOST verdict stands)"}
+
+
+def dispersion_check(pits, passed, registered: dict | None = None) -> dict:
+    """The gatekept secondary test (registered): evaluated only on the rows of conditions (GPU, load) whose TOST
+    passed (`passed`: a set of (gpu, load)). T (dispersion_statistic) against the registered T critical value; a
+    failure narrows the claim to the p95 level (DISPERSION_CLAIMS) with a disclosure. It never changes the TOST
+    verdict, condition_state, gpu verdicts or the abort."""
+    rows = [r for r in _pit_rows(pits) if (r.get("gpu"), r["load"]) in set(passed)]
+    if not rows:
+        return {"evaluated": False, "decides": False, "reason": "no condition passed the TOST"}
+    reg = registered if registered is not None else pit_null_registered()
+    crit = reg["dispersion"]["T_critical"]
+    if crit is None:
+        raise RuntimeError("no registered dispersion critical value (the null arms disagreed; see pit_null.json)")
+    st = dispersion_statistic(rows)
+    ok = bool(st["T"] <= crit)
+    return {"evaluated": True, "decides": False, **st, "T_critical": float(crit), "pass": ok,
+            "conditions": sorted({(r.get("gpu"), r["load"]) for r in rows}, key=str), "claim": DISPERSION_CLAIMS[ok]}
+
+
+def container_drift(pair, warmup_s: float = WARMUP_S, fifos: dict | None = None) -> float | None:
+    """One container's phase drift, a statistic separate from the tested latency: the mean over the batch sizes both
+    load phases ran in-run (inrun_handler_table; never start-up timings) of log(median handler time at the higher
+    load / at the lower). None without a shared size. fifos: {load: fitted clock line} (else fitted here)."""
+    recs = sorted(pair, key=lambda e: e["load"])
+    tabs = [inrun_handler_table(e, warmup_s, fifos[e["load"]] if fifos is not None else None) for e in recs]
+    shared = sorted(set(tabs[0]) & set(tabs[1]))
+    return float(np.mean([math.log(tabs[1][b] / tabs[0][b]) for b in shared])) if shared else None
+
+
+DRIFT_MIN_CONTAINERS = 3
+
+
+def drift_law(ds) -> dict:
+    """The drift law handed to a container's PIT draws, from the OTHER containers' drifts: d ~ N(mu, s^2), mu their
+    mean, s their SD (n - 1). Fewer than DRIFT_MIN_CONTAINERS usable: no drift, flag set."""
+    d = [float(x) for x in ds if x is not None]
+    if len(d) < DRIFT_MIN_CONTAINERS:
+        return {"mu": None, "s": None, "n": len(d), "flag": True}
+    return {"mu": float(np.mean(d)), "s": float(np.std(d, ddof=1)), "n": len(d), "flag": False}
+
+
+def phase_drift(pairs, warmup_s: float = WARMUP_S, fifos=None) -> dict:
+    """The phase drift across containers, its own reported finding: container_drift per pair (loads 0.5, 0.8);
+    mu_hat = mean d, s_hat = SD of d (n - 1), se = s_hat / sqrt(n). fifos: per container {load: line} (else fitted)."""
+    all_d = [container_drift(pr, warmup_s, fifos[i] if fifos is not None else None) for i, pr in enumerate(pairs)]
+    ds = [d for d in all_d if d is not None]
+    n = len(ds)
+    s_hat = float(np.std(ds, ddof=1)) if n > 1 else None
+    return {"n_containers": n, "n_no_shared": len(all_d) - n, "d": ds, "mu_hat": float(np.mean(ds)) if n else None,
+            "s_hat": s_hat, "se_mu": s_hat / math.sqrt(n) if s_hat is not None else None,
+            "method": "per container, the mean over the batch sizes both load phases ran in-run (at least 5 "
+                      "back-to-back batches after warm-up) of log(median handler time at the higher load / at the "
+                      "lower); mean and SD (n - 1) across containers"}
+
+
+def _b18a_pairs(doc: dict) -> dict:
+    """The usable B1.8a load-phase pairs of a measurement file: {(gpu, container_index, host): {load: record}} for
+    records recorded in us-west, not excluded, analysed without error, with a usable paired result; both loads."""
+    out: dict = {}
+    for gpu, g in doc.get("gpus", {}).items():
+        for e in g.get("validation", []):
+            if (e.get("protocol") != S.B18A_PROTOCOL or e.get("excluded") or e.get("container_index") is None
+                    or "b18_error" in e or not e.get("paired") or e["paired"].get("excluded")
+                    or _run_region(e) != S.B18A_REGION):
+                continue
+            host = ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or [])
+            out.setdefault((gpu, e["container_index"], host), {})[e.get("load")] = e
+    return {k: v for k, v in out.items() if all(ld in v for ld in S.VALIDATION_LOADS)}
+
+
+def b18a_pits(doc: dict, n_draws: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_S) -> int:
+    """The B1.8a cross-fitted PITs over the whole validation (rerun on the full file; deterministic): every usable
+    container's phase drift (container_drift), then each phase's PIT (pit_value) with the drift law of the OTHER
+    containers (drift_law, leave one container out). Mutates the records' `pit` (an error is stored in it, never
+    raised); returns the number of records handled."""
+    pairs, lines, ds = _b18a_pairs(doc), {}, {}
+    for key, pr in pairs.items():
+        try:
+            lines[key] = {ld: clock_line(e) for ld, e in pr.items()}
+            ds[key] = container_drift(list(pr.values()), warmup_s, lines[key])
+        except Exception:  # no drift from this container; its PIT below records the error
+            lines[key], ds[key] = None, None
+    n = 0
+    for key, pr in pairs.items():
+        law = drift_law([d for k, d in ds.items() if k != key])
+        for ld, e in pr.items():
+            other = next(x for l2, x in pr.items() if l2 != ld)
+            try:
+                fl = lines[key] or {}
+                e["pit"] = pit_value(e, n_draws, warmup_s, fifo=fl.get(ld), other=other,
+                                     other_fifo=fl.get(other["load"]), seed_base=pit_seed_base(e), drift=law)
+            except Exception as ex:  # never lose a paid record: the PIT is a diagnostic, its error is stored
+                e["pit"] = {"pit": None, "calibration": "crossfit", "excluded": False, "error": repr(ex)}
+            n += 1
+    return n
+
+
+def b18a_secondary(doc: dict, planned_k: dict[str, int] | None = None, registered: dict | None = None) -> dict:
+    """The gatekept dispersion check of a measurement file (after b18a_pits): the rows of every computed PIT, tested
+    only on the conditions condition_verdicts marks PASS (dispersion_check). Reporting only: no verdict reads it."""
+    passed = {(v["gpu"], v["load"]) for v in condition_verdicts(doc, planned_k).values() if v["state"] == "PASS"}
+    rows = [{"gpu": gpu, "container": f"{gpu}:{ci}:{host}", "load": ld, "pit": e["pit"]["pit"]}
+            for (gpu, ci, host), pr in _b18a_pairs(doc).items() for ld, e in pr.items()
+            if (e.get("pit") or {}).get("pit") is not None]
+    if not rows:
+        return {"evaluated": False, "decides": False, "reason": "no computed B1.8a PIT (run b18a_pits)"}
+    return dispersion_check(rows, passed, registered)
 
 
 def b18_report(doc: dict, region: str = "us-west") -> dict:

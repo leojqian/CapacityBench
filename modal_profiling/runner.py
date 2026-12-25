@@ -335,6 +335,26 @@ def analyse_b18a(path: Path | str) -> int:
     return n
 
 
+def analyse_b18a_pit(path: Path | str) -> int:
+    """The B1.8a cross-fitted PITs over the whole measurement file (validate.b18a_pits: each container's PIT draws
+    use the phase drift law of the other containers), once the plan has run; rerunning recomputes the same values.
+    The PIT never decides (the p95 TOST does). Returns the number of PITs computed."""
+    from modal_profiling import validate as V
+
+    path = Path(path)
+    if not path.exists():
+        return 0
+    with open(path.with_suffix(".lock"), "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        doc = json.loads(path.read_text())
+        n = V.b18a_pits(doc)
+        if n:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(doc, indent=1))
+            os.replace(tmp, path)
+    return n
+
+
 def b18a_queue(queue: list[P.Item], planned_k: dict, out_dir: Path | str, tried: set) -> list[P.Item]:
     """The remaining B1.8a items plus every replacement the recorded containers call for that has not run (or been
     tried in this session), in run order (plan.b18a_key). A GPU's replacements are held back until every one of its
@@ -408,6 +428,8 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
             if plan.planned_k:
                 queue = b18a_queue(queue, plan.planned_k, out_dir, tried)
             if not queue:
+                if plan.planned_k:  # every container is in: the PITs with the leave-one-container-out drift law
+                    analyse_b18a_pit(measurement_path(S.PRIMARY_MODEL, out_dir))
                 break
             it = queue.pop(0)
             if it.b18a:

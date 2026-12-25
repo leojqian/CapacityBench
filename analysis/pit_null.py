@@ -1,21 +1,26 @@
-"""Synthetic null and power study of the B1.8a pooled PIT check (prerequisites Task 5). $0, no Modal; CPU-heavy.
+"""Synthetic null and power study of the B1.8a PIT checks (prerequisites Task 5). $0, no Modal; CPU-heavy.
 
 One synthetic study is one B1.8a validation: the registered k containers per GPU (validation_power.json, variant
 L10_potvinB), each with both load phases (0.5, 0.8) of 660 s (60 s warm-up, 600 s scored), drawn from the lane's own
 simulator (validate.simulate) as pseudo-measured B1.8a records, then pushed through the real analysis path:
-validate.clock_line, the cross-fitted randomised PIT (validate.pit_value: calibrate on the other load of the same
-container, 200 fresh-seed draws with block-bootstrapped jitter) and the pooled statistic (validate.pooled_pit: AD
-primary, KS secondary, fallback load 0.5 only). The share of studies that fail at the textbook critical values is the
-false-fail rate; the 95th percentile of AD over the studies is the synthetic critical value.
+validate.clock_line, each container's phase drift (validate.container_drift, in-run timings only), and each phase's
+cross-fitted randomised PIT (validate.pit_value: calibrate on the other load of the same container, 200 fresh-seed
+draws with block-bootstrapped jitter, each draw scaling the handler times by exp(+-d), d ~ N(mu-hat, s-hat^2) of the
+OTHER containers' drifts: the leave-one-container-out proper predictive). The p95 TOST decides; on top of it:
 
-Each load phase of a container runs at its own host speed f_l = f exp(e_l): f shared by the container, e_l ~ N(0,
-s_d^2 / 2) per phase, so s_d is the SD of the log speed difference between a container's two phases (the identifiable
-quantity: cross-fitting cancels f). The null brackets s_d at {0, s_d-hat, 2 s_d-hat}, s_d-hat estimated from the
-stored paired runs. Each container's start-up timings run slow by a factor drawn from the stored hosts' start-up /
-in-run ratios, so cross-fitting's start-up rescale (validate.startup_scale) is exercised. The registered AD critical
-value is the largest synthetic 95th percentile over the three arms (the conservative choice), and the KS one likewise.
-Power scenarios (500 studies each, at s_d-hat) perturb the simulated side, the calibration the PIT draws use: service
-table +-10%, jitter SD x0.75 and x1.25, gap +-20%.
+- the registered secondary test (gatekept: only on conditions whose TOST passed), the dispersion statistic T =
+  |ln(pooled within-condition variance of norm_ppf(u))| (validate.dispersion_statistic). Its critical value is the
+  largest 95th percentile of T over the drift arms (mu, s) in ARMS, 1,000 studies each; the arms must agree within
+  20% or nothing is registered;
+- report-only diagnostics (validate.pooled_pit): AD, KS, the u-pooled area and mean(u) - 0.5, pooled and per load
+  (Bonferroni over the two loads), with reference critical values from the (0, 0) arm.
+
+The phase drift: phase l of a container runs the table times f exp(e_l), f shared by the container, e_0.8 - e_0.5 ~
+N(mu, s^2). Each container's start-up timings carry one fixed additive cost per shape drawn from the stored hosts'
+start-up minus in-run differences, so the start-up / in-run ratio is largest at small b and cross-fitting's start-up
+fit (validate.startup_fit: additive or affine, by leave-one-size-out error) is exercised. Power scenarios (500
+studies each, at the arm POWER_ARM) perturb the simulated side, the calibration the PIT draws use: service table
++-10%, jitter SD x0.75 and x1.25, gap +-20%.
 
 Usage:
   python -m analysis.pit_null [--workers N] [--seed S] [--out data/v2/pit_null.json]
@@ -41,7 +46,10 @@ from modal_profiling import validate as V
 ROOT = Path(__file__).resolve().parents[1]
 MEASURED, PROFILES, OUT = "data/measured/bge-reranker-v2-m3.json", "data/v2/profiles_measured.json", "data/v2/pit_null.json"
 SEED, N_NULL, N_POWER, N_DRAWS = 20261225, 1000, 500, V.PIT_MIN_DRAWS
-SD_MULTIPLES, SYNTHETIC_SWITCH = (0.0, 1.0, 2.0), 0.075  # s_d arms in s_d-hat; textbook KS false-fail above 7.5%
+ARMS = ((0.0, 0.0), (0.0, 0.013), (0.013, 0.0), (0.013, 0.013), (0.0, 0.026))  # drift (mu, s) of the null arms
+POWER_ARM, REFERENCE_ARM, ARM_AGREEMENT = (0.013, 0.013), (0.0, 0.0), 0.20
+SYNTHETIC_SWITCH = 0.075  # textbook KS false-fail above 7.5% in the reference arm: judge KS against the synthetic D
+POOLED_Q, PER_LOAD_Q, T_Q = 1 - V.PIT_ALPHA, 1 - V.PIT_PER_LOAD_ALPHA, 0.95
 CLOCK_OFFSET_S = 500.0  # container clock = schedule clock + this (no skew, no network delay)
 SCENARIOS = {"null": None, "table+10": ("table", 1.10), "table-10": ("table", 0.90), "jitter*0.75": ("jitter", 0.75),
              "jitter*1.25": ("jitter", 1.25), "gap+20": ("gap", 1.20), "gap-20": ("gap", 0.80)}
@@ -50,30 +58,35 @@ NOTES = [
     "times one speed factor per container exp(between_sd z), z ~ N(0, 1), shared by its two loads (between_sd: "
     "validation_power.json L10_potvinB); gap = the profile's blocking overhead; non-blocking overhead = the profile's; "
     "o1_driver_ms = gap + non-blocking.",
-    "Phase speed: each load phase's truth is the container's table times exp(e_l), e_l ~ N(0, s_d^2 / 2) independent "
-    "per phase. s_d-hat: per stored us-west container (T4, L4; 120 s paired runs, 60 s warm-up), d_c = the mean over "
-    "the batch sizes both phases ran in-run (validate.inrun_handler_table: at least 5 back-to-back batches) of "
-    "log(median at 0.8 / median at 0.5); s_d-hat = sqrt(mean d_c^2) over the n = 2 containers (zero-mean RMS; the "
-    "medians' own sampling noise inflates it, the conservative direction).",
-    "Start-up timings (host cal_ms, which also set the arrival rate as in the runner): the container's table (at f, "
-    "without e_l) times one factor per container drawn uniformly from the four stored us-west runs' start-up / in-run "
-    "ratios (the inverse of validate.startup_scale on each run), the same at every batch size. Shortcut: on the stored "
-    "hosts the ratio is size-dependent, so the rescale is exact here but not there; the residual start-up bias on the "
-    "stored hosts, with and without the rescale, is in inputs.startup.residual_bias.",
-    "Jitter: one Gaussian AR(1) series per load phase (independent), added per batch to the handler time (the gap is constant), with "
-    "the SD and lag-1 autocorrelation pooled over the four stored us-west runs (residuals after the 60 s warm-up) and "
-    "borrowed by every GPU, the same at both loads. Shortcut: the stored runs' residual SD is about 3-4 ms at load 0.5 "
-    "and 7.5 ms at 0.8; that load dependence is not in this null (the jitter power scenarios bracket it).",
+    "Phase drift: phase l's truth is the container's table times exp(e_l), e_0.5 = -mu / 2 + s z_1 / sqrt(2), e_0.8 = "
+    "mu / 2 + s z_2 / sqrt(2), so a container's log speed difference (0.8 over 0.5) is N(mu, s^2). The arms bracket "
+    "random (s) and systematic (mu) drift around the stored pair's 1.3% (inputs.phase_drift, n = 2).",
+    "Predictive: each container's PIT draws use the drift law of the other containers of the same study "
+    "(validate.drift_law over validate.container_drift: in-run medians only), drawn per draw from the record's own "
+    "seed stream, sign + when load 0.5 calibrates 0.8. No measurement-error subtraction: the medians' own noise "
+    "widens s-hat slightly; the arms size T with that estimation step inside.",
+    "Start-up timings (host cal_ms, one per container, which also set the arrival rate as in the runner): the "
+    "container's table (at f, without e_l) plus one fixed additive cost c (ms, the same for every shape) per "
+    "container, drawn uniformly from the four stored us-west runs' mean start-up minus in-run differences over their "
+    "shared sizes. So start-up = c + exp(-e_l) x in-run of the calibrating phase. Shortcuts: the costs are T4 / L4 "
+    "milliseconds borrowed by every GPU (on the faster GPUs the ratio at b = 1 is larger than measured); on the "
+    "stored hosts the difference also grows with b (inputs.startup: fits and leave-one-size-out residuals).",
+    "Jitter: one Gaussian AR(1) series per load phase (independent), added per batch to the handler time (the gap is "
+    "constant), with the SD and lag-1 autocorrelation pooled over the four stored us-west runs (residuals after the "
+    "60 s warm-up) and borrowed by every GPU, the same at both loads. Shortcut: the stored runs' residual SD is about "
+    "3-4 ms at load 0.5 and 7.5 ms at 0.8; that load dependence is not in this null (the jitter power scenarios "
+    "bracket it).",
     "Records: container clock = schedule + 500 s, no skew and no network delay (the FIFO rule never excludes); batch "
     "times rounded to 0.1 ms, scheduled arrivals to 1 us and latencies to 1 us, as the runner stores them. Each "
-    "record's clock line is fitted once (validate.clock_line) and passed to both of its uses, as apply_b18 does.",
-    "The first 60 s run on the same process (no warm-up transient); only the PIT is computed (not the mechanism check "
-    "or the paired ratio); a study with an excluded or failed PIT would raise (none did).",
+    "record's clock line is fitted once (validate.clock_line) and passed to every use, as b18a_pits does.",
+    "The first 60 s run on the same process (no warm-up transient); only the drift, the PIT and its statistics are "
+    "computed (not the mechanism check or the paired ratio, so every condition counts as TOST-passed for T); a study "
+    "with an excluded or failed PIT would raise (none did).",
     "Power scenarios perturb the simulated side (the calibration handed to the PIT draws), the pseudo-measured truth "
-    "staying the null truth, so each measures the check's power against a simulator error of that size.",
-    "Seeds: every study draws from SeedSequence(seed, spawn_key=(scenario index, round(s_d x 1e6), study, GPU index, container)); "
-    "the PIT seed bases are 'pit_null:...', disjoint from the real runs' 'validate:...' bases; the result does not "
-    "depend on the worker count.",
+    "staying the null truth, so each measures a check's power against a simulator error of that size.",
+    "Seeds: every study draws from SeedSequence(seed, spawn_key=(scenario index, round(mu x 1e6), round(s x 1e6), "
+    "study, GPU index, container)); the PIT seed bases are 'pit_null:...', disjoint from the real runs' 'validate:...' "
+    "bases; the result does not depend on the worker count.",
 ]
 
 
@@ -110,59 +123,68 @@ def _us_west_pairs(doc: dict) -> list[tuple[str, list[dict]]]:
     return out
 
 
-def startup_residual_bias(doc: dict) -> list[dict]:
-    """On the stored paired hosts: calibrate on one phase as cross-fitting does (validate.crossfit_calibration, with the
-    start-up rescale) and compare its table with the other phase's in-run medians at the batch sizes the calibrating
-    phase did not run in-run (where it falls back on start-up timings): log(calibration / in-run), with and without
-    the rescale."""
+def _loo_residuals(st: dict, t: dict, sizes: list[int]) -> list[dict]:
+    """Leave one shared size out: fit each form on the rest, predict the left-out in-run median as (start-up - a) /
+    beta (log residuals; affine needs 2 remaining sizes), with the old single median ratio and no rescale beside."""
     out = []
-    for gpu, es in _us_west_pairs(doc):
-        if [e["load"] for e in es] != list(S.VALIDATION_LOADS):
-            continue
-        tabs = {e["load"]: V.inrun_handler_table(e, V.WARMUP_S) for e in es}
-        for cal_e, sc_e in ((es[0], es[1]), (es[1], es[0])):
-            cal = V.crossfit_calibration(cal_e, V.WARMUP_S)["cal_ms"]
-            raw = {int(b): float(v) for b, v in cal_e["host"]["cal_ms"].items()}
-            raw.update(tabs[cal_e["load"]])
-            for b in sorted(set(tabs[sc_e["load"]]) - set(tabs[cal_e["load"]])):
-                out.append({"gpu": gpu, "calibration_load": cal_e["load"], "scored_load": sc_e["load"], "batch": b,
-                            "log_bias_rescaled": math.log(V.interp(cal, b) / tabs[sc_e["load"]][b]),
-                            "log_bias_unscaled": math.log(V.interp(raw, b) / tabs[sc_e["load"]][b])})
+    for b in sizes:
+        rest = [x for x in sizes if x != b]
+        x = np.array([t[k] for k in rest])
+        y = np.array([st[k] for k in rest])
+        row = {"batch": b, "fit_sizes": rest}
+        for form in ("additive", "affine"):
+            line = V._startup_line(x, y, form) if rest else None
+            row[f"log_resid_{form}"] = (math.log((st[b] - line[0]) / line[1] / t[b])
+                                        if line is not None and line[1] > 0 and st[b] > line[0] else None)
+        row["log_resid_single_factor"] = (math.log(st[b] * float(np.median([t[k] / st[k] for k in rest])) / t[b])
+                                          if rest else None)
+        row["log_resid_unscaled"] = math.log(st[b] / t[b])
+        out.append(row)
     return out
+
+
+def startup_calibration(doc: dict) -> dict:
+    """On the stored us-west runs: per run, start-up minus in-run medians at the shared sizes, validate.startup_fit
+    (the winning form and both leave-one-size-out errors), and the leave-one-size-out residuals of each form."""
+    runs = []
+    for gpu, es in _us_west_pairs(doc):
+        for e in es:
+            st = {int(b): float(v) for b, v in e["host"]["cal_ms"].items()}
+            t = V.inrun_handler_table(e, V.WARMUP_S)
+            sizes = sorted(set(st) & set(t))
+            fit = V.startup_fit(st, t)
+            runs.append({"gpu": gpu, "load": e["load"], "sizes": sizes,
+                         "diff_ms": {str(b): st[b] - t[b] for b in sizes},
+                         "mean_diff_ms": float(np.mean([st[b] - t[b] for b in sizes])) if sizes else None,
+                         "fit": {k: fit[k] for k in ("form", "a_ms", "beta", "loo_rmse", "flag")},
+                         "loo": _loo_residuals(st, t, sizes)})
+
+    def span(key):
+        v = [x[key] for r in runs for x in r["loo"] if x[key] is not None]
+        return [min(v), max(v)] if v else None
+
+    return {"runs": runs, "winners": {f"{r['gpu']} load {r['load']}": r["fit"]["form"] for r in runs},
+            "loo_range": {k: span(f"log_resid_{k}") for k in ("additive", "affine", "single_factor", "unscaled")},
+            "method": "start-up timing h_start = a + beta h_inrun over a run's shared batch sizes, additive (beta = 1) "
+                      "or affine, the form with the lower leave-one-batch-size-out RMS log error winning "
+                      "(validate.startup_fit); residual log((h_start(b) - a) / beta / h_inrun(b)) with the fit on the "
+                      "other shared sizes"}
 
 
 @lru_cache(maxsize=None)
 def _host_params(measured: str) -> str:
     doc = json.loads((ROOT / measured).read_text())
-    runs, per, ratios = [], [], []
+    runs = []
     for gpu, es in _us_west_pairs(doc):
         res = [V._inrun_jitter(e, V.WARMUP_S) for e in es]
         runs += [{"gpu": gpu, "load": e["load"], "n": int(len(r)), "sd_ms": float(np.std(r)), "acf1": _acf1(r)}
                  for e, r in zip(es, res)]
-        tabs = [V.inrun_handler_table(e, V.WARMUP_S) for e in es]
-        for e, t in zip(es, tabs):
-            f, shared = V.startup_scale(e["host"]["cal_ms"], t)
-            ratios.append({"gpu": gpu, "load": e["load"], "startup_over_inrun": 1.0 / f, "sizes": shared})
-        if [e["load"] for e in es] == list(S.VALIDATION_LOADS):
-            shared = sorted(set(tabs[0]) & set(tabs[1]))
-            logs = [math.log(tabs[1][b] / tabs[0][b]) for b in shared]
-            per.append({"gpu": gpu, "sizes": shared, "log_ratio_08_over_05": logs, "d": float(np.mean(logs))})
     n = np.array([r["n"] for r in runs], dtype=float)
-    bias = startup_residual_bias(doc)
+    paired = [(g, es) for g, es in _us_west_pairs(doc) if [e["load"] for e in es] == list(S.VALIDATION_LOADS)]
+    startup = startup_calibration(doc)
     return json.dumps({
-        "s_d_hat": float(math.sqrt(np.mean([c["d"] ** 2 for c in per]))), "s_d_n_containers": len(per),
-        "s_d_per_container": per,
-        "s_d_method": "per stored us-west container, d = the mean over the batch sizes both load phases ran in-run "
-                      "(validate.inrun_handler_table, at least 5 back-to-back batches after the 60 s warm-up) of "
-                      "log(in-run median at 0.8 / at 0.5); s_d-hat = sqrt(mean d^2) over the containers",
-        "startup_ratios": ratios,
-        "startup_method": "per stored us-west run: start-up timing / in-run median, the median over the batch sizes in "
-                          "both (1 / validate.startup_scale)",
-        "residual_bias": {"per_size": bias,
-                          "rescaled_range": [min(b["log_bias_rescaled"] for b in bias),
-                                             max(b["log_bias_rescaled"] for b in bias)] if bias else None,
-                          "unscaled_range": [min(b["log_bias_unscaled"] for b in bias),
-                                             max(b["log_bias_unscaled"] for b in bias)] if bias else None},
+        "phase_drift": {**V.phase_drift([es for _, es in paired], V.WARMUP_S), "gpus": [g for g, _ in paired]},
+        "startup_offsets_ms": [r["mean_diff_ms"] for r in startup["runs"]], "startup": startup,
         "jitter_sd_ms": float(math.sqrt(np.sum(n * np.array([r["sd_ms"] for r in runs]) ** 2) / n.sum())),
         "jitter_phi": float(np.sum(n * np.array([r["acf1"] for r in runs])) / n.sum()),
         "jitter_method": "residual SD pooled over the four stored us-west runs (n-weighted variances), lag-1 ACF their "
@@ -170,7 +192,7 @@ def _host_params(measured: str) -> str:
 
 
 def host_params(measured: str = MEASURED) -> dict:
-    """s_d-hat, the start-up / in-run ratios, the residual start-up bias, and the pooled jitter SD and lag-1
+    """The phase drift (validate.phase_drift), the start-up offsets and fits, and the pooled jitter SD and lag-1
     autocorrelation, from the stored paired us-west runs."""
     return json.loads(_host_params(measured))
 
@@ -203,21 +225,22 @@ def simulate_run(arr, cal_ms: dict, gap_ms: float, nonblocking_ms: float, jitter
     return np.array(lat), np.array(batches).reshape(-1, 3)
 
 
-def pit_base(seed: int, scenario: str, s_d: float, study: int, gpu: str, ci: int) -> str:
-    return f"pit_null:{seed}:{scenario}:{s_d!r}:{study}:{gpu}:{ci}"
+def pit_base(seed: int, scenario: str, mu: float, s: float, study: int, gpu: str, ci: int) -> str:
+    return f"pit_null:{seed}:{scenario}:{mu!r}:{s!r}:{study}:{gpu}:{ci}"
 
 
-def synthetic_container(gpu: str, ci: int, ss: np.random.SeedSequence, s_d: float, g: dict, h: dict, duration_s: float,
-                        base: str) -> dict[float, dict]:
+def synthetic_container(gpu: str, ci: int, ss: np.random.SeedSequence, mu: float, s: float, g: dict, h: dict,
+                        duration_s: float, base: str) -> dict[float, dict]:
     """Both load phases of one pseudo-measured B1.8a container, as the runner stores them: {load: record}. Phase l
-    runs the table times f exp(e_l), e_l ~ N(0, s_d^2 / 2); the start-up timings are the table times f and one
-    start-up / in-run ratio drawn from the stored hosts; the arrival rate comes from the start-up table."""
+    runs the table times f exp(e_l), e_0.8 - e_0.5 ~ N(mu, s^2); the start-up timings are the table times f plus one
+    additive cost per shape drawn from the stored hosts' offsets; the arrival rate comes from the start-up table."""
     rng = np.random.default_rng(ss)
     f = math.exp(g["between_sd"] * rng.standard_normal())
-    e = {ld: s_d / math.sqrt(2) * rng.standard_normal() for ld in S.VALIDATION_LOADS}
-    ratios = [r["startup_over_inrun"] for r in h["startup_ratios"]]
-    o = ratios[int(rng.integers(len(ratios)))]
-    startup = {b: v * f * o for b, v in g["cal_ms"].items()}
+    lo, hi = S.VALIDATION_LOADS
+    e = {lo: -mu / 2 + s / math.sqrt(2) * rng.standard_normal(), hi: mu / 2 + s / math.sqrt(2) * rng.standard_normal()}
+    offs = h["startup_offsets_ms"]
+    c = offs[int(rng.integers(len(offs)))]
+    startup = {b: v * f + c for b, v in g["cal_ms"].items()}
     cap = V.capacity_rps(V.host_table(startup, g["gap_ms"]), S.VALIDATION_BATCH)
     seeds = {ld: int(rng.integers(1 << 62)) for ld in S.VALIDATION_LOADS}
     arrs = {ld: V._arrivals(ld * cap, duration_s, seeds[ld]) for ld in S.VALIDATION_LOADS}
@@ -231,7 +254,7 @@ def synthetic_container(gpu: str, ci: int, ss: np.random.SeedSequence, s_d: floa
                    "pinned_region": S.B18A_REGION, "pit_seed_base": f"{base}:{ld}",
                    "measured_p95_ms": V.p95(lat), "host": {"cal_ms": {str(b): v for b, v in startup.items()}},
                    "overheads": {"o1_driver_ms": g["gap_ms"] + g["nonblocking_ms"]},
-                   "batches": [[s, e, int(k)] for s, e, k in zip(np.round(CLOCK_OFFSET_S + batches[:, 0], 4).tolist(),
+                   "batches": [[a, b, int(k)] for a, b, k in zip(np.round(CLOCK_OFFSET_S + batches[:, 0], 4).tolist(),
                                                                 np.round(CLOCK_OFFSET_S + batches[:, 1], 4).tolist(),
                                                                 batches[:, 2])],
                    "requests": np.column_stack([np.round(arrs[ld], 6), np.round(lat, 3)]).tolist()}
@@ -256,37 +279,57 @@ def perturb(cal: dict, scenario: str) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------- one study, many studies
-def _sd_key(s_d: float) -> int:
-    return int(round(s_d * 1e6))
+def _key(x: float) -> int:
+    return int(round(x * 1e6))
 
 
 def _one_study(task: tuple) -> dict:
-    """One synthetic B1.8a validation: every container's two pseudo-measured phases, each scored by its cross-fitted
-    randomised PIT, pooled by validate.pooled_pit."""
-    seed, scenario, s_d, j, k, duration_s, n_draws = task
+    """One synthetic B1.8a validation: every container's two pseudo-measured phases and its drift; each phase scored
+    by its cross-fitted randomised PIT with the drift law of the other containers (leave one out); then T and the
+    report-only statistics."""
+    seed, scenario, mu, s, j, k, duration_s, n_draws = task
     gp, hp, sc = gpu_params(), host_params(), list(SCENARIOS).index(scenario)
-    rows, pairs, flags = [], [], 0
+    cont = []
     for gi, (gpu, kg) in enumerate(k):
         for c in range(kg):
-            ss = np.random.SeedSequence(seed, spawn_key=(sc, _sd_key(s_d), j, gi, c))
-            pair = synthetic_container(gpu, c, ss, s_d, gp[gpu], hp, duration_s, pit_base(seed, scenario, s_d, j, gpu, c))
+            ss = np.random.SeedSequence(seed, spawn_key=(sc, _key(mu), _key(s), j, gi, c))
+            pair = synthetic_container(gpu, c, ss, mu, s, gp[gpu], hp, duration_s,
+                                       pit_base(seed, scenario, mu, s, j, gpu, c))
             lines = {ld: V.clock_line(pair[ld]) for ld in S.VALIDATION_LOADS}
-            us = []
-            for ld, ol in zip(S.VALIDATION_LOADS, reversed(S.VALIDATION_LOADS)):
-                if scenario == "null":  # the real analysis path, as apply_b18 runs it
-                    r = V.pit_value(pair[ld], n_draws, other=pair[ol], fifo=lines[ld], other_fifo=lines[ol])
-                else:
-                    cal = perturb(V.crossfit_calibration(pair[ol], V.WARMUP_S, lines[ol]), scenario)
-                    r = V.pit_from_calibration(pair[ld], cal, n_draws, V.WARMUP_S, fifo=lines[ld])
-                if r.get("excluded") or any(lines[x]["excluded"] for x in lines):
-                    raise RuntimeError(f"study {j}: {gpu} container {c} load {ld} was excluded")
-                us.append(r["pit"])
-                flags += bool(r["startup_scale_flag"])
-                rows.append({"container": f"{gpu}:{c}", "load": ld, "pit": r["pit"]})
-            pairs.append(us)
-    fam = V.pooled_pit(rows, critical=V.AD_TEXTBOOK_CRITICAL)
-    return {"ad": fam["ad"], "ks_p": fam["ks"]["p"], "ks_d": fam["ks"]["D"], "fb_ad": fam["fallback"]["ad"],
-            "fb_ks_p": fam["fallback"]["ks"]["p"], "pairs": pairs, "startup_flags": flags}
+            if any(x["excluded"] for x in lines.values()):
+                raise RuntimeError(f"study {j}: {gpu} container {c}: a clock line was excluded")
+            cont.append((gpu, c, pair, lines, V.container_drift(list(pair.values()), V.WARMUP_S, lines)))
+    rows, pairs, flags, drift_flags, forms = [], [], 0, 0, {}
+    for i, (gpu, c, pair, lines, _) in enumerate(cont):
+        law = V.drift_law([x[4] for m, x in enumerate(cont) if m != i])
+        drift_flags += bool(law["flag"])
+        us = []
+        for ld, ol in zip(S.VALIDATION_LOADS, reversed(S.VALIDATION_LOADS)):
+            if scenario == "null":  # the real analysis path, as b18a_pits runs it
+                r = V.pit_value(pair[ld], n_draws, other=pair[ol], fifo=lines[ld], other_fifo=lines[ol], drift=law)
+            else:
+                cal = perturb(V.crossfit_calibration(pair[ol], V.WARMUP_S, lines[ol]), scenario)
+                r = V.pit_from_calibration(pair[ld], cal, n_draws, V.WARMUP_S, fifo=lines[ld], drift=law)
+            if r.get("excluded"):
+                raise RuntimeError(f"study {j}: {gpu} container {c} load {ld} was excluded")
+            us.append(r["pit"])
+            flags += bool(r["startup_scale_flag"])
+            form = "none" if r["startup_scale_flag"] else r["startup_fit"]["form"]
+            forms[form] = forms.get(form, 0) + 1
+            rows.append({"gpu": gpu, "container": f"{gpu}:{c}", "load": ld, "pit": r["pit"]})
+        pairs.append(us)
+    st = V.pit_statistics(rows)
+    ds = [x[4] for x in cont if x[4] is not None]
+
+    def pick(x):
+        return {"ad": x["ad"], "ks_d": x["ks"]["D"], "ks_p": x["ks"]["p"], "area": x["area"],
+                "mean_u": x["mean_u_minus_half"]}
+
+    disp = V.dispersion_statistic(rows)
+    return {"T": disp["T"], "v": disp["v"], "pooled": pick(st["pooled"]),
+            "per_load": {ld: pick(x) for ld, x in st["per_load"].items()}, "pairs": pairs, "startup_flags": flags,
+            "startup_forms": forms, "drift_flags": drift_flags, "drift_mu": float(np.mean(ds)),
+            "drift_s": float(np.std(ds, ddof=1)) if len(ds) > 1 else 0.0}
 
 
 def _map(tasks: list, workers: int, log=None) -> list[dict]:
@@ -309,103 +352,175 @@ def _q(x: np.ndarray, p: float) -> float:
     return float(np.quantile(x, p, method="inverted_cdf"))
 
 
-def _summary(res: list[dict], s_d: float, scenario: str, seed: int, k: tuple, duration_s: float, n_draws: int) -> dict:
-    ad, ks, ksd = (np.array([r[x] for r in res]) for x in ("ad", "ks_p", "ks_d"))
-    fad, fks = np.array([r["fb_ad"] for r in res]), np.array([r["fb_ks_p"] for r in res])
+def _stat_summary(rs: list[dict], q: float, alpha: float, ad_textbook: float) -> dict:
+    ad, ksd, ksp, area, mu = (np.array([r[x] for r in rs]) for x in ("ad", "ks_d", "ks_p", "area", "mean_u"))
+    return {"fail_rate_ks_textbook": float(np.mean(ksp < alpha)), "fail_rate_ad_textbook": float(np.mean(ad > ad_textbook)),
+            "alpha": alpha, "quantile": q, "ad_q": _q(ad, q), "ks_d_q": _q(ksd, q), "area_q": _q(area, q),
+            "ad_quantiles": {str(p): _q(ad, p) for p in (0.5, 0.9, 0.95, 0.975, 0.99)}, "ad_mean": float(ad.mean()),
+            "area_mean": float(area.mean()), "mean_u_minus_half": {"mean": float(mu.mean()), "sd": float(mu.std())}}
+
+
+def _summary(res: list[dict], mu: float, s: float, scenario: str, seed: int, k: tuple, duration_s: float,
+             n_draws: int) -> dict:
     u = np.array([p for r in res for p in r["pairs"]])
     n = len(res)
-    return {"scenario": scenario, "s_d": s_d, "seed": seed, "n_studies": n, "k": dict(k), "n_values": 2 * len(res[0]["pairs"]),
-            "duration_s": duration_s, "warmup_s": V.WARMUP_S, "n_draws": n_draws,
-            "fail_rate_ks_textbook": float(np.mean(ks < V.PIT_ALPHA)),
-            "fail_rate_ad_textbook": float(np.mean(ad > V.AD_TEXTBOOK_CRITICAL)),
-            "ad_q95": _q(ad, 0.95), "ad_quantiles": {str(p): _q(ad, p) for p in (0.5, 0.9, 0.95, 0.99)},
-            "ad_mean": float(ad.mean()), "ks_d_q95": _q(ksd, 0.95), "mc_se_at_5pct": math.sqrt(0.05 * 0.95 / n),
-            "fallback": {"load": V.PIT_FALLBACK_LOAD, "n_values": len(res[0]["pairs"]),
-                         "fail_rate_ks_textbook": float(np.mean(fks < V.PIT_ALPHA)),
-                         "fail_rate_ad_textbook": float(np.mean(fad > V.AD_TEXTBOOK_CRITICAL)), "ad_q95": _q(fad, 0.95)},
+    T, v = np.array([r["T"] for r in res]), np.array([r["v"] for r in res])
+    mus, sds = np.array([r["drift_mu"] for r in res]), np.array([r["drift_s"] for r in res])
+    forms: dict = {}
+    for r in res:
+        for f, c in sorted(r["startup_forms"].items()):
+            forms[f] = forms.get(f, 0) + c
+    return {"scenario": scenario, "mu": mu, "s": s, "seed": seed, "n_studies": n, "k": dict(k),
+            "n_values": 2 * len(res[0]["pairs"]), "duration_s": duration_s, "warmup_s": V.WARMUP_S, "n_draws": n_draws,
+            "mc_se_at_5pct": math.sqrt(0.05 * 0.95 / n),
+            "T": {"q95": _q(T, T_Q), "quantiles": {str(p): _q(T, p) for p in (0.5, 0.9, 0.95, 0.99)},
+                  "mean": float(T.mean()), "v_mean": float(v.mean()), "share_v_above_1": float(np.mean(v > 1))},
+            "pooled": _stat_summary([r["pooled"] for r in res], POOLED_Q, V.PIT_ALPHA, V.AD_TEXTBOOK_CRITICAL),
+            "per_load": {ld: _stat_summary([r["per_load"][ld] for r in res], PER_LOAD_Q, V.PIT_PER_LOAD_ALPHA,
+                                           V.AD_TEXTBOOK_CRITICAL_025) for ld in res[0]["per_load"]},
             "u_histogram_10": [int(c) for c in np.histogram(u, bins=10, range=(0, 1))[0]],
             "u_mean": float(u.mean()), "u_sd": float(u.std()),
             "pair_corr_u": float(np.corrcoef(u[:, 0], u[:, 1])[0, 1]) if n * len(res[0]["pairs"]) > 2 else None,
-            "startup_scale_flags": int(sum(r["startup_flags"] for r in res))}
+            "phase_drift_estimates": {"mu_hat_mean": float(mus.mean()), "mu_hat_sd": float(mus.std()),
+                                      "s_hat_mean": float(sds.mean()), "s_hat_sd": float(sds.std())},
+            "drift_law_flags": int(sum(r["drift_flags"] for r in res)),
+            "startup_scale_flags": int(sum(r["startup_flags"] for r in res)), "startup_forms": dict(sorted(forms.items()))}
 
 
-def _tasks(n_studies: int, s_d: float, scenario: str, seed: int, k: dict | None, duration_s: float, n_draws: int):
+def at_registered(res: list[dict], reg: dict) -> dict:
+    """Rejection rates at the registered values: T (the secondary test; size in the null arms, power under a
+    scenario), and the report-only AD and KS, pooled and per load."""
+    dg = reg["diagnostics"]
+    syn = dg["use_synthetic_critical"]
+
+    def ks_rej(x, crit_d, alpha):
+        return x["ks_d"] > crit_d if syn else x["ks_p"] < alpha
+
+    lds = list(res[0]["per_load"])
+    tc = reg["dispersion"]["T_critical"]
+    return {"T_reject": None if tc is None else float(np.mean([r["T"] > tc for r in res])),
+            "pooled_ad_reject": float(np.mean([r["pooled"]["ad"] > dg["ad_critical"] for r in res])),
+            "pooled_ad_reject_textbook": float(np.mean([r["pooled"]["ad"] > V.AD_TEXTBOOK_CRITICAL for r in res])),
+            "pooled_ks_reject": float(np.mean([ks_rej(r["pooled"], dg["ks_critical_d"], V.PIT_ALPHA) for r in res])),
+            "per_load_ad_reject": {ld: float(np.mean([r["per_load"][ld]["ad"] > dg["per_load_ad_critical"][ld]
+                                                      for r in res])) for ld in lds},
+            "per_load_ks_reject": {ld: float(np.mean([ks_rej(r["per_load"][ld], dg["per_load_ks_critical_d"][ld],
+                                                             V.PIT_PER_LOAD_ALPHA) for r in res])) for ld in lds}}
+
+
+def _tasks(n_studies: int, mu: float, s: float, scenario: str, seed: int, k: dict | None, duration_s: float,
+           n_draws: int):
     if scenario not in SCENARIOS:
         raise ValueError(f"unknown scenario {scenario!r}; one of {sorted(SCENARIOS)}")
     kk = tuple((g, int(n)) for g, n in (k or V.planned_containers()).items() if int(n) > 0)
-    return kk, [(seed, scenario, float(s_d), j, kk, float(duration_s), n_draws) for j in range(n_studies)]
+    return kk, [(seed, scenario, float(mu), float(s), j, kk, float(duration_s), n_draws) for j in range(n_studies)]
 
 
-def study(n_studies: int, s_d: float, scenario: str, seed: int, *, k: dict | None = None,
-          duration_s: float = S.B18A_PHASE_S, n_draws: int = N_DRAWS, workers: int = 1) -> dict:
-    """n_studies synthetic B1.8a validations under `scenario` at phase speed SD s_d: the false-fail (under a power
-    scenario: rejection) rates at the textbook KS and AD critical values, and the synthetic AD quantiles. k: containers
-    per GPU (default: the registered k); duration_s: each load phase's length."""
-    kk, tasks = _tasks(n_studies, s_d, scenario, seed, k, duration_s, n_draws)
-    return _summary(_map(tasks, workers), float(s_d), scenario, seed, kk, float(duration_s), n_draws)
+def study(n_studies: int, mu: float, s: float, scenario: str, seed: int, *, k: dict | None = None,
+          duration_s: float = S.B18A_PHASE_S, n_draws: int = N_DRAWS, workers: int = 1, raw: bool = False):
+    """n_studies synthetic B1.8a validations under `scenario` at drift (mu, s): T's quantiles, and the report-only
+    statistics' textbook false-fail (under a power scenario: rejection) rates and quantiles. k: containers per GPU
+    (default: the registered k); duration_s: each load phase's length; raw: also return the per-study results."""
+    kk, tasks = _tasks(n_studies, mu, s, scenario, seed, k, duration_s, n_draws)
+    res = _map(tasks, workers)
+    out = _summary(res, float(mu), float(s), scenario, seed, kk, float(duration_s), n_draws)
+    return (out, res) if raw else out
 
 
 # ---------------------------------------------------------------------------------------------- the registered study
+def arm_key(mu: float, s: float) -> str:
+    return f"mu={mu:.6g},s={s:.6g}"
+
+
+def registered_values(null: dict) -> dict:
+    """The registered values from the null arms' summaries ({arm_key: summary}): T's critical value, the largest
+    95th percentile of T over the arms, registered only if every arm's lies within 20% of it (else T_critical None
+    and needs_context); and the report-only diagnostics' reference values from the (0, 0) arm."""
+    q = {key: x["T"]["q95"] for key, x in null.items()}
+    top = max(q.values())
+    short = {key: (top - v) / top for key, v in q.items()}
+    ok = all(d <= ARM_AGREEMENT for d in short.values())
+    ref = null[arm_key(*REFERENCE_ARM)]
+    return {
+        "dispersion": {
+            "T_critical": top if ok else None, "needs_context": not ok, "q95_per_arm": q,
+            "shortfall_from_max": short, "agreement_limit": ARM_AGREEMENT,
+            "rule": "T = |ln(pooled within-condition variance of norm_ppf(u))|; critical value = the largest "
+                    "inverted-CDF 95th percentile of T over the drift arms (1,000 studies each), registered only if "
+                    "every arm's lies within 20% of it",
+            "gatekeeping": "evaluated only on conditions whose p95 TOST passed; a failure narrows the claim to the p95 "
+                           "level with a disclosure of its direction, and never changes the TOST verdict, "
+                           "condition_state, gpu verdicts or the abort",
+            "claims": {"pass": V.DISPERSION_CLAIMS[True], "fail": V.DISPERSION_CLAIMS[False]}},
+        "diagnostics": {
+            "role": "report_only", "source_arm": list(REFERENCE_ARM),
+            "ad_critical": ref["pooled"]["ad_q"], "ks_critical_d": ref["pooled"]["ks_d_q"],
+            "area_critical": ref["pooled"]["area_q"],
+            "per_load_ad_critical": {ld: x["ad_q"] for ld, x in ref["per_load"].items()},
+            "per_load_ks_critical_d": {ld: x["ks_d_q"] for ld, x in ref["per_load"].items()},
+            "per_load_area_critical": {ld: x["area_q"] for ld, x in ref["per_load"].items()},
+            "per_load_alpha": V.PIT_PER_LOAD_ALPHA,
+            "use_synthetic_critical": bool(ref["pooled"]["fail_rate_ks_textbook"] > SYNTHETIC_SWITCH),
+            "rule": "reference values: the inverted-CDF 95th percentile of the pooled AD, KS D and u-pooled area, "
+                    "and the 97.5th of each load's (Bonferroni over the 2 loads), over the (0, 0) arm",
+            "switch_rule": "use_synthetic_critical: true if the (0, 0) arm's textbook KS false-fail rate (pooled) "
+                           "exceeds 7.5%; then KS is judged against the synthetic D, else at the textbook p-value",
+            "textbook_ad_critical": V.AD_TEXTBOOK_CRITICAL, "textbook_ad_critical_025": V.AD_TEXTBOOK_CRITICAL_025,
+            "textbook_ks_alpha": V.PIT_ALPHA}}
+
+
 def build(seed: int = SEED, workers: int = 1, n_null: int = N_NULL, n_power: int = N_POWER, log=None) -> dict:
     hp = host_params()
-    sds = [m * hp["s_d_hat"] for m in SD_MULTIPLES]
-    conds = [("null", x, n_null) for x in sds] + [(s, hp["s_d_hat"], n_power) for s in SCENARIOS if s != "null"]
+    conds = [("null", m, s, n_null) for m, s in ARMS] + [(x, *POWER_ARM, n_power) for x in SCENARIOS if x != "null"]
     plan, tasks = [], []
-    for scen, sd, n in conds:
-        kk, ts = _tasks(n, sd, scen, seed, None, S.B18A_PHASE_S, N_DRAWS)
-        plan.append((scen, sd, kk, len(tasks), len(tasks) + len(ts)))
+    for scen, m, s, n in conds:
+        kk, ts = _tasks(n, m, s, scen, seed, None, S.B18A_PHASE_S, N_DRAWS)
+        plan.append((scen, m, s, kk, len(tasks), len(tasks) + len(ts)))
         tasks += ts
     res = _map(tasks, workers, log)
     null, power, raw = {}, {}, {}
-    for scen, sd, kk, a, b in plan:
-        s = _summary(res[a:b], sd, scen, seed, kk, float(S.B18A_PHASE_S), N_DRAWS)
-        raw[(scen, sd)] = res[a:b]
+    for scen, m, s, kk, a, b in plan:
+        summ = _summary(res[a:b], m, s, scen, seed, kk, float(S.B18A_PHASE_S), N_DRAWS)
+        raw[(scen, m, s)] = res[a:b]
         if scen == "null":
-            null[f"s_d={sd:.6g}"] = s
+            null[arm_key(m, s)] = summ
         else:
-            power[scen] = s
-    best = max(null.values(), key=lambda s: s["ad_q95"])
-    crit = best["ad_q95"]
-    for scen, s in power.items():
-        rs = raw[(scen, hp["s_d_hat"])]
-        s["power_registered"] = float(np.mean([r["ad"] > crit for r in rs]))
-    registered = {
-        "ad_critical": crit, "source_s_d": best["s_d"],
-        "rule": "the largest synthetic-null 95th percentile of AD over s_d in {0, s_d-hat, 2 s_d-hat} (inverted-CDF "
-                "quantile over the 1,000 studies at each s_d); the validation's PIT family fails when the pooled AD "
-                "exceeds it (always: the primary statistic is decided against the synthetic value)",
-        "ks_critical_d": max(s["ks_d_q95"] for s in null.values()),
-        "ks_rule": "the largest synthetic-null 95th percentile of KS D over the same arms; the KS secondary is judged "
-                   "against it when use_synthetic_critical is true, else at the textbook 5% p-value",
-        "use_synthetic_critical": any(s["fail_rate_ks_textbook"] > SYNTHETIC_SWITCH for s in null.values()),
-        "switch_rule": "true if the textbook KS false-fail rate exceeds 7.5% at any s_d (pre-declared switch)",
-        "textbook_ad_critical": V.AD_TEXTBOOK_CRITICAL, "textbook_ks_alpha": V.PIT_ALPHA,
-        "fallback_ad_q95_max": max(s["fallback"]["ad_q95"] for s in null.values())}
+            power[scen] = summ
+    registered = registered_values(null)
+    for scen, m, s, kk, a, b in plan:
+        (null[arm_key(m, s)] if scen == "null" else power[scen])["at_registered"] = at_registered(raw[(scen, m, s)],
+                                                                                                  registered)
     gp = gpu_params()
     return {
-        "description": "Synthetic null and power study of the B1.8a pooled PIT check (prerequisites Task 5; "
-                       "analysis/pit_null.py). Regenerates byte for byte at the same seed.",
+        "description": "Synthetic null and power study of the B1.8a PIT checks (prerequisites Task 5; "
+                       "analysis/pit_null.py): the gatekept dispersion test and the report-only diagnostics. The p95 "
+                       "TOST is the sole pass/fail criterion. Regenerates byte for byte at the same seed.",
         "method": {
             "pit": "randomised PIT u = (r + V) / (M + 1), r = #{simulated p95 < measured p95} over M = 200 draws, "
                    "V ~ U(0, 1) from SeedSequence(derive_seed(base, 'stability', 0), spawn_key=(2,))",
-            "calibration": "cross-fit: calibrate on the other load phase of the same container (in-run handler medians "
-                           "over its start-up timings rescaled by its own median in-run / start-up ratio over the "
-                           "sizes both have, 1.0 and a flag when none; in-run gap, non-blocking remainder, jitter "
-                           "residuals), score this one; a missing other phase excludes the container "
-                           "('incomplete_trace')",
+            "predictive": "draw i scales the cross-fitted handler times by exp(+-d_i), d_i ~ N(mu, s^2) from "
+                          "SeedSequence(derive_seed(base, 'stability', i), spawn_key=(3,)); (mu, s) = mean and SD of "
+                          "the OTHER containers' drifts (validate.drift_law; fewer than 3: no drift, flagged); + when "
+                          "load 0.5 calibrates 0.8",
+            "calibration": "cross-fit: calibrate on the other load phase of the same container (its in-run handler "
+                           "medians wherever they exist, else its start-up timings mapped by validate.startup_fit, "
+                           "additive or affine by leave-one-size-out error, raw and flagged with fewer than 2 shared "
+                           "sizes; in-run gap, non-blocking remainder, jitter residuals), score this one",
             "jitter": "moving-block bootstrap of the calibrating phase's residuals; block length = the first lag at "
                       "which the residual ACF falls below 2 / sqrt(n), capped at 50",
             "seeds": "PIT draw i of a run: derive_seed(pit_seed_base, 'stability', i); arrivals from that seed, jitter "
-                     "from SeedSequence(it, spawn_key=(1,))",
-            "statistic": "Anderson-Darling on the 2k pooled values (one per container and load, never averaged), "
-                         "primary; KS secondary; fallback pooling: load 0.5 only (k values), reported",
-            "scenarios": {s: list(v) if v else None for s, v in SCENARIOS.items()}},
+                     "from SeedSequence(it, spawn_key=(1,)), drift from spawn_key=(3,)",
+            "secondary": "T = |ln v|, v = the pooled within-condition (GPU, load) variance of norm_ppf(u), each "
+                         "condition centred on its own mean; gatekept by the TOST",
+            "diagnostics": "report-only: AD, KS, u-pooled area, mean(u) - 0.5, pooled (2k values, one per container "
+                           "and load, never averaged) and per load (k values, Bonferroni over the loads)",
+            "scenarios": {x: list(v) if v else None for x, v in SCENARIOS.items()}},
         "inputs": {"k": V.planned_containers(), "phase_s": S.B18A_PHASE_S, "warmup_s": V.WARMUP_S, "n_draws": N_DRAWS,
-                   "seed": seed, "n_studies": {"null_per_s_d": n_null, "power_per_scenario": n_power},
-                   "s_d_values": sds, "power_s_d": hp["s_d_hat"],
+                   "seed": seed, "n_studies": {"null_per_arm": n_null, "power_per_scenario": n_power},
+                   "arms": [list(a) for a in ARMS], "power_arm": list(POWER_ARM), "reference_arm": list(REFERENCE_ARM),
                    "gpu_params": {g: {**p, "cal_ms": {str(b): v for b, v in p["cal_ms"].items()}} for g, p in gp.items()},
-                   "s_d_hat": {k: hp[k] for k in ("s_d_hat", "s_d_n_containers", "s_d_method", "s_d_per_container")},
-                   "startup": {k: hp[k] for k in ("startup_ratios", "startup_method", "residual_bias")},
+                   "phase_drift": hp["phase_drift"],
+                   "startup": {"offsets_ms": hp["startup_offsets_ms"], **hp["startup"]},
                    "jitter": {k: hp[k] for k in ("jitter_sd_ms", "jitter_phi", "jitter_method", "per_run")}},
         "null": null, "power": power, "registered": registered, "notes": NOTES}
 
@@ -422,8 +537,9 @@ def main(argv=None) -> int:
     doc = build(a.seed, a.workers, log=lambda m: print(m, file=sys.stderr, flush=True))
     out = Path(a.out) if Path(a.out).is_absolute() else ROOT / a.out
     out.write_text(json.dumps(doc, indent=1) + "\n")
-    print(f"wrote {out} in {time.time() - t0:.0f} s with {a.workers} workers; registered AD critical "
-          f"{doc['registered']['ad_critical']:.4f} (s_d {doc['registered']['source_s_d']:.4g})", file=sys.stderr)
+    d = doc["registered"]["dispersion"]
+    print(f"wrote {out} in {time.time() - t0:.0f} s with {a.workers} workers; T critical {d['T_critical']} "
+          f"(q95 per arm {d['q95_per_arm']}; needs_context {d['needs_context']})", file=sys.stderr)
     return 0
 
 

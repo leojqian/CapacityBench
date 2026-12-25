@@ -1126,28 +1126,85 @@ def test_crossfit_uses_other_load():
         V.pit_value(a, other=b, calibration="sweep")
 
 
-def test_crossfit_rescales_the_startup_timings():
-    """Cross-fitting rescales the calibrating phase's start-up timings by its own median in-run / start-up ratio over
-    the sizes both have, so a slow start-up does not reach the sizes that phase rarely ran; none shared: 1.0, flagged."""
+def test_startup_fit_chooses_additive_or_affine_by_leave_one_size_out():
+    inrun = {1: 20.0, 2: 25.0, 4: 35.0}
+    add = V.startup_fit({str(b): v + 10.0 for b, v in inrun.items()} | {"8": 65.0}, inrun)  # a fixed cost per shape
+    assert add["form"] == "additive" and add["loo_rmse"]["additive"] == 0.0 and add["a_ms"] == 10.0
+    assert add["beta"] == 1.0 and not add["flag"] and add["sizes"] == [1, 2, 4]
+    aff = V.startup_fit({str(b): 5.0 + 1.2 * v for b, v in inrun.items()}, inrun)
+    assert aff["form"] == "affine" and aff["loo_rmse"]["affine"] < 1e-12 < aff["loo_rmse"]["additive"]
+    assert aff["a_ms"] == pytest.approx(5.0) and aff["beta"] == pytest.approx(1.2)
+    two = V.startup_fit({"1": 31.0, "2": 36.0}, inrun)  # 2 shared sizes: the affine form cannot be scored
+    assert two["form"] == "additive" and two["loo_rmse"]["affine"] is None and two["a_ms"] == 11.0
+    one = V.startup_fit({"1": 31.0, "8": 70.0}, inrun)
+    assert one["flag"] and one["form"] is None and "need 2" in one["reason"]
+    bad = V.startup_fit({"1": 31.0, "2": 36.0, "16": 5.0}, inrun)  # a = 11 ms above the 16 timing: no rescale
+    assert bad["flag"] and "non-positive" in bad["reason"]
+
+
+def test_crossfit_maps_the_startup_timings_to_inrun_speed():
+    """Cross-fitting uses the calibrating phase's in-run medians wherever they exist and maps its start-up timings to
+    in-run speed elsewhere: a start-up 12 ms slow per shape gives back the same table; no fit: raw and flagged."""
     import copy
 
     a, b = _pair()
     ref = V.crossfit_calibration(b)
     slow = copy.deepcopy(b)
-    slow["host"]["cal_ms"] = {k: v * 1.15 for k, v in b["host"]["cal_ms"].items()}  # start-up 15% slow
+    slow["host"]["cal_ms"] = {k: v + 12.0 for k, v in b["host"]["cal_ms"].items()}
     got = V.crossfit_calibration(slow)
-    assert got["startup_scale"] == pytest.approx(ref["startup_scale"] / 1.15) and not got["startup_scale_flag"]
-    assert got["startup_scale_sizes"] == [1, 2, 4] and got["cal_ms"] == pytest.approx(ref["cal_ms"])
-    assert {8, 16} <= set(got["cal_ms"]) and got["cal_ms"][16] == pytest.approx(95.0 * ref["startup_scale"])
-    assert V.pit_value(a, other=slow, seed_base="t5")["pit"] == V.pit_value(a, other=b, seed_base="t5")["pit"]
+    assert not got["startup_scale_flag"] and got["startup_fit"]["sizes"] == [1, 2, 4]
+    assert got["startup_fit"]["a_ms"] == pytest.approx(ref["startup_fit"]["a_ms"] + 12.0, abs=0.05)
+    assert {8, 16} <= set(got["cal_ms"]) and got["cal_ms"] == pytest.approx(ref["cal_ms"], rel=2e-3)
+    inrun = V.inrun_handler_table(b)
+    assert all(got["cal_ms"][k] == v for k, v in inrun.items())  # in-run timings first
     none = copy.deepcopy(b)
     none["host"]["cal_ms"] = {"8": 55.0 * 1.15, "16": 95.0 * 1.15}  # no size in the in-run table
     nc = V.crossfit_calibration(none)
-    assert nc["startup_scale"] == 1.0 and nc["startup_scale_flag"] and nc["startup_scale_sizes"] == []
-    assert nc["cal_ms"][16] == pytest.approx(95.0 * 1.15)
+    assert nc["startup_scale_flag"] and nc["startup_fit"]["form"] is None and nc["cal_ms"][16] == pytest.approx(95.0 * 1.15)
     r = V.pit_value(a, other=none, seed_base="t5")
-    assert r["startup_scale_flag"] is True and r["startup_scale"] == 1.0
-    assert V.startup_scale({"1": 10.0, "2": 20.0, "4": 40.0}, {1: 9.0, 2: 19.0, 3: 30.0}) == (0.925, [1, 2])
+    assert r["startup_scale_flag"] is True and r["startup_fit"]["flag"]
+
+
+def test_simulate_many_takes_one_table_per_trace():
+    arrs = [V.poisson_arrivals(20.0, 60.0, s) for s in (1, 2)]
+    tabs = [V.host_table(FAST, 30.0), V.host_table({k: v * 1.3 for k, v in FAST.items()}, 30.0)]
+    got = V.simulate_many([np.asarray(a) for a in arrs], tabs, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, 3.0)
+    for a, t, g in zip(arrs, tabs, got):
+        assert np.array_equal(g, np.asarray(V.simulate(a, t, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, 3.0)))
+
+
+def test_pit_draws_carry_the_drift_law():
+    """Each PIT draw scales the cross-fitted handler times by exp(+-d), d ~ N(mu, s^2) of the other containers: + when
+    the lower load calibrates the higher. s = 0 is a plain rescale; a flagged law is no drift."""
+    a, b = _pair()
+    ca, cb = V.crossfit_calibration(a), V.crossfit_calibration(b)
+    law = {"mu": 0.05, "s": 0.0, "n": 5, "flag": False}
+    up = V.pit_from_calibration(b, ca, seed_base="t5", drift=law)  # 0.5 calibrates 0.8: times exp(+0.05)
+    assert up["pit"] == V.pit_from_calibration(b, {**ca, "cal_ms": {k: v * np.exp(0.05) for k, v in ca["cal_ms"].items()}},
+                                               seed_base="t5")["pit"]
+    down = V.pit_from_calibration(a, cb, seed_base="t5", drift=law)  # 0.8 calibrates 0.5: times exp(-0.05)
+    assert down["pit"] == V.pit_from_calibration(a, {**cb, "cal_ms": {k: v * np.exp(-0.05) for k, v in cb["cal_ms"].items()}},
+                                                 seed_base="t5")["pit"]
+    flagged = {"mu": None, "s": None, "n": 2, "flag": True}
+    plain = V.pit_from_calibration(b, ca, seed_base="t5")
+    assert V.pit_from_calibration(b, ca, seed_base="t5", drift=flagged)["pit"] == plain["pit"]
+    wide = {"mu": 0.0, "s": 0.05, "n": 5, "flag": False}
+    w1, w2 = (V.pit_from_calibration(b, ca, seed_base="t5", drift=wide) for _ in range(2))
+    assert w1 == w2 and w1["draw_p95_ms"] != plain["draw_p95_ms"] and w1["drift"] == wide
+    assert V.pit_value(b, other=a, seed_base="t5", drift=law)["pit"] == up["pit"]
+
+
+def test_drift_law_and_container_drift():
+    assert V.drift_law([0.01, None, 0.02]) == {"mu": None, "s": None, "n": 2, "flag": True}
+    law = V.drift_law([0.01, 0.02, 0.03])
+    assert law["mu"] == pytest.approx(0.02) and law["s"] == pytest.approx(0.01) and law["n"] == 3 and not law["flag"]
+    a, b = _pair(slow=1.1)
+    d = V.container_drift([b, a])
+    assert d == pytest.approx(np.log(1.1), abs=0.01)
+    b2 = dict(b, host={"cal_ms": {k: v * 3 for k, v in b["host"]["cal_ms"].items()}})
+    assert V.container_drift([a, b2]) == d  # in-run timings only, never start-up
+    pd = V.phase_drift([[a, b], [a, b2], [a, b]])
+    assert pd["n_containers"] == 3 and pd["mu_hat"] == pytest.approx(d) and pd["s_hat"] == pytest.approx(0.0, abs=1e-12)
 
 
 def test_crossfit_other_must_be_the_same_containers_other_load():
@@ -1207,58 +1264,118 @@ def _pit_rows(us):
     return [{"container": c, "load": ld, "pit": u} for c, pair in enumerate(us) for ld, u in zip(S.VALIDATION_LOADS, pair)]
 
 
-def test_never_average_container_pits():
+def test_norm_ppf_known_quantiles():
+    known = {0.975: 1.959963984540054, 0.95: 1.6448536269514722, 0.9: 1.2815515655446004, 0.3: -0.5244005127080407,
+             0.5: 0.0, 0.001: -3.090232306167813, 1e-6: -4.753424308822899, 0.01: -2.3263478740408408}
+    got = V.norm_ppf(list(known))
+    assert np.all(np.abs(got - np.array(list(known.values()))) < 1e-9)
+    p = np.linspace(0.001, 0.999, 999)
+    assert np.allclose(V.norm_ppf(p), -V.norm_ppf(1 - p), atol=1e-9, rtol=0)
+    for bad in (0.0, 1.0):
+        with pytest.raises(ValueError):
+            V.norm_ppf([bad])
+
+
+def test_u_pooled_area():
+    assert V.u_pooled_area([0.5]) == pytest.approx(0.25) and V.u_pooled_area([0.25, 0.75]) == pytest.approx(0.125)
+    assert V.u_pooled_area(np.linspace(0.0005, 0.9995, 1000)) < 0.001
+
+
+def _disp_rows(z_by_cond):
+    from math import erfc, sqrt
+
+    return [{"gpu": g, "container": f"{g}:{i}", "load": ld, "pit": 0.5 * erfc(-z / sqrt(2))}
+            for (g, ld), zs in z_by_cond.items() for i, z in enumerate(zs)]
+
+
+def test_dispersion_statistic_is_location_free():
+    rng = np.random.default_rng(3)
+    z = {("T4", 0.5): rng.standard_normal(13), ("T4", 0.8): rng.standard_normal(13), ("L4", 0.5): rng.standard_normal(6)}
+    base = V.dispersion_statistic(_disp_rows(z))
+    shifted = V.dispersion_statistic(_disp_rows({k: v + c for (k, v), c in zip(z.items(), (0.7, -0.4, 1.1))}))
+    assert shifted["T"] == pytest.approx(base["T"], abs=1e-9) and base["df"] == 12 + 12 + 5
+    ss = sum(float(np.sum((v - v.mean()) ** 2)) for v in z.values())
+    assert base["v"] == pytest.approx(ss / 29) and base["T"] == pytest.approx(abs(np.log(ss / 29)))
+    wide = V.dispersion_statistic(_disp_rows({k: 1.5 * v for k, v in z.items()}))
+    assert wide["v"] == pytest.approx(2.25 * base["v"], rel=1e-9) and wide["direction"] == "predictive too narrow"
+    assert V.dispersion_statistic(_disp_rows({k: 0.5 * v for k, v in z.items()}))["direction"] == "predictive too wide"
+
+
+def test_dispersion_check_is_gatekept_and_never_decides():
+    rng = np.random.default_rng(4)
+    rows = _disp_rows({("T4", 0.5): rng.standard_normal(13), ("T4", 0.8): 3 * rng.standard_normal(13)})
+    reg = {"dispersion": {"T_critical": 0.36}}
+    one = V.dispersion_check(rows, {("T4", 0.5)}, reg)  # only the TOST-passed condition is tested
+    assert one["evaluated"] and one["conditions"] == [("T4", 0.5)] and one["df"] == 12 and one["decides"] is False
+    assert one["claim"] == V.DISPERSION_CLAIMS[one["pass"]]
+    both = V.dispersion_check(rows, {("T4", 0.5), ("T4", 0.8)}, reg)
+    assert not both["pass"] and both["direction"] == "predictive too narrow" and both["claim"] == V.DISPERSION_CLAIMS[False]
+    assert V.dispersion_check(rows, set(), reg) == {"evaluated": False, "decides": False,
+                                                     "reason": "no condition passed the TOST"}
+    with pytest.raises(RuntimeError, match="no registered dispersion"):
+        V.dispersion_check(rows, {("T4", 0.5)}, {"dispersion": {"T_critical": None}})
+
+
+def test_b18a_secondary_reads_the_tost_verdicts(monkeypatch):
+    def rec(ci, ld, u):
+        return {"protocol": S.B18A_PROTOCOL, "container_index": ci, "load": ld, "pit": {"pit": u},
+                "paired": {"log_ratio": 0.0, "se": 0.02, "excluded": False},
+                "where": {"fixed": {"container_ids": [f"h{ci}"], "regions": ["us-west"]}}}
+
+    doc = {"gpus": {"T4": {"validation": [rec(ci, ld, 0.2 + 0.25 * ci + 0.05 * (ld == 0.8))
+                                          for ci in range(3) for ld in S.VALIDATION_LOADS]}}}
+    monkeypatch.setattr(V, "condition_verdicts", lambda d, k=None: {
+        "T4 load=0.5": {"gpu": "T4", "load": 0.5, "state": "PASS"},
+        "T4 load=0.8": {"gpu": "T4", "load": 0.8, "state": "FAIL"}})
+    r = V.b18a_secondary(doc, registered={"dispersion": {"T_critical": 5.0}})
+    assert r["evaluated"] and r["conditions"] == [("T4", 0.5)] and r["df"] == 2 and r["pass"]
+
+
+def _diag(flag=False, ad=12.0, ks=0.4):
+    per = {str(ld): ad for ld in S.VALIDATION_LOADS}
+    return {"diagnostics": {"ad_critical": ad, "ks_critical_d": ks, "use_synthetic_critical": flag,
+                            "per_load_ad_critical": per, "per_load_ks_critical_d": {k: 0.5 for k in per}}}
+
+
+def test_pit_diagnostics_never_average_and_report_per_load():
     us = [(0.02, 0.98), (0.1, 0.9), (0.2, 0.8), (0.97, 0.03), (0.05, 0.95), (0.85, 0.15)]  # pair means all 0.5
-    r = V.pooled_pit(_pit_rows(us), critical=2.5)
+    r = V.pooled_pit(_pit_rows(us), registered=_diag())
     flat = [u for pair in us for u in pair]
-    assert r["n"] == 12 and r["n_containers"] == 6 and r["ad"] == pytest.approx(V.anderson_darling_uniform(flat))
-    assert r["ks"]["D"] == pytest.approx(V.ks_uniform(flat)["D"])
-    assert r["ad"] != pytest.approx(V.anderson_darling_uniform([0.5] * 6))  # what averaging would test
-    assert r["ad_critical"] == 2.5 and r["critical_source"] == "given" and r["ok"] == (r["ad"] <= 2.5)
-    fb = r["fallback"]  # registered alternative: one value per container, load 0.5 only
-    assert fb["load"] == 0.5 and fb["n"] == 6
-    assert fb["ad"] == pytest.approx(V.anderson_darling_uniform([p[0] for p in us]))
-    assert sum(r["histogram"]["counts"]) == 12 and len(r["histogram"]["band_99"]) == 2
+    p = r["pooled"]
+    assert r["n"] == 12 and r["n_containers"] == 6 and p["ad"] == pytest.approx(V.anderson_darling_uniform(flat))
+    assert p["ks"]["D"] == pytest.approx(V.ks_uniform(flat)["D"]) and p["area"] == pytest.approx(V.u_pooled_area(flat))
+    assert p["ad"] != pytest.approx(V.anderson_darling_uniform([0.5] * 6))  # what averaging would test
+    lo = r["per_load"]["0.5"]
+    assert lo["n"] == 6 and lo["ad"] == pytest.approx(V.anderson_darling_uniform([x[0] for x in us]))
+    assert lo["mean_u_minus_half"] == pytest.approx(np.mean([x[0] for x in us]) - 0.5)
+    assert lo["ks"]["alpha"] == 0.025 and lo["ad_textbook_critical"] == V.AD_TEXTBOOK_CRITICAL_025
+    assert r["role"] == "report_only" and r["decides"] is False and "ok" not in r and "flag" not in r
+    assert sum(p["histogram"]["counts"]) == 12 and len(p["histogram"]["band_99"]) == 2
     with pytest.raises(ValueError, match="never average"):
-        V.pooled_pit(_pit_rows(us) + [{"container": 0, "load": 0.5, "pit": 0.4}], critical=2.5)
+        V.pooled_pit(_pit_rows(us) + [{"container": 0, "load": 0.5, "pit": 0.4}], registered=_diag())
     with pytest.raises(ValueError):
-        V.pooled_pit([0.1, 0.5], critical=2.5)  # bare values carry no container: refused
+        V.pooled_pit([0.1, 0.5], registered=_diag())  # bare values carry no container: refused
 
 
-def test_pooled_pit_decision_uses_the_critical_value():
-    rng = np.random.default_rng(2)
-    good = _pit_rows(rng.random((32, 2)))
-    assert V.pooled_pit(good, critical=100.0)["ok"] and not V.pooled_pit(good, critical=0.01)["ok"]
-    bad = _pit_rows(np.clip(rng.random((32, 2)) * 0.1, 1e-6, None))  # every measurement below the simulated band
-    r = V.pooled_pit(bad, critical=2.492)
-    assert not r["ok"] and not r["ks"]["ok_textbook"] and not r["ok_ad_textbook"]
-
-
-def test_pooled_pit_reads_the_registered_critical(tmp_path, monkeypatch):
+def test_pit_diagnostics_read_the_registered_values(tmp_path, monkeypatch):
     p = tmp_path / "pit_null.json"
-    p.write_text(json.dumps({"registered": {"ad_critical": 1.75, "ks_critical_d": 0.3, "use_synthetic_critical": False}}))
+    p.write_text(json.dumps({"registered": _diag(ad=1.75)}))
     monkeypatch.setattr(V, "PIT_NULL_JSON", str(p))
     r = V.pooled_pit(_pit_rows(np.random.default_rng(1).random((5, 2))))
-    assert r["ad_critical"] == 1.75 and r["critical_source"] == str(p)
+    assert r["pooled"]["ad_reference_critical"] == 1.75 and r["critical_source"] == str(p)
 
 
 @pytest.mark.parametrize("flag", [False, True])
-def test_pooled_pit_ks_reads_use_synthetic_critical(tmp_path, monkeypatch, flag):
-    """AD always decides against the synthetic critical value. KS (secondary) is judged at the textbook 5% value
-    unless use_synthetic_critical is true; then against the synthetic KS critical D."""
-    p = tmp_path / "pit_null.json"
-    p.write_text(json.dumps({"registered": {"ad_critical": 12.0, "ks_critical_d": 0.4, "use_synthetic_critical": flag}}))
-    monkeypatch.setattr(V, "PIT_NULL_JSON", str(p))
+def test_pit_diagnostics_ks_reads_use_synthetic_critical(flag):
+    """KS is judged at the textbook 5% value unless use_synthetic_critical is true; then against the reference D."""
     bad = _pit_rows(np.random.default_rng(2).random((32, 2)) * 0.7)  # AD ~10, KS D ~0.32: textbook KS fails
-    r = V.pooled_pit(bad)
-    assert r["ok"] and r["ad_critical"] == 12.0 and not r["ok_ad_textbook"]  # AD: the synthetic value either way
-    assert not r["ks"]["ok_textbook"] and r["ks"]["D"] < 0.4
-    assert r["ks"]["ok"] is flag and r["ks"]["basis"] == ("synthetic" if flag else "textbook")
-    assert r["ks"]["critical_d"] == (0.4 if flag else None)
-    p.write_text(json.dumps({"registered": {"ad_critical": 5.0, "ks_critical_d": 0.4, "use_synthetic_critical": flag}}))
-    assert not V.pooled_pit(bad)["ok"]
-    g = V.pooled_pit(bad, critical=12.0)  # a given critical: KS textbook unless a KS critical is given too
-    assert not g["ks"]["ok"] and V.pooled_pit(bad, critical=12.0, ks_critical=0.4)["ks"]["ok"]
+    r = V.pooled_pit(bad, registered=_diag(flag))
+    ks = r["pooled"]["ks"]
+    assert not r["pooled"]["ad_reference_reject"] and r["pooled"]["ad_reject_textbook"]
+    assert ks["reject_textbook"] and ks["D"] < 0.4
+    assert ks["reference_reject"] is (not flag) and ks["basis"] == ("synthetic" if flag else "textbook")
+    assert ks["critical_d"] == (0.4 if flag else None)
+    assert V.pooled_pit(bad, registered=_diag(flag, ad=5.0))["pooled"]["ad_reference_reject"]
 
 
 def test_legacy_ks_family_is_kept():
@@ -1266,31 +1383,56 @@ def test_legacy_ks_family_is_kept():
     assert ok == {**V.ks_uniform([0.1, 0.35, 0.5, 0.7, 0.9]), "alpha": 0.05, "ok": True}
 
 
+def _rec_on(x, ci, ld, host):
+    return {**_b18a(x), "container_index": ci, "run_index": ci, "load": ld, "pinned_region": "us-west",
+            "pit_seed_base": V.b18a_seeds("T4", ld, ci)[1], "regions": {"gpu_region": "us-west"},
+            "where": {"fixed": {"container_ids": [host], "regions": ["us-west"]}}}
+
+
 def test_analyse_b18a_passes_the_other_load(tmp_path, monkeypatch):
-    """analyse_b18a hands each B1.8a record its container's other load: the PIT is cross-fitted, and a container
-    whose other load is missing is excluded with reason incomplete_trace."""
+    """analyse_b18a hands each B1.8a record its container's other load: the cross-fitted PIT is deferred to the
+    whole-validation pass (analyse_b18a_pit), and a container whose other load is missing is excluded with reason
+    incomplete_trace."""
     import functools
 
     monkeypatch.setattr(V, "paired_log_ratio", functools.partial(V.paired_log_ratio, n_sim=3, n_boot=20))
-    def rec(x, ci, ld):
-        return {**_b18a(x), "container_index": ci, "run_index": ci, "load": ld, "pinned_region": "us-west",
-                "pit_seed_base": V.b18a_seeds("T4", ld, ci)[1],
-                "where": {"fixed": {"container_ids": [f"c{ci}"], "regions": ["us-west"]}},
-                "regions": {"gpu_region": "us-west"}}
-
     a, b = _pair()
     lone = _pair(seeds=(17, 18))[0]
-    doc = {"model": S.PRIMARY_MODEL, "gpus": {"T4": {"validation": [rec(a, 0, 0.5), rec(b, 0, 0.8), rec(lone, 1, 0.5)]}}}
+    doc = {"model": S.PRIMARY_MODEL, "gpus": {"T4": {"validation": [_rec_on(a, 0, 0.5, "c0"), _rec_on(b, 0, 0.8, "c0"),
+                                                                    _rec_on(lone, 1, 0.5, "c1")]}}}
     path = tmp_path / "m.json"
     path.write_text(json.dumps(doc))
     assert runner.analyse_b18a(path) == 3
     out = json.loads(path.read_text())["gpus"]["T4"]["validation"]
-    assert [e["pit"]["calibration"] for e in out] == ["crossfit"] * 3
-    assert not out[0]["pit"]["excluded"] and not out[1]["pit"]["excluded"]
-    assert out[0]["pit"]["jitter_n"] == len(V._inrun_jitter(b, 60.0, V.clock_line(_b18a(b))))
+    assert out[0]["pit"]["deferred"] and out[1]["pit"]["deferred"] and out[0]["pit"]["pit"] is None
     assert out[2]["pit"]["excluded"] and out[2]["pit"]["reason"] == "incomplete_trace"
     cont = V.b18a_containers({"gpus": {"T4": {"validation": out}}}, "T4")
     assert cont[0]["status"] == "usable" and cont[1]["status"] == "excluded" and cont[1]["reason"] == "incomplete_trace"
+    assert runner.analyse_b18a_pit(path) == 2  # container 0's two phases; the lone phase is not a pair
+    out = json.loads(path.read_text())["gpus"]["T4"]["validation"]
+    assert out[0]["pit"]["calibration"] == "crossfit" and 0 < out[0]["pit"]["pit"] < 1
+    assert out[0]["pit"]["jitter_n"] == len(V._inrun_jitter(b, 60.0, V.clock_line(_b18a(b))))
+    assert out[0]["pit"]["drift"] == {"mu": None, "s": None, "n": 0, "flag": True}  # no other container
+    assert out[2]["pit"]["reason"] == "incomplete_trace"
+
+
+def test_b18a_pits_leave_one_container_out(monkeypatch):
+    """b18a_pits gives each container the drift law of the OTHER containers (container_drift, in-run only)."""
+    pairs = [_pair(slow=s, seeds=(7 + i, 30 + i)) for i, s in enumerate((1.0, 1.02, 1.05, 1.01))]
+    recs = [{**_rec_on(x, ci, ld, f"h{ci}"), "paired": {"log_ratio": 0.0, "se": 0.02, "excluded": False}}
+            for ci, pr in enumerate(pairs) for x, ld in zip(pr, S.VALIDATION_LOADS)]
+    doc = {"gpus": {"T4": {"validation": recs}}}
+    seen = []
+    real = V.pit_value
+    monkeypatch.setattr(V, "pit_value", lambda e, *a, drift=None, **k: seen.append((e["container_index"], drift)) or
+                        real(e, *a, drift=drift, **k))
+    assert V.b18a_pits(doc) == 8
+    ds = [V.container_drift(list(pr)) for pr in pairs]
+    for ci, law in seen:
+        others = [d for j, d in enumerate(ds) if j != ci]
+        assert law["n"] == 3 and law["mu"] == pytest.approx(np.mean(others)) and not law["flag"]
+        assert law["s"] == pytest.approx(np.std(others, ddof=1))
+    assert all(0 < e["pit"]["pit"] < 1 for e in recs)
 
 
 def test_analyse_b18a_refuses_duplicate_load_phases(tmp_path, monkeypatch):
@@ -1300,21 +1442,41 @@ def test_analyse_b18a_refuses_duplicate_load_phases(tmp_path, monkeypatch):
     import functools
 
     monkeypatch.setattr(V, "paired_log_ratio", functools.partial(V.paired_log_ratio, n_sim=3, n_boot=20))
-    def rec(x, ld, host):
-        return {**_b18a(x), "container_index": 0, "run_index": 0, "load": ld, "pinned_region": "us-west",
-                "pit_seed_base": V.b18a_seeds("T4", ld, 0)[1], "regions": {"gpu_region": "us-west"},
-                "where": {"fixed": {"container_ids": [host], "regions": ["us-west"]}}}
-
     a, b = _pair()
     stale = _pair(seeds=(17, 18))[0]
     path = tmp_path / "m.json"
     path.write_text(json.dumps({"model": S.PRIMARY_MODEL,
-                                "gpus": {"T4": {"validation": [rec(a, 0.5, "h1"), rec(stale, 0.5, "h1")]}}}))
+                                "gpus": {"T4": {"validation": [_rec_on(a, 0, 0.5, "h1"), _rec_on(stale, 0, 0.5, "h1")]}}}))
     with pytest.raises(ValueError, match="two B1.8a records of container 0 load 0.5 on host h1"):
         runner.analyse_b18a(path)
     path.write_text(json.dumps({"model": S.PRIMARY_MODEL, "gpus": {"T4": {"validation": [
-        rec(stale, 0.5, "h0"), rec(a, 0.5, "h1"), rec(b, 0.8, "h1")]}}}))
+        _rec_on(stale, 0, 0.5, "h0"), _rec_on(a, 0, 0.5, "h1"), _rec_on(b, 0, 0.8, "h1")]}}}))
     assert runner.analyse_b18a(path) == 3
     out = json.loads(path.read_text())["gpus"]["T4"]["validation"]
     assert out[0]["pit"]["excluded"] and out[0]["pit"]["reason"] == "incomplete_trace"  # no other phase on h0
+    assert out[2]["pit"]["deferred"]
+    assert runner.analyse_b18a_pit(path) == 2
+    out = json.loads(path.read_text())["gpus"]["T4"]["validation"]
     assert out[2]["pit"]["jitter_n"] == len(V._inrun_jitter(a, 60.0, V.clock_line(_b18a(a))))  # h1's 0.5 phase
+
+
+def test_b18a_containers_group_by_host():
+    """A stale partial phase from a failed host never excludes the resumed container: the complete host group is the
+    container, the other listed in `superseded`; two complete host groups of one index raise."""
+    def rec(ci, ld, host, **kw):
+        return {"protocol": S.B18A_PROTOCOL, "container_index": ci, "load": ld,
+                "paired": {"log_ratio": 0.01, "se": 0.02, "excluded": False},
+                "where": {"fixed": {"container_ids": [host], "regions": ["us-west"]}}, **kw}
+
+    stale = rec(0, 0.5, "h0", pit={"pit": None, "excluded": True, "reason": "incomplete_trace", "detail": "x"})
+    doc = {"gpus": {"T4": {"validation": [stale, rec(0, 0.5, "h1"), rec(0, 0.8, "h1"), rec(1, 0.5, "h2"),
+                                          rec(1, 0.8, "h2")]}}}
+    cont = V.b18a_containers(doc, "T4")
+    assert cont[0]["status"] == "usable" and cont[0]["label"] == "h1" and cont[0]["superseded"] == ["h0"]
+    assert cont[0]["complete"] and len(cont[0]["loads"][0.5]) == 1 and cont[1]["superseded"] == []
+    only_stale = {"gpus": {"T4": {"validation": [stale]}}}
+    c = V.b18a_containers(only_stale, "T4")[0]
+    assert c["status"] == "excluded" and not c["complete"]  # before the rerun: the partial phase stands
+    twice = {"gpus": {"T4": {"validation": [rec(0, ld, h) for h in ("h1", "h3") for ld in S.VALIDATION_LOADS]}}}
+    with pytest.raises(ValueError, match="complete B1.8a records on 2 hosts"):
+        V.b18a_containers(twice, "T4")
