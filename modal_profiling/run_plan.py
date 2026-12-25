@@ -28,6 +28,8 @@ def main(argv=None) -> int:
     ap.add_argument("--gap-driver-region", default="", metavar="REGION", help="CPU gap probe only, driver in REGION (us-east or us-west); writes region_exp/gap_probe_<REGION>.json")
     ap.add_argument("--validate-region", default="us", metavar="REGION", help="with --validate-only: GPU region (default us; us-east pins it, 1.75x)")
     ap.add_argument("--declared-blocking-ms", type=float, default=0.0, help="with --validate-only: use this pre-registered blocking gap instead of the profile's")
+    ap.add_argument("--probe", choices=("inputplane", "wait"), default="",
+                    help="one Task 6 CPU probe in us-west (input-plane clumping or wait_ms 10/100 blocks); own out dir region_exp")
     ap.add_argument("--resume", action="store_true", help="skip items whose records are complete; the session total (same plan name) carries over from the ledger")
     ap.add_argument("--dry-run", action="store_true", help="print the estimate and commands, run nothing")
     ap.add_argument("--no-teardown", action="store_true")
@@ -37,11 +39,12 @@ def main(argv=None) -> int:
         os.environ["CB_DECLARED_BLOCKING_MS"] = str(a.declared_blocking_ms)
     if a.gap_driver_region:  # children inherit the env; the decorator region is read when profile_modal is imported
         os.environ["CB_GAP_DRIVER_REGION"] = S.GAP_DRIVER_REGION = a.gap_driver_region
-    plan = P.Plan(f"gap-{a.gap_driver_region}", [P.Item("gap", "CPU", "none")]) if a.gap_driver_region else P.validate_only_plan(a.validate_only, a.validate_region) if a.validate_only else P.region_exp_plan() if a.region_exp else P.pilot_plan(a.pin_overhead_region) if a.pilot else P.build_plan(
+    probe = {"inputplane": "probe_inputplane", "wait": "waitprobe"}.get(a.probe)
+    plan = P.probe_plan(probe) if probe else P.Plan(f"gap-{a.gap_driver_region}", [P.Item("gap", "CPU", "none")]) if a.gap_driver_region else P.validate_only_plan(a.validate_only, a.validate_region) if a.validate_only else P.region_exp_plan() if a.region_exp else P.pilot_plan(a.pin_overhead_region) if a.pilot else P.build_plan(
         gpus=gpus, containers=a.containers or None, cold_samples=a.cold_samples, pinned_control=a.pinned_control,
         pin_overhead=a.pin_overhead_region)
     print(f"plan {plan.name}: ${plan.cost_usd():.2f}  by kind {({k: round(v, 2) for k, v in plan.breakdown().items()})}")
-    if not (a.pilot or a.region_exp or a.validate_only or a.gap_driver_region):
+    if not (a.pilot or a.region_exp or a.validate_only or a.gap_driver_region or probe):
         sessions = plan.split(S.SESSION_CAP_USD)
         for i, s in enumerate(sessions, 1):
             print(f"  session {i}: ${s.cost_usd():.2f}  {sorted({x.gpu for x in s.items})}")
@@ -51,7 +54,7 @@ def main(argv=None) -> int:
         plan = sessions[max(a.session, 1) - 1]
     prior = 0.0
     out_dir, profiles_path = runner.MEASURED_DIR, runner.PROFILES_PATH
-    own_dir = a.region_exp or bool(a.validate_only) or bool(a.gap_driver_region)
+    own_dir = a.region_exp or bool(a.validate_only) or bool(a.gap_driver_region) or bool(probe)
     if own_dir:  # own files: the tracked baseline measurements and profiles stay untouched; the ledger stays shared
         out_dir = runner.MEASURED_DIR / S.REGION_EXP_DIR
         profiles_path = out_dir / "profiles_measured.json"

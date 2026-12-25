@@ -51,6 +51,8 @@ def item_done(it: P.Item, out_dir: Path | str = MEASURED_DIR) -> bool:
     if it.kind == "gap":
         p = Path(out_dir) / gap_file()
         return p.exists() and len(json.loads(p.read_text()).get("cells", [])) >= S.GAP_CELLS
+    if it.kind in ("probe_inputplane", "waitprobe"):
+        return (Path(out_dir) / (S.INPUTPLANE_FILE if it.kind == "probe_inputplane" else S.WAITPROBE_FILE)).exists()
     path = measurement_path(it.model, Path(out_dir) / "pinned" if it.region else out_dir)
     if not path.exists():
         return False
@@ -138,7 +140,7 @@ S_SKIP_NAME = "skipped_steps.json"
 def item_command(it: P.Item, budget: float, profiles_path: Path | str = PROFILES_PATH,
                  base_dir: Path | str = MEASURED_DIR, ledger: Path | str | None = None) -> dict:
     out_dir = str(Path(base_dir) / "pinned" if it.region else base_dir)
-    env = {"CB_DRIVER": "1"} if it.kind == "gap" else {"CB_GPU": it.gpu, "CB_MODEL": it.model, "CB_DRIVER": "1", **({"CB_REGION": it.region} if it.region else {}),
+    env = {"CB_DRIVER": "1"} if it.kind in P.CPU_KINDS else {"CB_GPU": it.gpu, "CB_MODEL": it.model, "CB_DRIVER": "1", **({"CB_REGION": it.region} if it.region else {}),
            **({"CB_OVERHEAD_REGION": it.pin} if it.pin else {})}
     if ledger:  # shared ledger when the run writes to its own out dir (region experiment)
         env["CB_LEDGER"] = str(ledger)
@@ -197,7 +199,7 @@ def build_validation_profiles(gpu: str, out_dir: Path | str, profiles_path: Path
 
 def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
     """Abort rules that read the files a finished item wrote."""
-    if item.kind == "gap":
+    if item.kind in P.CPU_KINDS:
         return
     path = measurement_path(item.model, Path(out_dir) / "pinned" if item.region else out_dir)
     if not path.exists():
@@ -221,10 +223,10 @@ def item_wall_limit_s(it: P.Item, budget: float) -> float:
 
     Rate = GPU price at the item's region multiplier + the CPU driver (at the narrow-region 1.75x when pinned)."""
     rate = 0.0
-    if it.kind != "gap":
+    if it.kind not in P.CPU_KINDS:
         rate += P.price_per_s(it.gpu, it.region_mult)
-    if it.kind in ("o3", "validate", "gap"):
-        rate += P.driver_price_per_s() * (S.REGION_MULT_PINNED if (it.pin or it.region or it.kind == "gap") else 1.0)
+    if it.kind in ("o3", "validate") + P.CPU_KINDS:
+        rate += P.driver_price_per_s() * (S.REGION_MULT_PINNED if (it.pin or it.region or it.kind in P.CPU_KINDS) else 1.0)
     queue = 2 * S.A100_SCHEDULE_TIMEOUT_S if it.kind == "sweep" else S.SCHEDULE_TIMEOUT_S
     return queue + budget / rate
 

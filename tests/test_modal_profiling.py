@@ -533,7 +533,8 @@ def test_modal_code_follows_protocol_settings():
     assert "cpu=CPU, memory=MEMORY" in src and (S.CPU_CORES, S.MEMORY_MIB) == (2, 8192)
     # sweep/cold/O-classes take the region only via **REGION_KW / **OH_REGION_KW; the gap probe hard-codes its own
     assert "region" not in {k.arg for n, d in _modal_decorator_calls(src)
-                            if not n.lower().startswith("gap") and not n.endswith(("_east", "_west")) for k in d.keywords}
+                            if not n.lower().startswith(("gap", "inputplane", "wait")) and not n.endswith(("_east", "_west"))
+                            for k in d.keywords}
     assert 'os.environ.get("CB_REGION")' in src and src.count("**REGION_KW") >= 2 and src.count("**OH_REGION_KW") >= 2
     assert 'attn_implementation="sdpa"' in src and "torch.compile" not in src.replace("no torch.compile", "")
     assert "def micro_batch" in src and "POINT_CAP_S" in src and "torch.float16" in src
@@ -552,7 +553,7 @@ def test_profile_modal_imports_and_entrypoints_under_fake_modal(monkeypatch):
     stubmod.Image = Stub()
     stubmod.Secret = types.SimpleNamespace(from_dict=lambda d: ("secret", dict(d)))
     stubmod.method = stubmod.enter = lambda *a, **k: (lambda f: f)
-    stubmod.batched = lambda **k: (lambda f: f)
+    stubmod.batched = stubmod.concurrent = lambda **k: (lambda f: f)
     monkeypatch.setitem(sys.modules, "modal", stubmod)
     monkeypatch.setenv("CB_GPU", "L4")
     monkeypatch.delitem(sys.modules, "profile_modal", raising=False)
@@ -586,7 +587,7 @@ def test_c1_batched_classes_have_one_batched_method_and_no_other_methods():
         checked += 1
         others = [f.name for f in fns if f not in batched and not any(_is_deco(d, "enter") for d in f.decorator_list)]
         assert len(batched) == 1 and not others, f"{cls.name}: batched={len(batched)} others={others}"
-    assert checked == 8  # O1Noop, O2Noop, O3Score, Fixed + 4 CPU-only gap probe classes
+    assert checked == 10  # O1Noop, O2Noop, O3Score, Fixed + 4 CPU-only gap probe classes + 2 wait_ms probe classes
 
 
 def test_c2_text_is_about_tokens_plus_16_not_4096_words():
@@ -653,7 +654,7 @@ def test_i4_container_env_follows_requested_model(monkeypatch):
             run_function=lambda *a, **k: "image"))))
     stubmod.Secret = types.SimpleNamespace(from_dict=lambda d: d)
     stubmod.method = stubmod.enter = ident
-    stubmod.batched = lambda **k: (lambda f: f)
+    stubmod.batched = stubmod.concurrent = lambda **k: (lambda f: f)
     monkeypatch.setitem(sys.modules, "modal", stubmod)
     monkeypatch.setenv("CB_GPU", "A10")
     monkeypatch.setenv("CB_MODEL", "bge-m3")
@@ -767,7 +768,8 @@ def test_n1_load_generators_run_in_a_modal_cpu_function():
             for d in n.decorator_list:
                 if isinstance(d, ast.Call) and _is_deco(d, "function"):
                     funcs[n.name] = {k.arg for k in d.keywords}
-    assert set(funcs) == {"o2_o3_driver", "validation_driver", "validation_driver_east", "validation_driver_west", "gap_driver"}
+    assert set(funcs) == {"o2_o3_driver", "validation_driver", "validation_driver_east", "validation_driver_west", "gap_driver",
+                          "inputplane_driver", "inputplane_sink", "wait_driver"}
     for kws in funcs.values():
         assert {"timeout", "min_containers", "cpu", "memory"} <= kws and "gpu" not in kws
     assert "O3Score()" in SRC[SRC.index("def o2_o3_driver"):SRC.index("def _validation_body")]  # same-app Cls reference
@@ -1195,7 +1197,7 @@ def test_h1_first_call_gives_up_after_the_schedule_limit(monkeypatch):
             run_function=lambda *a, **k: "image"))))
     stubmod.Secret = types.SimpleNamespace(from_dict=lambda d: d)
     stubmod.method = stubmod.enter = ident
-    stubmod.batched = lambda **k: (lambda f: f)
+    stubmod.batched = stubmod.concurrent = lambda **k: (lambda f: f)
     monkeypatch.setitem(sys.modules, "modal", stubmod)
     monkeypatch.syspath_prepend(str(ROOT / "modal_profiling"))
     sys.modules.pop("profile_modal", None)

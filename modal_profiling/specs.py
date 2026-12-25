@@ -136,6 +136,14 @@ GAP_CPU, GAP_MEM_MIB = 2, 1024  # cpu=2 like the GPU classes
 GAP_HANDLER_MS = 150  # fixed sleep in the probe handler: batches then take 150 ms, so one driver can keep a co-located class saturated
 GAP_CLIENT_LIMIT_RATIO = 0.9  # achieved rps below this share of container capacity: the client, not the container, is the limit
 REGION_EXP_DIR = "region_exp"
+# Task 6 probes (CPU only, us-west like the benchmark; owner go-ahead needed before any run).
+PROBE_REGION = "us-west"
+INPUTPLANE_RPS, INPUTPLANE_S, INPUTPLANE_SEED, INPUTPLANE_MAX_INPUTS = 50, 60, 7, 200  # Poisson client into one container
+INPUTPLANE_FILE = "inputplane_probe.json"
+# wait_ms probe: one container per wait_ms (Modal fixes wait_ms per batched method), kept warm across alternating blocks
+WAITPROBE_WAITS_MS, WAITPROBE_BLOCKS, WAITPROBE_BLOCK_S, WAITPROBE_SKIP_S = (10, 100), 3, 20, 2.0
+WAITPROBE_SCALEDOWN_S = 60  # longer than one block of the other level, so each level keeps its container
+WAITPROBE_FILE = "wait_probe.json"
 VALIDATION_LOADS, VALIDATION_S, VALIDATION_BATCH, VALIDATION_WAIT_MS = (0.5, 0.8), 120, 16, 10
 A100_SCHEDULE_TIMEOUT_S = 15 * 60  # queue time before the container reports "started"
 SCHEDULE_TIMEOUT_S = 600  # first call to any GPU container (O1Noop warm-up, O2/O3 server, Fixed, Cold): queue + boot limit

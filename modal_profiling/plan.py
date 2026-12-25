@@ -30,6 +30,22 @@ def gap_cost_usd() -> float:
     return S.GAP_CELLS * S.GAP_CELL_S * cls + (S.GAP_CELLS * S.GAP_CELL_S + BOOT_S / 2) * drv
 
 
+# Task 6 probes (CPU only, pinned to S.PROBE_REGION at the narrow 1.75x): (containers, wall s each), driver wall s.
+WAIT_BLOCKS_S = len(S.WAITPROBE_WAITS_MS) * S.WAITPROBE_BLOCKS * (S.WAITPROBE_BLOCK_S + 3)  # + ~3 s warm call per block
+PROBE_CLASS_S = {"probe_inputplane": (1, BOOT_S / 2 + S.INPUTPLANE_S + 10),
+                 "waitprobe": (len(S.WAITPROBE_WAITS_MS), BOOT_S / 2 + WAIT_BLOCKS_S + S.WAITPROBE_SCALEDOWN_S)}
+PROBE_DRIVER_S = {"probe_inputplane": BOOT_S + S.INPUTPLANE_S + 10,
+                  "waitprobe": BOOT_S / 2 + WAIT_BLOCKS_S + len(S.WAITPROBE_WAITS_MS) * BOOT_S / 2}
+CPU_KINDS = ("gap", "probe_inputplane", "waitprobe")  # no GPU, no model
+
+
+def probe_cost_usd(kind: str) -> float:
+    mult = S.region_mult(S.PROBE_REGION)
+    n, cls_s = PROBE_CLASS_S[kind]
+    cls = (S.GAP_CPU * S.CPU_PRICE_PER_CORE_S + S.GAP_MEM_MIB / 1024 * S.MEM_PRICE_PER_GIB_S) * mult
+    return n * cls_s * cls + PROBE_DRIVER_S[kind] * driver_price_per_s() * mult
+
+
 def price_per_s(gpu: str, region_mult: float = 1.0) -> float:
     """GPU list price + 2 cores + 8 GiB, per second (the cpu=2, memory=8192 request is billed in full)."""
     return round(
@@ -95,7 +111,7 @@ def sweep_seconds(gpu: str, model: str, dense: bool, keys_only: bool = False) ->
 
 @dataclass(frozen=True)
 class Item:
-    kind: str  # "sweep" | "cold" | "o3"
+    kind: str  # "sweep" | "cold" | "o3" | "validate" | "gap" | "probe_inputplane" | "waitprobe"
     gpu: str
     model: str
     count: int = 1  # sweep: containers; cold: samples
@@ -111,6 +127,9 @@ class Item:
     def seconds(self) -> float:
         if self.kind == "gap":
             return S.GAP_CELLS * S.GAP_CELL_S  # CPU seconds, not GPU; cost_usd prices it separately
+        if self.kind in PROBE_CLASS_S:
+            n, cls_s = PROBE_CLASS_S[self.kind]
+            return n * cls_s
         if self.kind == "sweep":
             return sum(sweep_seconds(self.gpu, self.model, self.dense and i == 0, keys_only=i > 0) for i in range(self.count))
         if self.kind == "cold":
@@ -124,6 +143,8 @@ class Item:
     def cost_usd(self) -> float:
         if self.kind == "gap":
             return gap_cost_usd()
+        if self.kind in PROBE_CLASS_S:
+            return probe_cost_usd(self.kind)
         return (self.seconds() * price_per_s(self.gpu, self.region_mult)
                 + DRIVER_S.get(self.kind, 0.0) * driver_price_per_s() * (self.driver_mult or self.region_mult))
 
@@ -213,6 +234,11 @@ def validate_only_plan(gpu: str, region: str = "us") -> Plan:
     """One tier-1 validation on `gpu`: GPU classes in the broad region (1.15x); the CPU driver runs where the GPU landed
     (priced at the narrow 1.75x, its worst case)."""
     return Plan(f"validate-only-{gpu}", [Item("validate", gpu, S.PRIMARY_MODEL, pin=region, driver_mult=S.REGION_MULT_PINNED)])
+
+
+def probe_plan(kind: str) -> Plan:
+    """One Task 6 probe (probe_inputplane or waitprobe), CPU only. Runs only with the owner's go-ahead."""
+    return Plan(f"probe-{kind}", [Item(kind, "CPU", "none")])
 
 
 class BudgetExceeded(RuntimeError):
