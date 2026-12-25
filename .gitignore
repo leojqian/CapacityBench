@@ -7,3 +7,5 @@ __pycache__/
 .serena/
 data/measured/*.lock
 data/measured/*.tmp
+data/measured/logs/
+data/measured/region_exp/logs/

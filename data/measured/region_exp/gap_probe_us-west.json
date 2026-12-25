@@ -1,0 +1,253 @@
+{
+ "date": "2026-12-24",
+ "driver_region": "us-west",
+ "driver": {
+  "container_id": "ta-01MAKDCADA8R947YEMANV8VHKR",
+  "region": "us-west",
+  "cloud": "CLOUD_PROVIDER_AZURE",
+  "region_requested": "us-west"
+ },
+ "cells": [
+  {
+   "class_region": "us-east",
+   "wait_ms": 10,
+   "payload": "small",
+   "payload_bytes": 100,
+   "threads": 192,
+   "window_s": 60,
+   "requests": 8293,
+   "rps": 150.78181818181818,
+   "n_batches": 260,
+   "full_frac": 0.9961538461538462,
+   "n_gaps": 258,
+   "median_gap_ms": 65.3749980000029,
+   "iqr_ms": 3.427545000004528,
+   "p90_gap_ms": 69.35051300000339,
+   "handler_ms": 150.65122400000064,
+   "capacity_rps": 148.1301654203788,
+   "achieved_over_capacity": 1.0179008290034257,
+   "saturated": true,
+   "client_limited": false,
+   "single_call_median_ms": 246.09936999999604,
+   "container_ids": [
+    "ta-01MAKDCDRJMW06PE87N7MY7G2R"
+   ],
+   "regions": [
+    "us-east"
+   ],
+   "cell_wall_s": 72.86824107170105,
+   "region_mismatch": false
+  },
+  {
+   "class_region": "us-east",
+   "wait_ms": 10,
+   "payload": "std",
+   "payload_bytes": 40000,
+   "threads": 192,
+   "window_s": 60,
+   "requests": 6285,
+   "rps": 114.27272727272727,
+   "n_batches": 254,
+   "full_frac": 0.5511811023622047,
+   "n_gaps": 136,
+   "median_gap_ms": 77.8972720000013,
+   "iqr_ms": 5.328413999990289,
+   "p90_gap_ms": 84.73428000000638,
+   "handler_ms": 150.5867894999966,
+   "capacity_rps": 140.053532793141,
+   "achieved_over_capacity": 0.815921776436072,
+   "saturated": false,
+   "client_limited": true,
+   "single_call_median_ms": 245.3571659999909,
+   "container_ids": [
+    "ta-01MAKDCDRJMW06PE87N7MY7G2R"
+   ],
+   "regions": [
+    "us-east"
+   ],
+   "cell_wall_s": 68.67560005187988,
+   "region_mismatch": false
+  },
+  {
+   "class_region": "us-east",
+   "wait_ms": 100,
+   "payload": "small",
+   "payload_bytes": 100,
+   "threads": 192,
+   "window_s": 60,
+   "requests": 8512,
+   "rps": 154.76363636363635,
+   "n_batches": 266,
+   "full_frac": 1.0,
+   "n_gaps": 265,
+   "median_gap_ms": 60.81530600000207,
+   "iqr_ms": 3.2208020000012993,
+   "p90_gap_ms": 64.75649200000078,
+   "handler_ms": 150.738865000001,
+   "capacity_rps": 151.26149415413576,
+   "achieved_over_capacity": 1.0231528997454693,
+   "saturated": true,
+   "client_limited": false,
+   "single_call_median_ms": 334.563809499997,
+   "container_ids": [
+    "ta-01MAKDGQN5A48MCS464YNYJN0R"
+   ],
+   "regions": [
+    "us-east"
+   ],
+   "cell_wall_s": 73.87136626243591,
+   "region_mismatch": false
+  },
+  {
+   "class_region": "us-east",
+   "wait_ms": 100,
+   "payload": "std",
+   "payload_bytes": 40000,
+   "threads": 192,
+   "window_s": 60,
+   "requests": 5948,
+   "rps": 108.14545454545454,
+   "n_batches": 226,
+   "full_frac": 0.6061946902654868,
+   "n_gaps": 136,
+   "median_gap_ms": 71.35311300000069,
+   "iqr_ms": 4.257113000008417,
+   "p90_gap_ms": 77.57770400000652,
+   "handler_ms": 150.7514179999987,
+   "capacity_rps": 144.07630432357135,
+   "achieved_over_capacity": 0.7506123581749979,
+   "saturated": false,
+   "client_limited": true,
+   "single_call_median_ms": 462.5651995000055,
+   "container_ids": [
+    "ta-01MAKDGQN5A48MCS464YNYJN0R"
+   ],
+   "regions": [
+    "us-east"
+   ],
+   "cell_wall_s": 75.21217942237854,
+   "region_mismatch": false
+  },
+  {
+   "class_region": "us-west",
+   "wait_ms": 10,
+   "payload": "small",
+   "payload_bytes": 100,
+   "threads": 192,
+   "window_s": 60,
+   "requests": 6665,
+   "rps": 121.18181818181819,
+   "n_batches": 209,
+   "full_frac": 1.0,
+   "n_gaps": 208,
+   "median_gap_ms": 120.13703400000253,
+   "iqr_ms": 3.7062200000050893,
+   "p90_gap_ms": 124.63823600000268,
+   "handler_ms": 150.62967000000071,
+   "capacity_rps": 118.18292104334814,
+   "achieved_over_capacity": 1.0253750466818305,
+   "saturated": true,
+   "client_limited": false,
+   "single_call_median_ms": 364.9168194999959,
+   "container_ids": [
+    "ta-01MAKDN9T0CCSE1XZ9AVXA0EKR"
+   ],
+   "regions": [
+    "us-west"
+   ],
+   "cell_wall_s": 75.93573594093323,
+   "region_mismatch": false
+  },
+  {
+   "class_region": "us-west",
+   "wait_ms": 10,
+   "payload": "std",
+   "payload_bytes": 40000,
+   "threads": 192,
+   "window_s": 60,
+   "requests": 5905,
+   "rps": 107.36363636363636,
+   "n_batches": 208,
+   "full_frac": 0.7644230769230769,
+   "n_gaps": 155,
+   "median_gap_ms": 131.5633130000009,
+   "iqr_ms": 4.17475899999431,
+   "p90_gap_ms": 137.44768300000487,
+   "handler_ms": 150.62107899998978,
+   "capacity_rps": 113.40102750970385,
+   "achieved_over_capacity": 0.9467607015681505,
+   "saturated": false,
+   "client_limited": true,
+   "single_call_median_ms": 420.9001394999916,
+   "container_ids": [
+    "ta-01MAKDN9T0CCSE1XZ9AVXA0EKR"
+   ],
+   "regions": [
+    "us-west"
+   ],
+   "cell_wall_s": 75.13994479179382,
+   "region_mismatch": false
+  },
+  {
+   "class_region": "us-west",
+   "wait_ms": 100,
+   "payload": "small",
+   "payload_bytes": 100,
+   "threads": 192,
+   "window_s": 60,
+   "requests": 6912,
+   "rps": 125.67272727272727,
+   "n_batches": 216,
+   "full_frac": 1.0,
+   "n_gaps": 215,
+   "median_gap_ms": 110.58540299999464,
+   "iqr_ms": 4.236349999999334,
+   "p90_gap_ms": 114.85824000000022,
+   "handler_ms": 150.6177574999974,
+   "capacity_rps": 122.51000309010803,
+   "achieved_over_capacity": 1.0258160485090593,
+   "saturated": true,
+   "client_limited": false,
+   "single_call_median_ms": 432.4325915000031,
+   "container_ids": [
+    "ta-01MAKDSX8XW89KMQ8X1YCE97AR"
+   ],
+   "regions": [
+    "us-west"
+   ],
+   "cell_wall_s": 77.98913717269897,
+   "region_mismatch": false
+  },
+  {
+   "class_region": "us-west",
+   "wait_ms": 100,
+   "payload": "std",
+   "payload_bytes": 40000,
+   "threads": 192,
+   "window_s": 60,
+   "requests": 6388,
+   "rps": 116.14545454545454,
+   "n_batches": 212,
+   "full_frac": 0.910377358490566,
+   "n_gaps": 188,
+   "median_gap_ms": 123.07895000000713,
+   "iqr_ms": 4.740968999996653,
+   "p90_gap_ms": 130.85710800001493,
+   "handler_ms": 150.50772699999015,
+   "capacity_rps": 116.96475994699229,
+   "achieved_over_capacity": 0.9929952799295356,
+   "saturated": true,
+   "client_limited": false,
+   "single_call_median_ms": 557.8063019999604,
+   "container_ids": [
+    "ta-01MAKDSX8XW89KMQ8X1YCE97AR"
+   ],
+   "regions": [
+    "us-west"
+   ],
+   "cell_wall_s": 78.92539525032043,
+   "region_mismatch": false
+  }
+ ],
+ "driver_s": 598.6176524162292
+}
