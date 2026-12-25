@@ -77,10 +77,10 @@ def within_se(se: float, window_s: float, L: float) -> float:
 
 
 def container_seconds(L: float) -> float:
-    """Billed seconds of one validation container running both loads at L measured minutes: the runner's validate item
-    (P.VALIDATE_BILLED_S: two boots, host calibration, O1 calls, 20 s slack per load, each load VALIDATION_S long)
-    with each load phase lengthened to the 60 s warm-up plus L minutes."""
-    return P.VALIDATE_BILLED_S + len(S.VALIDATION_LOADS) * (WARMUP_S + 60 * L - S.VALIDATION_S)
+    """Billed seconds of one validation container running both loads at L measured minutes: the B1.8a booking formula
+    (P.b18a_billed_s: Fixed's life from @enter, including its idle time through the driver's boot, O1Noop's boot and
+    the O1 calls, plus Fixed's and O1Noop's boots and O1Noop's calls) with each load phase the 60 s warm-up plus L min."""
+    return P.b18a_billed_s(WARMUP_S + 60 * L)
 
 
 def usd_per_container_s(gpu: str) -> float:
@@ -287,8 +287,9 @@ def build(measured: str = "data/measured/bge-reranker-v2-m3.json",
             "shape": {"tokens": TOKENS, "k_pairs": K_PAIRS},
             "within_se": within, "between_sd": {g: between[g] for g in S.DEFAULT_GPUS}, "size_weights": weights,
             "rates_rps": rates, "usd_per_container_s": prices,
-            "container_seconds_formula": "VALIDATE_BILLED_S + 2 * (60 + 60 L - VALIDATION_S)",
-            "validate_billed_s": P.VALIDATE_BILLED_S, "validation_s": S.VALIDATION_S, "warmup_s": WARMUP_S,
+            "container_seconds_formula": "plan.b18a_billed_s(60 + 60 L): CAL_BILLED_S + BOOT_S / 2 + BOOT_S + 20 "
+                                         "+ 2 * (60 + 60 L + B18A_DRAIN_S) + 2 * BOOT_S + 20",
+            "container_seconds_L10": container_seconds(10), "warmup_s": WARMUP_S,
             "grid": {"L_min": list(L_GRID), "k": list(K_GRID)},
             "margin_log": list(V.EQ_MARGIN_LOG), "alpha": V.TOST_ALPHA,
             "existing_runs_counted_toward_k": 0,

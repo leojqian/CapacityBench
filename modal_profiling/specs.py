@@ -171,6 +171,9 @@ B18A_PHASE_S = 660
 B18A_BOOT_S, B18A_O1_S, B18A_DRAIN_S = 60, 60, 20  # boot = plan.BOOT_S; drain = the power model's 20 s slack per load
 B18A_DRIVER_TIMEOUT_S = 2200  # >= 90 + 60 + 600 + 60 + 2 x (660 + 20) = 2170
 B18A_DRIVER_START_S = 120  # the CPU driver's own queue and boot before its timeout starts (not covered by it)
+# Evidence a failed B1.8a child leaves in its output, for the runner: the GPU probe answered (its region and container),
+# and a load phase finished (printed by the driver, streamed by `modal run`, and again by the entrypoint on return).
+B18A_PROBE_MARKER, B18A_PHASE_MARKER = "CB_B18A_PROBE=", "CB_B18A_PHASE="
 A100_SCHEDULE_TIMEOUT_S = 15 * 60  # queue time before the container reports "started"
 SCHEDULE_TIMEOUT_S = 600  # first call to any GPU container (O1Noop warm-up, O2/O3 server, Fixed, Cold): queue + boot limit
 SCHEDULE_MSG = "CB_SCHEDULE_TIMEOUT"  # in the exception text and printed as CB_SCHEDULE_TIMEOUT=1 for the runner

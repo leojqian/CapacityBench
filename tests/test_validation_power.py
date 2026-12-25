@@ -91,12 +91,14 @@ def test_feasible_cheapest():
 
 
 def test_cost_uses_plan_prices(monkeypatch):
-    # one validate item of today's runner (2 loads x VALIDATION_S) is container_seconds at 60 + 60 L = VALIDATION_S
-    L_today = (S.VALIDATION_S - vp.WARMUP_S) / 60
-    assert vp.container_seconds(L_today) == pytest.approx(P.VALIDATE_BILLED_S)
+    # a container is the B1.8a booking formula at load phases of 60 + 60 L seconds (task 3 fix round 1, I3)
+    for L in vp.L_GRID:
+        assert vp.container_seconds(L) == pytest.approx(P.b18a_billed_s(vp.WARMUP_S + 60 * L))
+    assert vp.container_seconds(10) == pytest.approx(P.b18a_billed_s()) and P.b18a_billed_s() == 1700
     item = P.Item("validate", "L4", S.PRIMARY_MODEL, pin="us-west")
     assert vp.usd_per_container_s("L4") * P.VALIDATE_BILLED_S == pytest.approx(item.cost_usd())
-    assert vp.container_seconds(10) == pytest.approx(P.VALIDATE_BILLED_S + 2 * (60 + 600 - S.VALIDATION_S))
+    b18a = P.b18a_item("L4", 0)
+    assert vp.usd_per_container_s("L4") * vp.container_seconds(10) == pytest.approx(b18a.cost_usd())
     before = vp.usd_per_container_s("T4")
     monkeypatch.setitem(S.GPU_PRICE_PER_S, "T4", 2 * S.GPU_PRICE_PER_S["T4"])
     assert vp.usd_per_container_s("T4") - before == pytest.approx(S.GPU_PRICE_PER_S["T4"] / 2 * S.REGION_MULT_PINNED)

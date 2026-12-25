@@ -320,12 +320,15 @@ def analyse_b18a(path: Path | str) -> int:
 
 def b18a_queue(queue: list[P.Item], planned_k: dict, out_dir: Path | str, tried: set) -> list[P.Item]:
     """The remaining B1.8a items plus every replacement the recorded containers call for that has not run (or been
-    tried in this session), in run order (plan.b18a_key)."""
+    tried in this session), in run order (plan.b18a_key). A GPU's replacements are held back until every one of its
+    planned containers is done, wherever it sits in the whole plan (a later Plan.split session included), so they run
+    after all of them and container_index keeps increasing in run order."""
     path = measurement_path(S.PRIMARY_MODEL, out_dir)
     doc = json.loads(path.read_text()) if path.exists() else {}
     have = {(i.gpu, i.container_index) for i in queue} | tried
+    ready = {g: all(item_done(P.b18a_item(g, j), out_dir) for j in range(n)) for g, n in planned_k.items()}
     new = [i for i in P.b18a_replacements(doc, planned_k)
-           if (i.gpu, i.container_index) not in have and not item_done(i, out_dir)]
+           if ready[i.gpu] and (i.gpu, i.container_index) not in have and not item_done(i, out_dir)]
     return sorted(queue + new, key=P.b18a_key)
 
 
@@ -427,12 +430,22 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
             m = COST_RE.findall(out)
             reported = float(m[-1]) if m else it.cost_usd()  # unknown cost: book the estimate
             guard.charge_usd(reported)  # the entrypoint already priced GPU seconds, region multiplier and CPU drivers
-            if it.b18a and res.returncode != 0:  # an excluded container, replaced once (addendum item 4); not fatal
-                why = ("schedule_timeout", "not scheduled within the schedule limit") if SCHEDULE_MARKER in out else (
-                    "incomplete_trace", f"failed at runtime (rc={res.returncode}): {_tail(out)}")
-                if not item_done(it, out_dir):
-                    record_b18a_exclusion(it, *why, out_dir)
+            if it.b18a and res.returncode != 0 and not item_done(it, out_dir):  # classified by its evidence
+                detail = f"failed at runtime (rc={res.returncode}): {_tail(out)}"
+                if SCHEDULE_MARKER in out:
+                    why = ("schedule_timeout", "not scheduled within the schedule limit")
+                elif S.B18A_PHASE_MARKER in out:  # some phase data, not recorded
+                    why = ("incomplete_trace", detail)
+                elif S.B18A_PROBE_MARKER in out:  # the GPU container answered (region known), no phase finished
+                    why = ("did_not_start", detail)
+                else:  # nothing reached a GPU: not a property of the container (token, network, image, code): stop
+                    raise RuntimeError(f"B1.8a validate {it.gpu} container {it.container_index} failed with no probe, "
+                                       f"region or GPU evidence; nothing recorded, fix it and --resume: {detail}")
+                record_b18a_exclusion(it, *why, out_dir)  # an excluded container, replaced once (addendum item 4)
                 log(f"EXCLUDED validate {it.gpu} container {it.container_index}: {why[0]}")
+                continue
+            if it.b18a and res.returncode != 0:  # its records were stored before the failure: they stand
+                log(f"validate {it.gpu} container {it.container_index}: rc={res.returncode} after its records were stored")
                 continue
             if SCHEDULE_MARKER in out:
                 A.check_scheduled(it.gpu, False)

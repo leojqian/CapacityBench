@@ -1509,7 +1509,12 @@ def test_billed_seconds_match_power_model():
     from analysis import validation_power as vp
 
     assert S.B18A_PHASE_S == 660 == vp.WARMUP_S + 600 and S.VALIDATION_S == 120  # 120 s stays, for legacy records
-    assert P.b18a_billed_s() == P.VALIDATE_BILLED_S + 2 * (S.B18A_PHASE_S - S.VALIDATION_S) == vp.container_seconds(10)
+    # the entrypoint's booking, fixed_up_s + BOOT_S + BOOT_S + 20, with fixed_up_s for two 660 s phases plus calibration
+    # and Fixed's idle time through the driver's boot, O1Noop's boot and the O1 calls (fix round 1, I3)
+    fixed_up = S.CAL_BILLED_S + P.BOOT_S / 2 + P.BOOT_S + 20 + 2 * (S.B18A_PHASE_S + S.B18A_DRAIN_S)
+    assert P.b18a_fixed_up_s() == fixed_up and P.b18a_billed_s() == fixed_up + P.BOOT_S + P.BOOT_S + 20 == 1700
+    assert P.b18a_billed_s() == vp.container_seconds(10)
+    assert "d[\"fixed_up_s\"] + plan.BOOT_S + plan.BOOT_S + 20" in SRC  # the formula the entrypoint books
     it = P.b18a_plan().items[0]
     assert it.seconds() == it.driver_seconds() == P.b18a_billed_s()
     assert it.cost_usd() == pytest.approx(P.b18a_billed_s() * vp.usd_per_container_s(it.gpu))
@@ -1571,3 +1576,82 @@ def test_b18a_analysis_runs_after_the_child_not_inside_the_app(tmp_path, monkeyp
     assert P.b18a_replacements({"gpus": {"T4": {"validation": pending}}}, {"T4": 1}) == []  # not replaced while pending
     val = SRC[SRC.index("def validate("):SRC.index("def gap(")]
     assert "if container_index < 0" in val  # apply_b18 in the entrypoint: legacy runs only
+
+
+# ------------------------------------------------------------------ Task 3 fix round 1 (I1 split sessions, I2 evidence)
+@pytest.mark.usefixtures("b18a_ready")
+def test_split_sessions_keep_container_order(tmp_path, monkeypatch):
+    """The registered plan run as its $15 sessions in sequence, with exclusions in the first session: every GPU's
+    replacement waits until all its planned containers have run, so container_index increases in run order."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan()
+    sessions = plan.split(S.SESSION_CAP_USD)
+    assert len(sessions) >= 3 and all(s.planned_k == plan.planned_k for s in sessions)
+    first = {(i.gpu, i.container_index) for i in sessions[0].items}
+    excl = {("T4", 0), ("A100-40GB", 0), ("A10", 1)}
+    assert excl <= first  # excluded in session 1, while later planned containers of those GPUs sit in later sessions
+    ran = []
+    fake = _b18a_fake(tmp_path, ran, regions={g: "eu-west" for g in excl})
+    for s in sessions:
+        _run_plan(s, S.SESSION_CAP_USD, fake, tmp_path)
+    k = plan.planned_k
+    for g in k:
+        idx = [ci for gg, ci in ran if gg == g]
+        assert idx == sorted(idx) and len(idx) == len(set(idx)), (g, idx)
+        assert idx == list(range(k[g] + sum(gg == g for gg, _ in excl)))  # planned, then its one replacement
+    assert all(runner.item_done(P.b18a_item(g, k[g]), tmp_path) for g, _ in excl)
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_failure_without_evidence_stops_and_records_nothing(tmp_path, monkeypatch):
+    """Fix round 1, I2 (a): no probe, region or GPU evidence (a token, network, image or code failure): no record,
+    the plan stops, and the item stays not done so a resume retries it."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "L4", "validation", _b18a_rec("L4", 0))
+    before = path.read_bytes()
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2})))
+    calls = []
+
+    def run(argv, env=None, **kw):
+        calls.append(argv)
+        if argv[:2] == ["modal", "run"]:
+            return _Done("", 1, "Token missing. Could not authenticate client.")
+        return _Done("[]") if argv[0] == "modal" else _Done("td")
+
+    with pytest.raises(RuntimeError, match="no probe, region or GPU evidence"):
+        _run_plan(plan, 15.0, run, tmp_path)
+    assert path.read_bytes() == before and not runner.item_done(plan.items[0], tmp_path)
+    assert sum(c[:2] == ["modal", "run"] for c in calls) == 1  # stopped at the first: the second container never ran
+    assert any(c[0] == "bash" for c in calls)  # teardown still ran
+
+
+@pytest.mark.usefixtures("b18a_ready")
+@pytest.mark.parametrize("out, reason", [
+    (S.B18A_PROBE_MARKER + '{"region": "us-west", "container_id": "ta-1"}\nRuntimeError: driver crashed\n', "did_not_start"),
+    (S.B18A_PROBE_MARKER + '{"region": "us-west", "container_id": "ta-1"}\n' + S.B18A_PHASE_MARKER + "0.5\n"
+     "RuntimeError: driver lost\n", "incomplete_trace"),
+])
+def test_b18a_failure_is_classified_by_its_evidence(tmp_path, monkeypatch, out, reason):
+    """Fix round 1, I2 (b) and (c): region or GPU evidence without phase data is did_not_start; partial phase data is
+    incomplete_trace. Either is an excluded container, replaced once."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 1})))
+    ran, ok = [], _b18a_fake(tmp_path, [])
+
+    def run(argv, env=None, **kw):
+        if argv[:2] == ["modal", "run"]:
+            ci = int(argv[argv.index("--container-index") + 1])
+            ran.append(ci)
+            if ci == 0:
+                return _Done(out, 1)
+        return ok(argv, env=env, **kw)
+
+    _run_plan(plan, 15.0, run, tmp_path)
+    doc = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())
+    stub = [e for e in doc["gpus"]["T4"]["validation"] if e["container_index"] == 0]
+    assert [(e["load"], e["excluded"], e["reason"]) for e in stub] == [(ld, True, reason) for ld in S.VALIDATION_LOADS]
+    assert ran == [0, 1]  # replaced once
+    val = SRC[SRC.index("def validate("):SRC.index("def gap(")]
+    body = SRC[SRC.index("def _validation_body"):SRC.index("def _plan()")]
+    assert "specs.B18A_PROBE_MARKER" in val and "specs.B18A_PHASE_MARKER" in val and "specs.B18A_PHASE_MARKER" in body

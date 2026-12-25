@@ -566,6 +566,7 @@ def _validation_body(spec: dict) -> dict:
         with ThreadPoolExecutor(max_workers=512) as ex:
             list(ex.map(fire, arr))
         fx_rs += load_rs
+        print(f"{specs.B18A_PHASE_MARKER}{load}", flush=True)  # evidence for the runner if the run fails later
         measured = V.p95(lat)
         sim_host = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
         sim_median = V.p95(V.simulate(arr, median_table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
@@ -1043,6 +1044,9 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
             _schedule_failed(e)
             raise  # nothing ran: nothing booked
         gpu_region = probe.get("region")
+        if b18a:  # evidence for the runner: the GPU container answered, and where
+            print(specs.B18A_PROBE_MARKER + json.dumps({"region": gpu_region, "container_id": probe.get("container_id")}),
+                  flush=True)
         drivers = {"us-east": (validation_driver_east, "us-east"), "us-west": (validation_driver_west, "us-west")}
         driver, driver_cfg = drivers.get(gpu_region, (validation_driver, OH_REGION)) if OH_REGION else (validation_driver, "")
         drv_mult = specs.region_mult(driver_cfg)
@@ -1061,6 +1065,8 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
         # Fixed from its own start (queue time excluded) + boot allowance, O1Noop boot + calls, the CPU driver at its region
         guard.charge(GPU, d["fixed_up_s"] + plan.BOOT_S + plan.BOOT_S + 20, mult, enforce=False)
         guard.charge_usd(d["driver_s"] * plan.driver_price_per_s() * drv_mult)
+        for r in d["results"] if b18a else []:
+            print(f"{specs.B18A_PHASE_MARKER}{r['load']}", flush=True)
         d["region"] = {"gpu_region": gpu_region, "driver_region": d["client"].get("region"), "driver_config": driver_cfg or None,
                        "pinned_region": OH_REGION or None}
         d["region"]["gpu_driver_mismatch"] = d["region"]["gpu_region"] != d["region"]["driver_region"]

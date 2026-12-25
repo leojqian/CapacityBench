@@ -17,10 +17,22 @@ DRIVER_CPU, DRIVER_MEM_MIB = S.DRIVER_CPU, S.DRIVER_MEM_MIB
 DRIVER_S = {"o3": 3 * 60 + 150 + 60, "validate": VALIDATE_BILLED_S}  # wall seconds the CPU function stays up
 
 
-def b18a_billed_s() -> float:
-    """Billed seconds of one B1.8a container (and of its CPU driver): the validate item with each load phase
-    lengthened from VALIDATION_S to B18A_PHASE_S. Equals analysis.validation_power.container_seconds(10)."""
-    return VALIDATE_BILLED_S + len(S.VALIDATION_LOADS) * (S.B18A_PHASE_S - S.VALIDATION_S)
+O1_CALLS_S = 20  # the driver's 200 sequential O1 calls: the entrypoint books O1Noop's calls as + 20 s
+
+
+def b18a_fixed_up_s(phase_s: float = S.B18A_PHASE_S) -> float:
+    """Expected `fixed_up_s` of a B1.8a run: the Fixed container's life from its @modal.enter (t_enter) to the driver's
+    end, as the entrypoint measures it. The host calibration, then Fixed idles through the CPU driver's boot (BOOT_S / 2,
+    the CPU boot used for the probes), O1Noop's boot and the 200 O1 calls, then the two load phases with their drains."""
+    return (S.CAL_BILLED_S + BOOT_S / 2 + BOOT_S + O1_CALLS_S
+            + len(S.VALIDATION_LOADS) * (phase_s + S.B18A_DRAIN_S))
+
+
+def b18a_billed_s(phase_s: float = S.B18A_PHASE_S) -> float:
+    """Billed seconds of one B1.8a container (and, conservatively, of its CPU driver), by the entrypoint's own booking
+    formula: fixed_up_s + BOOT_S (Fixed's boot before @enter) + BOOT_S (O1Noop's boot) + 20 (O1Noop's calls).
+    analysis.validation_power.container_seconds(L) is this at phase_s = 60 + 60 L."""
+    return b18a_fixed_up_s(phase_s) + BOOT_S + BOOT_S + O1_CALLS_S
 
 
 def driver_price_per_s() -> float:
