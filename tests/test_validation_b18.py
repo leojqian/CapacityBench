@@ -367,9 +367,9 @@ def test_paired_flags_an_infeasible_fifo_reconstruction():
     k = len(e["batches"]) // 2
     e["batches"][k] = [e["batches"][k][0] + 0.5, e["batches"][k][1] + 0.5, e["batches"][k][2]]  # starts 0.5 s late
     r = V.paired_log_ratio(e, n_sim=2, n_boot=10)
-    assert r["excluded"] and "FIFO" in r["reason"] and r["fifo_slack_ms"] < -V.FIFO_TOL_MS
+    assert r["excluded"] and r["reason"] == "fifo" and "FIFO" in r["detail"] and r["fifo_slack_ms"] < -V.FIFO_TOL_MS
     eq = V.equivalence_over_runs([r] + [{"log_ratio": x, "excluded": False} for x in (0.0, 0.01, -0.01)])
-    assert eq["k"] == 3 and eq["n_excluded"] == 1 and "FIFO" in eq["excluded_reasons"][0]
+    assert eq["k"] == 3 and eq["n_excluded"] == 1 and eq["excluded_reasons"] == ["fifo"] and "FIFO" in eq["excluded_details"][0]
 
 
 def test_requests_are_sorted_once_and_counted():
@@ -534,7 +534,9 @@ def test_latest_run_analysis_error_or_exclusion_stops_the_plan(tmp_path, capsys)
                                                "b18_error": "ValueError('boom')"}
         path.write_text(json.dumps(err))
         exc = json.loads(json.dumps(doc))
-        exc["gpus"]["T4"]["validation"][-1]["paired"] = {"excluded": True, "reason": "FIFO reconstruction infeasible by 9 ms"}
+        exc["gpus"]["T4"]["validation"][-1]["paired"] = (  # legacy entries keep their free text; B1.8a: a registered cause
+            {"excluded": True, "reason": "FIFO reconstruction infeasible by 9 ms"} if proto is None else
+            {"excluded": True, "reason": "fifo", "detail": "FIFO reconstruction infeasible by 9 ms"})
         if proto is None:
             with pytest.raises(runner.A.AbortRule, match="B1.8 analysis failed"):
                 runner.post_checks(item, tmp_path)
@@ -746,3 +748,85 @@ def test_nonequiv_is_terminal(tmp_path):
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(doc))
     with pytest.raises(runner.A.AbortRule, match="NONEQUIV"):
         runner.post_checks(P.Item("validate", "T4", S.PRIMARY_MODEL, pin="us-west"), tmp_path)
+
+
+# ------------------------------------------------------------------ B1.8a seeds, legacy, usable containers (prerequisites Task 3)
+def test_legacy_entries_never_pool():
+    """Seed-7 entries and 120 s entries without `protocol` stay readable by b18_report, byte for byte, and never enter
+    a B1.8a condition; B1.8a entries never enter b18_report's pooled family."""
+    seed7 = [{**_entry(rate=3.0), "load": ld, "pinned_region": "us-west", "ok": None, "ok_point": True,
+              "paired": {"log_ratio": 0.4, "excluded": False}} for ld in S.VALIDATION_LOADS]
+    run120 = [{**_entry(rate=3.0, seed=derive_seed("validate", "run", 0)), "load": ld, "duration_s": 120.0,
+               "run_index": 0, "pinned_region": "us-west", "ok": None, "ok_point": False,
+               "where": {"fixed": {"container_ids": ["old"], "regions": ["us-west"]}},
+               "paired": {"log_ratio": 0.4, "excluded": False}} for ld in S.VALIDATION_LOADS]
+    legacy = {"model": S.PRIMARY_MODEL, "gpus": {"T4": {"validation": seed7 + run120}}}
+    before = json.dumps(V.b18_report(legacy), sort_keys=True)
+    assert len(json.loads(before)["conditions"]) == 4
+    assert V.condition_verdicts(legacy) == {} and V.gpu_verdicts(legacy) == {"T4": None}
+    mixed = json.loads(json.dumps(legacy))
+    mixed["gpus"]["T4"]["validation"] += [{**_entry(rate=3.0, seed=11), **_b18a_entry(i, ld, 0.01 * (i - 1))}
+                                          for i in range(3) for ld in S.VALIDATION_LOADS]  # with batches, us-west
+    assert json.dumps(V.b18_report(mixed), sort_keys=True) == before
+    cv = V.condition_verdicts(mixed, {"T4": 3})
+    assert all(c["k"] == 3 and c["hosts"] == ["c0", "c1", "c2"] and c["mean_log_ratio"] == pytest.approx(0.0)
+               for c in cv.values())
+
+
+def test_seeds_distinct_by_gpu_and_load():
+    seeds = {}
+    for g in S.DEFAULT_GPUS:
+        for ld in S.VALIDATION_LOADS:
+            for j in range(25):
+                arrival, base = V.b18a_seeds(g, ld, j)
+                assert arrival == derive_seed(f"validate:{g}:{ld}", "run", j)  # addendum item 9
+                assert base == f"validate:{g}:{ld}:{j}"  # addendum item 8(b): draw i is derive_seed(base, "stability", i)
+                seeds[(g, ld, j)] = arrival
+    assert len(set(seeds.values())) == len(seeds)  # no two (gpu, load, run_index) share an arrival seed
+    assert not set(seeds.values()) & ({derive_seed("validate", "run", j) for j in range(25)} | {7})  # nor a legacy seed
+    pit = [derive_seed(V.b18a_seeds(g, ld, j)[1], "stability", i)
+           for g in S.DEFAULT_GPUS for ld in S.VALIDATION_LOADS for j in range(3) for i in range(200)]
+    assert len(set(pit)) == len(pit) and not set(pit) & {derive_seed("validate", "stability", i) for i in range(200)}
+    idx, per_load = V.next_run([{"run_index": 3}], gpu="L4", container_index=7)  # run_index = container_index
+    assert idx == 7 and per_load == {ld: V.b18a_seeds("L4", ld, 7) for ld in S.VALIDATION_LOADS}
+    assert V.next_run([{"run_index": 3}]) == (4, derive_seed("validate", "run", 4))  # legacy runs keep their rule
+    val = SRC[SRC.index("def validate("):SRC.index("def gap(")]
+    for k in ('"protocol"', '"container_index"', '"pit_seed_base"', "V.next_run(prior, gpu=GPU, container_index="):
+        assert k in val
+    body = SRC[SRC.index("def _validation_body"):SRC.index("def _plan()")]
+    assert 'spec.get("duration_s", specs.VALIDATION_S)' in body and 'spec["seeds"]' in body
+
+
+def test_exclusion_at_one_load_drops_the_container():
+    """Controller ruling 3: one container is one replicate across its two loads, so an exclusion (or an analysis
+    error) at one load also drops its other load; registered causes only, free text in `detail` (ruling 4)."""
+    rows = [(i, ld, 0.01 * (i - 1)) for i in range(4) for ld in S.VALIDATION_LOADS]
+    doc = _b18a_doc({"T4": rows})
+    e = next(x for x in doc["gpus"]["T4"]["validation"] if x["container_index"] == 3 and x["load"] == 0.8)
+    e["paired"] = {"excluded": True, "reason": "fifo", "detail": "FIFO reconstruction infeasible by 9 ms"}
+    cv = V.condition_verdicts(doc, {"T4": 4})
+    for c in cv.values():
+        assert c["k"] == 3 and c["n_excluded"] == 1 and c["excluded_reasons"] == ["fifo"]
+        assert c["excluded_details"] == ["FIFO reconstruction infeasible by 9 ms"] and c["mean_log_ratio"] == pytest.approx(0)
+    err = _b18a_doc({"T4": rows})
+    err["gpus"]["T4"]["validation"] = [x for x in err["gpus"]["T4"]["validation"]
+                                       if not (x["container_index"] == 3 and x["load"] == 0.5)] + [_err_entry(3, 0.5)]
+    assert all(c["k"] == 3 and c["n_excluded"] == 0 for c in V.condition_verdicts(err, {"T4": 4}).values())
+    e["paired"]["reason"] = "FIFO reconstruction infeasible by 9 ms"  # a free-text B1.8a reason is refused
+    with pytest.raises(ValueError, match="registered"):
+        V.condition_verdicts(doc, {"T4": 4})
+
+
+def test_short_gpu_is_analysed_with_its_usable_containers():
+    """B1.8a top-up step 3: once every planned container and its one replacement have run, the GPU is analysed with
+    the usable containers it has; below 3 it is not testable."""
+    z = _z(4)
+    rows = [(i, ld, 0.01 * z[[0, 3, 4, 5].index(i)] if i in (0, 3, 4, 5) else 0.0, "us-west" if i in (0, 3, 4, 5) else "eu-west")
+            for i in range(6) for ld in S.VALIDATION_LOADS]  # T4 planned 5: 1 and 2 excluded, replacement 5 usable
+    cv = V.condition_verdicts(_b18a_doc({"T4": rows}), {"T4": 5})
+    assert {c["state"] for c in cv.values()} == {"PENDING"}  # replacement 6 not run yet
+    rows += [(6, ld, 0.0, "eu-west") for ld in S.VALIDATION_LOADS]  # the second replacement is excluded too
+    cv = V.condition_verdicts(_b18a_doc({"T4": rows}), {"T4": 5})
+    assert {c["state"] for c in cv.values()} == {"PASS"}
+    assert all(c["k"] == c["planned_k"] == 4 and c["registered_k"] == 5 and c["replacements_exhausted"] for c in cv.values())
+    assert V.gpu_verdicts(_b18a_doc({"T4": rows}), cv) == {"T4": True}

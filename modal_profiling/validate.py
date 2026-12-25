@@ -344,9 +344,10 @@ def paired_log_ratio(entry: dict, n_sim: int = PIT_MIN_DRAWS, warmup_s: float = 
     slack = fifo_slack_ms(arr, entry["batches"])
     base = {"trace": src, "calibration": "inrun", "warmup_s": warmup_s, "window_s": dur - warmup_s,
             "fifo_slack_ms": slack}
-    if slack < -FIFO_TOL_MS:
-        return {**base, "excluded": True, "reason": f"FIFO reconstruction infeasible by {-slack:.1f} ms, beyond the "
-                                                     f"{FIFO_TOL_MS:g} ms bracket: arrival trace and batch records disagree"}
+    if slack < -FIFO_TOL_MS:  # reason: a registered cause (specs.B18A_REASONS); the free text goes in `detail`
+        return {**base, "excluded": True, "reason": "fifo",
+                "detail": f"FIFO reconstruction infeasible by {-slack:.1f} ms, beyond the {FIFO_TOL_MS:g} ms bracket: "
+                          "arrival trace and batch records disagree"}
     _, gaps, gap, table, nonblock = _conditional(entry, "inrun", warmup_s)
     resid = _inrun_jitter(entry, warmup_s)
     t, lat, _ = measured_requests(entry, arr)
@@ -432,6 +433,7 @@ def equivalence_over_runs(ratios: list[dict], alpha: float = TOST_ALPHA) -> dict
     x = np.array([r["log_ratio"] for r in used], dtype=float)
     k, (lo_m, hi_m) = len(x), EQ_MARGIN_LOG
     out = {"k": k, "n_excluded": len(ratios) - k, "excluded_reasons": [r.get("reason") for r in ratios if r.get("excluded")],
+           "excluded_details": [r.get("detail") for r in ratios if r.get("excluded")],
            "alpha": alpha, "confidence": 1 - 2 * alpha, "margin_log": [lo_m, hi_m],
            "mean_log_ratio": float(x.mean()) if k else None, "between_run_sd": float(x.std(ddof=1)) if k >= 2 else None}
     if k < EQ_MIN_RUNS:
@@ -526,62 +528,131 @@ def _run_region(e: dict) -> str | None:
     return ",".join(regs) if regs else (e.get("regions") or {}).get("gpu_region")
 
 
+def b18a_containers(doc: dict, gpu: str) -> dict:
+    """The B1.8a containers of one GPU, keyed by container_index (else by host: container_ids, else "entry <i>"), in
+    the order their first record was stored. Per container: `label` (the host), `loads` {load: [paired, ...]},
+    `complete` (every load phase recorded) and `status`, decided over all its entries (one container is one replicate
+    across its two loads; addendum item 4): "excluded" (a stored exclusion record, a GPU region other than us-west, or
+    a paired exclusion; `reason` must be one of specs.B18A_REASONS, free text in `detail`), else "error" (an analysis
+    error), else "pending" (recorded, not analysed yet), else "usable". Legacy entries (no protocol) are never read."""
+    out: dict = {}
+    for i, e in enumerate(doc.get("gpus", {}).get(gpu, {}).get("validation", [])):
+        if e.get("protocol") != S.B18A_PROTOCOL:
+            continue
+        ci = e.get("container_index")
+        label = (",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or [])
+                 or (f"container {ci}" if ci is not None else f"entry {i}"))
+        c = out.setdefault(ci if ci is not None else label, {"label": label, "loads": {}, "status": "usable",
+                                                            "reason": None, "detail": None, "_err": False, "_pend": False})
+        if e.get("excluded"):
+            why = (e.get("reason"), e.get("detail"))
+        elif _run_region(e) != S.B18A_REGION:
+            why = ("region", f"recorded GPU region {_run_region(e)}")
+        elif (e.get("paired") or {}).get("excluded"):
+            why = (e["paired"].get("reason"), e["paired"].get("detail"))
+        else:
+            why = None
+            if e.get("paired"):
+                c["loads"].setdefault(e.get("load"), []).append(e["paired"])
+            else:
+                c["_err" if e.get("b18_error") else "_pend"] = True
+                c["loads"].setdefault(e.get("load"), [])
+        if why is not None:
+            if why[0] not in S.B18A_REASONS:
+                raise ValueError(f"{gpu} container {ci}: exclusion reason {why[0]!r} is not a registered cause "
+                                 f"{S.B18A_REASONS}; put free text in `detail`")
+            c["loads"].setdefault(e.get("load"), [])
+            if c["status"] != "excluded":
+                c["status"], c["reason"], c["detail"] = "excluded", why[0], why[1]
+    for c in out.values():
+        if c["status"] != "excluded":
+            c["status"] = "error" if c.pop("_err") else "pending" if c["_pend"] else "usable"
+        c.pop("_err", None)
+        c.pop("_pend", None)
+        c["complete"] = all(ld in c["loads"] for ld in S.VALIDATION_LOADS)
+    return out
+
+
+def _exhausted(cont: dict, pk: int) -> bool:
+    """Every planned container and the one replacement each excluded or errored one calls for have both load phases
+    recorded and analysed (B1.8a top-up step 3): the GPU will get no further containers."""
+    def done(ci):
+        return ci in cont and cont[ci]["complete"] and cont[ci]["status"] != "pending"
+
+    if not all(done(ci) for ci in range(pk)):
+        return False
+    bad = sum(cont[ci]["status"] in ("excluded", "error") for ci in range(pk))
+    return all(done(pk + j) for j in range(bad))
+
+
 def condition_verdicts(doc: dict, planned_k: dict[str, int] | None = None) -> dict[str, dict]:
     """condition_state per B1.8a condition (GPU, load), keyed "<GPU> load=<load>". Only entries with protocol B1.8a
-    count; legacy entries are ignored here (b18_report reads them). A run whose recorded GPU region is not exactly
-    us-west is an excluded run with reason "region" and forms no condition. Entries without a paired result (an
-    analysis error) give no value; abort.check_analysis_errors counts them. One value per host: entries of the same
-    container (where.fixed.container_ids) in a condition are averaged; a host whose every entry is excluded counts as
-    excluded. planned_k: per GPU, None reads L10_potvinB. Under a session stop (doc[STOP_KEY]) every planned
-    condition is listed, those short of their planned k FAIL ("stopped_short"). The top-up decision is not recorded
-    yet, so topped_up is False here."""
+    count; legacy entries are ignored here (b18_report reads them). The containers come from b18a_containers: an
+    excluded container (reason "region" for a GPU region other than us-west) is listed as excluded in both of its
+    GPU's conditions and forms no condition of its own; a container with an analysis error or still pending analysis
+    gives no value at either load (abort.check_analysis_errors counts the errors). One value per container and load:
+    repeated entries are averaged. planned_k: per GPU, None reads L10_potvinB. Once a GPU's planned containers and
+    their one-time replacements have all run (`replacements_exhausted`), it is analysed with the usable containers it
+    has (planned_k = that k, registered_k = the plan); below 3 the condition is NOT_TESTABLE (gpu_verdicts None).
+    Under a session stop (doc[STOP_KEY]) every planned condition is listed, those short of their planned k FAIL
+    ("stopped_short"). The top-up decision is not recorded yet, so topped_up is False here."""
     pk = planned_containers() if planned_k is None else planned_k
     stopped = bool(doc.get(STOP_KEY))
     groups: dict = {}
-    for gpu, g in doc.get("gpus", {}).items():
-        for i, e in enumerate(g.get("validation", [])):
-            if e.get("protocol") != S.B18A_PROTOCOL:
+    exhausted: dict = {}
+    for gpu in doc.get("gpus", {}):
+        cont = b18a_containers(doc, gpu)
+        for key, c in cont.items():
+            if c["status"] in ("error", "pending"):
                 continue
-            host = ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or []) or f"entry {i}"
-            if _run_region(e) != S.B18A_REGION:
-                val = {"excluded": True, "reason": "region"}
-            elif e.get("paired"):
-                val = e["paired"]
-            else:
-                continue
-            groups.setdefault((gpu, e.get("load")), {}).setdefault(host, []).append((e.get("container_index"), val))
+            ex = c["status"] == "excluded"
+            for load in (S.VALIDATION_LOADS if ex else c["loads"]):
+                groups.setdefault((gpu, load), []).append(
+                    (key, c["label"], {"excluded": True, "reason": c["reason"], "detail": c["detail"]} if ex
+                     else c["loads"][load]))
+        if cont:
+            exhausted[gpu] = _exhausted(cont, pk[gpu])
     if stopped:
         for gpu in pk:
             for load in S.VALIDATION_LOADS:
-                groups.setdefault((gpu, load), {})
+                groups.setdefault((gpu, load), [])
     per = {}
-    for (gpu, load), hosts in groups.items():
-        # Run order for the NONEQUIV prefixes: by container_index when every entry carries it (B1.8a records from
-        # Task 3 on), otherwise the entries' stored order in the doc (the order they were appended).
-        if all(ci is not None for xs in hosts.values() for ci, _ in xs):
-            hosts = dict(sorted(hosts.items(), key=lambda h: min(ci for ci, _ in h[1])))
+    for (gpu, load), rows in groups.items():
+        # Run order for the NONEQUIV prefixes: by container_index when every container carries it (B1.8a records
+        # from Task 3 on; it increases in run order on every GPU), otherwise the entries' stored order.
+        if all(isinstance(key, int) for key, _, _ in rows):
+            rows = sorted(rows, key=lambda r: r[0])
         vals = []
-        for xs in hosts.values():
-            rs = [r for _, r in xs]
-            use = [r for r in rs if not r.get("excluded")]
-            if not use:
-                vals.append({"excluded": True, "reason": rs[0].get("reason")})
+        for _, _, rs in rows:
+            if isinstance(rs, dict):
+                vals.append(rs)
                 continue
-            v = {"log_ratio": float(np.mean([r["log_ratio"] for r in use])), "excluded": False}
-            if all(r.get("se") is not None for r in use):
-                v["se"] = math.sqrt(sum(r["se"] ** 2 for r in use)) / len(use)
+            v = {"log_ratio": float(np.mean([r["log_ratio"] for r in rs])), "excluded": False}
+            if all(r.get("se") is not None for r in rs):
+                v["se"] = math.sqrt(sum(r["se"] ** 2 for r in rs)) / len(rs)
             vals.append(v)
-        per[(gpu, load)] = (list(hosts), vals)
-    first = {key: condition_state(vals, pk[key[0]], False, stopped) for key, (_, vals) in per.items()}
+        per[(gpu, load)] = ([label for _, label, _ in rows], vals)
+
+    def look_k(gpu, vals):
+        k = sum(not v.get("excluded") for v in vals)
+        return min(pk[gpu], k) if exhausted.get(gpu) else pk[gpu]
+
+    first = {key: condition_state(vals, look_k(key[0], vals), False, stopped) for key, (_, vals) in per.items()}
     final = {}
     for gpu in dict.fromkeys(key[0] for key in per):  # the first look is per GPU: the larger SD over its loads, every load powered
         cs = [first.get((gpu, load)) for load in S.VALIDATION_LOADS]
         if all(c is not None and c["power_at_sd"] is not None for c in cs):
             b = max(c["between_sd_hat"] for c in cs)
             final[gpu] = all(_potvin_power(c["within_se_rms"], b, c["k"]) >= B18A_TARGET for c in cs)
-    return {f"{gpu} load={load}": {"gpu": gpu, "load": load, "hosts": hosts,
-                                   **condition_state(vals, pk[gpu], False, stopped, final.get(gpu, False))}
-            for (gpu, load), (hosts, vals) in per.items()}
+    out = {}
+    for (gpu, load), (hosts, vals) in per.items():
+        st = condition_state(vals, look_k(gpu, vals), False, stopped, final.get(gpu, False))
+        st.update(registered_k=pk[gpu], replacements_exhausted=bool(exhausted.get(gpu)))
+        if exhausted.get(gpu) and st["k"] < EQ_MIN_RUNS:
+            st.update(state="NOT_TESTABLE", state_reason=f"{st['k']} usable container(s) after replacement; the "
+                                                         f"across-run interval needs at least {EQ_MIN_RUNS}")
+        out[f"{gpu} load={load}"] = {"gpu": gpu, "load": load, "hosts": hosts, **st}
+    return out
 
 
 def gpu_verdicts(doc: dict, conditions: dict | None = None) -> dict[str, bool | None]:
@@ -597,11 +668,28 @@ def gpu_verdicts(doc: dict, conditions: dict | None = None) -> dict[str, bool | 
     return out
 
 
-def next_run(prior_entries: list[dict]) -> tuple[int, int]:
-    """(run_index, arrival seed) for the next validation run of one GPU: one past the highest stored run_index (entries
-    from before run_index was recorded, all seed 7, do not count), seed derive_seed("validate", "run", run_index)."""
+def b18a_seeds(gpu: str, load: float, run_index: int) -> tuple[int, str]:
+    """(arrival seed, PIT seed base) of one B1.8a load phase (addendum items 8(b) and 9): the arrival seed is
+    derive_seed(f"validate:{gpu}:{load}", "run", run_index); PIT draw i (and jitter replication i of the paired
+    ratio) uses derive_seed(base, "stability", i) with base f"validate:{gpu}:{load}:{run_index}". The legacy runs
+    used base "validate", shared by every run."""
     from capacitybench.schema import derive_seed
 
+    return derive_seed(f"validate:{gpu}:{load}", "run", run_index), f"validate:{gpu}:{load}:{run_index}"
+
+
+def next_run(prior_entries: list[dict], gpu: str | None = None, container_index: int | None = None):
+    """Legacy (gpu None): (run_index, arrival seed) for the next validation run of one GPU, one past the highest stored
+    run_index (entries from before run_index was recorded, all seed 7, do not count), seed
+    derive_seed("validate", "run", run_index); both loads rescale that one draw.
+    B1.8a (gpu and container_index given): (run_index, {load: (arrival seed, PIT seed base)}) with run_index =
+    container_index, one seed pair per (GPU, load, run index) from b18a_seeds."""
+    from capacitybench.schema import derive_seed
+
+    if gpu is not None:
+        if container_index is None or container_index < 0:
+            raise ValueError("a B1.8a run needs its container_index (the plan item's)")
+        return container_index, {ld: b18a_seeds(gpu, ld, container_index) for ld in S.VALIDATION_LOADS}
     idx = max([e["run_index"] for e in prior_entries if e.get("run_index") is not None] + [-1]) + 1
     return idx, derive_seed("validate", "run", idx)
 
@@ -661,8 +749,8 @@ def b18_report(doc: dict, region: str = "us-west") -> dict:
     conds = []
     for gpu, g in doc.get("gpus", {}).items():
         for idx, e in enumerate(g.get("validation", [])):
-            if e.get("pinned_region") != region or not e.get("batches"):
-                continue
+            if e.get("protocol") == S.B18A_PROTOCOL or e.get("pinned_region") != region or not e.get("batches"):
+                continue  # B1.8a records are reported by condition_verdicts and never pooled here
             conds.append({"gpu": gpu, "index": idx, "load": e["load"], "rate_rps": e["rate_rps"],
                           "ok_point": e.get("ok_point", e["ok"]),
                           "rel_error_point": e.get("rel_error"), **mechanism_check(e), **pit_value(e)})

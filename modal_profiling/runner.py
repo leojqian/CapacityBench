@@ -66,6 +66,10 @@ def item_done(it: P.Item, out_dir: Path | str = MEASURED_DIR) -> bool:
         return len(g.get("containers", [])) >= it.count  # an aborted container is kept and counts as done
     if it.kind == "cold":
         return len(g.get("cold_starts", [])) >= it.count
+    if it.b18a:  # the container it names has both load phases recorded (a stored exclusion record counts)
+        loads = {v.get("load") for v in g.get("validation", []) if v.get("protocol") == it.protocol
+                 and v.get("container_index") == it.container_index}
+        return set(S.VALIDATION_LOADS) <= loads
     if it.kind == "validate":
         val = [v for v in g.get("validation", []) if not it.pin or v.get("pinned_region") == it.pin]
         return len(val) >= len(S.VALIDATION_LOADS)
@@ -75,7 +79,7 @@ def item_done(it: P.Item, out_dir: Path | str = MEASURED_DIR) -> bool:
 def resume_plan(plan: P.Plan, out_dir: Path | str, ledger: Path | str) -> tuple[P.Plan, float]:
     """The plan without finished items, and what this session (same plan name) already spent in the ledger."""
     left = [it for it in plan.items if not item_done(it, out_dir)]
-    return P.Plan(plan.name, left), ledger_session_total(plan.name, ledger)
+    return P.Plan(plan.name, left, plan.planned_k), ledger_session_total(plan.name, ledger)
 
 
 def record_spend(kind: str, gpu: str, model: str, usd: float, out_dir: Path | str) -> None:
@@ -152,6 +156,8 @@ def item_command(it: P.Item, budget: float, profiles_path: Path | str = PROFILES
         argv += ["--samples", str(it.count)]
     if it.kind == "validate":
         argv += ["--profiles", str(profiles_path)]
+    if it.b18a:
+        argv += ["--container-index", str(it.container_index)]
     return {"item": it, "env": env, "argv": argv}
 
 
@@ -214,6 +220,11 @@ def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
     if item.kind == "validate":  # B1.8a states per condition and GPU; only NONEQUIV on 2+ GPUs aborts
         from modal_profiling import validate as V
 
+        if item.b18a:
+            analyse_b18a(path)
+            doc = json.loads(path.read_text())
+            g = doc.get("gpus", {}).get(item.gpu, {})
+
         A.check_validation_analysis(item.gpu, g.get("validation", [])[-len(S.VALIDATION_LOADS):])  # legacy runs only
         session = [{**e, "gpu": gpu} for gpu, x in doc.get("gpus", {}).items() for e in x.get("validation", [])
                    if e.get("protocol") == S.B18A_PROTOCOL]
@@ -244,17 +255,78 @@ def record_b18a_stop(path: Path | str, stop: dict) -> None:
         os.replace(tmp, path)
 
 
-def item_wall_limit_s(it: P.Item, budget: float) -> float:
-    """Wall-clock limit for one child: the queue allowance (not billed) + the budget at the worst-case spend rate.
-
-    Rate = GPU price at the item's region multiplier + the CPU driver (at the narrow-region 1.75x when pinned)."""
+def _wall_rate(it: P.Item) -> float:
+    """Worst-case spend rate: GPU price at the item's region multiplier + the CPU driver (1.75x when pinned)."""
     rate = 0.0
     if it.kind not in P.CPU_KINDS:
         rate += P.price_per_s(it.gpu, it.region_mult)
     if it.kind in ("o3", "validate") + P.CPU_KINDS:
         rate += P.driver_price_per_s() * (S.REGION_MULT_PINNED if (it.pin or it.region or it.kind in P.CPU_KINDS) else 1.0)
+    return rate
+
+
+def item_wall_limit_s(it: P.Item, budget: float) -> float:
+    """Wall-clock limit for one child: the queue allowance (not billed) + the budget at the worst-case spend rate."""
     queue = 2 * S.A100_SCHEDULE_TIMEOUT_S if it.kind == "sweep" else S.SCHEDULE_TIMEOUT_S
-    return queue + budget / rate
+    return queue + budget / _wall_rate(it)
+
+
+def b18a_min_budget_usd(it: P.Item) -> float:
+    """Smallest item budget whose wall limit still covers the B1.8a child: the probe (under the queue allowance), the
+    CPU driver's own start, and the driver's Modal timeout, so Modal's timeout always fires before the wall limit."""
+    return (S.B18A_DRIVER_START_S + S.B18A_DRIVER_TIMEOUT_S) * _wall_rate(it)
+
+
+def record_b18a_exclusion(it: P.Item, reason: str, detail: str, out_dir: Path | str) -> None:
+    """A B1.8a container that recorded no load phase (schedule timeout, crash): one excluded record per load, so the
+    container counts as run (item_done) and excluded with a registered cause, and its replacement is scheduled."""
+    if reason not in S.B18A_REASONS:
+        raise ValueError(f"{reason!r} is not a registered exclusion cause {S.B18A_REASONS}")
+    recs = [{"protocol": it.protocol, "container_index": it.container_index, "run_index": it.container_index,
+             "load": ld, "duration_s": S.B18A_PHASE_S, "pinned_region": it.pin or None, "ok": None, "excluded": True,
+             "reason": reason, "detail": detail, "date": time.strftime("%Y-%m-%d")} for ld in S.VALIDATION_LOADS]
+    merge_measurement(measurement_path(it.model, out_dir), it.model, it.gpu, "validation", recs)
+
+
+def analyse_b18a(path: Path | str) -> int:
+    """Run the B1.8 analysis (validate.apply_b18) on every B1.8a record still pending it, under the file lock, after
+    the child has exited: the entrypoint stores B1.8a runs unanalysed so the GPU container is not kept up (and billed,
+    scaledown_window 300 s) while the paired bootstrap runs. An analysis error is stored as `b18_error`, as the
+    entrypoint did. Returns the number of records analysed."""
+    from modal_profiling import validate as V
+
+    path = Path(path)
+    if not path.exists():
+        return 0
+    n = 0
+    with open(path.with_suffix(".lock"), "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        doc = json.loads(path.read_text())
+        for g in doc.get("gpus", {}).values():
+            for e in g.get("validation", []):
+                if (e.get("protocol") != S.B18A_PROTOCOL or e.get("excluded") or "paired" in e or "b18_error" in e):
+                    continue
+                try:
+                    V.apply_b18(e)
+                except Exception as ex:  # never lose a paid record: no paired result, counted by check_analysis_errors
+                    e["ok_point"], e["ok"], e["b18_error"] = e.get("ok_point", e.get("ok")), None, repr(ex)
+                n += 1
+        if n:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(doc, indent=1))
+            os.replace(tmp, path)
+    return n
+
+
+def b18a_queue(queue: list[P.Item], planned_k: dict, out_dir: Path | str, tried: set) -> list[P.Item]:
+    """The remaining B1.8a items plus every replacement the recorded containers call for that has not run (or been
+    tried in this session), in run order (plan.b18a_key)."""
+    path = measurement_path(S.PRIMARY_MODEL, out_dir)
+    doc = json.loads(path.read_text()) if path.exists() else {}
+    have = {(i.gpu, i.container_index) for i in queue} | tried
+    new = [i for i in P.b18a_replacements(doc, planned_k)
+           if (i.gpu, i.container_index) not in have and not item_done(i, out_dir)]
+    return sorted(queue + new, key=P.b18a_key)
 
 
 def save_log(out_dir: Path | str, plan_name: str, it: P.Item, text: str) -> Path:
@@ -308,13 +380,25 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
     guard = P.BudgetGuard(budget_usd, prior_total_usd=ledger_total(ledger) - session_prior, session_spent_usd=session_prior)
     guard.check_estimate(plan)
     log(f"plan '{plan.name}': estimated ${plan.cost_usd():.2f} of ${budget_usd:.2f}; prior total ${guard.prior_total_usd:.2f}")
+    queue, tried = list(plan.items), set()
+    if plan.planned_k:  # B1.8a: analyse what a crashed session left, then add the replacements it calls for
+        analyse_b18a(measurement_path(S.PRIMARY_MODEL, out_dir))
     try:
-        for it in plan.items:
+        while True:
+            if plan.planned_k:
+                queue = b18a_queue(queue, plan.planned_k, out_dir, tried)
+            if not queue:
+                break
+            it = queue.pop(0)
+            if it.b18a:
+                tried.add((it.gpu, it.container_index))
             if guard.remaining_usd() <= 0:
                 raise P.BudgetExceeded("budget exhausted")
             # hard cap: fixed-cost steps that do not fit in what is left are skipped (and recorded), not launched
-            if it.kind in ("o3", "cold", "validate") and it.cost_usd() > guard.remaining_usd():
-                msg = f"insufficient budget: estimate ${it.cost_usd():.2f} > ${guard.remaining_usd():.2f} left in the session"
+            need = b18a_min_budget_usd(it) if it.b18a else it.cost_usd()  # B1.8a: the wall limit must cover the timeout
+            if it.kind in ("o3", "cold", "validate") and need > guard.remaining_usd():
+                msg = (f"insufficient budget: {'needs' if it.b18a else 'estimate'} ${need:.2f} > "
+                       f"${guard.remaining_usd():.2f} left in the session")
                 log(f"SKIP {it.kind} {it.gpu}: {msg}")
                 record_skip(out_dir, it, msg)
                 continue
@@ -343,6 +427,13 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
             m = COST_RE.findall(out)
             reported = float(m[-1]) if m else it.cost_usd()  # unknown cost: book the estimate
             guard.charge_usd(reported)  # the entrypoint already priced GPU seconds, region multiplier and CPU drivers
+            if it.b18a and res.returncode != 0:  # an excluded container, replaced once (addendum item 4); not fatal
+                why = ("schedule_timeout", "not scheduled within the schedule limit") if SCHEDULE_MARKER in out else (
+                    "incomplete_trace", f"failed at runtime (rc={res.returncode}): {_tail(out)}")
+                if not item_done(it, out_dir):
+                    record_b18a_exclusion(it, *why, out_dir)
+                log(f"EXCLUDED validate {it.gpu} container {it.container_index}: {why[0]}")
+                continue
             if SCHEDULE_MARKER in out:
                 A.check_scheduled(it.gpu, False)
             if res.returncode != 0 and it.kind == "validate":  # not fatal: record why, keep measuring

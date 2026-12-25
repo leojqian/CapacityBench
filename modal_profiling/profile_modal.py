@@ -497,26 +497,28 @@ def o2_o3_driver(spec: dict) -> dict:
 
 # One driver per region: the CPU driver must run where the GPU container actually landed (a decorator's region is
 # static). validation_driver keeps the --pin-overhead-region / unpinned behaviour; the two below serve pinned runs.
-@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=1800, min_containers=0,
-              secrets=SECRETS, **OH_REGION_KW)
+# Their timeout covers a B1.8a phase pair (specs.B18A_DRIVER_TIMEOUT_S: two 660 s phases, O1 calls, schedule limit).
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=specs.B18A_DRIVER_TIMEOUT_S,
+              min_containers=0, secrets=SECRETS, **OH_REGION_KW)
 def validation_driver(spec: dict) -> dict:
     return _validation_body(spec)
 
 
-@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=1800, min_containers=0,
-              secrets=SECRETS, region="us-east")
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=specs.B18A_DRIVER_TIMEOUT_S,
+              min_containers=0, secrets=SECRETS, region="us-east")
 def validation_driver_east(spec: dict) -> dict:
     return _validation_body(spec)
 
 
-@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=1800, min_containers=0,
-              secrets=SECRETS, region="us-west")
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=specs.B18A_DRIVER_TIMEOUT_S,
+              min_containers=0, secrets=SECRETS, region="us-west")
 def validation_driver_west(spec: dict) -> dict:
     return _validation_body(spec)
 
 
 def _validation_body(spec: dict) -> dict:
-    """Tier 1: open-loop Poisson arrivals at 50% and 80% of capacity against the fixed GPU container."""
+    """Tier 1: open-loop Poisson arrivals at 50% and 80% of capacity against the fixed GPU container. B1.8a runs pass
+    `duration_s` (specs.B18A_PHASE_S) and one arrival seed per load (`seeds`); legacy runs: VALIDATION_S and `seed`."""
     import threading as th
     from concurrent.futures import ThreadPoolExecutor
 
@@ -543,8 +545,10 @@ def _validation_body(spec: dict) -> dict:
         oh.append((time.perf_counter() - t1) * 1000 - r["handler_ms"])
     o1_driver = statistics.median(oh)
     nonblock = max(0.0, o1_driver - spec["blocking_ms"])  # blocking part is already in the table
-    for load in specs.VALIDATION_LOADS:
-        arr = V.poisson_arrivals(load * cap, specs.VALIDATION_S, spec["seed"])
+    dur = spec.get("duration_s", specs.VALIDATION_S)
+    for li, load in enumerate(specs.VALIDATION_LOADS):
+        seed = spec["seeds"][li] if "seeds" in spec else spec["seed"]
+        arr = V.poisson_arrivals(load * cap, dur, seed)
         lat, lock, load_rs, reqs = [], th.Lock(), [], []
 
         def fire(t_sched):
@@ -566,7 +570,7 @@ def _validation_body(spec: dict) -> dict:
         sim_host = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
         sim_median = V.p95(V.simulate(arr, median_table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
         batches = {r["batch_id"]: [round(r["start"], 4), round(r["end"], 4), r["n"]] for r in load_rs}
-        out.append({"load": load, "rate_rps": load * cap, "n": len(arr), "seed": spec["seed"], "duration_s": specs.VALIDATION_S,
+        out.append({"load": load, "rate_rps": load * cap, "n": len(arr), "seed": seed, "duration_s": dur,
                     **V.compare(sim_host, measured),  # ok / rel_error: against this host's own table
                     "median_table": V.compare(sim_median, measured),  # host variance: the same load against the median table
                     "host_table_ms": {str(k): round(v, 3) for k, v in table.items()},
@@ -993,10 +997,12 @@ def o3(budget_usd: float, noop_calls: int = specs.NOOP_CALLS, out_dir: str = "da
 
 @app.local_entrypoint()
 def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = "data/v2/profiles_measured.json",
-             seed: int = -1):
+             seed: int = -1, container_index: int = -1):
     """Tier 1: one fixed container at 50% and 80% load. The load generator runs in a Modal CPU function; the
     driver builds `profiles` from the measured records first. seed -1: a fresh arrival seed per run (V.next_run, from
-    the run_index stored in this GPU's earlier entries); runs before run_index was stored all used seed 7."""
+    the run_index stored in this GPU's earlier entries); runs before run_index was stored all used seed 7.
+    container_index >= 0: a B1.8a container (the plan item's): 660 s phases, per-(GPU, load) seeds, records stamped
+    protocol B1.8a and stored unanalysed (the runner analyses them after this app has stopped)."""
     import json
 
     import validate as V
@@ -1007,8 +1013,14 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
     plan, runner = _plan()
     mpath = runner.measurement_path(MODEL_KEY, out_dir)
     prior = (json.load(open(mpath)).get("gpus", {}).get(GPU, {}).get("validation", [])) if os.path.exists(mpath) else []
-    run_index, derived = V.next_run(prior)
-    seed = derived if seed < 0 else seed
+    b18a = container_index >= 0
+    if b18a and seed >= 0:
+        raise ValueError("a B1.8a run uses its registered seeds; --seed is for legacy runs only")
+    if b18a:
+        run_index, seeds = V.next_run(prior, gpu=GPU, container_index=container_index)
+    else:
+        run_index, derived = V.next_run(prior)
+        seed = derived if seed < 0 else seed
     guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.environ.get("CB_LEDGER") or os.path.join(out_dir, "spend_ledger.json")))
     mult = specs.region_mult(OH_REGION)  # the Fixed, O1Noop and driver functions are all pinned together
     try:
@@ -1020,7 +1032,8 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
         if os.environ.get("CB_DECLARED_BLOCKING_MS"):  # pre-registered gap, declared before the run (run_plan --declared-blocking-ms)
             blk = float(os.environ["CB_DECLARED_BLOCKING_MS"])
         spec = {"table": raw["latency_ms"], "blocking_ms": blk, "o1_home_ms": blk + float(raw.get("overhead_nonblocking_ms", 0.0)),
-                "seed": seed}
+                **({"duration_s": specs.B18A_PHASE_S, "seeds": [seeds[ld][0] for ld in specs.VALIDATION_LOADS]} if b18a
+                   else {"seed": seed})}
         # Bring the GPU container up first (schedule limit; queue time is not billed) to learn where it landed, then run
         # the CPU driver in that same region. The container stays warm (scaledown 300 s) and the driver reuses it.
         fx = Fixed()
@@ -1041,8 +1054,9 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
                 guard.charge(GPU, time.time() - probe["t_enter"] + plan.BOOT_S, mult, enforce=False)
                 guard.charge_usd((time.time() - t_drv) * plan.driver_price_per_s() * drv_mult)
                 raise
-            guard.charge(GPU, plan.VALIDATE_BILLED_S, mult, enforce=False)  # driver time unknown: book the whole step's estimate
-            guard.charge_usd(plan.DRIVER_S["validate"] * plan.driver_price_per_s() * drv_mult)
+            # driver time unknown: book the whole step's estimate (a B1.8a step: its 660 s phases)
+            guard.charge(GPU, plan.b18a_billed_s() if b18a else plan.VALIDATE_BILLED_S, mult, enforce=False)
+            guard.charge_usd((plan.b18a_billed_s() if b18a else plan.DRIVER_S["validate"]) * plan.driver_price_per_s() * drv_mult)
             raise
         # Fixed from its own start (queue time excluded) + boot allowance, O1Noop boot + calls, the CPU driver at its region
         guard.charge(GPU, d["fixed_up_s"] + plan.BOOT_S + plan.BOOT_S + 20, mult, enforce=False)
@@ -1056,8 +1070,11 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
                  "host": d["host"], "region_mismatch": d["where"]["region_mismatch"], "regions": d["region"],
                  "pinned_region": OH_REGION or None, "run_index": run_index}
                 for r in d["results"]]
+        for rec in recs if b18a else []:  # addendum item 6: the protocol stamp; items 8(b) and 9: this run's seeds
+            rec.update({"protocol": specs.B18A_PROTOCOL, "container_index": container_index,
+                        "pit_seed_base": seeds[rec["load"]][1]})
 
-        for rec in recs:  # B1.8 (R13): the old point check stays as `ok_point`; `ok` is None (decided over k runs)
+        for rec in recs if container_index < 0 else []:  # B1.8 (R13) on legacy runs: `ok_point` kept, `ok` None
             try:
                 V.apply_b18(rec)
             except Exception as e:  # never lose a paid record: no paired result, so it never enters the family verdict

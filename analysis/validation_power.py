@@ -257,7 +257,8 @@ def borrow_within(within: dict, gpus) -> dict:
 def build(measured: str = "data/measured/bge-reranker-v2-m3.json",
           profiles: str = "data/v2/profiles_measured.json") -> dict:
     doc = json.loads((ROOT / measured).read_text())
-    entries = {g: [e for e in gd.get("validation", []) if e.get("pinned_region") == REGION and e.get("batches")]
+    entries = {g: [e for e in gd.get("validation", []) if e.get("pinned_region") == REGION and e.get("batches")
+                   and e.get("protocol") != S.B18A_PROTOCOL]  # the sizing inputs: the legacy runs, never B1.8a ones
                for g, gd in doc["gpus"].items()}
     entries = {g: v for g, v in entries.items() if v}
     within = borrow_within(measured_within(entries), S.DEFAULT_GPUS)

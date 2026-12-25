@@ -17,6 +17,12 @@ DRIVER_CPU, DRIVER_MEM_MIB = S.DRIVER_CPU, S.DRIVER_MEM_MIB
 DRIVER_S = {"o3": 3 * 60 + 150 + 60, "validate": VALIDATE_BILLED_S}  # wall seconds the CPU function stays up
 
 
+def b18a_billed_s() -> float:
+    """Billed seconds of one B1.8a container (and of its CPU driver): the validate item with each load phase
+    lengthened from VALIDATION_S to B18A_PHASE_S. Equals analysis.validation_power.container_seconds(10)."""
+    return VALIDATE_BILLED_S + len(S.VALIDATION_LOADS) * (S.B18A_PHASE_S - S.VALIDATION_S)
+
+
 def driver_price_per_s() -> float:
     return DRIVER_CPU * S.CPU_PRICE_PER_CORE_S + (DRIVER_MEM_MIB / 1024) * S.MEM_PRICE_PER_GIB_S
 TOKENISE_MS_PER_PAIR = 0.03
@@ -119,6 +125,12 @@ class Item:
     region: str = ""  # "" = default region; "us-east" = pinned control (everything pinned, 1.75x)
     pin: str = ""  # --pin-overhead-region: pins only the O1/O2/O3/validation classes and the CPU drivers
     driver_mult: float = 0.0  # 0 = the driver is priced like the GPU classes; else its (worst-case) regional multiplier
+    container_index: int | None = None  # B1.8a: the container this item runs (planned 0..k-1, replacements k + j)
+    protocol: str = ""  # "B1.8a" stamps the item's records; "" = a legacy validate item (120 s phases)
+
+    @property
+    def b18a(self) -> bool:
+        return self.kind == "validate" and self.protocol == S.B18A_PROTOCOL
 
     @property
     def region_mult(self) -> float:
@@ -137,8 +149,11 @@ class Item:
         if self.kind == "o3":
             return O3_BILLED_S
         if self.kind == "validate":
-            return VALIDATE_BILLED_S
+            return b18a_billed_s() if self.b18a else VALIDATE_BILLED_S
         raise ValueError(self.kind)
+
+    def driver_seconds(self) -> float:
+        return b18a_billed_s() if self.b18a else DRIVER_S.get(self.kind, 0.0)
 
     def cost_usd(self) -> float:
         if self.kind == "gap":
@@ -146,13 +161,14 @@ class Item:
         if self.kind in PROBE_CLASS_S:
             return probe_cost_usd(self.kind)
         return (self.seconds() * price_per_s(self.gpu, self.region_mult)
-                + DRIVER_S.get(self.kind, 0.0) * driver_price_per_s() * (self.driver_mult or self.region_mult))
+                + self.driver_seconds() * driver_price_per_s() * (self.driver_mult or self.region_mult))
 
 
 @dataclass
 class Plan:
     name: str
     items: list[Item] = field(default_factory=list)
+    planned_k: dict[str, int] = field(default_factory=dict)  # B1.8a: planned containers per GPU (replacements: k + j)
 
     def cost_usd(self) -> float:
         return sum(i.cost_usd() for i in self.items)
@@ -171,12 +187,12 @@ class Plan:
             if c > cap_usd:
                 raise BudgetExceeded(f"single item {it} estimates ${c:.2f} > session cap ${cap_usd:.2f}")
             if cur and cost + c > cap_usd:
-                sessions.append(Plan(f"{self.name}-s{len(sessions) + 1}", cur))
+                sessions.append(Plan(f"{self.name}-s{len(sessions) + 1}", cur, self.planned_k))
                 cur, cost = [], 0.0
             cur.append(it)
             cost += c
         if cur:
-            sessions.append(Plan(f"{self.name}-s{len(sessions) + 1}", cur))
+            sessions.append(Plan(f"{self.name}-s{len(sessions) + 1}", cur, self.planned_k))
         return sessions
 
     def per_gpu(self) -> dict[str, float]:
@@ -234,6 +250,49 @@ def validate_only_plan(gpu: str, region: str = "us") -> Plan:
     """One tier-1 validation on `gpu`: GPU classes in the broad region (1.15x); the CPU driver runs where the GPU landed
     (priced at the narrow 1.75x, its worst case)."""
     return Plan(f"validate-only-{gpu}", [Item("validate", gpu, S.PRIMARY_MODEL, pin=region, driver_mult=S.REGION_MULT_PINNED)])
+
+
+# B1.8a run order (addendum item 2, owner decision 3 of 2026-12-25): round j runs container j of every GPU still below
+# its planned k, in this order, A10 last. A replacement takes index planned k + j, so it runs at the end of its GPU's
+# plan; container_index therefore increases in run order on every GPU.
+B18A_GPU_ORDER = ("T4", "L4", "L40S", "A100-40GB", "A10")
+
+
+def b18a_item(gpu: str, container_index: int) -> Item:
+    return Item("validate", gpu, S.PRIMARY_MODEL, pin=S.B18A_REGION, container_index=container_index,
+                protocol=S.B18A_PROTOCOL)
+
+
+def b18a_key(it: Item) -> tuple[int, int]:
+    """Run-order key of a B1.8a item: (round = container_index, position of its GPU in the round)."""
+    return it.container_index, B18A_GPU_ORDER.index(it.gpu)
+
+
+def b18a_plan(power_json: str = "data/v2/validation_power.json") -> Plan:
+    """The registered B1.8a design: k containers per GPU from variant L10_potvinB of `power_json` (relative paths
+    from the repo root), one us-west item per container, in round-robin order (B18A_GPU_ORDER)."""
+    from pathlib import Path
+
+    from modal_profiling import validate as V
+
+    p = Path(power_json)
+    k = V.planned_containers(p if p.is_absolute() else Path(__file__).resolve().parent.parent / p)
+    return Plan("b18a", sorted((b18a_item(g, j) for g, n in k.items() for j in range(n)), key=b18a_key), dict(k))
+
+
+def b18a_replacements(doc: dict, planned_k: dict[str, int]) -> list[Item]:
+    """Every replacement the recorded B1.8a containers call for (B1.8a top-up step 3, addendum item 4): one per planned
+    container that ended excluded or with an analysis error, index planned k + j, j counting that GPU's such containers
+    in the order their records were stored. A replacement (index >= planned k) is never replaced; a container still
+    pending analysis is not decided yet. Listed per GPU in planned_k order (the runner sorts them by b18a_key)."""
+    from modal_profiling import validate as V
+
+    out = []
+    for gpu, pk in planned_k.items():
+        bad = [ci for ci, c in V.b18a_containers(doc, gpu).items()
+               if isinstance(ci, int) and ci < pk and c["status"] in ("excluded", "error")]
+        out += [b18a_item(gpu, pk + j) for j in range(len(bad))]
+    return out
 
 
 def probe_plan(kind: str) -> Plan:

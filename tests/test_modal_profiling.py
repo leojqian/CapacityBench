@@ -1376,3 +1376,198 @@ def test_run_plan_declared_blocking_sets_env(monkeypatch, capsys):
     assert os.environ["CB_DECLARED_BLOCKING_MS"] == "130.0"
     assert "CB_OVERHEAD_REGION=us-west" in capsys.readouterr().out
     monkeypatch.delenv("CB_DECLARED_BLOCKING_MS", raising=False)
+
+
+# ------------------------------------------------------------------ B1.8a plan, resume, replacement (prerequisites Task 3)
+SMALL_K = {"T4": 5, "L4": 2, "A10": 2, "L40S": 1, "A100-40GB": 1}
+B18A_ROUND = ("T4", "L4", "L40S", "A100-40GB", "A10")  # owner decision (3): A10 last in each round
+
+
+def _power_json(tmp_path, k):
+    p = tmp_path / "power.json"
+    p.write_text(json.dumps({"variants": {V.POWER_VARIANT: {"summary": {"m10": {"k": k}}}}}))
+    return p
+
+
+def _b18a_rec(gpu, ci, region="us-west"):
+    """Both load phases of one B1.8a container, as the entrypoint writes them, already analysed (paired r = 0)."""
+    return [{"protocol": "B1.8a", "load": ld, "ok": None, "container_index": ci, "run_index": ci,
+             "duration_s": S.B18A_PHASE_S, "pinned_region": "us-west",
+             "where": {"fixed": {"container_ids": [f"{gpu}-{ci}"], "regions": [region]}},
+             "paired": {"log_ratio": 0.0, "se": 0.02, "excluded": False}} for ld in S.VALIDATION_LOADS]
+
+
+def _b18a_fake(tmp_path, ran, schedule=(), regions=None):
+    """A fake `modal run`: each B1.8a validate child records both load phases of its container, or prints the
+    schedule-timeout marker for (gpu, container_index) in `schedule`."""
+    def run(argv, env=None, **kw):
+        if argv[:2] == ["modal", "run"]:
+            gpu, ci = env["CB_GPU"], int(argv[argv.index("--container-index") + 1])
+            assert env["CB_OVERHEAD_REGION"] == "us-west"
+            ran.append((gpu, ci))
+            if (gpu, ci) in schedule:
+                return _Done("CB_COST_USD=0.0000\n", 1, runner.SCHEDULE_MARKER)
+            runner.merge_measurement(runner.measurement_path(S.PRIMARY_MODEL, tmp_path), S.PRIMARY_MODEL, gpu,
+                                     "validation", _b18a_rec(gpu, ci, (regions or {}).get((gpu, ci), "us-west")))
+            return _Done("CB_COST_USD=0.10\n")
+        return _Done("[]") if argv[0] == "modal" else _Done("td")
+    return run
+
+
+def test_b18a_plan_k_from_json(tmp_path):
+    from analysis import validation_power as vp
+
+    k = V.planned_containers()
+    assert k == {"T4": 13, "L4": 6, "A10": 5, "L40S": 4, "A100-40GB": 4}
+    plan = P.b18a_plan()
+    assert plan.planned_k == k and {g: sum(i.gpu == g for i in plan.items) for g in k} == k
+    for g in k:
+        assert sorted(i.container_index for i in plan.items if i.gpu == g) == list(range(k[g]))
+    assert all((i.kind, i.model, i.pin, i.region, i.protocol) == ("validate", S.PRIMARY_MODEL, "us-west", "", "B1.8a")
+               for i in plan.items)
+    pj = json.loads((ROOT / "data" / "v2" / "validation_power.json").read_text())["variants"]["L10_potvinB"]
+    assert plan.cost_usd() == pytest.approx(pj["summary"]["m10"]["total_usd"])  # the plan costs what the power model says
+    assert plan.cost_usd() == pytest.approx(sum(n * vp.container_seconds(10) * vp.usd_per_container_s(g) for g, n in k.items()))
+    small = P.b18a_plan(str(_power_json(tmp_path, SMALL_K)))
+    assert small.planned_k == SMALL_K and len(small.items) == sum(SMALL_K.values())
+
+
+def test_b18a_plan_order_a10_last():
+    plan, k = P.b18a_plan(), V.planned_containers()
+    order = [(i.container_index, i.gpu) for i in plan.items]
+    assert order == [(j, g) for j in range(max(k.values())) for g in B18A_ROUND if j < k[g]]
+    for j in range(max(k.values())):
+        rnd = [g for ci, g in order if ci == j]
+        assert "A10" not in rnd or rnd[-1] == "A10"
+    # controller ruling 2: container_index increases in run order on every GPU, so Task 2's NONEQUIV prefixes (taken in
+    # container_index order) are the containers in the order they ran
+    for g in k:
+        idx = [i.container_index for i in plan.items if i.gpu == g]
+        assert idx == sorted(idx) == list(range(k[g]))
+    assert sorted(plan.items, key=P.b18a_key) == plan.items
+    assert runner.item_command(plan.items[1], 2.0)["argv"][-2:] == ["--container-index", "0"]
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_resume_counts_containers(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan(str(_power_json(tmp_path, SMALL_K)))
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    for ci in range(3):  # T4 containers 0-2 finished before the crash
+        runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", _b18a_rec("T4", ci))
+    legacy = [{k: v for k, v in e.items() if k != "protocol"} for e in _b18a_rec("T4", 3)]  # unstamped: not a B1.8a run
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", legacy)
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "L4", "validation", _b18a_rec("L4", 0)[:1])  # one load phase only
+    t4 = [i for i in plan.items if i.gpu == "T4"]
+    assert [runner.item_done(i, tmp_path) for i in t4] == [True, True, True, False, False]
+    assert not runner.item_done(next(i for i in plan.items if i.gpu == "L4"), tmp_path)  # both loads are needed
+    ran = []
+    _run_plan(plan, 15.0, _b18a_fake(tmp_path, ran), tmp_path, resume=True)
+    assert [ci for g, ci in ran if g == "T4"] == [3, 4]  # resume starts at T4 container 3
+    assert len(ran) == len(set(ran)) == len(plan.items) - 3  # nothing ran twice, nothing was skipped
+    assert all(runner.item_done(i, tmp_path) for i in plan.items)
+    again = []
+    _run_plan(plan, 15.0, _b18a_fake(tmp_path, again), tmp_path, resume=True)
+    assert again == []
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_replace_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan(str(_power_json(tmp_path, SMALL_K)))
+    ran = []
+    # T4 container 0 lands outside us-west; A100 container 0 and A10 container 0 never schedule, nor does A10's
+    # replacement (index planned k + 0 = 2). A schedule timeout on an A100 no longer aborts a B1.8a plan.
+    fake = _b18a_fake(tmp_path, ran, schedule={("A100-40GB", 0), ("A10", 0), ("A10", 2)},
+                      regions={("T4", 0): "ap-southeast"})
+    _run_plan(plan, 15.0, fake, tmp_path)
+    assert ran == [("T4", 0), ("L4", 0), ("L40S", 0), ("A100-40GB", 0), ("A10", 0),
+                   ("T4", 1), ("L4", 1), ("A100-40GB", 1), ("A10", 1),  # replacements run after the recording round
+                   ("T4", 2), ("A10", 2),  # at the end of their GPU's plan, A10 still last
+                   ("T4", 3), ("T4", 4), ("T4", 5)]  # T4's replacement: index 5, after its planned containers
+    doc = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())
+    a10 = doc["gpus"]["A10"]["validation"]
+    assert [(e["container_index"], e["load"], e["reason"]) for e in a10 if e.get("excluded")] == \
+        [(ci, ld, "schedule_timeout") for ci in (0, 2) for ld in S.VALIDATION_LOADS]
+    # exactly one replacement per excluded planned container; the excluded replacement (A10 2) gets none
+    assert [(i.gpu, i.container_index) for i in P.b18a_replacements(doc, SMALL_K)] == \
+        [("T4", 5), ("A10", 2), ("A100-40GB", 1)]
+    cv = V.condition_verdicts(doc, SMALL_K)
+    assert all(cv[f"T4 load={ld}"]["k"] == 5 and cv[f"T4 load={ld}"]["excluded_reasons"] == ["region"]
+               for ld in S.VALIDATION_LOADS)
+    for ld in S.VALIDATION_LOADS:  # A10: one usable container once its replacement is spent: not testable
+        c = cv[f"A10 load={ld}"]
+        assert c["k"] == 1 and c["state"] == "NOT_TESTABLE" and c["verdict"] == "not_testable"
+        assert c["excluded_reasons"] == ["schedule_timeout", "schedule_timeout"]
+    assert V.gpu_verdicts(doc, cv)["A10"] is None
+    # two exclusions on one GPU: indices planned k + 0, + 1, in the order the exclusions were recorded
+    two = {"gpus": {"T4": {"validation": _b18a_rec("T4", 3, "eu-west") + _b18a_rec("T4", 1, "eu-west")}}}
+    assert [i.container_index for i in P.b18a_replacements(two, SMALL_K)] == [5, 6]
+
+
+def test_billed_seconds_match_power_model():
+    from analysis import validation_power as vp
+
+    assert S.B18A_PHASE_S == 660 == vp.WARMUP_S + 600 and S.VALIDATION_S == 120  # 120 s stays, for legacy records
+    assert P.b18a_billed_s() == P.VALIDATE_BILLED_S + 2 * (S.B18A_PHASE_S - S.VALIDATION_S) == vp.container_seconds(10)
+    it = P.b18a_plan().items[0]
+    assert it.seconds() == it.driver_seconds() == P.b18a_billed_s()
+    assert it.cost_usd() == pytest.approx(P.b18a_billed_s() * vp.usd_per_container_s(it.gpu))
+    legacy = P.Item("validate", "T4", S.PRIMARY_MODEL, pin="us-west")
+    assert legacy.seconds() == legacy.driver_seconds() == P.VALIDATE_BILLED_S
+
+
+def test_b18a_timeouts_cover_body():
+    # the driver body: the Fixed warm call (calibration and boot again if it had scaled down), O1Noop's first call
+    # (queue and boot, under the schedule limit), 200 O1 calls, then two phases and their drains
+    body = (S.CAL_BILLED_S + P.BOOT_S + S.SCHEDULE_TIMEOUT_S + S.B18A_O1_S
+            + len(S.VALIDATION_LOADS) * (S.B18A_PHASE_S + S.B18A_DRAIN_S))
+    assert S.B18A_BOOT_S == P.BOOT_S and S.B18A_DRIVER_TIMEOUT_S >= body >= 2 * S.B18A_PHASE_S + S.CAL_BILLED_S + P.BOOT_S
+    drivers = {n: d for n, d in _modal_decorator_calls(SRC) if n.startswith("validation_driver")}
+    assert sorted(drivers) == ["validation_driver", "validation_driver_east", "validation_driver_west"]
+    for d in drivers.values():
+        assert ast.unparse(next(k.value for k in d.keywords if k.arg == "timeout")) == "specs.B18A_DRIVER_TIMEOUT_S"
+    # below the runner's wall limit: the child is the probe (schedule limit) + the driver's start + its timeout
+    child = S.SCHEDULE_TIMEOUT_S + S.B18A_DRIVER_START_S + S.B18A_DRIVER_TIMEOUT_S
+    for it in P.b18a_plan().items:
+        assert child < runner.item_wall_limit_s(it, runner.item_budget(it, S.SESSION_CAP_USD))
+        lo = runner.b18a_min_budget_usd(it)
+        assert it.cost_usd() < lo and child <= runner.item_wall_limit_s(it, lo) + 1e-6
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_item_is_skipped_when_the_budget_cannot_cover_its_timeout(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    it = P.b18a_plan(str(_power_json(tmp_path, {"T4": 1}))).items[0]
+    ran = []
+    _run_plan(P.Plan("b18a", [it], planned_k={"T4": 1}), (it.cost_usd() + runner.b18a_min_budget_usd(it)) / 2,
+              _b18a_fake(tmp_path, ran), tmp_path)
+    assert ran == [] and "insufficient budget" in json.loads((tmp_path / "skipped_steps.json").read_text())[0]["reason"]
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_analysis_runs_after_the_child_not_inside_the_app(tmp_path, monkeypatch):
+    """The entrypoint stores a B1.8a run unanalysed (so the Fixed container is not kept idle and billed while the
+    paired test runs locally); the runner analyses it after the child has exited, before the verdicts."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    calls = []
+    monkeypatch.setattr(V, "apply_b18", lambda e: calls.append(e["container_index"]) or
+                        e.update(paired={"log_ratio": 0.0, "se": 0.02, "excluded": False}) or e)
+
+    def run(argv, env=None, **kw):
+        if argv[:2] == ["modal", "run"]:
+            recs = [{k: v for k, v in e.items() if k != "paired"} for e in _b18a_rec("T4", 0)]
+            runner.merge_measurement(runner.measurement_path(S.PRIMARY_MODEL, tmp_path), S.PRIMARY_MODEL, "T4",
+                                     "validation", recs)
+            return _Done("CB_COST_USD=0.10\n")
+        return _Done("[]") if argv[0] == "modal" else _Done("td")
+
+    it = P.b18a_plan(str(_power_json(tmp_path, {"T4": 1}))).items[0]
+    _run_plan(P.Plan("b18a", [it], planned_k={"T4": 1}), 15.0, run, tmp_path)
+    doc = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())
+    assert calls == [0, 0] and all(e["paired"]["log_ratio"] == 0.0 for e in doc["gpus"]["T4"]["validation"])
+    pending = [{k: v for k, v in e.items() if k != "paired"} for e in _b18a_rec("T4", 0)]
+    assert V.b18a_containers({"gpus": {"T4": {"validation": pending}}}, "T4")[0]["status"] == "pending"
+    assert P.b18a_replacements({"gpus": {"T4": {"validation": pending}}}, {"T4": 1}) == []  # not replaced while pending
+    val = SRC[SRC.index("def validate("):SRC.index("def gap(")]
+    assert "if container_index < 0" in val  # apply_b18 in the entrypoint: legacy runs only

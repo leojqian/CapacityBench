@@ -161,6 +161,16 @@ B18A_PROTOCOL, B18A_ALPHA, B18A_REGION = "B1.8a", 0.0294, "us-west"
 # The only causes for excluding a run, each decided before its log ratio r is computed.
 B18A_REASONS = ("did_not_start", "wrong_gpu", "loadgen_error", "incomplete_trace", "fifo", "region", "schedule_timeout")
 B18A_ANALYSIS_ERROR_STOP = 2  # containers with an analysis error in one session (replacements included): the plan stops
+# B1.8a load phase: 60 s warm-up + 600 s scored (L = 10). VALIDATION_S = 120 stays: legacy records and legacy runs.
+B18A_PHASE_S = 660
+# Modal timeout= of the validation drivers (the CPU functions that run a B1.8a phase pair). Modal (docs, Timeouts, read
+# 2026-12-25 via Context7): timeout bounds one input's execution time per attempt (it restarts on a retry), excludes
+# scheduling, and bounds @modal.enter startup too unless startup_timeout is set. A driver waiting on a GPU class is
+# executing, so its body is: Fixed's warm call (calibration and boot again if it had scaled down), O1Noop's first call
+# (queue and boot: the schedule limit), 200 O1 calls, then two phases each with a drain of in-flight requests.
+B18A_BOOT_S, B18A_O1_S, B18A_DRAIN_S = 60, 60, 20  # boot = plan.BOOT_S; drain = the power model's 20 s slack per load
+B18A_DRIVER_TIMEOUT_S = 2200  # >= 90 + 60 + 600 + 60 + 2 x (660 + 20) = 2170
+B18A_DRIVER_START_S = 120  # the CPU driver's own queue and boot before its timeout starts (not covered by it)
 A100_SCHEDULE_TIMEOUT_S = 15 * 60  # queue time before the container reports "started"
 SCHEDULE_TIMEOUT_S = 600  # first call to any GPU container (O1Noop warm-up, O2/O3 server, Fixed, Cold): queue + boot limit
 SCHEDULE_MSG = "CB_SCHEDULE_TIMEOUT"  # in the exception text and printed as CB_SCHEDULE_TIMEOUT=1 for the runner
