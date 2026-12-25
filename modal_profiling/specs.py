@@ -3,6 +3,7 @@
 No third-party imports: this file is also mounted into the Modal container
 (`add_local_python_source("specs")`), so keep it dependency-free.
 """
+import json
 import os
 
 # Modal list prices, USD per second (research_notes/CapacityBench profile measurement design, read 2026-12-23).
@@ -160,6 +161,22 @@ B18A_READY = False
 B18A_PROTOCOL, B18A_ALPHA, B18A_REGION = "B1.8a", 0.0294, "us-west"
 # The only causes for excluding a run, each decided before its log ratio r is computed.
 B18A_REASONS = ("did_not_start", "wrong_gpu", "loadgen_error", "incomplete_trace", "fifo", "region", "schedule_timeout")
+B18A_FIFO_SIZING = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "data", "v2",
+                                "fifo_rule_sizing.json")
+
+
+def _fifo_rule() -> tuple:
+    """(tau ms, p_max) of the B1.8a FIFO rule, sized offline by analysis/fifo_rule_sizing.py. (None, None) inside the
+    Modal image, where only specs.py and validate.py are mounted; the rule is applied locally, after the run."""
+    try:
+        with open(B18A_FIFO_SIZING) as f:
+            chosen = json.load(f)["chosen"]
+    except FileNotFoundError:
+        return None, None
+    return float(chosen["tau_ms"]), float(chosen["p_max"])
+
+
+B18A_FIFO_TAU_MS, B18A_FIFO_PMAX = _fifo_rule()
 B18A_ANALYSIS_ERROR_STOP = 2  # containers with an analysis error in one session (replacements included): the plan stops
 # B1.8a load phase: 60 s warm-up + 600 s scored (L = 10). VALIDATION_S = 120 stays: legacy records and legacy runs.
 B18A_PHASE_S = 660

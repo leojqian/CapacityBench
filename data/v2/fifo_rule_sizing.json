@@ -1,0 +1,1527 @@
+{
+ "inputs": {
+  "measured": "data/measured/bge-reranker-v2-m3.json",
+  "runs": [
+   {
+    "run": 1,
+    "gpu": "T4",
+    "index": 2,
+    "load": 0.5,
+    "duration_s": 120.0,
+    "n_batches": 237
+   },
+   {
+    "run": 2,
+    "gpu": "T4",
+    "index": 3,
+    "load": 0.8,
+    "duration_s": 120.0,
+    "n_batches": 187
+   },
+   {
+    "run": 3,
+    "gpu": "L4",
+    "index": 0,
+    "load": 0.5,
+    "duration_s": 120.0,
+    "n_batches": 327
+   },
+   {
+    "run": 4,
+    "gpu": "L4",
+    "index": 1,
+    "load": 0.8,
+    "duration_s": 120.0,
+    "n_batches": 248
+   }
+  ],
+  "delta_max_ppm": 100.0,
+  "tau_grid_ms": [
+   1.0,
+   1.5,
+   2.0,
+   3.0
+  ],
+  "tau_start_ms": 2.0,
+  "p_max_factor": 3.0,
+  "p_max_step": 0.001,
+  "upper_conf": 0.95,
+  "windows_s": [
+   30.0,
+   60.0,
+   120.0
+  ],
+  "lengths_s": [
+   60.0,
+   120.0,
+   600.0
+  ],
+  "deltas_ppm": [
+   0.0,
+   10.0,
+   20.0,
+   30.0
+  ],
+  "block_s": 10.0,
+  "n_boot": 100,
+  "power_shares": [
+   0.01,
+   0.02,
+   0.03,
+   0.05
+  ],
+  "power_share": 0.01,
+  "power_target": 0.9,
+  "power_delta_ppm": 20.0,
+  "n_power": 100,
+  "seed_source": "derive_seed(\"fifo_rule_sizing\", \"stability\", i)",
+  "seed_key": "default_rng(SeedSequence(derive_seed(...,i), spawn_key)): (d) (run, length); (e) real (run, 10 + kind, share), 600 s injection (run, 20 + kind, share) on the (d) draw"
+ },
+ "a_reconcile": {
+  "runs": [
+   {
+    "run": 1,
+    "gpu": "T4",
+    "load": 0.5,
+    "n_batches": 237,
+    "half_slack_unfitted_ms": [
+     -0.48663847919669934,
+     3.5447767463047057
+    ],
+    "whole_slack_unfitted_ms": -0.4866384792023837,
+    "halves_disjoint_unfitted": false,
+    "delta_ppm": 25.946297197978794,
+    "delta_range_ppm": [
+     15.423243058219267,
+     36.46935133773832
+    ],
+    "delta_range_overlaps_5_30_ppm": true,
+    "objective_ms": 0.0,
+    "half_slack_fitted_ms": [
+     0.3320398470386863,
+     3.384112404892221
+    ],
+    "whole_slack_fitted_ms": 0.3320398470316803,
+    "reconciled": true,
+    "binding_unfitted": [
+     {
+      "index": 113,
+      "t_s": 55.990200000000016,
+      "size": 2,
+      "side": "lower"
+     },
+     {
+      "index": 51,
+      "t_s": 24.437399999999997,
+      "size": 2,
+      "side": "upper"
+     }
+    ],
+    "binding_fitted": [
+     {
+      "index": 113,
+      "t_s": 55.990200000000016,
+      "size": 2,
+      "side": "lower"
+     },
+     {
+      "index": 51,
+      "t_s": 24.437399999999997,
+      "size": 2,
+      "side": "upper"
+     }
+    ],
+    "violating_fitted": []
+   },
+   {
+    "run": 2,
+    "gpu": "T4",
+    "load": 0.8,
+    "n_batches": 187,
+    "half_slack_unfitted_ms": [
+     -0.6439389723236673,
+     1.722473016969161
+    ],
+    "whole_slack_unfitted_ms": -0.6439389723027489,
+    "halves_disjoint_unfitted": false,
+    "delta_ppm": 20.78798633995435,
+    "delta_range_ppm": [
+     20.78798633995435,
+     20.78798633995435
+    ],
+    "delta_range_overlaps_5_30_ppm": true,
+    "objective_ms": 0.21339067204509377,
+    "half_slack_fitted_ms": [
+     -0.2133906720264349,
+     1.2664407242555171
+    ],
+    "whole_slack_fitted_ms": -0.21339067204233686,
+    "reconciled": false,
+    "binding_unfitted": [
+     {
+      "index": 40,
+      "t_s": 23.314200000000028,
+      "size": 4,
+      "side": "lower"
+     },
+     {
+      "index": 5,
+      "t_s": 2.602800000000002,
+      "size": 3,
+      "side": "upper"
+     }
+    ],
+    "binding_fitted": [
+     {
+      "index": 40,
+      "t_s": 23.314200000000028,
+      "size": 4,
+      "side": "lower"
+     },
+     {
+      "index": 5,
+      "t_s": 2.602800000000002,
+      "size": 3,
+      "side": "upper"
+     }
+    ],
+    "violating_fitted": [
+     {
+      "index": 5,
+      "t_s": 2.602800000000002,
+      "size": 3,
+      "side": "upper",
+      "v_ms": 0.00012759018511587783
+     },
+     {
+      "index": 40,
+      "t_s": 23.314200000000028,
+      "size": 4,
+      "side": "lower",
+      "v_ms": 0.21326308185722098
+     }
+    ]
+   },
+   {
+    "run": 3,
+    "gpu": "L4",
+    "load": 0.5,
+    "n_batches": 327,
+    "half_slack_unfitted_ms": [
+     0.6425929856923176,
+     0.10638326164917089
+    ],
+    "whole_slack_unfitted_ms": -1.7440443464948885,
+    "halves_disjoint_unfitted": true,
+    "delta_ppm": 32.70877575243352,
+    "delta_range_ppm": [
+     20.75191071936966,
+     44.665640785497374
+    ],
+    "delta_range_overlaps_5_30_ppm": true,
+    "objective_ms": 0.0,
+    "half_slack_fitted_ms": [
+     0.4484794851159677,
+     1.3593092712399084
+    ],
+    "whole_slack_fitted_ms": 0.4484794851119318,
+    "reconciled": true,
+    "binding_unfitted": [
+     {
+      "index": 308,
+      "t_s": 113.3753,
+      "size": 2,
+      "side": "lower"
+     },
+     {
+      "index": 77,
+      "t_s": 29.321399999999997,
+      "size": 2,
+      "side": "upper"
+     }
+    ],
+    "binding_fitted": [
+     {
+      "index": 63,
+      "t_s": 23.386800000000008,
+      "size": 1,
+      "side": "lower"
+     },
+     {
+      "index": 77,
+      "t_s": 29.321399999999997,
+      "size": 2,
+      "side": "upper"
+     }
+    ],
+    "violating_fitted": []
+   },
+   {
+    "run": 4,
+    "gpu": "L4",
+    "load": 0.8,
+    "n_batches": 248,
+    "half_slack_unfitted_ms": [
+     0.7867263709485997,
+     0.7284684592450503
+    ],
+    "whole_slack_unfitted_ms": -0.640555849656721,
+    "halves_disjoint_unfitted": true,
+    "delta_ppm": 32.13633470937704,
+    "delta_range_ppm": [
+     8.487383364480106,
+     55.78528605427397
+    ],
+    "delta_range_overlaps_5_30_ppm": true,
+    "objective_ms": 0.0,
+    "half_slack_fitted_ms": [
+     0.8701322398846969,
+     1.4305951640417334
+    ],
+    "whole_slack_fitted_ms": 0.870132239879851,
+    "reconciled": true,
+    "binding_unfitted": [
+     {
+      "index": 216,
+      "t_s": 99.7853,
+      "size": 6,
+      "side": "lower"
+     },
+     {
+      "index": 49,
+      "t_s": 19.91730000000001,
+      "size": 2,
+      "side": "upper"
+     }
+    ],
+    "binding_fitted": [
+     {
+      "index": 79,
+      "t_s": 33.2971,
+      "size": 4,
+      "side": "lower"
+     },
+     {
+      "index": 122,
+      "t_s": 53.47829999999999,
+      "size": 3,
+      "side": "upper"
+     }
+    ],
+    "violating_fitted": []
+   }
+  ],
+  "note": "Halves split at t = 60 s on the container clock from the first batch start. 'reconciled': the whole run has a feasible line (zero total violation) at the fitted delta. Binding batches attain the run's max lower bound and min upper bound, before and after the fit."
+ },
+ "b_windows": {
+  "by_window_s": {
+   "30.0": {
+    "n_windows": 16,
+    "n_batches": 999,
+    "mean_slack_unfitted_ms": 4.812200637783462,
+    "mean_slack_fitted_ms": 4.873312997575699,
+    "by_tau": {
+     "1.0": {
+      "n_violating": 0,
+      "share": 0.0,
+      "max_cp_lower_99": 0.0
+     },
+     "1.5": {
+      "n_violating": 0,
+      "share": 0.0,
+      "max_cp_lower_99": 0.0
+     },
+     "2.0": {
+      "n_violating": 0,
+      "share": 0.0,
+      "max_cp_lower_99": 0.0
+     },
+     "3.0": {
+      "n_violating": 0,
+      "share": 0.0,
+      "max_cp_lower_99": 0.0
+     }
+    }
+   },
+   "60.0": {
+    "n_windows": 8,
+    "n_batches": 999,
+    "mean_slack_unfitted_ms": 0.8001054236610798,
+    "mean_slack_fitted_ms": 1.4464720274626472,
+    "by_tau": {
+     "1.0": {
+      "n_violating": 0,
+      "share": 0.0,
+      "max_cp_lower_99": 0.0
+     },
+     "1.5": {
+      "n_violating": 0,
+      "share": 0.0,
+      "max_cp_lower_99": 0.0
+     },
+     "2.0": {
+      "n_violating": 0,
+      "share": 0.0,
+      "max_cp_lower_99": 0.0
+     },
+     "3.0": {
+      "n_violating": 0,
+      "share": 0.0,
+      "max_cp_lower_99": 0.0
+     }
+    }
+   },
+   "120.0": {
+    "n_windows": 4,
+    "n_batches": 999,
+    "mean_slack_unfitted_ms": -0.8787944119176245,
+    "mean_slack_fitted_ms": 0.35931522499528157,
+    "by_tau": {
+     "1.0": {
+      "n_violating": 0,
+      "share": 0.0,
+      "max_cp_lower_99": 0.0
+     },
+     "1.5": {
+      "n_violating": 0,
+      "share": 0.0,
+      "max_cp_lower_99": 0.0
+     },
+     "2.0": {
+      "n_violating": 0,
+      "share": 0.0,
+      "max_cp_lower_99": 0.0
+     },
+     "3.0": {
+      "n_violating": 0,
+      "share": 0.0,
+      "max_cp_lower_99": 0.0
+     }
+    }
+   }
+  },
+  "trend": {
+   "1.0": {
+    "shares": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "no_trend": true
+   },
+   "1.5": {
+    "shares": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "no_trend": true
+   },
+   "2.0": {
+    "shares": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "no_trend": true
+   },
+   "3.0": {
+    "shares": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "no_trend": true
+   }
+  },
+  "note": "Each run cut into 4, 2 or 1 equal windows over its batches' span (about 30, 60 and 120 s), each refitted. no_trend: the pooled violation shares across window lengths differ by at most the (c) one-sided 95% upper bound. The unfitted min/max slack (the old statistic) is shown for contrast."
+ },
+ "c_thresholds": {
+  "n_batches": 999,
+  "max_violation_ms": 0.21326308185722098,
+  "by_tau": {
+   "1.0": {
+    "n_violating": 0,
+    "share": 0.0,
+    "upper_95": 0.0029942393016639257,
+    "p_max_min": 0.008982717904991777,
+    "p_max": 0.009
+   },
+   "1.5": {
+    "n_violating": 0,
+    "share": 0.0,
+    "upper_95": 0.0029942393016639257,
+    "p_max_min": 0.008982717904991777,
+    "p_max": 0.009
+   },
+   "2.0": {
+    "n_violating": 0,
+    "share": 0.0,
+    "upper_95": 0.0029942393016639257,
+    "p_max_min": 0.008982717904991777,
+    "p_max": 0.009
+   },
+   "3.0": {
+    "n_violating": 0,
+    "share": 0.0,
+    "upper_95": 0.0029942393016639257,
+    "p_max_min": 0.008982717904991777,
+    "p_max": 0.009
+   }
+  },
+  "note": "Pooled over the four whole-run fits. upper_95: one-sided 95% Clopper-Pearson upper bound. p_max: 3 x upper_95, rounded up to 0.001."
+ },
+ "d_bootstrap": {
+  "by_tau": {
+   "1.0": {
+    "p_max": 0.009,
+    "false_exclusion": {
+     "60.0": {
+      "0.0": 0.0,
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "30.0": 0.0
+     },
+     "120.0": {
+      "0.0": 0.0,
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "30.0": 0.0
+     },
+     "600.0": {
+      "0.0": 0.0,
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "30.0": 0.0
+     }
+    },
+    "flat_or_falling": true,
+    "pass": true
+   },
+   "1.5": {
+    "p_max": 0.009,
+    "false_exclusion": {
+     "60.0": {
+      "0.0": 0.0,
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "30.0": 0.0
+     },
+     "120.0": {
+      "0.0": 0.0,
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "30.0": 0.0
+     },
+     "600.0": {
+      "0.0": 0.0,
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "30.0": 0.0
+     }
+    },
+    "flat_or_falling": true,
+    "pass": true
+   },
+   "2.0": {
+    "p_max": 0.009,
+    "false_exclusion": {
+     "60.0": {
+      "0.0": 0.0,
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "30.0": 0.0
+     },
+     "120.0": {
+      "0.0": 0.0,
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "30.0": 0.0
+     },
+     "600.0": {
+      "0.0": 0.0,
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "30.0": 0.0
+     }
+    },
+    "flat_or_falling": true,
+    "pass": true
+   },
+   "3.0": {
+    "p_max": 0.009,
+    "false_exclusion": {
+     "60.0": {
+      "0.0": 0.0,
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "30.0": 0.0
+     },
+     "120.0": {
+      "0.0": 0.0,
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "30.0": 0.0
+     },
+     "600.0": {
+      "0.0": 0.0,
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "30.0": 0.0
+     }
+    },
+    "flat_or_falling": true,
+    "pass": true
+   }
+  },
+  "old_rule_exclusion": {
+   "60.0": {
+    "0.0": 0.0,
+    "10.0": 0.0,
+    "20.0": 0.0,
+    "30.0": 0.0
+   },
+   "120.0": {
+    "0.0": 0.0,
+    "10.0": 0.0,
+    "20.0": 0.025,
+    "30.0": 0.1625
+   },
+   "600.0": {
+    "0.0": 0.0,
+    "10.0": 0.985,
+    "20.0": 1.0,
+    "30.0": 1.0
+   }
+  },
+  "mean_batches": {
+   "1": {
+    "60.0": 122.74,
+    "120.0": 246.6,
+    "600.0": 1207.19
+   },
+   "2": {
+    "60.0": 101.93,
+    "120.0": 199.54,
+    "600.0": 975.72
+   },
+   "3": {
+    "60.0": 167.23,
+    "120.0": 332.38,
+    "600.0": 1638.3
+   },
+   "4": {
+    "60.0": 129.98,
+    "120.0": 260.68,
+    "600.0": 1287.38
+   }
+  },
+  "note": "100 bootstrap runs per (source run, length, delta), pooled over the four source runs; the same block draw at every delta (common random numbers). Blocks: >= 10 s of contiguous batches with their arrivals, on the client clock after removing the source run's fitted line. pass: the rate is <= 0.01 everywhere and does not rise with length beyond 2 Monte Carlo SE. old_rule_exclusion: the unfitted min/max slack below -2 ms, for contrast."
+ },
+ "e_power": {
+  "real_120s": {
+   "by_tau": {
+    "1.0": {
+     "p_max": 0.009,
+     "power": {
+      "run1": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.38,
+        "0.03": 0.99,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.92,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run2": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.19,
+        "0.03": 0.94,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.49,
+        "0.03": 0.99,
+        "0.05": 1.0
+       }
+      },
+      "run3": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.36,
+        "0.03": 0.98,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.55,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run4": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.08,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.23,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      }
+     },
+     "min_power_at_1pct": 0.0,
+     "meets_target": false,
+     "least_share_at_target": {
+      "run1": {
+       "swap": 0.03,
+       "move": 0.02
+      },
+      "run2": {
+       "swap": 0.03,
+       "move": 0.03
+      },
+      "run3": {
+       "swap": 0.03,
+       "move": 0.03
+      },
+      "run4": {
+       "swap": 0.03,
+       "move": 0.03
+      }
+     },
+     "min_power_at_1pct_by_p_max": {
+      "0.001": 0.24,
+      "0.002": 0.06,
+      "0.003": 0.05,
+      "0.004": 0.03,
+      "0.005": 0.0,
+      "0.006": 0.0,
+      "0.007": 0.0,
+      "0.008": 0.0,
+      "0.009": 0.0,
+      "0.01": 0.0
+     },
+     "event_detected_share": {
+      "swap": 0.9799145299145299,
+      "move": 0.9091452991452992
+     }
+    },
+    "1.5": {
+     "p_max": 0.009,
+     "power": {
+      "run1": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.32,
+        "0.03": 0.99,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.82,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run2": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.14,
+        "0.03": 0.91,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.17,
+        "0.03": 0.96,
+        "0.05": 1.0
+       }
+      },
+      "run3": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.29,
+        "0.03": 0.98,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.25,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run4": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.03,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.04,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      }
+     },
+     "min_power_at_1pct": 0.0,
+     "meets_target": false,
+     "least_share_at_target": {
+      "run1": {
+       "swap": 0.03,
+       "move": 0.03
+      },
+      "run2": {
+       "swap": 0.03,
+       "move": 0.03
+      },
+      "run3": {
+       "swap": 0.03,
+       "move": 0.03
+      },
+      "run4": {
+       "swap": 0.03,
+       "move": 0.03
+      }
+     },
+     "min_power_at_1pct_by_p_max": {
+      "0.001": 0.12,
+      "0.002": 0.0,
+      "0.003": 0.0,
+      "0.004": 0.0,
+      "0.005": 0.0,
+      "0.006": 0.0,
+      "0.007": 0.0,
+      "0.008": 0.0,
+      "0.009": 0.0,
+      "0.01": 0.0
+     },
+     "event_detected_share": {
+      "swap": 0.9776068376068376,
+      "move": 0.9060683760683761
+     }
+    },
+    "2.0": {
+     "p_max": 0.009,
+     "power": {
+      "run1": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.31,
+        "0.03": 0.99,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.42,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run2": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.12,
+        "0.03": 0.91,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.04,
+        "0.03": 0.94,
+        "0.05": 1.0
+       }
+      },
+      "run3": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.13,
+        "0.03": 0.97,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.06,
+        "0.03": 0.99,
+        "0.05": 1.0
+       }
+      },
+      "run4": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.03,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.02,
+        "0.03": 0.95,
+        "0.05": 1.0
+       }
+      }
+     },
+     "min_power_at_1pct": 0.0,
+     "meets_target": false,
+     "least_share_at_target": {
+      "run1": {
+       "swap": 0.03,
+       "move": 0.03
+      },
+      "run2": {
+       "swap": 0.03,
+       "move": 0.03
+      },
+      "run3": {
+       "swap": 0.03,
+       "move": 0.03
+      },
+      "run4": {
+       "swap": 0.03,
+       "move": 0.03
+      }
+     },
+     "min_power_at_1pct_by_p_max": {
+      "0.001": 0.12,
+      "0.002": 0.0,
+      "0.003": 0.0,
+      "0.004": 0.0,
+      "0.005": 0.0,
+      "0.006": 0.0,
+      "0.007": 0.0,
+      "0.008": 0.0,
+      "0.009": 0.0,
+      "0.01": 0.0
+     },
+     "event_detected_share": {
+      "swap": 0.9748717948717949,
+      "move": 0.9004273504273504
+     }
+    },
+    "3.0": {
+     "p_max": 0.009,
+     "power": {
+      "run1": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.31,
+        "0.03": 0.99,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.17,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run2": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.05,
+        "0.03": 0.84,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.03,
+        "0.03": 0.81,
+        "0.05": 1.0
+       }
+      },
+      "run3": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.09,
+        "0.03": 0.93,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.0,
+        "0.03": 0.9,
+        "0.05": 1.0
+       }
+      },
+      "run4": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 0.03,
+        "0.03": 0.99,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.0,
+        "0.03": 0.91,
+        "0.05": 1.0
+       }
+      }
+     },
+     "min_power_at_1pct": 0.0,
+     "meets_target": false,
+     "least_share_at_target": {
+      "run1": {
+       "swap": 0.03,
+       "move": 0.03
+      },
+      "run2": {
+       "swap": 0.05,
+       "move": 0.05
+      },
+      "run3": {
+       "swap": 0.03,
+       "move": 0.03
+      },
+      "run4": {
+       "swap": 0.03,
+       "move": 0.03
+      }
+     },
+     "min_power_at_1pct_by_p_max": {
+      "0.001": 0.0,
+      "0.002": 0.0,
+      "0.003": 0.0,
+      "0.004": 0.0,
+      "0.005": 0.0,
+      "0.006": 0.0,
+      "0.007": 0.0,
+      "0.008": 0.0,
+      "0.009": 0.0,
+      "0.01": 0.0
+     },
+     "event_detected_share": {
+      "swap": 0.968974358974359,
+      "move": 0.8947863247863248
+     }
+    }
+   },
+   "event_violation_ms_quantiles": {
+    "swap": {
+     "q10": 18.791167906151685,
+     "q50": 115.36040058460902,
+     "q90": 362.93070821507166
+    },
+    "move": {
+     "q10": 2.1984441190736,
+     "q50": 56.60670762781939,
+     "q90": 243.59917970098851
+    }
+   }
+  },
+  "bootstrap_600s": {
+   "by_tau": {
+    "1.0": {
+     "p_max": 0.009,
+     "power": {
+      "run1": {
+       "swap": {
+        "0.01": 0.01,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.02,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run2": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.99,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run3": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.99,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run4": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      }
+     },
+     "min_power_at_1pct": 0.0,
+     "meets_target": false,
+     "least_share_at_target": {
+      "run1": {
+       "swap": 0.02,
+       "move": 0.02
+      },
+      "run2": {
+       "swap": 0.02,
+       "move": 0.02
+      },
+      "run3": {
+       "swap": 0.02,
+       "move": 0.02
+      },
+      "run4": {
+       "swap": 0.02,
+       "move": 0.02
+      }
+     },
+     "min_power_at_1pct_by_p_max": {
+      "0.001": 1.0,
+      "0.002": 1.0,
+      "0.003": 0.99,
+      "0.004": 0.76,
+      "0.005": 0.03,
+      "0.006": 0.0,
+      "0.007": 0.0,
+      "0.008": 0.0,
+      "0.009": 0.0,
+      "0.01": 0.0
+     },
+     "event_detected_share": {
+      "swap": 0.9838760614779984,
+      "move": 0.9156607481226753
+     }
+    },
+    "1.5": {
+     "p_max": 0.009,
+     "power": {
+      "run1": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run2": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.98,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run3": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.99,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run4": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.98,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      }
+     },
+     "min_power_at_1pct": 0.0,
+     "meets_target": false,
+     "least_share_at_target": {
+      "run1": {
+       "swap": 0.02,
+       "move": 0.02
+      },
+      "run2": {
+       "swap": 0.02,
+       "move": 0.02
+      },
+      "run3": {
+       "swap": 0.02,
+       "move": 0.02
+      },
+      "run4": {
+       "swap": 0.02,
+       "move": 0.02
+      }
+     },
+     "min_power_at_1pct_by_p_max": {
+      "0.001": 1.0,
+      "0.002": 1.0,
+      "0.003": 0.95,
+      "0.004": 0.68,
+      "0.005": 0.0,
+      "0.006": 0.0,
+      "0.007": 0.0,
+      "0.008": 0.0,
+      "0.009": 0.0,
+      "0.01": 0.0
+     },
+     "event_detected_share": {
+      "swap": 0.9808056705733735,
+      "move": 0.9115376517650361
+     }
+    },
+    "2.0": {
+     "p_max": 0.009,
+     "power": {
+      "run1": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run2": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.96,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run3": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.99,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run4": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.98,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      }
+     },
+     "min_power_at_1pct": 0.0,
+     "meets_target": false,
+     "least_share_at_target": {
+      "run1": {
+       "swap": 0.02,
+       "move": 0.02
+      },
+      "run2": {
+       "swap": 0.02,
+       "move": 0.02
+      },
+      "run3": {
+       "swap": 0.02,
+       "move": 0.02
+      },
+      "run4": {
+       "swap": 0.02,
+       "move": 0.02
+      }
+     },
+     "min_power_at_1pct_by_p_max": {
+      "0.001": 1.0,
+      "0.002": 1.0,
+      "0.003": 0.95,
+      "0.004": 0.65,
+      "0.005": 0.0,
+      "0.006": 0.0,
+      "0.007": 0.0,
+      "0.008": 0.0,
+      "0.009": 0.0,
+      "0.01": 0.0
+     },
+     "event_detected_share": {
+      "swap": 0.976577303670433,
+      "move": 0.9079584532247877
+     }
+    },
+    "3.0": {
+     "p_max": 0.009,
+     "power": {
+      "run1": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run2": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.95,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run3": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.97,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      },
+      "run4": {
+       "swap": {
+        "0.01": 0.0,
+        "0.02": 1.0,
+        "0.03": 1.0,
+        "0.05": 1.0
+       },
+       "move": {
+        "0.01": 0.0,
+        "0.02": 0.98,
+        "0.03": 1.0,
+        "0.05": 1.0
+       }
+      }
+     },
+     "min_power_at_1pct": 0.0,
+     "meets_target": false,
+     "least_share_at_target": {
+      "run1": {
+       "swap": 0.02,
+       "move": 0.02
+      },
+      "run2": {
+       "swap": 0.02,
+       "move": 0.02
+      },
+      "run3": {
+       "swap": 0.02,
+       "move": 0.02
+      },
+      "run4": {
+       "swap": 0.02,
+       "move": 0.02
+      }
+     },
+     "min_power_at_1pct_by_p_max": {
+      "0.001": 1.0,
+      "0.002": 1.0,
+      "0.003": 0.93,
+      "0.004": 0.62,
+      "0.005": 0.0,
+      "0.006": 0.0,
+      "0.007": 0.0,
+      "0.008": 0.0,
+      "0.009": 0.0,
+      "0.01": 0.0
+     },
+     "event_detected_share": {
+      "swap": 0.9717348585865675,
+      "move": 0.898835005965331
+     }
+    }
+   },
+   "event_violation_ms_quantiles": {
+    "swap": {
+     "q10": 23.084138025022185,
+     "q50": 118.91748909449585,
+     "q90": 388.5301460046279
+    },
+    "move": {
+     "q10": 2.8425938591474633,
+     "q50": 57.272476684551336,
+     "q90": 242.78808505502948
+    }
+   }
+  },
+  "note": "100 injected runs per (source run, kind, share). The share is reorder events / batches; each event is one swap of adjacent batches or one request moved to the next batch. bootstrap_600s: 600 s bootstrap runs at 20 ppm (the (d) block draws). Power: P(excluded) at the tau's p_max. event_detected_share: injected events whose batch misses the fitted line by more than tau. min_power_at_1pct_by_p_max: the 1% power, minimised over runs and kinds, had p_max been that value."
+ },
+ "f_confirm": {
+  "tau_ms": 2.0,
+  "p_max": 0.009,
+  "runs": [
+   {
+    "run": 1,
+    "theta0_ms": 141632.0792500184,
+    "delta_ppm": 25.946297197978794,
+    "delta_range_ppm": [
+     15.423243058219267,
+     36.46935133773832
+    ],
+    "n_batches": 237,
+    "n_violating": 0,
+    "share": 0.0,
+    "cp_lower_99": 0.0,
+    "excluded": false,
+    "review_flags": [],
+    "max_window_departure_ms": 0.0,
+    "min_max_slack_detrended_ms": 0.3320398470316803
+   },
+   {
+    "run": 2,
+    "theta0_ms": 262034.01434641902,
+    "delta_ppm": 20.78798633995435,
+    "delta_range_ppm": [
+     20.78798633995435,
+     20.78798633995435
+    ],
+    "n_batches": 187,
+    "n_violating": 0,
+    "share": 0.0,
+    "cp_lower_99": 0.0,
+    "excluded": false,
+    "review_flags": [],
+    "max_window_departure_ms": 0.0,
+    "min_max_slack_detrended_ms": -0.21339067204233686
+   },
+   {
+    "run": 3,
+    "theta0_ms": 118716.62283433648,
+    "delta_ppm": 32.70877575243352,
+    "delta_range_ppm": [
+     20.75191071936966,
+     44.665640785497374
+    ],
+    "n_batches": 327,
+    "n_violating": 0,
+    "share": 0.0,
+    "cp_lower_99": 0.0,
+    "excluded": false,
+    "review_flags": [],
+    "max_window_departure_ms": 0.0,
+    "min_max_slack_detrended_ms": 0.4484794851119318
+   },
+   {
+    "run": 4,
+    "theta0_ms": 238388.4245295917,
+    "delta_ppm": 32.13633470937704,
+    "delta_range_ppm": [
+     8.487383364480106,
+     55.78528605427397
+    ],
+    "n_batches": 248,
+    "n_violating": 0,
+    "share": 0.0,
+    "cp_lower_99": 0.0,
+    "excluded": false,
+    "review_flags": [],
+    "max_window_departure_ms": 0.0,
+    "min_max_slack_detrended_ms": 0.870132239879851
+   }
+  ],
+  "all_pass": true,
+  "passes_by_tau": {
+   "1.0": true,
+   "1.5": true,
+   "2.0": true,
+   "3.0": true
+  }
+ },
+ "chosen": {
+  "tau_ms": 2.0,
+  "p_max": 0.009,
+  "delta_max_ppm": 100.0,
+  "eligible_tau_ms": [
+   1.0,
+   1.5,
+   2.0,
+   3.0
+  ],
+  "power_target_met": false,
+  "rule": "p_max(tau) = 3 x the (c) bound rounded up to 0.001; tau = the largest grid value passing (d) and (f) whose 600 s power at 1% reorders is >= 0.9 on every run and kind; if none, 2 ms"
+ },
+ "runtime_note": "about 85 s on one laptop core (84 s measured): over the ~30 s limit, so the byte-for-byte regeneration test runs only with CB_SLOW=1 (ruling 4); sections a, b, c and f are regenerated in the suite"
+}

@@ -372,6 +372,154 @@ def test_paired_flags_an_infeasible_fifo_reconstruction():
     assert eq["k"] == 3 and eq["n_excluded"] == 1 and eq["excluded_reasons"] == ["fifo"] and "FIFO" in eq["excluded_details"][0]
 
 
+# ------------------------------------------------------------------ FIFO consistency fitted with skew (prerequisites Task 4)
+def _fifo_run(rate, duration_s, delta_ppm, seed, wait_ms=10.0, handler_ms=(20.0, 2.0), start_delay_ms=0.3):
+    """A FIFO batch queue (max S.VALIDATION_BATCH, wait_ms) on the client's schedule clock. Batch times are recorded on
+    a container clock 500 s ahead that runs delta_ppm fast, each start late by U(0, start_delay_ms) (batch formation
+    precedes the handler start), rounded to 0.1 ms like the stored records. Returns (arrivals s, batches, upper slack
+    s per batch against the true offset line)."""
+    import bisect
+
+    rng = np.random.default_rng(seed)
+    a = np.cumsum(rng.exponential(1 / rate, int(rate * duration_s * 1.3) + 50))
+    arr = a[a < duration_s].tolist()
+    n, mb = len(arr), S.VALIDATION_BATCH
+    i, free, rows = 0, 0.0, []
+    while i < n:
+        t_full = arr[i + mb - 1] if i + mb - 1 < n else float("inf")
+        start = max(free, min(t_full, arr[i] + wait_ms / 1000))
+        j = max(i + 1, min(bisect.bisect_right(arr, start), i + mb))
+        h = (handler_ms[0] + handler_ms[1] * (j - i)) / 1000
+        rows.append((start, start + h, j - i, arr[j - 1]))
+        free, i = start + h, j
+    s, e, k, last = (np.array(c) for c in zip(*rows))
+    s = s + rng.uniform(0, start_delay_ms, len(s)) / 1000
+    clock = lambda t: np.round(500 + t * (1 + delta_ppm * 1e-6), 4)  # noqa: E731
+    cs = clock(s)
+    batches = [[x, y, int(z)] for x, y, z in zip(cs.tolist(), clock(e).tolist(), k)]
+    return arr, batches, cs - last - (500 + delta_ppm * 1e-6 * last)
+
+
+def _glitch(batches, slack, p, tau_ms, rng, only=None):
+    """Each batch (or each batch in `only`), with probability p, has its start recorded early by its own upper slack +
+    tau + 0.1 + Exp(1) ms: a timestamp glitch that misses the true offset line by more than tau."""
+    hit = np.flatnonzero(rng.random(len(batches)) < p) if only is None else sorted(only)
+    out = [list(b) for b in batches]
+    for k in hit:
+        out[k][0] -= slack[k] + (tau_ms + 0.1 + rng.exponential(1.0)) / 1000
+    return out
+
+
+def test_clopper_pearson_bounds():
+    for n in (1, 50, 1200):
+        assert V.cp_lower(0, n) == 0.0 and V.cp_upper(n, n) == 1.0
+        assert V.cp_upper(0, n, conf=0.95) == pytest.approx(1 - 0.05 ** (1 / n), rel=1e-9)  # I_p(1, n) = 1 - (1-p)^n
+        assert V.cp_lower(n, n, conf=0.99) == pytest.approx(0.01 ** (1 / n), rel=1e-9)
+    lo, k, n = V.cp_lower(12, 1200), 12, 1200  # P(X >= 12 | p = lo) = 0.01
+    tail = sum(np.exp(np.sum(np.log(np.arange(n - j + 1, n + 1))) - np.sum(np.log(np.arange(1, j + 1)))
+                      + j * np.log(lo) + (n - j) * np.log1p(-lo)) for j in range(k, n + 1))
+    assert tail == pytest.approx(0.01, rel=1e-6) and 0 < lo < k / n < V.cp_upper(k, n)
+
+
+def test_fifo_fit_recovers_skew():
+    arr, b, _ = _fifo_run(rate=20.0, duration_s=600.0, delta_ppm=20.0, seed=3)
+    assert V.fifo_slack_ms(arr, b) < -V.FIFO_TOL_MS  # the old min/max rule excludes this clean, drifting run
+    r = V.fifo_consistency(arr, b, tau_ms=2.0, p_max=0.01)
+    assert abs(r["delta_ppm"] - 20.0) < 1.0 and abs(r["theta0_ms"] - 500_000) < 1.0
+    assert r["share"] == 0.0 and r["cp_lower_99"] == 0.0 and not r["excluded"] and r["review_flags"] == []
+    assert r["n_batches"] == len(b) and r["tau_ms"] == 2.0 and r["p_max"] == 0.01 and r["delta_max_ppm"] == 100.0
+    assert V.fifo_slack_ms(arr, b) < r["min_max_slack_detrended_ms"] < 0.5  # diagnostic: the old statistic, detrended
+    neg = V.fifo_consistency(*_fifo_run(rate=20.0, duration_s=600.0, delta_ppm=-35.0, seed=4)[:2], tau_ms=2.0, p_max=0.01)
+    assert abs(neg["delta_ppm"] + 35.0) < 1.0 and not neg["excluded"]
+    # the skew is bounded: at 150 ppm the fit stops at 100 ppm and the remaining 50 ppm (30 ms) cannot be absorbed
+    far = V.fifo_consistency(*_fifo_run(rate=20.0, duration_s=600.0, delta_ppm=150.0, seed=5)[:2], tau_ms=2.0, p_max=0.01)
+    assert far["delta_ppm"] == pytest.approx(100.0, abs=0.01) and far["excluded"] and "skew_gt_50ppm" in far["review_flags"]
+
+
+def test_fifo_reorders_flagged():
+    from analysis import fifo_rule_sizing as F
+
+    arr, b, _ = _fifo_run(rate=20.0, duration_s=600.0, delta_ppm=10.0, seed=6)
+    bad, ks = F.inject(b, "swap", 0.02, np.random.default_rng(0))
+    m = len(ks)
+    assert m == int(np.ceil(0.02 * len(b) - 1e-9)) and [x[:2] for x in bad] == [x[:2] for x in b]  # only sizes move
+    assert sum(x[2] for x in bad) == len(arr) and sum(x[2] != y[2] for x, y in zip(bad, b)) == 2 * m
+    r = V.fifo_consistency(arr, bad, tau_ms=2.0, p_max=0.01)
+    assert r["excluded"] and r["cp_lower_99"] > 0.01 and r["share"] > 0.01
+    assert not V.fifo_consistency(arr, b, tau_ms=2.0, p_max=0.01)["excluded"]
+    moved, ks2 = F.inject(b, "move", 0.02, np.random.default_rng(1))
+    assert len(ks2) == m and sum(x[2] for x in moved) == len(arr) and max(x[2] for x in moved) <= S.VALIDATION_BATCH
+
+
+def test_fifo_flags_a_clock_step_and_clustered_violators():
+    arr, b, slack = _fifo_run(rate=20.0, duration_s=600.0, delta_ppm=0.0, seed=7)
+    stepped = [[x[0] + (0.010 if x[0] - b[0][0] >= 300 else 0.0), x[1], x[2]] for x in b]  # a 10 ms step at 300 s
+    r = V.fifo_consistency(arr, stepped, tau_ms=2.0, p_max=0.01)
+    assert "window_step" in r["review_flags"] and r["max_window_departure_ms"] > 2.0
+    rng = np.random.default_rng(8)
+    early = [k for k, x in enumerate(b) if x[0] - b[0][0] < 60]  # glitches only in the first 60 s window
+    rc = V.fifo_consistency(arr, _glitch(b, slack, 1.0, 2.0, rng, only=rng.choice(early, 12, replace=False)),
+                            tau_ms=2.0, p_max=0.01)
+    assert rc["n_violating"] == 12 and "clustered" in rc["review_flags"] and not rc["excluded"]
+    spread = np.linspace(0, len(b) - 1, 12).astype(int)
+    rs = V.fifo_consistency(arr, _glitch(b, slack, 1.0, 2.0, rng, only=spread), tau_ms=2.0, p_max=0.01)
+    assert rs["n_violating"] == 12 and rs["review_flags"] == []
+
+
+def test_fifo_rate_flat_with_length():
+    """The same per-batch glitch rate at 120 s and 600 s: the share rule's exclusion probability moves by at most 0.02
+    over 500 seeded synthetic runs (each length), at a rate below p_max and at p_max; the old min/max rule's does not."""
+    tau, p_max, reps = 2.0, 0.01, 500
+    excl = {(L, p): 0 for L in (120.0, 600.0) for p in (0.002, p_max)}
+    old = {L: 0 for L in (120.0, 600.0)}
+    for i in range(reps):
+        seed = derive_seed("fifo_rule_sizing", "stability", i)
+        for li, L in enumerate((120.0, 600.0)):
+            arr, b, slack = _fifo_run(rate=3.0, duration_s=L, delta_ppm=10.0,
+                                      seed=np.random.SeedSequence(seed, spawn_key=(li, 0)))
+            for pi, p in enumerate((0.002, p_max)):
+                g = _glitch(b, slack, p, tau, np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(li, 1 + pi))))
+                excl[(L, p)] += V.fifo_consistency(arr, g, tau_ms=tau, p_max=p_max)["excluded"]
+                if p == 0.002:
+                    old[L] += V.fifo_slack_ms(arr, g) < -V.FIFO_TOL_MS
+    rate = {k: v / reps for k, v in excl.items()}
+    for p in (0.002, p_max):
+        assert abs(rate[(120.0, p)] - rate[(600.0, p)]) <= 0.02 and max(rate[(120.0, p)], rate[(600.0, p)]) <= 0.02
+    assert old[600.0] / reps - old[120.0] / reps > 0.2  # the extreme-value rule grows with length
+
+
+def _b18a(e):
+    return {**e, "protocol": S.B18A_PROTOCOL}
+
+
+def test_paired_uses_the_share_rule_for_b18a_entries_only():
+    e = _entry(rate=3.0)
+    k = len(e["batches"]) // 2
+    e["batches"][k] = [e["batches"][k][0] + 0.5, e["batches"][k][1] + 0.5, e["batches"][k][2]]  # one batch 0.5 s late
+    legacy = V.paired_log_ratio(e, n_sim=2, n_boot=10)
+    assert legacy["excluded"] and "fifo" not in legacy  # the registered B1.8 rule, unchanged
+    r = V.paired_log_ratio(_b18a(e), n_sim=2, n_boot=10)
+    assert not r["excluded"] and r["fifo_slack_ms"] == legacy["fifo_slack_ms"]  # the old slack stays as a diagnostic
+    assert r["fifo"]["n_violating"] == 1 and r["fifo"]["tau_ms"] == S.B18A_FIFO_TAU_MS
+    assert r["fifo"]["p_max"] == S.B18A_FIFO_PMAX and json.loads(json.dumps(r["fifo"])) == r["fifo"]
+    drift = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)  # a container clock 40 ppm fast: 4.8 ms over 120 s
+    t0 = drift["batches"][0][0]
+    drift["batches"] = [[s + 40e-6 * (s - t0), x + 40e-6 * (x - t0), n] for s, x, n in drift["batches"]]
+    assert V.paired_log_ratio(drift, n_sim=2, n_boot=10)["excluded"]
+    d = V.paired_log_ratio(_b18a(drift), n_sim=2, n_boot=10)
+    assert not d["excluded"] and abs(d["fifo"]["delta_ppm"] - 40.0) < 5.0
+
+
+def test_paired_excludes_a_reordered_b18a_run_with_a_registered_reason():
+    from analysis import fifo_rule_sizing as F
+
+    e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)
+    e["batches"], _ = F.inject(e["batches"], "swap", 0.2, np.random.default_rng(2))
+    r = V.paired_log_ratio(_b18a(e), n_sim=2, n_boot=10)
+    assert r["excluded"] and r["reason"] == "fifo" and r["reason"] in S.B18A_REASONS and r["fifo"]["excluded"]
+    assert "FIFO" in r["detail"] and "p_max" in r["detail"] and "log_ratio" not in r
+
+
 def test_requests_are_sorted_once_and_counted():
     e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0, with_requests=True)
     shuffled = {**e, "requests": list(reversed(e["requests"]))}

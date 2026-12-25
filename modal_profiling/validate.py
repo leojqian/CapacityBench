@@ -204,6 +204,134 @@ def fifo_slack_ms(arrivals_s, batches, max_batch: int = S.VALIDATION_BATCH) -> f
     return float((off - np.max(b[nf, 0] - arr[first[nf + 1]])) * 1000) if len(nf) else float("inf")
 
 
+# ------------------------------------------------------- B1.8a FIFO consistency: skew-fitted share of violating batches
+FIFO_WINDOW_S, FIFO_CLUSTER_ALPHA, FIFO_CLUSTER_MIN = 60.0, 0.01, 3  # "clustered": >= 3 violators in one window
+FIFO_SKEW_FLAG_PPM, FIFO_DELTA_TOL_PPM = 50.0, 0.01
+_PPM_S_TO_MS = 1e-3  # delta ppm x t s = delta x 1e-6 x t s = delta x 1e-3 x t ms
+
+
+def fifo_bounds(arrivals_s, batches, max_batch: int = S.VALIDATION_BATCH) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per batch i, the FIFO-implied interval [lo_i, hi_i] (ms) of the clock offset (container - client) at its start,
+    and t_i (s since the first batch start, container clock). hi_i = start_i - arrival of its last member (every member
+    had arrived); lo_i = start_i - arrival of the next batch's first member, only for a batch that was not full and is
+    not the last (it started before that request arrived), else -inf. lo_i <= hi_i always."""
+    b, sizes, first, _ = _fifo(arrivals_s, batches)
+    arr = np.asarray(arrivals_s, dtype=float)
+    hi = (b[:, 0] - arr[first + sizes - 1]) * 1000
+    lo = np.full(len(b), -np.inf)
+    nf = np.flatnonzero(sizes[:-1] < max_batch)
+    lo[nf] = (b[nf, 0] - arr[first[nf + 1]]) * 1000
+    return b[:, 0] - b[0, 0], lo, hi
+
+
+def _theta_set(lo, hi) -> tuple[float, float, float]:
+    """min over theta of g = sum max(0, lo_i - theta) + max(0, theta - hi_i), evaluated exactly at every breakpoint
+    (g is convex and piecewise linear); returns (g_min, a, b), [a, b] the set of minimisers (a = -inf with no lo)."""
+    ls, us = np.sort(lo[np.isfinite(lo)]), np.sort(hi)
+    cand = np.concatenate([ls, us])
+    cl, cu = np.concatenate([[0.0], np.cumsum(ls)]), np.concatenate([[0.0], np.cumsum(us)])
+    i, j = np.searchsorted(ls, cand, side="right"), np.searchsorted(us, cand, side="left")
+    g = (cl[-1] - cl[i]) - (len(ls) - i) * cand + j * cand - cu[j]
+    gmin = float(g.min())
+    at = cand[g <= gmin + 1e-9 * (1 + abs(gmin))]
+    return gmin, (float(at.min()) if len(ls) else -math.inf), float(at.max())
+
+
+def _fifo_fit(t_s, lo, hi, delta_max_ppm: float = 100.0) -> dict:
+    """(theta0, delta) minimising sum_i max(0, lo_i - theta(t_i), theta(t_i) - hi_i), theta(t) = theta0 + delta t,
+    |delta| <= delta_max_ppm. The objective is convex in (theta0, delta): for each delta, theta0 is exact over the
+    breakpoints; delta by ternary search to FIFO_DELTA_TOL_PPM, then the edges of its minimising set by bisection, and
+    delta-hat is that set's midpoint (theta0-hat the midpoint of its own set): a deterministic choice when a clean run
+    leaves a whole band of lines feasible. Returns the fit and v_i, each batch's violation (ms) of the fitted line."""
+    ref = float(np.median(hi))  # centre the ms values: the cumulative sums stay exact to well below 1e-9 ms
+    lo_c, hi_c, k = lo - ref, hi - ref, _PPM_S_TO_MS * np.asarray(t_s, dtype=float)
+
+    def F(d):
+        return _theta_set(lo_c - d * k, hi_c - d * k)[0]
+
+    a, b = -delta_max_ppm, delta_max_ppm
+    while b - a > FIFO_DELTA_TOL_PPM:
+        m1, m2 = a + (b - a) / 3, b - (b - a) / 3
+        a, b = (a, m2) if F(m1) <= F(m2) else (m1, b)
+    d0 = (a + b) / 2
+    level = F(d0)
+    level += 1e-9 * (1 + abs(level))
+
+    def edge(inside, outside):
+        if F(outside) <= level:
+            return outside
+        while abs(outside - inside) > FIFO_DELTA_TOL_PPM:
+            mid = (inside + outside) / 2
+            inside, outside = (mid, outside) if F(mid) <= level else (inside, mid)
+        return inside
+
+    d_lo, d_hi = edge(d0, -delta_max_ppm), edge(d0, delta_max_ppm)
+    delta = (d_lo + d_hi) / 2
+    gmin, t_a, t_b = _theta_set(lo_c - delta * k, hi_c - delta * k)
+    theta0 = (t_a + t_b) / 2 if math.isfinite(t_a) else t_b
+    line = theta0 + delta * k
+    v = np.maximum(0.0, np.maximum(lo_c - line, line - hi_c))
+    flo = np.isfinite(lo)
+    slack = float(np.min(hi_c - delta * k) - np.max((lo_c - delta * k)[flo])) if flo.any() else math.inf
+    return {"theta0_ms": theta0 + ref, "delta_ppm": delta, "delta_range_ppm": [d_lo, d_hi], "objective_ms": gmin,
+            "v_ms": v, "min_max_slack_detrended_ms": slack}
+
+
+def _cp_bisect(f, target: float) -> float:
+    """The p in [0, 1] where the increasing function f crosses target, by bisection."""
+    lo, hi = 0.0, 1.0
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if f(mid) < target else (lo, mid)
+    return (lo + hi) / 2
+
+
+def cp_lower(k: int, n: int, conf: float = 0.99) -> float:
+    """One-sided lower Clopper-Pearson bound on a binomial share: the p with P(X >= k | n, p) = 1 - conf."""
+    return 0.0 if k <= 0 else _cp_bisect(lambda p: _betainc(k, n - k + 1, p), 1 - conf)
+
+
+def cp_upper(k: int, n: int, conf: float = 0.95) -> float:
+    """One-sided upper Clopper-Pearson bound on a binomial share: the p with P(X <= k | n, p) = 1 - conf."""
+    return 1.0 if k >= n else _cp_bisect(lambda p: _betainc(k + 1, n - k, p), conf)
+
+
+def fifo_consistency(arrivals_s, batches, max_batch: int = S.VALIDATION_BATCH, *, tau_ms: float, p_max: float,
+                     delta_max_ppm: float = 100.0) -> dict:
+    """B1.8a FIFO-consistency exclusion (prerequisites report, rule 2): fit the clock offset line theta(t) = theta0 +
+    delta t to the batches' FIFO intervals (_fifo_fit), count the batches that miss it by more than tau_ms, and exclude
+    the run when the one-sided 99% lower Clopper-Pearson bound on that share exceeds p_max. Its false-exclusion rate
+    is at most 1% at every run length when the per-batch glitch rate is at most p_max.
+
+    review_flags (manual review, never an exclusion): "skew_gt_50ppm" (|delta| > 50 ppm); "window_step" (some fixed
+    60 s window's offset, refitted at the global delta, departs from the global line by more than tau_ms: a step or a
+    slew); "clustered" (some fixed 60 s window holds at least 3 of the violators, more than a binomial spread over
+    the batches allows, p < 0.01 over the windows, Bonferroni). min_max_slack_detrended_ms, the old statistic after the fit, is a diagnostic."""
+    t, lo, hi = fifo_bounds(arrivals_s, batches, max_batch)
+    fit = _fifo_fit(t, lo, hi, delta_max_ppm)
+    viol = fit.pop("v_ms") > tau_ms
+    n, m = len(t), int(viol.sum())
+    lo_d, hi_d = lo - _PPM_S_TO_MS * fit["delta_ppm"] * t, hi - _PPM_S_TO_MS * fit["delta_ppm"] * t
+    win = np.floor(t / FIFO_WINDOW_S).astype(int)
+    departure, p_cluster = 0.0, 1.0
+    for w in np.unique(win):
+        sel = win == w
+        _, a, b = _theta_set(lo_d[sel], hi_d[sel])
+        departure = max(departure, a - fit["theta0_ms"], fit["theta0_ms"] - b)
+        mw = int(viol[sel].sum())
+        if mw >= FIFO_CLUSTER_MIN:
+            p_cluster = min(p_cluster, _betainc(mw, m - mw + 1, sel.sum() / n))  # P(Bin(m, n_w / n) >= m_w)
+    flags = [name for name, on in (("skew_gt_50ppm", abs(fit["delta_ppm"]) > FIFO_SKEW_FLAG_PPM),
+                                   ("window_step", departure > tau_ms),
+                                   ("clustered", p_cluster < FIFO_CLUSTER_ALPHA / len(np.unique(win)))) if on]
+    cp = cp_lower(m, n)
+    return {"theta0_ms": fit["theta0_ms"], "delta_ppm": fit["delta_ppm"], "delta_range_ppm": fit["delta_range_ppm"],
+            "n_batches": n, "n_violating": m, "share": m / n, "cp_lower_99": cp, "excluded": bool(cp > p_max),
+            "review_flags": flags, "max_window_departure_ms": float(departure),
+            "min_max_slack_detrended_ms": fit["min_max_slack_detrended_ms"], "objective_ms": fit["objective_ms"],
+            "tau_ms": tau_ms, "p_max": p_max, "delta_max_ppm": delta_max_ppm}
+
+
 def _inrun(entry: dict, warmup_s: float):
     """(sizes, handler ms, gap ms before it) of the back-to-back batches (queued behind their predecessor) that start
     after warm-up, on the client's schedule clock."""
@@ -335,7 +463,9 @@ def paired_log_ratio(entry: dict, n_sim: int = PIT_MIN_DRAWS, warmup_s: float = 
     (seeds derive_seed("validate", "stability", i)), and the sim p95 is their mean. Within-run SE: a paired block
     bootstrap, the same 10 s blocks of the post-warm-up window drawn for the simulated and the measured latencies.
     se_unpaired draws the simulated blocks independently (for comparison only). A run whose FIFO reconstruction is
-    infeasible beyond FIFO_TOL_MS is returned with excluded=True and a reason; a window under 60 s raises.
+    infeasible beyond FIFO_TOL_MS is returned with excluded=True and a reason; a window under 60 s raises. A B1.8a
+    record (`protocol`) is judged instead by fifo_consistency at specs.B18A_FIFO_TAU_MS and B18A_FIFO_PMAX (stored as
+    `fifo`), and its min/max slack is only reported.
     """
     from capacitybench.schema import derive_seed  # local import: this module also runs inside the Modal image
 
@@ -344,7 +474,17 @@ def paired_log_ratio(entry: dict, n_sim: int = PIT_MIN_DRAWS, warmup_s: float = 
     slack = fifo_slack_ms(arr, entry["batches"])
     base = {"trace": src, "calibration": "inrun", "warmup_s": warmup_s, "window_s": dur - warmup_s,
             "fifo_slack_ms": slack}
-    if slack < -FIFO_TOL_MS:  # reason: a registered cause (specs.B18A_REASONS); the free text goes in `detail`
+    if entry.get("protocol") == S.B18A_PROTOCOL:  # B1.8a: the skew-fitted share rule; the slack is a diagnostic only
+        if S.B18A_FIFO_TAU_MS is None or S.B18A_FIFO_PMAX is None:
+            raise RuntimeError("the B1.8a FIFO rule needs data/v2/fifo_rule_sizing.json (specs.B18A_FIFO_TAU_MS)")
+        fifo = fifo_consistency(arr, entry["batches"], tau_ms=S.B18A_FIFO_TAU_MS, p_max=S.B18A_FIFO_PMAX)
+        base["fifo"] = fifo
+        if fifo["excluded"]:  # reason: a registered cause (specs.B18A_REASONS); the free text goes in `detail`
+            return {**base, "excluded": True, "reason": "fifo",
+                    "detail": f"FIFO: {fifo['n_violating']} of {fifo['n_batches']} batches miss the skew-fitted offset "
+                              f"line ({fifo['delta_ppm']:.1f} ppm) by more than {fifo['tau_ms']:g} ms; the 99% lower "
+                              f"bound on that share, {fifo['cp_lower_99']:.4f}, exceeds p_max {fifo['p_max']:g}"}
+    elif slack < -FIFO_TOL_MS:  # reason: a registered cause (specs.B18A_REASONS); the free text goes in `detail`
         return {**base, "excluded": True, "reason": "fifo",
                 "detail": f"FIFO reconstruction infeasible by {-slack:.1f} ms, beyond the {FIFO_TOL_MS:g} ms bracket: "
                           "arrival trace and batch records disagree"}
