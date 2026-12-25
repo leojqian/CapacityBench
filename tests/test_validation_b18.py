@@ -107,7 +107,63 @@ def test_mechanism_check_conditions_on_the_hosts_in_run_gap():
     # a different gap than the host's own moves the simulated p95 and fails the equivalence test
     slow = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)
     slow["host"] = {"cal_ms": {k: v + 40.0 for k, v in FAST.items()}}
-    assert not V.mechanism_check(slow)["ok_tost"]
+    assert not V.mechanism_check(slow, calibration="startup")["ok_tost"]
+
+
+# ------------------------------------------------------------------ in-run calibration and the profile check
+def _chain(spec, monkeypatch):
+    """A hand-built run: batches back to back, given as (scheduled start s, size, handler ms). Each batch's requests
+    arrive when the previous batch starts (the first batch's 10 ms before it), so every batch after the first queued
+    behind its predecessor. Container clock = schedule + 1000 s (+ 10 ms offset)."""
+    arr, batches, prev = [], [], None
+    for start, size, h in spec:
+        t = start - 0.01 if prev is None else prev
+        arr += [t + 1e-4 * i for i in range(size)]
+        batches.append([1000 + start, 1000 + start + h / 1000, size])
+        prev = start
+    monkeypatch.setattr(V, "poisson_arrivals", lambda rate, dur, seed: list(arr))
+    return {"rate_rps": 1.0, "seed": 0, "batches": batches}
+
+
+def test_inrun_table_excludes_warmup(monkeypatch):
+    warm = [(1.0 + 0.5 * i, 1, 300.0) for i in range(20)]  # start-up clocks: slow, all before 60 s
+    run = [(61.0 + 0.5 * i, 1, 100.0) for i in range(10)]
+    e = _chain(warm + run, monkeypatch)
+    assert V.inrun_handler_table(e) == {1: pytest.approx(100.0)}
+    assert V.inrun_handler_table(e, warmup_s=0)[1] == pytest.approx(300.0)  # without the cut the warm-up dominates
+
+
+def test_inrun_table_min_count(monkeypatch):
+    first = [(61.0, 3, 100.0)]  # starts the chain; not back to back with anything, so never counted
+    ones = [(61.5 + 0.5 * i, 1, 100.0) for i in range(5)]
+    twos = [(64.0 + 0.5 * i, 2, 180.0) for i in range(4)]
+    e = _chain(first + ones + twos, monkeypatch)
+    assert V.inrun_handler_table(e) == {1: pytest.approx(100.0)}  # size 2 has 4 batches: omitted; size 3 has none
+
+
+def test_profile_check_ratio(monkeypatch):
+    run = [(61.0 + 0.5 * i, 1 + i % 2, 100.0 * (1 + i % 2)) for i in range(21)]  # sizes 1 and 2, 100 ms per request
+    e = _chain(run, monkeypatch)
+    inrun = V.inrun_handler_table(e)
+    assert inrun == {1: pytest.approx(100.0), 2: pytest.approx(200.0)}
+    r = V.profile_check(e, {1: 110.0, 2: 220.0, 4: 440.0})  # the sweep table, blocking overhead already removed
+    assert r["weighted_log_ratio"] == pytest.approx(np.log(1.1))
+    assert {s: v["ratio"] for s, v in r["per_size"].items()} == {1: pytest.approx(1.1), 2: pytest.approx(1.1)}
+    # size-weighted: each batch size counts by the requests it served (n_batches x size)
+    r2 = V.profile_check(e, {1: 100.0, 2: 220.0})
+    n1, n2 = r2["per_size"][1]["n_batches"], r2["per_size"][2]["n_batches"]
+    assert r2["weighted_log_ratio"] == pytest.approx(2 * n2 * np.log(1.1) / (n1 + 2 * n2))
+
+
+def test_mechanism_inrun_default():
+    e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)
+    e["host"] = {"cal_ms": {k: v + 40.0 for k, v in FAST.items()}}  # start-up calibration slower than the run itself
+    m = V.mechanism_check(e)
+    assert m["calibration"] == "inrun" and m["ok_tost"] and abs(m["rel_error"]) < 0.02
+    s = V.mechanism_check(e, calibration="startup")
+    assert s["calibration"] == "startup" and not s["ok_tost"] and s["rel_error"] > 0.10
+    with pytest.raises(ValueError):
+        V.mechanism_check(e, calibration="sweep")
 
 
 def test_pit_uses_stability_seeds(monkeypatch):

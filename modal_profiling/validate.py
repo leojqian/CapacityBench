@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import bisect
 import math
+from typing import Literal
 
 import numpy as np
 
@@ -167,27 +168,72 @@ def tost(sim_p95_ms: float, boot_p95_ms, margin: float = TOST_MARGIN, alpha: flo
     return {"p_lower": p_lo, "p_upper": p_hi, "margin": margin, "alpha": alpha, "ok_tost": bool(max(p_lo, p_hi) < alpha)}
 
 
-def _conditional(entry: dict):
-    """The run's arrivals, the host's in-run gap, its table with that gap, and the non-blocking remainder."""
+WARMUP_S, INRUN_MIN_BATCHES = 60.0, 5
+
+
+def _inrun_handlers(entry: dict, warmup_s: float):
+    """(sizes, handler ms) of the back-to-back batches (queued behind their predecessor) that start after warm-up."""
+    arr = poisson_arrivals(entry["rate_rps"], S.VALIDATION_S, entry["seed"])
+    b, sizes, _, off = _fifo(arr, entry["batches"])
+    _, _, busy = _busy(arr, entry["batches"])
+    keep = np.concatenate([[False], busy]) & (b[:, 0] - off >= warmup_s)  # start on the client's schedule clock
+    return sizes[keep], ((b[:, 1] - b[:, 0]) * 1000)[keep]
+
+
+def inrun_handler_table(entry: dict, warmup_s: float = WARMUP_S) -> dict[int, float]:
+    """Median handler ms per batch size from back-to-back batches after warm-up; sizes with < 5 batches are omitted."""
+    sizes, h = _inrun_handlers(entry, warmup_s)
+    return {int(s): float(np.median(h[sizes == s])) for s in np.unique(sizes) if np.sum(sizes == s) >= INRUN_MIN_BATCHES}
+
+
+def profile_check(entry: dict, profile_table: dict[int, float], warmup_s: float = WARMUP_S) -> dict:
+    """Ratio of a profile table (handler only: the blocking overhead removed) to the in-run handler median, per batch
+    size in the in-run table (the profile linearly interpolated there), and the mean log ratio weighted by the requests
+    each size served (n_batches x size)."""
+    sizes, _ = _inrun_handlers(entry, warmup_s)
+    inrun = inrun_handler_table(entry, warmup_s)
+    prof = {int(k): float(v) for k, v in profile_table.items()}
+    per = {s: {"profile_ms": interp(prof, s), "inrun_ms": v, "ratio": interp(prof, s) / v,
+               "n_batches": int(np.sum(sizes == s))} for s, v in inrun.items()}
+    w = np.array([p["n_batches"] * s for s, p in per.items()], dtype=float)
+    lr = np.log([p["ratio"] for p in per.values()])
+    wlr = float(np.sum(w * lr) / np.sum(w)) if len(w) else float("nan")
+    return {"per_size": per, "weighted_log_ratio": wlr, "weighted_ratio": float(np.exp(wlr)), "warmup_s": warmup_s}
+
+
+def _conditional(entry: dict, calibration: str = "startup"):
+    """The run's arrivals, the host's in-run gap, its table with that gap, and the non-blocking remainder.
+
+    calibration "startup": the host's start-up timings (cal_ms). "inrun": its in-run handler medians after warm-up,
+    with the start-up timings for the sizes the in-run table omits.
+    """
+    if calibration not in ("inrun", "startup"):
+        raise ValueError(f"calibration must be 'inrun' or 'startup', got {calibration!r}")
     arr = poisson_arrivals(entry["rate_rps"], S.VALIDATION_S, entry["seed"])
     gaps = busy_gaps_ms(arr, entry["batches"])
     if not len(gaps):
         raise ValueError("no back-to-back batches: the host's in-run gap cannot be measured")
     gap = float(np.median(gaps))
     nonblock = max(0.0, entry["overheads"]["o1_driver_ms"] - gap)  # same split as the driver (blocking part in the table)
-    return arr, gaps, gap, host_table(entry["host"]["cal_ms"], gap), nonblock
+    cal = {int(b): float(v) for b, v in entry["host"]["cal_ms"].items()}
+    if calibration == "inrun":
+        cal.update(inrun_handler_table(entry))
+    return arr, gaps, gap, host_table(cal, gap), nonblock
 
 
-def mechanism_check(entry: dict, block_s: float = BOOT_BLOCK_S, n_boot: int = BOOT_N, seed: int = BOOT_SEED) -> dict:
+def mechanism_check(entry: dict, block_s: float = BOOT_BLOCK_S, n_boot: int = BOOT_N, seed: int = BOOT_SEED,
+                    calibration: Literal["inrun", "startup"] = "inrun") -> dict:
     """B1.8 mechanism check for one host and load: simulated p95 with the host's own table and measured in-run gap,
-    against a block-bootstrap interval of the measured p95, decided by TOST (+-10%, alpha 0.05 each side)."""
-    arr, gaps, gap, table, nonblock = _conditional(entry)
+    against a block-bootstrap interval of the measured p95, decided by TOST (+-10%, alpha 0.05 each side).
+    calibration "inrun" (default) times the table from the run's own back-to-back batches after warm-up; "startup"
+    uses the host's start-up calibration (the registered B1.8 behaviour, kept for the record)."""
+    arr, gaps, gap, table, nonblock = _conditional(entry, calibration)
     sim = p95(simulate(arr, table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, nonblock))
     t, lat, src = measured_requests(entry, arr)
     boot = block_bootstrap_p95(t, lat, block_s, n_boot, seed)
     meas = float(entry["measured_p95_ms"])
-    return {"host_gap_ms": gap, "n_busy_gaps": int(len(gaps)), "nonblocking_ms": nonblock, "sim_p95_ms": sim,
-            "measured_p95_ms": meas, "rel_error": sim / meas - 1, "latency_source": src, "block_s": block_s,
+    return {"calibration": calibration, "host_gap_ms": gap, "n_busy_gaps": int(len(gaps)), "nonblocking_ms": nonblock,
+            "sim_p95_ms": sim, "measured_p95_ms": meas, "rel_error": sim / meas - 1, "latency_source": src, "block_s": block_s,
             "n_boot": n_boot, "boot_interval_90": [float(np.percentile(boot, 5)), float(np.percentile(boot, 95))],
             **tost(sim, boot)}
 
