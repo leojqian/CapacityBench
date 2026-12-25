@@ -121,3 +121,41 @@ def test_borrowed_within_se_labelled():
                                  "0.8": {"se": 0.03, "window_s": 60.0, "source": "measured"}}}, ("T4", "L4", "A10"))
     assert w["A10"]["0.5"]["se"] == 0.06 and w["A10"]["0.8"]["se"] == 0.03
     assert w["A10"]["0.5"]["source"] == "borrowed from T4" and w["T4"]["0.5"]["source"] == "measured"
+
+
+def test_infeasible_reports_extrapolated_k():
+    out = vp.plan(_within(0.05), _between(0.5), _rates(), _prices(), target=0.95)
+    ex = out["gpus"]["T4"]["extrapolated"]
+    assert ex["label"] == "extrapolated beyond the k grid" and ex["k"] > vp.K_GRID[-1]
+    assert ex["min_power"] >= 0.95
+    assert vp._cell(_within(0.05)["T4"], 0.5, ex["L_min"], ex["k"] - 1, _prices()["T4"])["min_power"] < 0.95
+    assert ex["cost_usd"] == pytest.approx(ex["k"] * vp.container_seconds(ex["L_min"]) * vp.usd_per_container_s("T4"))
+    assert out["total_usd"] == pytest.approx(out["gpus"]["T4"]["cost_usd"])  # the total stays at the grid point
+    assert "extrapolated" not in vp.plan(_within(0.03), _between(0.04), _rates(), _prices())["gpus"]["T4"]
+
+
+def test_sd_ucl_chi2():
+    # df = 2: chi2 cdf is 1 - exp(-x / 2), so chi2_{0.20, 2} = -2 ln 0.8 and the factor is sqrt(2 / that) ~ 2.117
+    assert vp.chi2_ppf(0.20, 2) == pytest.approx(-2 * math.log(0.8), rel=1e-9)
+    assert vp.sd_ucl(0.042, 3) == pytest.approx(0.042 * math.sqrt(2 / (-2 * math.log(0.8))), rel=1e-9)
+    x = np.random.default_rng(1).chisquare(6, 400_000)
+    assert float(np.mean(x < vp.chi2_ppf(0.20, 6))) == pytest.approx(0.20, abs=0.003)
+
+
+def test_between_sd_region_filter():
+    def cont(level, region):
+        return {"region": region,
+                "shapes": {"256": {"points": {str(b * 20): {"handler": {"median": level * b}} for b in S.BATCH_KEYS}}}}
+
+    doc = {"gpus": {"T4": {"containers": [cont(100, "us-west"), cont(104, "us-east"), cont(108, "ca-central"),
+                                          cont(150, "ap-southeast")]}}}
+    sds = vp.between_sd(doc, {1: 1}, region_ok=vp.north_america)
+    assert sds["T4"]["n_containers"] == 3 and sds["T4"]["n_used"] == 3
+    assert sds["T4"]["sd"] == pytest.approx(float(np.std(np.log([100, 104, 108]), ddof=1)))
+
+
+def test_build_regenerates_committed_json():
+    from pathlib import Path
+
+    committed = (Path(vp.ROOT) / "data" / "v2" / "validation_power.json").read_text()
+    assert vp.dumps(vp.build()) == committed

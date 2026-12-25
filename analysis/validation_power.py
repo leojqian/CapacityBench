@@ -31,6 +31,7 @@ from modal_profiling import validate as V
 ROOT = Path(__file__).resolve().parents[1]
 L_GRID = (5, 10, 15, 20, 30)  # measured minutes per load phase, after the warm-up
 K_GRID = tuple(range(3, 21))  # independent containers per GPU
+K_EXTRAP_MAX = 10_000  # search bound for the extrapolated k of an infeasible GPU
 WARMUP_S = V.WARMUP_S  # 60 s, excluded per load phase
 REGION = "us-west"
 TOKENS, K_PAIRS = 256, 20  # the validation shape: rerank-std
@@ -87,37 +88,60 @@ def usd_per_container_s(gpu: str) -> float:
     return P.Item("validate", gpu, S.PRIMARY_MODEL, pin=REGION).cost_usd() / P.VALIDATE_BILLED_S
 
 
+def _cell(within: dict, b: float, L: float, k: int, price: float) -> dict:
+    sd = {ld: math.sqrt(within_se(w["se"], w["window_s"], L) ** 2 + b ** 2) for ld, w in within.items()}
+    pw = {ld: tost_power(s / math.sqrt(k), k - 1) for ld, s in sd.items()}
+    return {"L_min": L, "k": k, "power": pw, "min_power": min(pw.values()), "per_run_sd": sd,
+            "cost_usd": k * container_seconds(L) * price}
+
+
+def extrapolate_k(within: dict, b: float, price: float, target: float, l_grid=L_GRID, k_max: int = K_EXTRAP_MAX):
+    """Cheapest point beyond the k grid (k > max K_GRID, up to k_max) meeting `target` on both loads, over l_grid.
+    Power rises with k, so the smallest k per L is found by doubling then bisection. None if k_max is not enough."""
+    found = []
+    for L in l_grid:
+        meets = lambda k: _cell(within, b, L, k, price)["min_power"] >= target  # noqa: E731
+        lo, hi = K_GRID[-1], K_GRID[-1] + 1
+        while hi <= k_max and not meets(hi):
+            lo, hi = hi, min(2 * hi, k_max + 1)
+        if hi > k_max:
+            continue
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            lo, hi = (lo, mid) if meets(mid) else (mid, hi)
+        found.append(_cell(within, b, L, hi, price))
+    if not found:
+        return None
+    return {**min(found, key=lambda c: (c["cost_usd"], c["k"])), "label": "extrapolated beyond the k grid"}
+
+
 def plan(within_se_120s: dict, between_sd: dict, rates: dict, prices: dict, *, target: float = 0.80,
-         gpus=None) -> dict:
+         gpus=None, l_grid=L_GRID) -> dict:
     """Cheapest (L, k) per GPU meeting `target` power on both loads.
 
     within_se_120s: {gpu: {load: {"se", "window_s", "source"}}}, the paired within-run SE of the existing runs (window_s
     scored seconds). between_sd: {gpu: {"sd", "source", ...}}. rates: {gpu: {load: arrival rps}} (scored requests per
-    run are reported). prices: {gpu: USD per container-second}."""
+    run are reported). prices: {gpu: USD per container-second}. An infeasible GPU reports its best grid point (the
+    total counts that point) and, separately, `extrapolated`: the cheapest k beyond the grid that meets the target."""
     gpus = tuple(gpus or within_se_120s)
     out, total, powers = {}, 0.0, []
     for g in gpus:
-        b = between_sd[g]["sd"]
-        cells = []
-        for L in L_GRID:
-            for k in K_GRID:
-                sd = {ld: math.sqrt(within_se(w["se"], w["window_s"], L) ** 2 + b ** 2)
-                      for ld, w in within_se_120s[g].items()}
-                pw = {ld: tost_power(s / math.sqrt(k), k - 1) for ld, s in sd.items()}
-                cells.append({"L_min": L, "k": k, "power": pw, "min_power": min(pw.values()), "per_run_sd": sd,
-                              "cost_usd": k * container_seconds(L) * prices[g]})
+        b, w = between_sd[g]["sd"], within_se_120s[g]
+        cells = [_cell(w, b, L, k, prices[g]) for L in l_grid for k in K_GRID]
         ok = [c for c in cells if c["min_power"] >= target]
         best = (min(ok, key=lambda c: (c["cost_usd"], c["k"])) if ok else
                 max(cells, key=lambda c: (c["min_power"], -c["cost_usd"])))
         L, k = best["L_min"], best["k"]
         out[g] = {**best, "infeasible": not ok, "status": "ok" if ok else "infeasible at budget",
                   "target_power": target,
-                  "within_se_at_L": {ld: within_se(w["se"], w["window_s"], L) for ld, w in within_se_120s[g].items()},
-                  "within_source": {ld: w["source"] for ld, w in within_se_120s[g].items()},
+                  "within_se_at_L": {ld: within_se(v["se"], v["window_s"], L) for ld, v in w.items()},
+                  "within_source": {ld: v["source"] for ld, v in w.items()},
                   "between_sd": b, "between_source": between_sd[g]["source"],
                   "scored_requests_per_run": {ld: r * L * 60 for ld, r in rates[g].items()},
                   "container_seconds": container_seconds(L), "usd_per_container_s": prices[g],
                   "container_hours": k * container_seconds(L) / 3600}
+        if not ok:
+            out[g]["extrapolated"] = extrapolate_k(w, b, prices[g], target, l_grid)
         total += best["cost_usd"]
         powers += list(best["power"].values())
     return {"target_power": target, "n_conditions": len(powers), "gpus": out, "total_usd": total,
@@ -125,9 +149,37 @@ def plan(within_se_120s: dict, between_sd: dict, rates: dict, prices: dict, *, t
             "family_power_if_independent": float(np.prod(powers))}
 
 
+def _gammainc_lower(a: float, x: float) -> float:
+    """Regularised lower incomplete gamma P(a, x), series (fine for the small df used here)."""
+    if x <= 0:
+        return 0.0
+    term = total = 1.0 / a
+    n = 0
+    while abs(term) > 1e-16 * abs(total) and n < 10_000:
+        n += 1
+        term *= x / (a + n)
+        total += term
+    return min(1.0, total * math.exp(-x + a * math.log(x) - math.lgamma(a)))
+
+
+def chi2_ppf(q: float, df: int) -> float:
+    """Chi-square quantile by bisection on P(df / 2, x / 2) (scipy is not a dependency)."""
+    lo, hi = 0.0, df + 100 * math.sqrt(2 * df) + 100
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if _gammainc_lower(df / 2, mid / 2) < q else (lo, mid)
+    return (lo + hi) / 2
+
+
+def sd_ucl(sd: float, n: int, conf: float = 0.80) -> float:
+    """One-sided upper confidence limit of an SD from n values: sd * sqrt((n - 1) / chi2_{1 - conf, n - 1})."""
+    return sd * math.sqrt((n - 1) / chi2_ppf(1 - conf, n - 1))
+
+
 # ------------------------------------------------------------------------------------------------- inputs from data
 def size_weights(entries: list[dict]) -> dict[int, int]:
-    """Back-to-back batches per size after warm-up, summed over the runs (profile_check's n_batches)."""
+    """Back-to-back batches per size after warm-up, summed over the runs (profile_check's n_batches). Inherits
+    profile_check's in-run table: sizes with fewer than INRUN_MIN_BATCHES (5) batches in a run are dropped there."""
     w: dict[int, int] = {}
     for e in entries:
         for s, p in V.profile_check(e, {1: 1.0, 2: 2.0})["per_size"].items():  # the table is irrelevant to n_batches
@@ -135,26 +187,33 @@ def size_weights(entries: list[dict]) -> dict[int, int]:
     return dict(sorted(w.items()))
 
 
-def between_sd(doc: dict, weights: dict[int, int], tokens: int = TOKENS, k: int = K_PAIRS) -> dict:
-    """Between-host SD of the log handler level per GPU across its sweep containers. A container's level: the mean log
-    of its handler median table (the B x k keys measured by every container of that GPU, B <= VALIDATION_BATCH,
-    linearly interpolated) at each in-run batch size, weighted by `weights`. Fewer than 3 containers: the largest SD
-    across GPUs, labelled."""
+def between_sd(doc: dict, weights: dict[int, int], tokens: int = TOKENS, k: int = K_PAIRS, region_ok=None) -> dict:
+    """Between-host SD of the log handler level per GPU across its sweep containers (only those whose region passes
+    `region_ok`, if given). A container's level: the mean log of its handler median table (the B x k keys measured by
+    every container of that GPU, B <= VALIDATION_BATCH, linearly interpolated) at each in-run batch size, weighted by
+    `weights`. Fewer than 3 containers: the largest SD across GPUs, labelled. n_used: the containers behind the SD."""
     sizes, ws = list(weights), np.array(list(weights.values()), dtype=float)
     out = {}
     for g, gd in doc.get("gpus", {}).items():
-        curves = [B.container_curve(c, tokens) for c in gd.get("containers", [])]
+        cs = [c for c in gd.get("containers", []) if region_ok is None or region_ok(c.get("region") or "")]
+        curves = [B.container_curve(c, tokens) for c in cs]
         keys = [b for b in S.BATCH_KEYS if b <= S.VALIDATION_BATCH and curves and all(b * k in cu for cu in curves)]
         lv = [float(np.sum(ws * np.log([V.interp({b: cu[b * k] for b in keys}, s) for s in sizes])) / ws.sum())
               for cu in curves] if keys else []
-        out[g] = {"n_containers": len(lv), "keys": keys,
-                  "sd": float(np.std(lv, ddof=1)) if len(lv) >= MIN_CONTAINERS else None, "source": "own"}
+        ok = len(lv) >= MIN_CONTAINERS
+        out[g] = {"n_containers": len(lv), "n_used": len(lv) if ok else None, "keys": keys,
+                  "sd": float(np.std(lv, ddof=1)) if ok else None, "source": "own"}
     own = {g: v["sd"] for g, v in out.items() if v["sd"] is not None}
-    worst = max(own, key=own.get)
+    worst = max(own, key=own.get) if own else None
     for g, v in out.items():
-        if v["sd"] is None:
-            v.update(sd=own[worst], source=f"fallback: largest SD across GPUs ({worst}); {v['n_containers']} container(s)")
+        if v["sd"] is None and worst is not None:
+            v.update(sd=own[worst], n_used=out[worst]["n_used"],
+                     source=f"fallback: largest SD across GPUs ({worst}); {v['n_containers']} container(s)")
     return out
+
+
+def north_america(region: str) -> bool:
+    return region.startswith(("us-", "ca-"))
 
 
 def measured_within(entries_by_gpu: dict[str, list[dict]]) -> dict:
@@ -180,7 +239,7 @@ def borrow_within(within: dict, gpus) -> dict:
         if g in out:
             continue
         out[g] = {}
-        for ld in {ld for v in within.values() for ld in v}:
+        for ld in sorted({ld for v in within.values() for ld in v}):  # sorted: hash-seed independent order
             src = max((h for h in within if ld in within[h]),
                       key=lambda h: within[h][ld]["se"] * math.sqrt(within[h][ld]["window_s"]))
             w = within[src][ld]
@@ -201,7 +260,16 @@ def build(measured: str = "data/measured/bge-reranker-v2-m3.json",
     rates = {g: {str(ld): ld * V.capacity_rps({int(b): v for b, v in prof[g]["latency_ms"].items()}, S.VALIDATION_BATCH)
                  for ld in S.VALIDATION_LOADS} for g in S.DEFAULT_GPUS}
     prices = {g: usd_per_container_s(g) for g in S.DEFAULT_GPUS}
-    fams = {name: plan(within, between, rates, prices, target=t, gpus=gs) for name, (gs, t) in FAMILIES.items()}
+    variants = {}
+    for name, desc, w, b, lg in _variants(doc, weights, within, between):
+        fams = {f: plan(w, b, rates, prices, target=t, gpus=gs, l_grid=lg) for f, (gs, t) in FAMILIES.items()}
+        variants[name] = {
+            "description": desc, "l_grid": list(lg),
+            "between_sd": {g: b[g] for g in S.DEFAULT_GPUS}, "within_se": w,
+            "summary": {f: {"total_usd": v["total_usd"], "infeasible": v["infeasible"],
+                            "L_min": {g: c["L_min"] for g, c in v["gpus"].items()},
+                            "k": {g: c["k"] for g, c in v["gpus"].items()}} for f, v in fams.items()},
+            "families": fams}
     return {
         "inputs": {
             "measured": measured, "profiles": profiles, "region": REGION, "model": S.PRIMARY_MODEL,
@@ -224,9 +292,34 @@ def build(measured: str = "data/measured/bge-reranker-v2-m3.json",
             "in-run calibration the host's speed is an input of the mechanism check, so this overstates its "
             "between-host SD; for the end-to-end (profile) check queueing amplifies it, so it may understate.",
             "Family power assumes independent conditions; the two loads of a GPU share containers.",
+            "Between-host SDs are point estimates from 3-7 containers (L4 and A10: 3, so df = 2) used as if known; "
+            "variant sd_ucl80 sizes k at their 80% one-sided upper confidence limit. An internal-pilot re-estimate "
+            "rule belongs in the pre-registration.",
         ],
-        "families": fams,
+        "variants": variants,
     }
+
+
+def _variants(doc: dict, weights: dict, within: dict, between: dict):
+    """(name, description, within SEs, between SDs, L grid) of each registered sensitivity variant (Ruling P6)."""
+    yield "base", "as measured: between-host SD over all regions, the full L grid", within, between, L_GRID
+    na = between_sd(doc, weights, region_ok=north_america)
+    na = {g: (dict(na[g], source="own, us-*/ca-* containers") if na[g]["n_containers"] >= MIN_CONTAINERS else
+              dict(between[g], source=f"fallback: base (all regions); {na[g]['n_containers']} us-*/ca-* container(s)"))
+          for g in between}
+    yield ("north_america_hosts", "between-host SD from us-*/ca-* sweep containers only (base value, labelled, with "
+           "fewer than 3)", within, na, L_GRID)
+    yield "L10", "L fixed at 10 measured minutes per load", within, between, (10,)
+    x2 = {g: {ld: dict(v, se=2 * v["se"], source=v["source"] + ", x2") for ld, v in w.items()} for g, w in within.items()}
+    yield "se_x2", "within-run SEs doubled", x2, between, L_GRID
+    ucl = {g: dict(v, sd=sd_ucl(v["sd"], v["n_used"]), sd_point=v["sd"], source=v["source"] + ", 80% one-sided UCL")
+           for g, v in between.items()}
+    yield ("sd_ucl80", "between-host SD at its 80% one-sided chi-square upper confidence limit, "
+           "sd * sqrt((n - 1) / chi2_{0.20, n - 1}), n = containers used", within, ucl, L_GRID)
+
+
+def dumps(res: dict) -> str:
+    return json.dumps(res, indent=1) + "\n"
 
 
 def main(argv=None) -> int:
@@ -236,13 +329,15 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default="data/v2/validation_power.json")
     a = ap.parse_args(argv)
     res = build(a.measured, a.profiles)
-    Path(a.out).write_text(json.dumps(res, indent=1, sort_keys=False) + "\n")
-    for name, f in res["families"].items():
-        print(f"{name}: target {f['target_power']:.4f}  total ${f['total_usd']:.2f}  infeasible={f['infeasible']}  "
-              f"family power {f['family_power_if_independent']:.3f}")
-        for g, v in f["gpus"].items():
-            print(f"  {g:10s} L={v['L_min']:2d} k={v['k']:2d} power " +
-                  " ".join(f"{ld}:{p:.3f}" for ld, p in v["power"].items()) + f"  ${v['cost_usd']:.2f}  {v['status']}")
+    Path(a.out).write_text(dumps(res))
+    for vname, var in res["variants"].items():
+        print(f"== {vname}: {var['description']}")
+        for name, f in var["families"].items():
+            print(f"{name}: target {f['target_power']:.4f}  total ${f['total_usd']:.2f}  infeasible={f['infeasible']}  "
+                  f"family power {f['family_power_if_independent']:.3f}")
+            for g, v in f["gpus"].items():
+                print(f"  {g:10s} L={v['L_min']:2d} k={v['k']:2d} power " +
+                      " ".join(f"{ld}:{p:.3f}" for ld, p in v["power"].items()) + f"  ${v['cost_usd']:.2f}  {v['status']}")
     return 0
 
 
