@@ -147,6 +147,35 @@ def _run_plan(plan, budget, fake_run, tmp_path, **kw):
     return runner.run_plan(plan, budget, run=fake_run, log=lambda *_: None, out_dir=tmp_path, **kw)
 
 
+@pytest.fixture
+def b18a_ready(monkeypatch):
+    """Stubbed runs only: lift the B1.8a readiness guard (specs.B18A_READY) so validate items reach the fake runner."""
+    monkeypatch.setattr(S, "B18A_READY", True)
+
+
+def test_b18a_guard_blocks_validate_items_before_any_spend(tmp_path):
+    assert S.B18A_READY is False  # the committed value: no B1.8a run may start until the addendum's items land
+    calls = []
+    plan = P.Plan("v", [P.Item("o3", "T4", S.PRIMARY_MODEL), P.Item("validate", "T4", S.PRIMARY_MODEL)])
+    with pytest.raises(RuntimeError, match="B1.8a"):
+        _run_plan(plan, 6.0, _fake(calls=calls), tmp_path)
+    assert calls == []  # refused before any child, teardown or ledger write
+    assert not (tmp_path / "spend_ledger.json").exists()
+
+
+def test_b18a_guard_does_not_block_non_validate_items(tmp_path):
+    calls = []
+    _run_plan(P.Plan("o", [P.Item("o3", "T4", S.PRIMARY_MODEL)]), 3.0, _fake(calls=calls), tmp_path)
+    assert any(a[:2] == ["modal", "run"] for a in calls)
+
+
+def test_b18a_guard_in_the_manual_validate_entrypoint():
+    src = (Path(runner.ROOT) / "modal_profiling" / "profile_modal.py").read_text()
+    val = src[src.index("def validate("):src.index("def gap(")]
+    assert val.index("if not specs.B18A_READY") < val.index("_plan()")  # refused before the budget guard or any container
+
+
+@pytest.mark.usefixtures("b18a_ready")
 def test_run_plan_charges_reported_cost_aborts_and_tears_down(tmp_path):
     calls = []
     with pytest.raises(P.BudgetExceeded):  # items report 2.90 each against a 6.0 budget: the third pushes it over
@@ -174,6 +203,7 @@ def test_item_budgets_shrink_with_what_the_session_has_spent(tmp_path):
     assert all(b <= 4.0 for b in seen) and seen[1] <= 4.0 - 1.5 + 1e-9  # second item sees only what is left
 
 
+@pytest.mark.usefixtures("b18a_ready")
 def test_run_plan_refuses_over_estimate_before_running_anything(tmp_path):
     calls = []
     with pytest.raises(P.BudgetExceeded):
@@ -181,6 +211,7 @@ def test_run_plan_refuses_over_estimate_before_running_anything(tmp_path):
     assert calls == []
 
 
+@pytest.mark.usefixtures("b18a_ready")
 def test_run_plan_stops_on_total_cap_from_ledger(tmp_path):
     runner.ledger_add("earlier", 49.0, tmp_path / "spend_ledger.json")
     with pytest.raises(P.BudgetExceeded):
@@ -226,6 +257,7 @@ def test_a100_schedule_timeout_is_told_apart_from_other_failures(tmp_path):
         _run_plan(plan, 0.2, _fake(cost="5.0"), tmp_path)
 
 
+@pytest.mark.usefixtures("b18a_ready")
 def test_validate_builds_profiles_in_process_before_running(tmp_path):
     oh = {"o1_median_ms": 90.0, "o1_iqr_ms": 5.0, "o3": {"verdict": "blocks", "blocking_ms": 90.0}}
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(_meas(oh)))
@@ -724,6 +756,7 @@ def test_pinned_control_and_validation_use_the_same_budget_rules():
 
 
 # ------------------------------------------------------------------ round 2
+@pytest.mark.usefixtures("b18a_ready")
 def test_failed_validate_build_does_not_stop_the_next_gpu(tmp_path):
     """T4's O3 was unsaturated (no blocking estimate): validate T4 is skipped with the reason, the A100 still runs."""
     oh = {"o1_median_ms": 90.0, "o1_iqr_ms": 5.0, "o3": {"verdict": "unsaturated", "blocking_ms": None}}
@@ -839,6 +872,7 @@ def test_s1_driver_failure_books_the_steps_estimate():
     assert "plan.VALIDATE_BILLED_S" in val_src and "plan.DRIVER_S[\"validate\"]" in val_src
 
 
+@pytest.mark.usefixtures("b18a_ready")
 def test_s2_validate_runtime_failure_is_not_fatal(tmp_path):
     oh = {"o1_median_ms": 90.0, "o1_iqr_ms": 5.0, "o3": {"verdict": "blocks", "blocking_ms": 90.0}}
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(_meas(oh)))
@@ -906,6 +940,7 @@ def test_item_done_rules(tmp_path):
     assert not runner.item_done(P.Item("sweep", "L4", S.PRIMARY_MODEL, 1), tmp_path)
 
 
+@pytest.mark.usefixtures("b18a_ready")
 def test_resume_skips_done_items_and_shares_the_session_cap(tmp_path):
     ledger = tmp_path / "spend_ledger.json"
     runner.ledger_add("pilot", 1.6244, ledger)
@@ -931,6 +966,7 @@ def test_resume_skips_done_items_and_shares_the_session_cap(tmp_path):
     assert runner.ledger_total(ledger) == pytest.approx(spent, abs=0.05)
 
 
+@pytest.mark.usefixtures("b18a_ready")
 def test_resume_over_session_cap_aborts(tmp_path):
     ledger = tmp_path / "spend_ledger.json"
     runner.ledger_add("pilot", 5.9, ledger)
@@ -1151,6 +1187,7 @@ def test_g5_gap_classes_use_two_cpus_like_the_gpu_classes():
     assert 0.03 < P.gap_cost_usd() < 0.17
 
 
+@pytest.mark.usefixtures("b18a_ready")
 def test_g2_region_exp_has_its_own_out_dir_and_profiles_and_shares_the_ledger(tmp_path, capsys, monkeypatch):
     from modal_profiling import run_plan
 
@@ -1249,6 +1286,7 @@ def test_h3_wall_limit_is_queue_allowance_plus_budget_at_worst_case_rate():
     assert runner.item_wall_limit_s(P.Item("gap", "CPU", "none"), 0.2) > S.SCHEDULE_TIMEOUT_S
 
 
+@pytest.mark.usefixtures("b18a_ready")
 def test_h3_run_plan_passes_the_wall_limit_and_books_the_budget_when_it_fires(tmp_path):
     seen = {}
 

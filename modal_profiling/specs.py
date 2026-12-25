@@ -145,6 +145,16 @@ WAITPROBE_WAITS_MS, WAITPROBE_BLOCKS, WAITPROBE_BLOCK_S, WAITPROBE_SKIP_S = (10,
 WAITPROBE_SCALEDOWN_S = 60  # longer than one block of the other level, so each level keeps its container
 WAITPROBE_FILE = "wait_probe.json"
 VALIDATION_LOADS, VALIDATION_S, VALIDATION_BATCH, VALIDATION_WAIT_MS = (0.5, 0.8), 120, 16, 10
+# Hard guard (preregistration B1.8a addendum, 2026-12-25): no validation run may start until the B1.8a execution
+# prerequisites are implemented, tested and reviewed. runner.run_plan and profile_modal.py::validate refuse every
+# validate item while this is False; only tests may bypass it, by monkeypatching it. Set it to True only when all of
+# these have landed: the end-to-end check, the top-up re-estimate and 10-minute load phases (B1.8a's own list);
+# C1 abort only at planned k (interim verdicts "pending"); I1a non-us-west host = excluded run; I1b usable-container
+# counting with replace-once; I1c a k-container-per-GPU us-west plan, round-robin, with a per-container resume;
+# I2 protocol and duration_s stamped and filtered, so non-B1.8a runs are never pooled; I3 a run-length-independent
+# FIFO rule (registered in a further addendum); I4 the offline PIT false-fail check and distinct PIT seeds per run;
+# M1 arrival seeds keyed by (GPU, load, run index).
+B18A_READY = False
 A100_SCHEDULE_TIMEOUT_S = 15 * 60  # queue time before the container reports "started"
 SCHEDULE_TIMEOUT_S = 600  # first call to any GPU container (O1Noop warm-up, O2/O3 server, Fixed, Cold): queue + boot limit
 SCHEDULE_MSG = "CB_SCHEDULE_TIMEOUT"  # in the exception text and printed as CB_SCHEDULE_TIMEOUT=1 for the runner

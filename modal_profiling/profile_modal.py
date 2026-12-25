@@ -1001,6 +1001,9 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
 
     import validate as V
 
+    if not specs.B18A_READY:  # before any spend: see specs.B18A_READY and the preregistration B1.8a addendum
+        raise RuntimeError("validate is blocked: the B1.8a execution prerequisites are not implemented "
+                           "(specs.B18A_READY is False)")
     plan, runner = _plan()
     mpath = runner.measurement_path(MODEL_KEY, out_dir)
     prior = (json.load(open(mpath)).get("gpus", {}).get(GPU, {}).get("validation", [])) if os.path.exists(mpath) else []

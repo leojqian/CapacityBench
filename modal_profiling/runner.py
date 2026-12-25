@@ -271,6 +271,9 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
     session has left. scripts/modal_teardown.sh always runs at the end; afterwards our own `modal app list --json`
     check must show no running capacitybench app. Returns this session's reported spend.
     """
+    if not S.B18A_READY and any(it.kind == "validate" for it in plan.items):
+        raise RuntimeError("validate items are blocked: the B1.8a execution prerequisites (preregistration B1.8a "
+                           "addendum, 2026-12-25) are not implemented; specs.B18A_READY is False")
     ledger = Path(ledger) if ledger else Path(out_dir) / "spend_ledger.json"
     if seed_from:
         seed_out_dir(out_dir, seed_from)
