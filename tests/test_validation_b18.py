@@ -51,9 +51,9 @@ def test_ks_uniform_exact_distribution():
 
 
 def test_pit_pooling_uniform_pass():
-    ok = V.pooled_pit([0.1, 0.35, 0.5, 0.7, 0.9])
+    ok = V.pooled_pit_ks([0.1, 0.35, 0.5, 0.7, 0.9])  # the B1.8 family rule (legacy records)
     assert ok["ok"] and ok["n"] == 5 and ok["p"] > 0.05 and ok["alpha"] == 0.05
-    bad = V.pooled_pit([0.0, 0.0, 0.01, 0.02])  # every measurement below the simulated band
+    bad = V.pooled_pit_ks([0.0, 0.0, 0.01, 0.02])  # every measurement below the simulated band
     assert not bad["ok"] and bad["p"] < 0.05
 
 
@@ -204,12 +204,12 @@ def test_pit_uses_stability_seeds(monkeypatch):
 
     e = _entry()
     monkeypatch.setattr(V, "poisson_arrivals", spy)
-    pit = V.pit_value(e)
+    pit = V.pit_value(e, calibration="inrun")  # the legacy B1.8 PIT
     assert seen[0] == e["seed"] and set(seen[:-200]) == {e["seed"]}  # the run's own arrivals (gaps and jitter)
     assert seen[-200:] == [derive_seed("validate", "stability", i) for i in range(200)]
     assert 0.0 <= pit["pit"] <= 1.0 and pit["n_draws"] == 200 and pit["jitter_n"] > 0
     with pytest.raises(ValueError):
-        V.pit_value(e, n_draws=199)  # B1.8: at least 200 draws
+        V.pit_value(e, n_draws=199, calibration="inrun")  # B1.8: at least 200 draws
 
 
 def test_apply_b18_keeps_the_point_check_as_ok_point():
@@ -491,8 +491,8 @@ def test_fifo_rate_flat_with_length():
     assert old[600.0] / reps - old[120.0] / reps > 0.2  # the extreme-value rule grows with length
 
 
-def _b18a(e):
-    return {**e, "protocol": S.B18A_PROTOCOL}
+def _b18a(e, base="validate:T4:0.5:0"):
+    return {**e, "protocol": S.B18A_PROTOCOL, "pit_seed_base": base}
 
 
 def test_paired_uses_the_share_rule_for_b18a_entries_only():
@@ -1030,3 +1030,213 @@ def test_short_gpu_is_analysed_with_its_usable_containers():
     assert {c["state"] for c in cv.values()} == {"PASS"}
     assert all(c["k"] == c["planned_k"] == 4 and c["registered_k"] == 5 and c["replacements_exhausted"] for c in cv.values())
     assert V.gpu_verdicts(_b18a_doc({"T4": rows}), cv) == {"T4": True}
+
+
+# ------------------------------------------------------------------ Task 5: randomised cross-fitted PIT, AD primary
+B18_REPORT_SHA = "8c520e95981b5a23ae69b49de8283a0bba129c624beb19f5be2201cab1a44ef1"  # before Task 5 (HEAD 5fb4200)
+
+
+def _scalar_poisson(rate, dur, seed):
+    """The pre-Task-5 poisson_arrivals loop, kept here as the reference."""
+    rng, t, out = np.random.default_rng(seed), 0.0, []
+    while True:
+        t += rng.exponential(1 / rate)
+        if t >= dur:
+            return out
+        out.append(t)
+
+
+def test_poisson_arrivals_equal_the_scalar_loop(monkeypatch):
+    rng = np.random.default_rng(5)
+    for s in range(40):
+        rate, dur = float(rng.uniform(0.5, 40)), float(rng.choice([60.0, 120.0, 660.0]))
+        assert V.poisson_arrivals(rate, dur, s) == _scalar_poisson(rate, dur, s)
+    monkeypatch.setattr(V, "_ARRIVAL_CHUNK", 7)  # several chunks: the running sum continues across them exactly
+    assert V.poisson_arrivals(9.0, 120.0, 3) == _scalar_poisson(9.0, 120.0, 3)
+    assert V.poisson_arrivals(9.0, 0.0, 3) == []
+
+
+def test_simulate_many_equals_simulate():
+    rng = np.random.default_rng(8)
+    table = V.host_table(FAST, 30.0)
+    for trial in range(6):
+        rate = float(rng.uniform(5, 120))
+        arrs = [np.asarray(V.poisson_arrivals(rate, 60.0, int(rng.integers(1 << 30)))) for _ in range(4)] + [np.array([])]
+        jit = [rng.normal(0, 3.0, len(a) + 3) for a in arrs]
+        many = V.simulate_many(arrs, table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, 2.5, jit)
+        plain = V.simulate_many(arrs, table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, 2.5)
+        for a, j, m, p in zip(arrs, jit, many, plain):
+            assert np.array_equal(m, V.simulate(list(a), table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, 2.5, j))
+            assert np.array_equal(p, V.simulate(list(a), table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, 2.5))
+
+
+def test_ad_matches_reference_values():
+    import math
+
+    assert V.anderson_darling_uniform([0.5]) == pytest.approx(-1 + 2 * math.log(2), abs=1e-9)
+    # n = 2: A^2 = -2 - [1 (ln .25 + ln(1 - .75)) + 3 (ln .75 + ln(1 - .25))] / 2 = -2 - ln .25 - 3 ln .75
+    assert V.anderson_darling_uniform([0.75, 0.25]) == pytest.approx(-2 - math.log(0.25) - 3 * math.log(0.75), abs=1e-9)
+    # n = 6, term by term with the textbook formula: 2.9185998809480864
+    assert V.anderson_darling_uniform([0.97, 0.02, 0.5, 0.03, 0.98, 0.05]) == pytest.approx(2.9185998809480864, abs=1e-9)
+    assert V.anderson_darling_uniform([0.0, 0.5]) == float("inf") == V.anderson_darling_uniform([0.5, 1.0])
+    assert V.AD_TEXTBOOK_CRITICAL == 2.492  # Stephens (1974), case 0, 5%
+    with pytest.raises(ValueError):
+        V.anderson_darling_uniform([])
+
+
+def test_jitter_block_length_rule():
+    rng = np.random.default_rng(3)
+    assert V.jitter_block_len(rng.normal(size=2000)) == 1  # lag-1 ACF already below 2 / sqrt(n)
+    x = np.zeros(4000)
+    for t in range(1, len(x)):
+        x[t] = 0.6 * x[t - 1] + rng.normal()
+    b = V.jitter_block_len(x)  # AR(1) 0.6: the ACF 0.6^k falls below 2/sqrt(4000) = 0.032 at k = 7
+    assert 5 <= b <= 9
+    assert V.jitter_block_len(np.cumsum(rng.normal(size=3000))) == V.PIT_BLOCK_MAX == 50  # capped
+    assert V.jitter_block_len(np.zeros(40)) == 1 and V.jitter_block_len(np.array([1.0, 2.0])) == 1
+    blocks = V.block_jitter(np.arange(100.0), 1000, np.random.default_rng(0), 10)
+    assert len(blocks) == 1000 and np.all(np.diff(blocks.reshape(100, 10), axis=1) == 1)  # moving blocks of 10
+
+
+def _pair(slow=1.0, rate=(20.0, 32.0), seeds=(7, 8), **kw):
+    """Load 0.5 and load 0.8 of one container (legacy format: no clock line). slow scales the 0.8 phase's host."""
+    a = {**_entry(rate=rate[0], seed=seeds[0], gap=30.0, cal=FAST, o1=10.0, **kw), "load": 0.5}
+    b = {**_entry(rate=rate[1], seed=seeds[1], gap=30.0, cal={k: v * slow for k, v in FAST.items()}, o1=10.0, **kw),
+         "load": 0.8}
+    return a, b
+
+
+def test_crossfit_uses_other_load():
+    a, b = _pair()
+    r = V.pit_value(a, other=b, seed_base="t5")
+    t, lat, _ = V.measured_requests(a, V.run_trace(a)[0])
+    assert r["calibration"] == "crossfit" and not r["excluded"] and 0 < r["pit"] < 1
+    assert r["measured_p95_ms"] == V.p95(lat[t >= 60.0])  # this load is scored ...
+    assert r["jitter_n"] == len(V._inrun_jitter(b, 60.0))  # ... with the other load's residuals
+    assert r["pit"] == pytest.approx((r["rank"] + r["v"] * (r["ties"] + 1)) / 201)
+    slow_a, slow_b = _pair(slow=1.4)  # the other load's host 40% slower: every draw above the measured p95
+    assert V.pit_value(slow_a, other=slow_b, seed_base="t5")["pit"] < 1 / 201
+    fast_a, fast_b = _pair(slow=0.6)
+    assert V.pit_value(fast_a, other=fast_b, seed_base="t5")["pit"] > 200 / 201
+    assert V.pit_value(slow_b, other=slow_a, seed_base="t5")["pit"] > 200 / 201  # and the reverse direction
+    miss = V.pit_value(a, seed_base="t5")  # no other load: excluded with a registered cause
+    assert miss["excluded"] and miss["reason"] == "incomplete_trace" in S.B18A_REASONS and miss["pit"] is None
+    assert "0.5" in miss["detail"] and "cross-fit" in miss["detail"]
+    with pytest.raises(ValueError):
+        V.pit_value(a, other=b, calibration="sweep")
+
+
+def test_inrun_pit_is_the_legacy_rule():
+    """calibration="inrun" (and "startup") keep the B1.8 PIT: the plain share, i.i.d. jitter, seeds "validate"."""
+    e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0, jitter_sd=3.0)
+    r = V.pit_value(e, calibration="inrun")
+    assert set(r) == {"pit", "warmup_s", "n_draws", "jitter_n", "jitter_sd_ms", "draw_p95_ms"}
+    assert r["pit"] * 200 == pytest.approx(round(r["pit"] * 200))  # r / M, not randomised
+    st = V.pit_value(e, calibration="startup")
+    assert set(st) == set(r) and st["pit"] * 200 == pytest.approx(round(st["pit"] * 200))
+
+
+def test_legacy_b18_report_byte_for_byte():
+    import hashlib
+
+    doc = json.loads((ROOT / "data" / "measured" / "bge-reranker-v2-m3.json").read_text())
+    rep = V.b18_report(doc)
+    assert hashlib.sha256(json.dumps(rep, sort_keys=True).encode()).hexdigest() == B18_REPORT_SHA
+    assert rep["family"] == {"n": 4, "D": 0.37, "p": pytest.approx(0.53647528), "alpha": 0.05, "ok": True}
+
+
+def test_pit_seed_base_wiring(monkeypatch):
+    """B1.8a: PIT draw i and jitter replication i of the paired ratio use derive_seed(pit_seed_base, "stability", i);
+    legacy entries keep the shared base "validate"; a B1.8a record without its base is refused."""
+    a, b = (_b18a(x) for x in _pair(with_requests=True))  # stored requests: run_trace draws no arrivals
+    base = "validate:T4:0.5:3"
+    a["pit_seed_base"], b["pit_seed_base"] = base, "validate:T4:0.8:3"
+    arrivals, jit = [], []
+    real_arr, real_rng = V._arrivals, V._jitter_rng
+    monkeypatch.setattr(V, "_arrivals", lambda rate, dur, s: arrivals.append(s) or real_arr(rate, dur, s))
+    monkeypatch.setattr(V, "_jitter_rng", lambda s: jit.append(s) or real_rng(s))
+    r = V.pit_value(a, other=b)
+    want = [derive_seed(base, "stability", i) for i in range(200)]
+    assert arrivals == want and jit == want and r["seed_base"] == base
+    assert V.pit_value(a, other=b, seed_base="validate")["pit"] != r["pit"]  # the base matters
+    jit.clear()
+    p = V.paired_log_ratio(a, n_sim=5, n_boot=20)
+    assert jit == want[:5] and p["seed_base"] == base and p["jitter_block"] >= 1
+    jit.clear()
+    legacy = V.paired_log_ratio(_pair()[0], n_sim=5, n_boot=20)  # legacy: inline "validate" seeds, i.i.d. jitter
+    assert jit == [] and "seed_base" not in legacy
+    with pytest.raises(ValueError, match="pit_seed_base"):
+        V.pit_value({k: v for k, v in a.items() if k != "pit_seed_base"}, other=b)
+    with pytest.raises(ValueError, match="pit_seed_base"):
+        V.paired_log_ratio({k: v for k, v in a.items() if k != "pit_seed_base"}, n_sim=2, n_boot=10)
+
+
+def _pit_rows(us):
+    return [{"container": c, "load": ld, "pit": u} for c, pair in enumerate(us) for ld, u in zip(S.VALIDATION_LOADS, pair)]
+
+
+def test_never_average_container_pits():
+    us = [(0.02, 0.98), (0.1, 0.9), (0.2, 0.8), (0.97, 0.03), (0.05, 0.95), (0.85, 0.15)]  # pair means all 0.5
+    r = V.pooled_pit(_pit_rows(us), critical=2.5)
+    flat = [u for pair in us for u in pair]
+    assert r["n"] == 12 and r["n_containers"] == 6 and r["ad"] == pytest.approx(V.anderson_darling_uniform(flat))
+    assert r["ks"]["D"] == pytest.approx(V.ks_uniform(flat)["D"])
+    assert r["ad"] != pytest.approx(V.anderson_darling_uniform([0.5] * 6))  # what averaging would test
+    assert r["ad_critical"] == 2.5 and r["critical_source"] == "given" and r["ok"] == (r["ad"] <= 2.5)
+    fb = r["fallback"]  # registered alternative: one value per container, load 0.5 only
+    assert fb["load"] == 0.5 and fb["n"] == 6
+    assert fb["ad"] == pytest.approx(V.anderson_darling_uniform([p[0] for p in us]))
+    assert sum(r["histogram"]["counts"]) == 12 and len(r["histogram"]["band_99"]) == 2
+    with pytest.raises(ValueError, match="never average"):
+        V.pooled_pit(_pit_rows(us) + [{"container": 0, "load": 0.5, "pit": 0.4}], critical=2.5)
+    with pytest.raises(ValueError):
+        V.pooled_pit([0.1, 0.5], critical=2.5)  # bare values carry no container: refused
+
+
+def test_pooled_pit_decision_uses_the_critical_value():
+    rng = np.random.default_rng(2)
+    good = _pit_rows(rng.random((32, 2)))
+    assert V.pooled_pit(good, critical=100.0)["ok"] and not V.pooled_pit(good, critical=0.01)["ok"]
+    bad = _pit_rows(np.clip(rng.random((32, 2)) * 0.1, 1e-6, None))  # every measurement below the simulated band
+    r = V.pooled_pit(bad, critical=2.492)
+    assert not r["ok"] and not r["ks"]["ok_textbook"] and not r["ok_ad_textbook"]
+
+
+def test_pooled_pit_reads_the_registered_critical(tmp_path, monkeypatch):
+    p = tmp_path / "pit_null.json"
+    p.write_text(json.dumps({"registered": {"ad_critical": 1.75, "source_rho": 0.8}}))
+    monkeypatch.setattr(V, "PIT_NULL_JSON", str(p))
+    r = V.pooled_pit(_pit_rows(np.random.default_rng(1).random((5, 2))))
+    assert r["ad_critical"] == 1.75 and r["critical_source"] == str(p)
+
+
+def test_legacy_ks_family_is_kept():
+    ok = V.pooled_pit_ks([0.1, 0.35, 0.5, 0.7, 0.9])
+    assert ok == {**V.ks_uniform([0.1, 0.35, 0.5, 0.7, 0.9]), "alpha": 0.05, "ok": True}
+
+
+def test_analyse_b18a_passes_the_other_load(tmp_path, monkeypatch):
+    """analyse_b18a hands each B1.8a record its container's other load: the PIT is cross-fitted, and a container
+    whose other load is missing is excluded with reason incomplete_trace."""
+    import functools
+
+    monkeypatch.setattr(V, "paired_log_ratio", functools.partial(V.paired_log_ratio, n_sim=3, n_boot=20))
+    def rec(x, ci, ld):
+        return {**_b18a(x), "container_index": ci, "run_index": ci, "load": ld, "pinned_region": "us-west",
+                "pit_seed_base": V.b18a_seeds("T4", ld, ci)[1],
+                "where": {"fixed": {"container_ids": [f"c{ci}"], "regions": ["us-west"]}},
+                "regions": {"gpu_region": "us-west"}}
+
+    a, b = _pair()
+    lone = _pair(seeds=(17, 18))[0]
+    doc = {"model": S.PRIMARY_MODEL, "gpus": {"T4": {"validation": [rec(a, 0, 0.5), rec(b, 0, 0.8), rec(lone, 1, 0.5)]}}}
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps(doc))
+    assert runner.analyse_b18a(path) == 3
+    out = json.loads(path.read_text())["gpus"]["T4"]["validation"]
+    assert [e["pit"]["calibration"] for e in out] == ["crossfit"] * 3
+    assert not out[0]["pit"]["excluded"] and not out[1]["pit"]["excluded"]
+    assert out[0]["pit"]["jitter_n"] == len(V._inrun_jitter(b, 60.0, V.clock_line(_b18a(b))))
+    assert out[2]["pit"]["excluded"] and out[2]["pit"]["reason"] == "incomplete_trace"
+    cont = V.b18a_containers({"gpus": {"T4": {"validation": out}}}, "T4")
+    assert cont[0]["status"] == "usable" and cont[1]["status"] == "excluded" and cont[1]["reason"] == "incomplete_trace"

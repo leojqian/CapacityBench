@@ -291,8 +291,9 @@ def record_b18a_exclusion(it: P.Item, reason: str, detail: str, out_dir: Path | 
 def analyse_b18a(path: Path | str) -> int:
     """Run the B1.8 analysis (validate.apply_b18) on every B1.8a record still pending it, under the file lock, after
     the child has exited: the entrypoint stores B1.8a runs unanalysed so the GPU container is not kept up (and billed,
-    scaledown_window 300 s) while the paired bootstrap runs. An analysis error is stored as `b18_error`, as the
-    entrypoint did. Returns the number of records analysed."""
+    scaledown_window 300 s) while the paired bootstrap runs. Each record is analysed with the other load phase of its
+    container (same GPU and container_index), on which its PIT is cross-fitted. An analysis error is stored as
+    `b18_error`, as the entrypoint did. Returns the number of records analysed."""
     from modal_profiling import validate as V
 
     path = Path(path)
@@ -303,11 +304,16 @@ def analyse_b18a(path: Path | str) -> int:
         fcntl.flock(lf, fcntl.LOCK_EX)
         doc = json.loads(path.read_text())
         for g in doc.get("gpus", {}).values():
+            phases = {(e.get("container_index"), e.get("load")): e for e in g.get("validation", [])
+                      if e.get("protocol") == S.B18A_PROTOCOL and not e.get("excluded")
+                      and e.get("container_index") is not None}
             for e in g.get("validation", []):
                 if (e.get("protocol") != S.B18A_PROTOCOL or e.get("excluded") or "paired" in e or "b18_error" in e):
                     continue
+                other = next((phases.get((e.get("container_index"), ld)) for ld in S.VALIDATION_LOADS
+                              if ld != e.get("load") and e.get("container_index") is not None), None)
                 try:
-                    V.apply_b18(e)
+                    V.apply_b18(e, other=other)  # the PIT is cross-fitted on the container's other load phase
                 except Exception as ex:  # never lose a paid record: no paired result, counted by check_analysis_errors
                     e["ok_point"], e["ok"], e["b18_error"] = e.get("ok_point", e.get("ok")), None, repr(ex)
                 n += 1

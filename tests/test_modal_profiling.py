@@ -1560,7 +1560,8 @@ def test_b18a_analysis_runs_after_the_child_not_inside_the_app(tmp_path, monkeyp
     paired test runs locally); the runner analyses it after the child has exited, before the verdicts."""
     monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
     calls = []
-    monkeypatch.setattr(V, "apply_b18", lambda e: calls.append(e["container_index"]) or
+    monkeypatch.setattr(V, "apply_b18", lambda e, other=None: calls.append((e["container_index"], e["load"],
+                                                                          other and other["load"])) or
                         e.update(paired={"log_ratio": 0.0, "se": 0.02, "excluded": False}) or e)
 
     def run(argv, env=None, **kw):
@@ -1574,7 +1575,7 @@ def test_b18a_analysis_runs_after_the_child_not_inside_the_app(tmp_path, monkeyp
     it = P.b18a_plan(str(_power_json(tmp_path, {"T4": 1}))).items[0]
     _run_plan(P.Plan("b18a", [it], planned_k={"T4": 1}), 15.0, run, tmp_path)
     doc = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())
-    assert calls == [0, 0] and all(e["paired"]["log_ratio"] == 0.0 for e in doc["gpus"]["T4"]["validation"])
+    assert calls == [(0, 0.5, 0.8), (0, 0.8, 0.5)] and all(e["paired"]["log_ratio"] == 0.0 for e in doc["gpus"]["T4"]["validation"])
     pending = [{k: v for k, v in e.items() if k != "paired"} for e in _b18a_rec("T4", 0)]
     assert V.b18a_containers({"gpus": {"T4": {"validation": pending}}}, "T4")[0]["status"] == "pending"
     assert P.b18a_replacements({"gpus": {"T4": {"validation": pending}}}, {"T4": 1}) == []  # not replaced while pending
