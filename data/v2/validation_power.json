@@ -5054,7 +5054,23 @@
       "A10": 5,
       "L40S": 4,
       "A100-40GB": 4
-     }
+     },
+     "k_power": {
+      "T4": 13,
+      "L4": 6,
+      "A10": 5,
+      "L40S": 4,
+      "A100-40GB": 4
+     },
+     "k_typeI_increment": {
+      "T4": 0,
+      "L4": 0,
+      "A10": 0,
+      "L40S": 0,
+      "A100-40GB": 0
+     },
+     "budget_usd": 60.0,
+     "headroom_usd": 22.596277
     },
     "m6": {
      "total_usd": 20.323771999999998,
@@ -5141,7 +5157,9 @@
        },
        "container_seconds": 1700.0,
        "usd_per_container_s": 0.00044667,
-       "container_hours": 6.138888888888889
+       "container_hours": 6.138888888888889,
+       "k_power": 13,
+       "k_typeI_increment": 0
       },
       "L4": {
        "L_min": 10,
@@ -5175,7 +5193,9 @@
        },
        "container_seconds": 1700.0,
        "usd_per_container_s": 0.0005446699999999999,
-       "container_hours": 2.8333333333333335
+       "container_hours": 2.8333333333333335,
+       "k_power": 6,
+       "k_typeI_increment": 0
       },
       "A10": {
        "L_min": 10,
@@ -5209,7 +5229,9 @@
        },
        "container_seconds": 1700.0,
        "usd_per_container_s": 0.00066542,
-       "container_hours": 2.361111111111111
+       "container_hours": 2.361111111111111,
+       "k_power": 5,
+       "k_typeI_increment": 0
       },
       "L40S": {
        "L_min": 10,
@@ -5243,7 +5265,9 @@
        },
        "container_seconds": 1700.0,
        "usd_per_container_s": 0.0011519199999999999,
-       "container_hours": 1.8888888888888888
+       "container_hours": 1.8888888888888888,
+       "k_power": 4,
+       "k_typeI_increment": 0
       },
       "A100-40GB": {
        "L_min": 10,
@@ -5277,7 +5301,9 @@
        },
        "container_seconds": 1700.0,
        "usd_per_container_s": 0.00124817,
-       "container_hours": 1.8888888888888888
+       "container_hours": 1.8888888888888888,
+       "k_power": 4,
+       "k_typeI_increment": 0
       }
      },
      "total_usd": 37.403723,

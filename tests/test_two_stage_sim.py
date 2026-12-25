@@ -7,6 +7,7 @@ import pytest
 
 from analysis import two_stage_sim as ts
 from analysis import validation_power as vp
+from modal_profiling import specs as S
 
 DOC = json.loads((Path(vp.ROOT) / "data" / "v2" / "validation_power.json").read_text())
 K = DOC["variants"]["L10_potvinB"]["summary"]["m10"]["k"]
@@ -14,7 +15,7 @@ PRICES = ts.prices_l10()
 N = 20_000
 
 
-def _sim(mu, sd, n=N, seed=0, budget=40.0, **kw):
+def _sim(mu, sd, n=N, seed=0, budget=S.B18A_BUDGET_USD, **kw):
     return ts.simulate(K, {g: sd for g in K}, mu, n, seed, budget, PRICES, **kw)
 
 
@@ -78,3 +79,31 @@ def test_exact_sim_joint_power_with_small_sd():
     assert res["family_pass"] > 0.95
     assert res["false_abort"] == 0.0
     assert all(v["nonequiv"] == 0.0 and v["pending_at_abort"] == 0.0 for v in res["conditions"].values())
+
+
+def test_committed_study_capped_arm_and_registered_k():
+    doc = json.loads((Path(vp.ROOT) / "data" / "v2" / "two_stage_sim.json").read_text())
+    pw = DOC["variants"]["L10_potvinB"]["summary"]["m10"]
+    assert doc["inputs"]["arms"] == {"capped": S.B18A_BUDGET_USD, "uncapped": None}
+    assert doc["inputs"]["k"] == pw["k"] and doc["k_power"] == pw["k_power"]
+    assert all(doc["false_pass_max"]["capped"][g] <= 0.05 for g in pw["k"])
+    assert {c["arm"] for c in doc["false_pass_cells"]} == {"capped", "uncapped"}
+    # the search: start at k_power, add one container to every GPU over 0.05 in the capped arm, stop when none is
+    steps = doc["k_search"]
+    assert steps[0]["k"] == pw["k_power"] and steps[-1]["k"] == pw["k"] and steps[-1]["over_0.05"] == []
+    for a, b in zip(steps, steps[1:]):
+        assert a["over_0.05"] == [g for g in pw["k"] if a["false_pass_max"][g] > 0.05] != []
+        assert b["k"] == {g: a["k"][g] + (g in a["over_0.05"]) for g in pw["k"]}
+    assert {g: pw["k"][g] - pw["k_power"][g] for g in pw["k"]} == doc["k_typeI_increment"]
+
+
+def test_search_k_adds_a_container_to_each_gpu_over_the_limit():
+    within = {g: {"0.5": 0.0, "0.8": 0.0} for g in K}
+    sds = [("x", {g: 0.05 for g in K})]
+    k, steps, cells = ts.search_k(K, sds, within, PRICES, 0, 2000, 1e9, limit=0.03)
+    assert steps[0]["k"] == K and len(steps) >= 2 and steps[-1]["k"] == k
+    for a, b in zip(steps, steps[1:]):
+        assert a["over_0.05"] and all(a["false_pass_max"][g] > 0.03 for g in a["over_0.05"])
+        assert b["k"] == {g: a["k"][g] + (g in a["over_0.05"]) for g in K}
+    assert steps[-1]["over_0.05"] == [] or any(k[g] >= ts.K_GRID_MAX for g in steps[-1]["over_0.05"])
+    assert {c["gpu"] for c in cells} == set(K) and ts._fp_max(cells) == steps[-1]["false_pass_max"]

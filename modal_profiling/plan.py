@@ -317,7 +317,8 @@ class BudgetExceeded(RuntimeError):
 
 
 class BudgetGuard:
-    """Running GPU-seconds x price against a hard USD cap, plus the session ($15) and total ($50) abort rules."""
+    """Running GPU-seconds x price against a hard USD cap, plus the session (SESSION_CAP_USD) and total (TOTAL_CAP_USD)
+    abort rules."""
 
     def __init__(self, budget_usd: float, prior_total_usd: float = 0.0, session_spent_usd: float = 0.0):
         if budget_usd <= 0:
@@ -345,7 +346,7 @@ class BudgetGuard:
         if self.spent_usd > self.budget_usd:
             raise BudgetExceeded(f"spent ${self.spent_usd:.4f} exceeds budget ${self.budget_usd:.2f}")
         if self.prior_total_usd + self.spent_usd > S.TOTAL_CAP_USD:
-            raise BudgetExceeded("total spend passed the $50 cap")
+            raise BudgetExceeded(f"total spend passed the ${S.TOTAL_CAP_USD:.0f} total cap")
         return self.spent_usd
 
     def charge_usd(self, usd: float, enforce: bool = False) -> float:

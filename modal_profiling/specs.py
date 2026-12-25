@@ -114,8 +114,9 @@ O2_BATCHES = (1, 4, 16, 32)
 O2_ROUNDS = 200
 NOOP_CALLS, NOOP_WARMUP = 500, 50
 
-# Abort rules (design report): $15 per session, $50 in total, plus mechanical stops.
-SESSION_CAP_USD, TOTAL_CAP_USD = 15.0, 50.0
+# Abort rules (design report): $15 per session and a total cap, plus mechanical stops. The total cap was $50 and is
+# $110 by the owner's decision of 2026-12-25 (it covers the spend so far, the B1.8a validation budget and probes).
+SESSION_CAP_USD, TOTAL_CAP_USD = 15.0, 110.0
 O1_RANGE_MS, O1_MAX_IQR_MS = (50.0, 150.0), 30.0
 O1_RANGE_PINNED_MS = (5.0, 300.0)  # in-Modal client with the overhead classes pinned to one region
 SWEEP_OVERRUN_RESERVE_S = 2 * 300  # GPU seconds held back from each sweep budget for deadline overrun
@@ -159,6 +160,8 @@ B18A_READY = False
 # B1.8a decision constants (validation prerequisites, Task 2). Potvin et al. (2008) Method B: alpha 0.0294 per side
 # (a 94.12% interval) at the planned look and after the top-up. A condition is (GPU, load) in B18A_REGION only.
 B18A_PROTOCOL, B18A_ALPHA, B18A_REGION = "B1.8a", 0.0294, "us-west"
+# The B1.8a validation budget cap (planned runs, replacements and any top-up): $60, owner decision 2026-12-25 (was $40).
+B18A_BUDGET_USD = 60.0
 # The only causes for excluding a run, each decided before its log ratio r is computed.
 B18A_REASONS = ("did_not_start", "wrong_gpu", "loadgen_error", "incomplete_trace", "fifo", "region", "schedule_timeout")
 B18A_FIFO_SIZING = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "data", "v2",

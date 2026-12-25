@@ -107,12 +107,16 @@ def test_guard_aborts_when_estimate_exceeds_budget():
 def test_guard_session_and_total_caps():
     with pytest.raises(ValueError):
         P.BudgetGuard(15.01)  # session cap $15
-    g = P.BudgetGuard(15.0, prior_total_usd=48.0)
-    with pytest.raises(P.BudgetExceeded):  # $50 total
+    g = P.BudgetGuard(15.0, prior_total_usd=S.TOTAL_CAP_USD - 2.0)
+    with pytest.raises(P.BudgetExceeded, match=f"\\${S.TOTAL_CAP_USD:.0f} total cap"):
         g.charge("A100-40GB", 4000)
     with pytest.raises(P.BudgetExceeded):
-        P.BudgetGuard(15.0, prior_total_usd=45.0).check_estimate(P.build_plan().split(15)[0])
-    assert P.BudgetGuard(15.0, prior_total_usd=48.0).remaining_usd() == pytest.approx(2.0)
+        P.BudgetGuard(15.0, prior_total_usd=S.TOTAL_CAP_USD - 5.0).check_estimate(P.build_plan().split(15)[0])
+    assert P.BudgetGuard(15.0, prior_total_usd=S.TOTAL_CAP_USD - 2.0).remaining_usd() == pytest.approx(2.0)
+
+
+def test_caps_owner_decision_2026_12_25():
+    assert S.SESSION_CAP_USD == 15.0 and S.TOTAL_CAP_USD == 110.0 and S.B18A_BUDGET_USD == 60.0
 
 
 def test_guard_aborts_on_running_spend():
@@ -213,7 +217,7 @@ def test_run_plan_refuses_over_estimate_before_running_anything(tmp_path):
 
 @pytest.mark.usefixtures("b18a_ready")
 def test_run_plan_stops_on_total_cap_from_ledger(tmp_path):
-    runner.ledger_add("earlier", 49.0, tmp_path / "spend_ledger.json")
+    runner.ledger_add("earlier", S.TOTAL_CAP_USD - 1.0, tmp_path / "spend_ledger.json")
     with pytest.raises(P.BudgetExceeded):
         _run_plan(P.pilot_plan(), 6.0, lambda *a, **k: _Done(), tmp_path)
 

@@ -37,6 +37,10 @@ REGION = "us-west"
 TOKENS, K_PAIRS = 256, 20  # the validation shape: rerank-std
 MIN_CONTAINERS = 3
 POTVIN_B_ALPHA = 0.0294  # Potvin et al. (2008) Method B: the per-side alpha at both looks of a two-stage TOST
+REGISTERED_VARIANT = "L10_potvinB"  # the registered B1.8a design (family m10)
+# Planned containers added to the power k so that the simulated two-stage false-PASS rate is <= 0.05 per GPU under the
+# B1.8a cap (analysis.two_stage_sim, `k_search` in data/v2/two_stage_sim.json). GPUs not listed add none.
+POTVIN_B_TYPEI_INCREMENT: dict[str, int] = {}
 FAMILIES = {  # name -> (GPUs, per-condition power target); a family needs every (GPU, load) condition to pass
     "m10": (S.DEFAULT_GPUS, 0.80 ** (1 / 10)),
     "m6": (("T4", "L4", "A10"), 0.80 ** (1 / 6)),
@@ -156,6 +160,23 @@ def plan(within_se_120s: dict, between_sd: dict, rates: dict, prices: dict, *, t
             "family_power_if_independent": float(np.prod(powers))}
 
 
+def register_k(fam: dict, within: dict, between: dict, prices: dict, increment: dict, alpha: float) -> dict:
+    """The registered k of a plan() family: per GPU, k_power (the power k) plus k_typeI_increment planned containers,
+    with power and cost recomputed at that k (L unchanged). Totals and family power follow the registered k."""
+    gpus, old_total = {}, fam["total_usd"]
+    for g, c in fam["gpus"].items():
+        inc = int(increment.get(g, 0))
+        cell = _cell(within[g], between[g]["sd"], c["L_min"], c["k"] + inc, prices[g], alpha) if inc else {}
+        k = c["k"] + inc
+        gpus[g] = {**c, **cell, "k_power": c["k"], "k_typeI_increment": inc,
+                   "container_hours": k * container_seconds(c["L_min"]) / 3600}
+    total = sum(c["cost_usd"] for c in gpus.values())
+    ext = fam["total_with_extrapolation_usd"]
+    return {**fam, "gpus": gpus, "total_usd": total,
+            "total_with_extrapolation_usd": None if ext is None else ext - old_total + total,
+            "family_power_if_independent": float(np.prod([p for c in gpus.values() for p in c["power"].values()]))}
+
+
 def _gammainc_lower(a: float, x: float) -> float:
     """Regularised lower incomplete gamma P(a, x), series (fine for the small df used here)."""
     if x <= 0:
@@ -272,6 +293,8 @@ def build(measured: str = "data/measured/bge-reranker-v2-m3.json",
     for name, desc, w, b, lg, alpha in _variants(doc, weights, within, between):
         fams = {f: plan(w, b, rates, prices, target=t, gpus=gs, l_grid=lg, alpha=alpha)
                 for f, (gs, t) in FAMILIES.items()}
+        if name == REGISTERED_VARIANT:
+            fams["m10"] = register_k(fams["m10"], w, b, prices, POTVIN_B_TYPEI_INCREMENT, alpha)
         variants[name] = {
             "description": desc, "l_grid": list(lg), "alpha": alpha,
             "between_sd": {g: b[g] for g in S.DEFAULT_GPUS}, "within_se": w,
@@ -281,6 +304,12 @@ def build(measured: str = "data/measured/bge-reranker-v2-m3.json",
                             "L_min": {g: c["L_min"] for g, c in v["gpus"].items()},
                             "k": {g: c["k"] for g, c in v["gpus"].items()}} for f, v in fams.items()},
             "families": fams}
+        if name == REGISTERED_VARIANT:
+            m10 = fams["m10"]["gpus"]
+            variants[name]["summary"]["m10"].update(
+                k_power={g: c["k_power"] for g, c in m10.items()},
+                k_typeI_increment={g: c["k_typeI_increment"] for g, c in m10.items()},
+                budget_usd=S.B18A_BUDGET_USD, headroom_usd=S.B18A_BUDGET_USD - fams["m10"]["total_usd"])
     return {
         "inputs": {
             "measured": measured, "profiles": profiles, "region": REGION, "model": S.PRIMARY_MODEL,

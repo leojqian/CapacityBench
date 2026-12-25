@@ -27,7 +27,7 @@ def ledger_total(path: Path | str | None = None) -> float:
 
 
 def ledger_add(session: str, usd: float, path: Path | str = LEDGER_PATH) -> float:
-    """Append spend under a file lock; the running total feeds the $50 rule. Every spending path calls this."""
+    """Append spend under a file lock; the running total feeds the total-cap rule (specs.TOTAL_CAP_USD). Every spending path calls this."""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p.with_suffix(".lock"), "w") as lf:
@@ -365,7 +365,7 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
              profiles_path: Path | str | None = None, resume: bool = False, seed_from: Path | str | None = None) -> float:
     """Check the estimate, run each item, charge the reported cost, apply the abort rules.
 
-    The session budget is capped at $15 and the ledger enforces $50 in total. Each item's budget is cut to what the
+    The session budget is capped at $15 and the ledger enforces specs.TOTAL_CAP_USD in total. Each item's budget is cut to what the
     session has left. scripts/modal_teardown.sh always runs at the end; afterwards our own `modal app list --json`
     check must show no running capacitybench app. Returns this session's reported spend.
     """

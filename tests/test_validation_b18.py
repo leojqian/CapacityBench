@@ -674,9 +674,9 @@ def test_dry_runs_use_temp_ledger(monkeypatch, tmp_path):
     from modal_profiling import run_plan
 
     full = tmp_path / "full.json"
-    full.write_text(json.dumps({"total_usd": 49.99, "sessions": []}))
+    full.write_text(json.dumps({"total_usd": S.TOTAL_CAP_USD - 0.01, "sessions": []}))
     monkeypatch.setattr(runner, "LEDGER_PATH", full)
-    assert runner.ledger_total() == pytest.approx(49.99)  # the path is read at call time, not bound as a default
+    assert runner.ledger_total() == pytest.approx(S.TOTAL_CAP_USD - 0.01)  # the path is read at call time, not bound as a default
     with pytest.raises(P.BudgetExceeded):
         run_plan.main(["--pilot", "--budget-usd", "6", "--dry-run"])
     monkeypatch.setattr(runner, "LEDGER_PATH", tmp_path / "absent.json")

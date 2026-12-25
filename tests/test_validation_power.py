@@ -227,3 +227,46 @@ def test_l10_potvinB_variant_uses_alpha_0294():
     s = var["summary"]["m10"]
     assert s["total_usd"] == pytest.approx(m10["total_usd"])
     assert s["total_with_extrapolation_usd"] == m10["total_with_extrapolation_usd"]
+
+
+def test_l10_potvinB_registered_k_has_typeI_increments():
+    import json
+    from pathlib import Path
+
+    doc = json.loads((Path(vp.ROOT) / "data" / "v2" / "validation_power.json").read_text())
+    var = doc["variants"]["L10_potvinB"]
+    m10, s = var["families"]["m10"], var["summary"]["m10"]
+    target = 0.80 ** (1 / 10)
+    for g, c in m10["gpus"].items():
+        assert c["k"] == c["k_power"] + c["k_typeI_increment"] == s["k"][g]
+        assert c["k_typeI_increment"] == vp.POTVIN_B_TYPEI_INCREMENT.get(g, 0) >= 0
+        assert s["k_power"][g] == c["k_power"] and s["k_typeI_increment"][g] == c["k_typeI_increment"]
+        w, b = var["within_se"][g], var["between_sd"][g]["sd"]
+        price = vp.usd_per_container_s(g)
+        # k_power is the smallest k meeting the power target at alpha 0.0294
+        assert vp._cell(w, b, 10, c["k_power"], price, vp.POTVIN_B_ALPHA)["min_power"] >= target
+        assert vp._cell(w, b, 10, c["k_power"] - 1, price, vp.POTVIN_B_ALPHA)["min_power"] < target
+        assert c["cost_usd"] == pytest.approx(c["k"] * vp.container_seconds(10) * price)
+        assert c["min_power"] == pytest.approx(vp._cell(w, b, 10, c["k"], price, vp.POTVIN_B_ALPHA)["min_power"])
+    assert m10["total_usd"] == pytest.approx(sum(c["cost_usd"] for c in m10["gpus"].values()))
+    assert s["total_usd"] == pytest.approx(m10["total_usd"])
+    assert s["budget_usd"] == S.B18A_BUDGET_USD
+    assert s["headroom_usd"] == pytest.approx(S.B18A_BUDGET_USD - s["total_usd"]) and s["headroom_usd"] > 0
+
+
+def test_register_k_recomputes_power_and_cost():
+    gpus = ("T4", "L4")
+    w, b, pr = _within(0.03, gpus), _between(0.04, gpus), _prices(gpus)
+    fam = vp.plan(w, b, _rates(gpus), pr, target=0.978, l_grid=(10,), alpha=vp.POTVIN_B_ALPHA)
+    reg = vp.register_k(fam, w, b, pr, {"L4": 2}, vp.POTVIN_B_ALPHA)
+    t4, l4 = reg["gpus"]["T4"], reg["gpus"]["L4"]
+    assert t4 == {**fam["gpus"]["T4"], "k_power": fam["gpus"]["T4"]["k"], "k_typeI_increment": 0}
+    assert l4["k_power"] == fam["gpus"]["L4"]["k"]
+    assert l4["k"] == l4["k_power"] + 2 == l4["k_power"] + l4["k_typeI_increment"]
+    assert l4["cost_usd"] == pytest.approx(l4["k"] * vp.container_seconds(10) * pr["L4"])
+    cell = vp._cell(w["L4"], 0.04, 10, l4["k"], pr["L4"], vp.POTVIN_B_ALPHA)
+    assert l4["min_power"] == pytest.approx(cell["min_power"]) and l4["power"] == cell["power"]
+    assert l4["container_hours"] == pytest.approx(l4["k"] * vp.container_seconds(10) / 3600)
+    assert reg["total_usd"] == pytest.approx(t4["cost_usd"] + l4["cost_usd"]) and reg["total_usd"] > fam["total_usd"]
+    assert reg["total_with_extrapolation_usd"] == pytest.approx(reg["total_usd"])
+    assert reg["family_power_if_independent"] > fam["family_power_if_independent"]

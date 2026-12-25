@@ -14,7 +14,7 @@ from modal_profiling import specs as S
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--budget-usd", type=float, required=True, help="per-session hard cap (max 15); $50 total is enforced from the ledger")
+    ap.add_argument("--budget-usd", type=float, required=True, help="per-session hard cap (max 15); the total cap is enforced from the ledger")
     ap.add_argument("--pilot", action="store_true", help="T4 + A100-40GB, primary model, about $2-3")
     ap.add_argument("--session", type=int, default=0, help="full plan only: run packed session N (1-based); 0 lists them")
     ap.add_argument("--gpus", default=",".join(S.DEFAULT_GPUS))

@@ -44,7 +44,7 @@ L_MIN = 10
 CHUNK = 25_000
 SD_GRID = (0.02, 0.05, 0.08, 0.10, 0.15)
 MU_GRID = (math.log(0.90), 0.0, math.log(1.10))
-BUDGET_USD = 40.0
+FALSE_PASS_LIMIT = 0.05  # per GPU, in the capped arm: above it, one planned container is added (Task 1b)
 
 
 def prices_l10() -> dict[str, float]:
@@ -207,38 +207,67 @@ def simulate(k_planned: dict[str, int], sd: dict[str, float], mu: float | dict[s
             "topup_refused_by_cap": tot["refused"] / n}
 
 
+def _false_pass_cells(k: dict, sds: list, within: dict, prices: dict, seed: int, n_draws: int, arm: str,
+                      budget: float) -> list[dict]:
+    """Per GPU under test (both loads) at each margin edge, every other GPU at mu = 0, over the sd settings."""
+    b_out, cells = None if math.isinf(budget) else budget, []
+    for name, sd in sds:
+        for g in GPUS:
+            for e in (m for m in MU_GRID if m != 0.0):
+                r = simulate(k, sd, {h: e if h == g else 0.0 for h in GPUS}, n_draws, seed, budget, prices,
+                             within_se=within)
+                cond = {ld: r["conditions"][f"{g}:{ld}"] for ld in LOADS}
+                cells.append({"arm": arm, "budget_usd": b_out, "gpu": g, "sd": name, "edge_mu": e,
+                              "pass": {ld: c["pass"] for ld, c in cond.items()},
+                              "nonequiv": {ld: c["nonequiv"] for ld, c in cond.items()},
+                              "pending_at_abort": {ld: c["pending_at_abort"] for ld, c in cond.items()},
+                              "false_abort": r["false_abort"], "topup_rate": r["topup_rate"],
+                              "mean_extra_k": r["mean_extra_k"][g]})
+    return cells
+
+
+def _fp_max(cells: list[dict]) -> dict[str, float]:
+    return {g: max(v for c in cells if c["gpu"] == g for v in c["pass"].values()) for g in GPUS}
+
+
+def search_k(k_power: dict, sds: list, within: dict, prices: dict, seed: int, n_draws: int, budget: float,
+             limit: float = FALSE_PASS_LIMIT):
+    """The registered k: start at k_power; while any GPU's false_pass_max in the arm at `budget` exceeds `limit`, add
+    one planned container to each such GPU and re-simulate every cell (stops early if such a GPU reaches the k grid
+    bound). Returns (k, the search steps, the last step's false-PASS cells)."""
+    k, steps = dict(k_power), []
+    while True:
+        cells = _false_pass_cells(k, sds, within, prices, seed, n_draws, "capped", budget)
+        fpm = _fp_max(cells)
+        over = [g for g in GPUS if fpm[g] > limit]
+        steps.append({"k": dict(k), "planned_usd": sum(k[g] * prices[g] for g in GPUS), "false_pass_max": fpm,
+                      "over_0.05": over})
+        if not over or any(k[g] >= K_GRID_MAX for g in over):
+            return k, steps, cells
+        k = {g: k[g] + (g in over) for g in GPUS}
+
+
 def study(n_draws: int, power_doc: dict) -> dict:
-    var = power_doc["variants"]["L10_potvinB"]
+    var = power_doc["variants"][vp.REGISTERED_VARIANT]
     fam = var["families"]["m10"]["gpus"]
-    k = {g: fam[g]["k"] for g in GPUS}
+    k_power = {g: fam[g]["k_power"] for g in GPUS}
     within = {g: {ld: fam[g]["within_se_at_L"][ld] for ld in LOADS} for g in GPUS}
     prices, seed = prices_l10(), derive_seed("two_stage_sim", "stability", 0)
     sds = [("planned", {g: var["between_sd"][g]["sd"] for g in GPUS})] + [(s, {g: s for g in GPUS}) for s in SD_GRID]
-    edges = [m for m in MU_GRID if m != 0.0]
-    arms = {"cap_40": BUDGET_USD, "uncapped": math.inf}
-    results, fp_cells = [], []
+    arms = {"capped": S.B18A_BUDGET_USD, "uncapped": math.inf}
+    k, search, capped = search_k(k_power, sds, within, prices, seed, n_draws, arms["capped"])
+    fp_cells = capped + _false_pass_cells(k, sds, within, prices, seed, n_draws, "uncapped", arms["uncapped"])
+    results = []
     for arm, budget in arms.items():
-        b_out = None if math.isinf(budget) else budget
         for name, sd in sds:
             for mu in MU_GRID:  # every GPU at mu: joint power and false abort (mu = 0), abort behaviour (edges)
                 r = simulate(k, sd, mu, n_draws, seed, budget, prices, within_se=within)
                 results.append({"scenario": "joint_power" if mu == 0.0 else "abort_behaviour_all_gpus_at_edge",
-                                "sd": name, "sd_by_gpu": sd, **r, "budget_usd": b_out})
-            for g in GPUS:  # false PASS: only the GPU under test at the edge, the others equivalent (mu = 0)
-                for e in edges:
-                    r = simulate(k, sd, {h: e if h == g else 0.0 for h in GPUS}, n_draws, seed, budget, prices,
-                                 within_se=within)
-                    fp_cells.append({"arm": arm, "budget_usd": b_out, "gpu": g, "sd": name, "edge_mu": e,
-                                     "pass": {ld: r["conditions"][f"{g}:{ld}"]["pass"] for ld in LOADS},
-                                     "nonequiv": {ld: r["conditions"][f"{g}:{ld}"]["nonequiv"] for ld in LOADS},
-                                     "pending_at_abort": {ld: r["conditions"][f"{g}:{ld}"]["pending_at_abort"]
-                                                          for ld in LOADS},
-                                     "false_abort": r["false_abort"], "topup_rate": r["topup_rate"],
-                                     "mean_extra_k": r["mean_extra_k"][g]})
-    false_pass = {arm: {g: max(v for c in fp_cells if c["arm"] == arm and c["gpu"] == g for v in c["pass"].values())
-                        for g in GPUS} for arm in arms}
+                                "arm": arm, "sd": name, "sd_by_gpu": sd, **r,
+                                "budget_usd": None if math.isinf(budget) else budget})
+    false_pass = {arm: _fp_max([c for c in fp_cells if c["arm"] == arm]) for arm in arms}
     over = [{"arm": c["arm"], "gpu": c["gpu"], "load": ld, "sd": c["sd"], "edge_mu": c["edge_mu"], "pass": v}
-            for c in fp_cells for ld, v in c["pass"].items() if v > 0.05]
+            for c in fp_cells for ld, v in c["pass"].items() if v > FALSE_PASS_LIMIT]
     worst = {}
     for o in over:
         key = (o["arm"], o["gpu"])
@@ -248,12 +277,12 @@ def study(n_draws: int, power_doc: dict) -> dict:
                f"load {o['load']}, sd {o['sd']}, mu {o['edge_mu']:.4f}); alpha not changed here (Task 8 registers "
                f"the response)" for o in worst.values()]
     return {
-        "inputs": {"variant": "L10_potvinB", "family": "m10", "k": k, "within_se_at_L10": within,
+        "inputs": {"variant": vp.REGISTERED_VARIANT, "family": "m10", "k": k, "within_se_at_L10": within,
                    "prices_usd_per_container": prices, "planned_usd": sum(k[g] * prices[g] for g in GPUS),
                    "arms": {a: (None if math.isinf(b) else b) for a, b in arms.items()}, "alpha": ALPHA,
                    "nonequiv_alpha": NE_ALPHA, "target_power": TARGET, "k_grid_max": K_GRID_MAX,
                    "topup_min": TOPUP_MIN, "topup_max_multiple": TOPUP_MULT, "margin_log": list(V.EQ_MARGIN_LOG),
-                   "sd_grid": ["planned", *SD_GRID], "mu_grid": list(MU_GRID),
+                   "sd_grid": ["planned", *SD_GRID], "mu_grid": list(MU_GRID), "false_pass_limit": FALSE_PASS_LIMIT,
                    "n_draws": n_draws, "seed": seed, "seed_source": 'derive_seed("two_stage_sim", "stability", 0)'},
         "notes": [
             "sd is the between-host SD: 'planned' is L10_potvinB's per-GPU between_sd (the sizing proxy), a number is "
@@ -262,14 +291,16 @@ def study(n_draws: int, power_doc: dict) -> dict:
             "Modelling: the two loads of a container are drawn independently. They share a host, so in practice they "
             "are positively correlated; independence is conservative for the abort rate (two independent chances).",
             "Every cell uses the same seed (common random numbers).",
-            "Arms: cap_40 is the registered $40 cap; uncapped (budget_usd null) lets every top-up run, so the second "
-            "look is exercised whenever the procedure calls for it.",
+            "Arms: capped is the B1.8a validation budget cap (specs.B18A_BUDGET_USD: planned runs plus any top-up, "
+            "all or none); uncapped (budget_usd null) is a sensitivity in which every top-up runs.",
+            "k_search: the registered k. It starts at L10_potvinB's power k (k_power); while any GPU's capped-arm "
+            "false_pass_max exceeds false_pass_limit, one planned container is added to each such GPU and every "
+            "capped false-PASS cell is re-simulated. The decision uses the point estimate (Monte Carlo SE below). "
+            "inputs.k is the final step; every other figure is at that k.",
             "false_pass_cells: the GPU under test (both loads) at a margin edge and every other GPU at mu = 0, so the "
             "2-GPU abort essentially never censors the GPU under test. false_pass_max and false_pass_over_0.05 come "
             "from these cells only, per arm. The abort can still fire through two GPUs at mu = 0 (false_abort and "
-            "pending_at_abort are stored per cell); at the 100k-draw study it censors at most a few in 10^5 where a "
-            "rate exceeds 0.05, and at most about 0.02 per condition at sd 0.15, where pass rates are about 0.025 or "
-            "less.",
+            "pending_at_abort are stored per cell).",
             "results: every GPU at the same mu. Scenario joint_power (mu = 0) gives family_pass and the false-abort "
             "rate; scenario abort_behaviour_all_gpus_at_edge shows the abort when every GPU is off by the margin. Its "
             "pass rates are censored by the abort and are not the false-PASS figure.",
@@ -279,6 +310,7 @@ def study(n_draws: int, power_doc: dict) -> dict:
             "false_pass_max: per arm and GPU, the largest PASS rate over its loads, every sd and both margin edges "
             f"(Monte Carlo SE at 0.05: {math.sqrt(0.05 * 0.95 / n_draws):.5f}).",
         ],
+        "k_power": k_power, "k_typeI_increment": {g: k[g] - k_power[g] for g in GPUS}, "k_search": search,
         "false_pass_max": false_pass, "false_pass_over_0.05": over, "rulings": rulings,
         "false_pass_cells": fp_cells, "results": results,
     }
@@ -292,6 +324,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     res = study(a.n_draws, json.loads((vp.ROOT / a.power).read_text()))
     (vp.ROOT / a.out).write_text(json.dumps(res, indent=1) + "\n")
+    for st in res["k_search"]:
+        print(f"search k {st['k']} ${st['planned_usd']:.2f} max {st['false_pass_max']} over {st['over_0.05']}")
     print(f"planned ${res['inputs']['planned_usd']:.2f}, k {res['inputs']['k']}")
     for r in res["results"]:
         print(f"budget {r['budget_usd']} sd {r['sd']} mu {r['mu']:+.4f} {r['scenario']}: "
