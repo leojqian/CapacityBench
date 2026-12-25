@@ -97,7 +97,7 @@ def _first(mask: np.ndarray, lo: int, hi: int) -> np.ndarray:
     return np.where(any_, sub.argmax(axis=-1) + lo, np.inf)
 
 
-def _chunk(rng, kp: dict, sd: dict, within: dict, mu: float, n: int, budget: float, prices: dict, planned: float):
+def _chunk(rng, kp: dict, sd: dict, within: dict, mu: dict, n: int, budget: float, prices: dict, planned: float):
     gpus, ng = list(kp), len(kp)
     lo_m, hi_m = V.EQ_MARGIN_LOG
     t_dec = (max(kp.values()) + 1) * ng  # end of the planned stage: the top-up decision
@@ -106,7 +106,7 @@ def _chunk(rng, kp: dict, sd: dict, within: dict, mu: float, n: int, budget: flo
     for gi, g in enumerate(gpus):
         kmax = TOPUP_MULT * kp[g]
         scale = np.array([math.sqrt(sd[g] ** 2 + within[g][ld] ** 2) for ld in LOADS])
-        x = mu + scale[None, :, None] * rng.standard_normal((n, len(LOADS), kmax))
+        x = mu[g] + scale[None, :, None] * rng.standard_normal((n, len(LOADS), kmax))
         mean, se, s = _running(x)
         c90, cb = _crit(NE_ALPHA, kmax), _crit(ALPHA, kmax)
         with np.errstate(invalid="ignore"):
@@ -173,20 +173,22 @@ def _chunk(rng, kp: dict, sd: dict, within: dict, mu: float, n: int, budget: flo
                 run=int(run.sum()), refused=int(refused.sum()), extra=mean_extra)
 
 
-def simulate(k_planned: dict[str, int], sd: dict[str, float], mu: float, n_draws: int, seed: int,
+def simulate(k_planned: dict[str, int], sd: dict[str, float], mu: float | dict[str, float], n_draws: int, seed: int,
              budget_usd: float, prices: dict, *, within_se: dict | None = None) -> dict:
-    """Rates of the procedure in the module docstring over n_draws studies. sd: between-host SD per GPU; within_se:
-    {gpu: {load: SE of r}} (default 0). Per condition "GPU:load": pass, nonequiv, fail and pending_at_abort (they sum
-    to 1); family_pass (all conditions PASS); false_abort (2+ GPUs NONEQUIV: the session's abort rate, a false abort
-    when mu is inside the margin); mean_extra_k per GPU (top-up containers run, per study); topup_rate (the top-up
-    ran); topup_refused_by_cap (a top-up was wanted but planned + top-up cost exceeded budget_usd)."""
+    """Rates of the procedure in the module docstring over n_draws studies. sd: between-host SD per GPU; mu: the true
+    mean of r, one value for every GPU or one per GPU; within_se: {gpu: {load: SE of r}} (default 0). Per condition
+    "GPU:load": pass, nonequiv, fail and pending_at_abort (they sum to 1); family_pass (all conditions PASS);
+    false_abort (2+ GPUs NONEQUIV: the session's abort rate, a false abort when mu is inside the margin); mean_extra_k
+    per GPU (top-up containers run, per study); topup_rate (the top-up ran); topup_refused_by_cap (a top-up was wanted
+    but planned + top-up cost exceeded budget_usd)."""
     kp = {g: int(k_planned[g]) for g in GPUS if g in k_planned}
     within = within_se or {g: {ld: 0.0 for ld in LOADS} for g in kp}
     planned = sum(kp[g] * prices[g] for g in kp)
+    mus = {g: float(mu[g] if isinstance(mu, dict) else mu) for g in kp}
     rng = np.random.default_rng(seed)
     tot = None
     for start in range(0, n_draws, CHUNK):
-        c = _chunk(rng, kp, sd, within, mu, min(CHUNK, n_draws - start), budget_usd, prices, planned)
+        c = _chunk(rng, kp, sd, within, mus, min(CHUNK, n_draws - start), budget_usd, prices, planned)
         if tot is None:
             tot = c
         else:
@@ -198,7 +200,8 @@ def simulate(k_planned: dict[str, int], sd: dict[str, float], mu: float, n_draws
     for key, cnt in tot["counts"].items():
         p, ne, f = (float(v) for v in cnt)
         conds[key] = {"pass": p / n, "nonequiv": ne / n, "fail": f / n, "pending_at_abort": (n - p - ne - f) / n}
-    return {"mu": mu, "n_draws": n_draws, "seed": seed, "budget_usd": budget_usd, "planned_usd": planned,
+    return {"mu": mus if isinstance(mu, dict) else float(mu), "n_draws": n_draws, "seed": seed,
+            "budget_usd": budget_usd, "planned_usd": planned,
             "conditions": conds, "family_pass": tot["family"] / n, "false_abort": tot["abort"] / n,
             "mean_extra_k": {g: v / n for g, v in tot["extra"].items()}, "topup_rate": tot["run"] / n,
             "topup_refused_by_cap": tot["refused"] / n}
@@ -211,26 +214,45 @@ def study(n_draws: int, power_doc: dict) -> dict:
     within = {g: {ld: fam[g]["within_se_at_L"][ld] for ld in LOADS} for g in GPUS}
     prices, seed = prices_l10(), derive_seed("two_stage_sim", "stability", 0)
     sds = [("planned", {g: var["between_sd"][g]["sd"] for g in GPUS})] + [(s, {g: s for g in GPUS}) for s in SD_GRID]
-    results = []
-    for budget in (BUDGET_USD, math.inf):
+    edges = [m for m in MU_GRID if m != 0.0]
+    arms = {"cap_40": BUDGET_USD, "uncapped": math.inf}
+    results, fp_cells = [], []
+    for arm, budget in arms.items():
+        b_out = None if math.isinf(budget) else budget
         for name, sd in sds:
-            for mu in MU_GRID:
+            for mu in MU_GRID:  # every GPU at mu: joint power and false abort (mu = 0), abort behaviour (edges)
                 r = simulate(k, sd, mu, n_draws, seed, budget, prices, within_se=within)
-                results.append({"sd": name, "sd_by_gpu": sd, **r, "budget_usd": None if math.isinf(budget) else budget})
-    edge = [r for r in results if r["mu"] != 0.0]
-    false_pass = {g: max(r["conditions"][f"{g}:{ld}"]["pass"] for r in edge for ld in LOADS) for g in GPUS}
-    over = [{"gpu": g, "load": ld, "sd": r["sd"], "mu": r["mu"], "budget_usd": r["budget_usd"],
-             "pass": r["conditions"][f"{g}:{ld}"]["pass"]}
-            for r in edge for g in GPUS for ld in LOADS if r["conditions"][f"{g}:{ld}"]["pass"] > 0.05]
-    rulings = [f"Ruling: false-PASS rate above 0.05 for {o['gpu']} load {o['load']} at sd {o['sd']}, mu {o['mu']:.4f}, "
-               f"budget {o['budget_usd']}: {o['pass']:.4f}; alpha not changed here (Task 8 registers that decision)"
-               for o in over]
+                results.append({"scenario": "joint_power" if mu == 0.0 else "abort_behaviour_all_gpus_at_edge",
+                                "sd": name, "sd_by_gpu": sd, **r, "budget_usd": b_out})
+            for g in GPUS:  # false PASS: only the GPU under test at the edge, the others equivalent (mu = 0)
+                for e in edges:
+                    r = simulate(k, sd, {h: e if h == g else 0.0 for h in GPUS}, n_draws, seed, budget, prices,
+                                 within_se=within)
+                    fp_cells.append({"arm": arm, "budget_usd": b_out, "gpu": g, "sd": name, "edge_mu": e,
+                                     "pass": {ld: r["conditions"][f"{g}:{ld}"]["pass"] for ld in LOADS},
+                                     "nonequiv": {ld: r["conditions"][f"{g}:{ld}"]["nonequiv"] for ld in LOADS},
+                                     "pending_at_abort": {ld: r["conditions"][f"{g}:{ld}"]["pending_at_abort"]
+                                                          for ld in LOADS},
+                                     "false_abort": r["false_abort"], "topup_rate": r["topup_rate"],
+                                     "mean_extra_k": r["mean_extra_k"][g]})
+    false_pass = {arm: {g: max(v for c in fp_cells if c["arm"] == arm and c["gpu"] == g for v in c["pass"].values())
+                        for g in GPUS} for arm in arms}
+    over = [{"arm": c["arm"], "gpu": c["gpu"], "load": ld, "sd": c["sd"], "edge_mu": c["edge_mu"], "pass": v}
+            for c in fp_cells for ld, v in c["pass"].items() if v > 0.05]
+    worst = {}
+    for o in over:
+        key = (o["arm"], o["gpu"])
+        if key not in worst or o["pass"] > worst[key]["pass"]:
+            worst[key] = o
+    rulings = [f"Ruling: false-PASS rate above 0.05 for {o['gpu']} in the {o['arm']} arm: {o['pass']:.4f} (worst cell: "
+               f"load {o['load']}, sd {o['sd']}, mu {o['edge_mu']:.4f}); alpha not changed here (Task 8 registers "
+               f"the response)" for o in worst.values()]
     return {
         "inputs": {"variant": "L10_potvinB", "family": "m10", "k": k, "within_se_at_L10": within,
                    "prices_usd_per_container": prices, "planned_usd": sum(k[g] * prices[g] for g in GPUS),
-                   "budgets_usd": [BUDGET_USD, None], "alpha": ALPHA, "nonequiv_alpha": NE_ALPHA,
-                   "target_power": TARGET, "k_grid_max": K_GRID_MAX, "topup_min": TOPUP_MIN,
-                   "topup_max_multiple": TOPUP_MULT, "margin_log": list(V.EQ_MARGIN_LOG),
+                   "arms": {a: (None if math.isinf(b) else b) for a, b in arms.items()}, "alpha": ALPHA,
+                   "nonequiv_alpha": NE_ALPHA, "target_power": TARGET, "k_grid_max": K_GRID_MAX,
+                   "topup_min": TOPUP_MIN, "topup_max_multiple": TOPUP_MULT, "margin_log": list(V.EQ_MARGIN_LOG),
                    "sd_grid": ["planned", *SD_GRID], "mu_grid": list(MU_GRID),
                    "n_draws": n_draws, "seed": seed, "seed_source": 'derive_seed("two_stage_sim", "stability", 0)'},
         "notes": [
@@ -240,15 +262,25 @@ def study(n_draws: int, power_doc: dict) -> dict:
             "Modelling: the two loads of a container are drawn independently. They share a host, so in practice they "
             "are positively correlated; independence is conservative for the abort rate (two independent chances).",
             "Every cell uses the same seed (common random numbers).",
-            "budget_usd 40 is the registered cap; null is uncapped (every top-up runs), the worst case for false PASS.",
+            "Arms: cap_40 is the registered $40 cap; uncapped (budget_usd null) lets every top-up run, so the second "
+            "look is exercised whenever the procedure calls for it.",
+            "false_pass_cells: the GPU under test (both loads) at a margin edge and every other GPU at mu = 0, so the "
+            "2-GPU abort essentially never censors the GPU under test. false_pass_max and false_pass_over_0.05 come "
+            "from these cells only, per arm. The abort can still fire through two GPUs at mu = 0 (false_abort and "
+            "pending_at_abort are stored per cell); at the 100k-draw study it censors at most a few in 10^5 where a "
+            "rate exceeds 0.05, and at most about 0.02 per condition at sd 0.15, where pass rates are about 0.025 or "
+            "less.",
+            "results: every GPU at the same mu. Scenario joint_power (mu = 0) gives family_pass and the false-abort "
+            "rate; scenario abort_behaviour_all_gpus_at_edge shows the abort when every GPU is off by the margin. Its "
+            "pass rates are censored by the abort and are not the false-PASS figure.",
             "false_abort is the rate of the 2-GPU NONEQUIV abort; it is a false abort only at mu = 0.",
             "The abort stops spending: conditions undecided when it fires are pending_at_abort, and a top-up that "
             "was not reached does not run. Top-up cost is checked against the cap at the price sheet.",
-            "false_pass_max: per GPU, the largest PASS rate over its loads, both budgets, every sd and mu at the "
-            f"margin edges (Monte Carlo SE at 0.05: {math.sqrt(0.05 * 0.95 / n_draws):.5f}).",
+            "false_pass_max: per arm and GPU, the largest PASS rate over its loads, every sd and both margin edges "
+            f"(Monte Carlo SE at 0.05: {math.sqrt(0.05 * 0.95 / n_draws):.5f}).",
         ],
         "false_pass_max": false_pass, "false_pass_over_0.05": over, "rulings": rulings,
-        "results": results,
+        "false_pass_cells": fp_cells, "results": results,
     }
 
 
@@ -262,7 +294,8 @@ def main(argv=None) -> int:
     (vp.ROOT / a.out).write_text(json.dumps(res, indent=1) + "\n")
     print(f"planned ${res['inputs']['planned_usd']:.2f}, k {res['inputs']['k']}")
     for r in res["results"]:
-        print(f"budget {r['budget_usd']} sd {r['sd']} mu {r['mu']:+.4f}: family_pass {r['family_pass']:.4f} "
+        print(f"budget {r['budget_usd']} sd {r['sd']} mu {r['mu']:+.4f} {r['scenario']}: "
+              f"family_pass {r['family_pass']:.4f} "
               f"abort {r['false_abort']:.4f} topup {r['topup_rate']:.4f} refused {r['topup_refused_by_cap']:.4f}  "
               f"max pass {max(v['pass'] for v in r['conditions'].values()):.4f}")
     print("false_pass_max", res["false_pass_max"])

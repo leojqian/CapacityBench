@@ -18,13 +18,24 @@ def _sim(mu, sd, n=N, seed=0, budget=40.0, **kw):
     return ts.simulate(K, {g: sd for g in K}, mu, n, seed, budget, PRICES, **kw)
 
 
-@pytest.mark.parametrize("mu", [math.log(1.10), math.log(0.90)])
-def test_two_stage_false_pass_at_margin(mu):
-    res = _sim(mu, 0.05, budget=1e9)  # an unbinding cap, so the top-up can run
+@pytest.mark.parametrize("edge", [math.log(1.10), math.log(0.90)])
+@pytest.mark.parametrize("gpu", list(K))
+def test_two_stage_false_pass_at_margin(gpu, edge):
+    # the GPU under test sits at the margin edge, every other GPU is equivalent (mu = 0), so the 2-GPU abort cannot
+    # censor its conditions; an unbinding cap lets the top-up run
+    res = _sim({g: edge if g == gpu else 0.0 for g in K}, 0.05, budget=1e9)
     bound = 0.05 + 3 * math.sqrt(0.05 * 0.95 / N)
-    rates = {c: v["pass"] for c, v in res["conditions"].items()}
-    assert max(rates.values()) <= bound, rates
+    rates = {c: v["pass"] for c, v in res["conditions"].items() if c.startswith(gpu + ":")}
+    assert len(rates) == 2 and max(rates.values()) <= bound, rates
+    assert res["false_abort"] < 0.01  # the abort is not masking the estimate
     assert res["topup_rate"] > 0  # the second look was exercised
+
+
+def test_per_gpu_mu_only_moves_that_gpu():
+    res = _sim({g: math.log(1.5) if g == "A10" else 0.0 for g in K}, 0.02, n=2000)
+    assert all(v["nonequiv"] > 0.95 for c, v in res["conditions"].items() if c.startswith("A10:"))
+    assert all(v["pass"] > 0.95 for c, v in res["conditions"].items() if not c.startswith("A10:"))
+    assert res["false_abort"] == 0.0
 
 
 def test_two_stage_exact_sim_no_abort():
