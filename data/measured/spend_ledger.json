@@ -1,0 +1,60 @@
+{
+ "total_usd": 46.5045,
+ "sessions": [
+  {
+   "session": "pilot",
+   "usd": 1.6244,
+   "date": "2026-12-23"
+  },
+  {
+   "session": "pilot",
+   "usd": 3.8649,
+   "date": "2026-12-23"
+  },
+  {
+   "session": "region-exp",
+   "usd": 1.7621,
+   "date": "2026-12-24"
+  },
+  {
+   "session": "validate-only-T4",
+   "usd": 0.15,
+   "date": "2026-12-24"
+  },
+  {
+   "session": "gap-us-west",
+   "usd": 0.0928,
+   "date": "2026-12-24"
+  },
+  {
+   "session": "validate-only-T4",
+   "usd": 0.1911,
+   "date": "2026-12-24"
+  },
+  {
+   "session": "validate-only-T4",
+   "usd": 0.2082,
+   "date": "2026-12-24"
+  },
+  {
+   "session": "full-s1",
+   "usd": 2.956,
+   "date": "2026-12-24"
+  },
+  {
+   "session": "full-s1",
+   "usd": 10.623,
+   "date": "2026-12-24"
+  },
+  {
+   "session": "full-s2",
+   "usd": 12.3679,
+   "date": "2026-12-24"
+  },
+  {
+   "session": "full-s3",
+   "usd": 12.6641,
+   "date": "2026-12-25"
+  }
+ ]
+}

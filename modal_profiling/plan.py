@@ -1,0 +1,346 @@
+"""Measurement plan, cost estimator and hard budget guard. No Modal import; fully unit-testable."""
+from __future__ import annotations
+
+import math
+import statistics
+from dataclasses import dataclass, field
+
+from modal_profiling import specs as S
+
+BOOT_S = 60.0  # container boot + weight load, billed
+COLD_SAMPLE_BILLED_S = 25.0  # ~15-20 s start-up + ~5 s call + scaledown_window
+# O1-O3 boot three GPU containers (no-op x2, scorer); no-ops use scaledown_window=2 so their idle time is 2 s each.
+O3_BILLED_S = 4 * BOOT_S + 150 + 60 + 120 + (S.O3_DURATION_S + 10) + 3 * 2  # boots + O1 local (3 x 500) + O1 in Modal + O2 + saturation
+VALIDATE_BILLED_S = 2 * BOOT_S + S.CAL_BILLED_S + 25 + len(S.VALIDATION_LOADS) * (S.VALIDATION_S + 20)
+# Load generators for O2/O3/validation run in a small Modal CPU function (no home-uplink limit); its cost is booked.
+DRIVER_CPU, DRIVER_MEM_MIB = S.DRIVER_CPU, S.DRIVER_MEM_MIB
+DRIVER_S = {"o3": 3 * 60 + 150 + 60, "validate": VALIDATE_BILLED_S}  # wall seconds the CPU function stays up
+
+
+def driver_price_per_s() -> float:
+    return DRIVER_CPU * S.CPU_PRICE_PER_CORE_S + (DRIVER_MEM_MIB / 1024) * S.MEM_PRICE_PER_GIB_S
+TOKENISE_MS_PER_PAIR = 0.03
+
+
+def gap_cost_usd() -> float:
+    """CPU-only gap probe: the 4-core driver for every cell plus one small batched container per cell, region-priced."""
+    mult = S.region_mult(S.GAP_DRIVER_REGION)  # driver and classes are both pinned to a narrow region (1.75x)
+    cls = (S.GAP_CPU * S.CPU_PRICE_PER_CORE_S + S.GAP_MEM_MIB / 1024 * S.MEM_PRICE_PER_GIB_S) * mult
+    drv = driver_price_per_s() * mult
+    return S.GAP_CELLS * S.GAP_CELL_S * cls + (S.GAP_CELLS * S.GAP_CELL_S + BOOT_S / 2) * drv
+
+
+# Task 6 probes (CPU only, pinned to S.PROBE_REGION at the narrow 1.75x): (containers, wall s each), driver wall s.
+WAIT_BLOCKS_S = len(S.WAITPROBE_WAITS_MS) * S.WAITPROBE_BLOCKS * (S.WAITPROBE_BLOCK_S + 3)  # + ~3 s warm call per block
+PROBE_CLASS_S = {"probe_inputplane": (1, BOOT_S / 2 + S.INPUTPLANE_S + 10),
+                 "waitprobe": (len(S.WAITPROBE_WAITS_MS), BOOT_S / 2 + WAIT_BLOCKS_S + S.WAITPROBE_SCALEDOWN_S)}
+PROBE_DRIVER_S = {"probe_inputplane": BOOT_S + S.INPUTPLANE_S + 10,
+                  "waitprobe": BOOT_S / 2 + WAIT_BLOCKS_S + len(S.WAITPROBE_WAITS_MS) * BOOT_S / 2}
+CPU_KINDS = ("gap", "probe_inputplane", "waitprobe")  # no GPU, no model
+
+
+def probe_cost_usd(kind: str) -> float:
+    mult = S.region_mult(S.PROBE_REGION)
+    n, cls_s = PROBE_CLASS_S[kind]
+    cls = (S.GAP_CPU * S.CPU_PRICE_PER_CORE_S + S.GAP_MEM_MIB / 1024 * S.MEM_PRICE_PER_GIB_S) * mult
+    return n * cls_s * cls + PROBE_DRIVER_S[kind] * driver_price_per_s() * mult
+
+
+def price_per_s(gpu: str, region_mult: float = 1.0) -> float:
+    """GPU list price + 2 cores + 8 GiB, per second (the cpu=2, memory=8192 request is billed in full)."""
+    return round(
+        (
+            S.GPU_PRICE_PER_S[gpu]
+            + S.CPU_CORES * S.CPU_PRICE_PER_CORE_S
+            + (S.MEMORY_MIB / 1024) * S.MEM_PRICE_PER_GIB_S
+        )
+        * region_mult,
+        9,
+    )
+
+
+def est_latency_s(gpu: str, model: str, pairs: int, tokens: int) -> float:
+    flops = 2.0 * S.MODELS[model]["nonembed_params"] * tokens * pairs
+    return flops / (S.PEAK_TFLOPS[gpu] * 1e12 * S.UTILISATION) + pairs * TOKENISE_MS_PER_PAIR / 1000
+
+
+def p_grid(dense: bool = False, keys_only: bool = False) -> list[int]:
+    """Pairs-per-forward grid: powers of two up to 2048 plus every B x k at the task shapes.
+
+    keys_only (containers after the first): just the points behind the table keys, B x k.
+    """
+    pts = set() if keys_only else {2**i for i in range(0, 9)}  # 1..256; larger P comes from the B x k points
+    pts |= {b * k for b in S.BATCH_KEYS for k in S.K_VALUES}
+    if dense:
+        pts |= {b * S.DENSE_K for b in range(1, 33)}
+    return sorted(pts)
+
+
+def point_seconds(lat_s: float) -> float:
+    """Wall seconds for one point: warm-up (20 iters and 2 s) + timed loop (300 reps and 10 s) + 10% GPU-only, <= 60 s."""
+    warm = max(S.WARMUP_ITERS * lat_s, S.WARMUP_S)
+    timed = max(S.MAX_REPS * lat_s, S.MAX_TIME_S) * (1 + 1 / S.GPU_ONLY_EVERY)
+    return min(S.POINT_CAP_S, warm + timed)
+
+
+def sweep_budget_s(remaining_s: float) -> float:
+    """In-container time limit: the remaining budget less boot, kept under the Modal timeout."""
+    return min(remaining_s - BOOT_S, S.SWEEP_TIMEOUT_S - S.SWEEP_SAFETY_S)
+
+
+EMBED_MAX_P = 64  # embedder: one 512-token passage per call, so P = B <= 32 (64 for headroom)
+
+
+def sweep_grids(model: str, dense: bool, keys_only: bool = False) -> dict[int, list[int]]:
+    """tokens -> pairs-per-forward grid for one container."""
+    if S.MODELS[model]["kind"] == "embedder":
+        return {512: [p for p in p_grid(keys_only=keys_only) if p <= EMBED_MAX_P]}
+    return {t: p_grid(dense=dense and t == S.DENSE_TOKENS, keys_only=keys_only) for t in S.TOKENS}
+
+
+def sweep_seconds(gpu: str, model: str, dense: bool, keys_only: bool = False) -> float:
+    total = BOOT_S
+    for tokens, grid in sweep_grids(model, dense, keys_only).items():
+        for p in grid:
+            lat = est_latency_s(gpu, model, p, tokens)
+            if lat * 1000 > S.LATENCY_CEILING_MS:
+                continue  # runtime ascent stops here
+            total += point_seconds(lat)
+    return total
+
+
+@dataclass(frozen=True)
+class Item:
+    kind: str  # "sweep" | "cold" | "o3" | "validate" | "gap" | "probe_inputplane" | "waitprobe"
+    gpu: str
+    model: str
+    count: int = 1  # sweep: containers; cold: samples
+    dense: bool = False
+    region: str = ""  # "" = default region; "us-east" = pinned control (everything pinned, 1.75x)
+    pin: str = ""  # --pin-overhead-region: pins only the O1/O2/O3/validation classes and the CPU drivers
+    driver_mult: float = 0.0  # 0 = the driver is priced like the GPU classes; else its (worst-case) regional multiplier
+
+    @property
+    def region_mult(self) -> float:
+        return S.region_mult(self.region or self.pin)
+
+    def seconds(self) -> float:
+        if self.kind == "gap":
+            return S.GAP_CELLS * S.GAP_CELL_S  # CPU seconds, not GPU; cost_usd prices it separately
+        if self.kind in PROBE_CLASS_S:
+            n, cls_s = PROBE_CLASS_S[self.kind]
+            return n * cls_s
+        if self.kind == "sweep":
+            return sum(sweep_seconds(self.gpu, self.model, self.dense and i == 0, keys_only=i > 0) for i in range(self.count))
+        if self.kind == "cold":
+            return self.count * COLD_SAMPLE_BILLED_S
+        if self.kind == "o3":
+            return O3_BILLED_S
+        if self.kind == "validate":
+            return VALIDATE_BILLED_S
+        raise ValueError(self.kind)
+
+    def cost_usd(self) -> float:
+        if self.kind == "gap":
+            return gap_cost_usd()
+        if self.kind in PROBE_CLASS_S:
+            return probe_cost_usd(self.kind)
+        return (self.seconds() * price_per_s(self.gpu, self.region_mult)
+                + DRIVER_S.get(self.kind, 0.0) * driver_price_per_s() * (self.driver_mult or self.region_mult))
+
+
+@dataclass
+class Plan:
+    name: str
+    items: list[Item] = field(default_factory=list)
+
+    def cost_usd(self) -> float:
+        return sum(i.cost_usd() for i in self.items)
+
+    def breakdown(self) -> dict[str, float]:
+        out: dict[str, float] = {}
+        for i in self.items:
+            out[i.kind] = out.get(i.kind, 0.0) + i.cost_usd()
+        return out
+
+    def split(self, cap_usd: float) -> list["Plan"]:
+        """Sequential packing into sessions that each estimate <= cap (the $15 session rule)."""
+        sessions, cur, cost = [], [], 0.0
+        for it in self.items:
+            c = it.cost_usd()
+            if c > cap_usd:
+                raise BudgetExceeded(f"single item {it} estimates ${c:.2f} > session cap ${cap_usd:.2f}")
+            if cur and cost + c > cap_usd:
+                sessions.append(Plan(f"{self.name}-s{len(sessions) + 1}", cur))
+                cur, cost = [], 0.0
+            cur.append(it)
+            cost += c
+        if cur:
+            sessions.append(Plan(f"{self.name}-s{len(sessions) + 1}", cur))
+        return sessions
+
+    def per_gpu(self) -> dict[str, float]:
+        out: dict[str, float] = {}
+        for i in self.items:
+            out[i.gpu] = out.get(i.gpu, 0.0) + i.cost_usd()
+        return out
+
+
+def build_plan(
+    gpus=S.DEFAULT_GPUS,
+    models=tuple(S.MODELS),
+    containers: int | None = None,
+    cold_samples: int = 10,
+    o3: bool = True,
+    validate: bool = True,
+    pinned_control: bool = False,
+    pin_overhead: str = "",
+    name: str = "full",
+) -> Plan:
+    plan = Plan(name)
+    for gpu in gpus:
+        n = containers or S.CONTAINERS_BY_GPU.get(gpu, S.CONTAINERS_DEFAULT)
+        if o3:  # O3 first: the overhead abort rules fire before any sweep money is spent on this GPU
+            plan.items.append(Item("o3", gpu, S.PRIMARY_MODEL, pin=pin_overhead))
+        for m in models:
+            plan.items.append(Item("sweep", gpu, m, n, dense=(m == S.PRIMARY_MODEL)))
+            plan.items.append(Item("cold", gpu, m, cold_samples))
+    if validate:  # after every GPU's O3/sweep: a failing validate can never keep a later GPU from being measured
+        plan.items += [Item("validate", gpu, S.PRIMARY_MODEL, pin=pin_overhead) for gpu in gpus]
+    if pinned_control:  # optional: one us-east control (sweep + O1/O3) on the cheapest GPU
+        plan.items.append(Item("o3", "T4", S.PRIMARY_MODEL, region="us-east"))
+        plan.items.append(Item("sweep", "T4", S.PRIMARY_MODEL, 1, region="us-east"))
+    return plan
+
+
+def pilot_plan(pin_overhead: str = "") -> Plan:
+    """T4 and A100-40GB, primary model, 2 containers each (the first with the dense pass), 3 cold starts, O1-O3."""
+    items = []
+    for gpu in ("T4", "A100-40GB"):  # 2 containers so the spread abort rule can fire (the second is keys-only)
+        items += [Item("o3", gpu, S.PRIMARY_MODEL, pin=pin_overhead), Item("sweep", gpu, S.PRIMARY_MODEL, 2, dense=True),
+                  Item("cold", gpu, S.PRIMARY_MODEL, 5)]
+    items += [Item("validate", gpu, S.PRIMARY_MODEL, pin=pin_overhead) for gpu in ("T4", "A100-40GB")]  # last: cannot block the A100
+    return Plan("pilot", items)
+
+
+def region_exp_plan(region: str = "us-east") -> Plan:
+    """Owner-approved region experiment ($1 cap): gap probe (CPU only), then T4 O3 + validation pinned to one region."""
+    return Plan("region-exp", [Item("gap", "CPU", "none"),
+                               Item("o3", "T4", S.PRIMARY_MODEL, pin=region),
+                               Item("validate", "T4", S.PRIMARY_MODEL, pin=region)])
+
+
+def validate_only_plan(gpu: str, region: str = "us") -> Plan:
+    """One tier-1 validation on `gpu`: GPU classes in the broad region (1.15x); the CPU driver runs where the GPU landed
+    (priced at the narrow 1.75x, its worst case)."""
+    return Plan(f"validate-only-{gpu}", [Item("validate", gpu, S.PRIMARY_MODEL, pin=region, driver_mult=S.REGION_MULT_PINNED)])
+
+
+def probe_plan(kind: str) -> Plan:
+    """One Task 6 probe (probe_inputplane or waitprobe), CPU only. Runs only with the owner's go-ahead."""
+    return Plan(f"probe-{kind}", [Item(kind, "CPU", "none")])
+
+
+class BudgetExceeded(RuntimeError):
+    pass
+
+
+class BudgetGuard:
+    """Running GPU-seconds x price against a hard USD cap, plus the session ($15) and total ($50) abort rules."""
+
+    def __init__(self, budget_usd: float, prior_total_usd: float = 0.0, session_spent_usd: float = 0.0):
+        if budget_usd <= 0:
+            raise ValueError("budget_usd must be positive")
+        if budget_usd > S.SESSION_CAP_USD:
+            raise ValueError(f"--budget-usd {budget_usd} exceeds the ${S.SESSION_CAP_USD:.0f} session cap")
+        self.budget_usd = float(budget_usd)
+        self.prior_total_usd = prior_total_usd
+        self.spent_usd = float(session_spent_usd)  # resumed session: what it already spent counts against the cap
+        self.session_spent_at_start = float(session_spent_usd)
+
+    def check_estimate(self, plan: Plan) -> None:
+        est = plan.cost_usd()
+        left = self.budget_usd - self.spent_usd
+        if est > left + 1e-9:
+            raise BudgetExceeded(f"plan '{plan.name}' estimated ${est:.2f} exceeds the ${left:.2f} left of ${self.budget_usd:.2f}")
+        if self.prior_total_usd + self.spent_usd + est > S.TOTAL_CAP_USD:
+            raise BudgetExceeded(f"prior ${self.prior_total_usd + self.spent_usd:.2f} + estimate ${est:.2f} exceeds the ${S.TOTAL_CAP_USD:.0f} total cap")
+
+    def charge(self, gpu: str, seconds: float, region_mult: float = 1.0, enforce: bool = True) -> float:
+        """Book spend. enforce=False books it without raising (used on failure paths so the cost is never lost)."""
+        self.spent_usd += seconds * price_per_s(gpu, region_mult)
+        if not enforce:
+            return self.spent_usd
+        if self.spent_usd > self.budget_usd:
+            raise BudgetExceeded(f"spent ${self.spent_usd:.4f} exceeds budget ${self.budget_usd:.2f}")
+        if self.prior_total_usd + self.spent_usd > S.TOTAL_CAP_USD:
+            raise BudgetExceeded("total spend passed the $50 cap")
+        return self.spent_usd
+
+    def charge_usd(self, usd: float, enforce: bool = False) -> float:
+        """Book a cost that is not GPU-seconds (the CPU load-generator function)."""
+        self.spent_usd += usd
+        if enforce and self.spent_usd > self.budget_usd:
+            raise BudgetExceeded(f"spent ${self.spent_usd:.4f} exceeds budget ${self.budget_usd:.2f}")
+        return self.spent_usd
+
+    def remaining_usd(self) -> float:
+        return max(0.0, min(self.budget_usd - self.spent_usd, S.TOTAL_CAP_USD - self.prior_total_usd - self.spent_usd))
+
+    def remaining_seconds(self, gpu: str, region_mult: float = 1.0) -> float:
+        """Wall seconds a container on this GPU may still run; passed to the remote side as its own deadline."""
+        return self.remaining_usd() / price_per_s(gpu, region_mult)
+
+
+def blocking_from_gaps(batches: list[dict], overhead_ms: float) -> dict:
+    """Overhead that blocks the GPU, from container-side batch timestamps (no client throughput involved).
+
+    The blocking part is the unclipped median gap (it is measured on the scoring container and does not depend on
+    which client or region the O1 round trip came from)
+
+    batches: [{"start": s, "end": s, "n": int}] from one container, in the saturated window. The median idle gap
+    between consecutive full batches is the blocking overhead; non-blocking = max(0, O1 - gap) (see the converter).
+    """
+    bs = sorted(batches, key=lambda b: b["start"])
+    full = [b for b in bs if b["n"] == S.O3_BATCH]
+    full_frac = len(full) / len(bs) if bs else 0.0
+    gaps = [(b2["start"] - b1["end"]) * 1000 for b1, b2 in zip(bs, bs[1:]) if b1["n"] == S.O3_BATCH and b2["n"] == S.O3_BATCH]
+    med = statistics.median(gaps) if gaps else None
+    return {"full_frac": full_frac, "median_gap_ms": med, "n_gaps": len(gaps),
+            "blocking_ms": None if med is None else max(med, 0.0)}
+
+
+def o3_verdict(throughput_rps: float, handler_ms: float, overhead_ms: float, batch: int = S.O3_BATCH, tol: float = 0.03,
+               gaps: dict | None = None) -> dict:
+    """Does the per-call overhead block the GPU? Compare measured throughput with two predictions.
+
+    With `gaps` (blocking_from_gaps), blocking_ms comes from the in-container gaps; the run must be saturated
+    (>= 90% full batches) or the verdict is "unsaturated" with no blocking estimate.
+    """
+    overlap = batch / (handler_ms / 1000)
+    block = batch / ((handler_ms + overhead_ms) / 1000)
+    d_overlap = abs(math.log(throughput_rps / overlap))
+    d_block = abs(math.log(throughput_rps / block))
+    if abs(math.log(overlap / block)) < 2 * tol:
+        verdict = "inconclusive"
+    else:
+        verdict = "overlaps" if d_overlap < d_block else "blocks"
+    cycle_ms = batch / throughput_rps * 1000
+    blocking = min(max(cycle_ms - handler_ms, 0.0), overhead_ms)
+    if gaps is not None:
+        if gaps["full_frac"] < S.O3_MIN_FULL_FRAC or gaps["blocking_ms"] is None:
+            verdict, blocking = "unsaturated", None
+        else:
+            blocking = gaps["blocking_ms"]
+    return {
+        "verdict": verdict,
+        # overhead that serialises with the GPU (goes into the table) vs overlapped (subtract from the target)
+        "blocking_ms": blocking,
+        "nonblocking_ms": None if blocking is None else max(0.0, overhead_ms - blocking),
+        "gaps": gaps,
+        "throughput_rps": throughput_rps,
+        "pred_overlap_rps": overlap,
+        "pred_block_rps": block,
+        "handler_ms": handler_ms,
+        "overhead_ms": overhead_ms,
+    }

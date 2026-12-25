@@ -1,0 +1,171 @@
+# Modal profile-measurement harness
+
+Measures real latency-vs-batch curves, per-call overhead, O3 overhead overlap and cold starts for the v2 service
+profiles, then builds `data/v2/profiles_measured.json`. **Nothing here has been run on Modal.** Every command
+below spends money; the owner approves that separately.
+
+## Files
+
+| File | Role |
+|---|---|
+| `specs.py` | Models (pinned HF revisions), GPUs, list prices, protocol constants. Also mounted into the container. |
+| `plan.py` | Plan, cost estimator, `BudgetGuard` (session $15 / total $50), O3 verdict. No Modal import. |
+| `abort.py` | The mechanical abort rules (O1 range, container spread, validation, A100 scheduling, teardown). |
+| `validate.py` | Tier-1 validation helpers: Poisson arrivals, one-container batching simulation, p95 compare. |
+| `profile_modal.py` | Modal app: `Sweeper` (latency sweep), `Cold`, `Overlap` (O1/O2/O3), `Fixed` (validation target); entrypoints `sweep`, `cold`, `o3`, `validate`. One process per (GPU, model) via `CB_GPU` / `CB_MODEL`. |
+| `runner.py`, `run_plan.py` | Driver: estimate, budget guard, runs the `modal run` commands, always calls `scripts/modal_teardown.sh`. |
+| `build_profiles.py` | Converter: `data/measured/<model>.json` to `data/v2/profiles_measured.json`. |
+| `measure_gpus.py` | The old bge-small harness, unchanged. |
+
+Resources are explicit: `cpu=2, memory=8192` on every measurement function, default region (not pinned). The task
+text must state the same request. Billed price per second = GPU list + 2 cores x 0.0000131 + 8 GiB x 0.00000222.
+
+## Setup
+
+```bash
+uv pip install --python .venv/bin/python -e '.[modal]'   # modal>=1.0
+modal token set ...                                        # owner's workspace; never commit tokens
+```
+
+## Commands
+
+Always dry-run first. `--budget-usd` is mandatory and capped at 15 (the session rule). Every spending path writes to
+`data/measured/spend_ledger.json` under a file lock (the driver once per session, a hand-run entrypoint itself), and the
+$50 total is checked against it. Each item's budget is cut to what the session has left.
+
+```bash
+python -m modal_profiling.run_plan --pilot --budget-usd 6 --dry-run     # prints estimate + exact modal commands
+python -m modal_profiling.run_plan --budget-usd 15 --dry-run            # lists the packed sessions
+
+# 1. pilot: T4 + A100-40GB, primary model, 2 containers each (first with the dense pass), 5 cold starts, O1-O3,
+#    validation. O3 runs first for each GPU. Estimate $5.15; run it with --budget-usd 6 (a cap, not the estimate)
+python -m modal_profiling.run_plan --pilot --budget-usd 6
+
+# 2. full run: estimate $36.55, packed into 3 sessions of <= $15 (the $50 total leaves little room for retries)
+python -m modal_profiling.run_plan --budget-usd 15 --session 1          # T4, L4, A10, start of L40S ($11.95)
+python -m modal_profiling.run_plan --budget-usd 15 --session 2          # rest of L40S, start of A100-40GB ($11.74)
+python -m modal_profiling.run_plan --budget-usd 15 --session 3          # rest of A100-40GB ($12.67)
+
+# optional extras (off by default)
+python -m modal_profiling.run_plan --budget-usd 15 --h100 --session 4   # adds H100, about +$14.2 (over the $50 total with the full plan)
+python -m modal_profiling.run_plan --budget-usd 15 --pinned-control     # one us-east control (T4 sweep + O1/O3, 1.75x), about +$1.0
+```
+
+Before each `validate` step the driver builds the profile file in-process from the measured records. If that cannot be
+built (for example an unsaturated O3 left no blocking estimate), the step is skipped, the reason is appended to
+`data/measured/skipped_steps.json`, and the run continues so the next GPU still gets measured.
+
+Each plan item is one `modal run` process. You may run one by hand (it logs its own spend to the ledger); do not run two
+sessions in parallel, because `scripts/modal_teardown.sh` stops every `capacitybench*` app:
+
+```bash
+CB_GPU=L4 CB_MODEL=bge-reranker-v2-m3 modal run modal_profiling/profile_modal.py::sweep --budget-usd 4 --containers 3 --dense
+CB_GPU=L4 CB_MODEL=bge-reranker-v2-m3 modal run modal_profiling/profile_modal.py::cold --budget-usd 1 --samples 5 --session 1   # run again later with --session 2
+CB_GPU=L4 CB_MODEL=bge-reranker-v2-m3 modal run modal_profiling/profile_modal.py::o3 --budget-usd 1        # O1 + O2 + O3
+
+bash scripts/modal_teardown.sh && modal app list   # the driver does this itself, then checks `modal app list --json`
+```
+
+Build the profiles (offline, no Modal):
+
+```bash
+python -m modal_profiling.build_profiles --fold-overhead auto   # auto | always | never
+```
+
+Output `data/v2/profiles_measured.json` has `rerank-std` (k=20 x 256), `rerank-deep` (k=50 x 512), the same two for
+Qwen3-Reranker, and `embed-bge-m3` (one 512-token passage per call). `data/profiles.json` and `data/v2/profiles.json` are not touched.
+
+## Protocol as implemented
+
+- fp16, SDPA attention, no `torch.compile`; weights baked into the image at the pinned revision; torch 2.6.0, transformers 4.51.3.
+- Test text is about tokens+16 tokens per passage (asserted against the tokenizer), not thousands of words, so tokenisation costs what real text costs.
+- Settings reach containers through `modal.Secret.from_dict` (model, GPU, O3 shape) and the sweep spec; each container reports `model_key`/`hf_id`/`revision` and the driver rejects a record for the wrong model.
+- Handler micro-batching: pairs are processed in micro-batches of the largest power of two within `2048 tokens per GiB of GPU memory`, so B=32 never runs out of memory and `max_batch` stays 32 (recorded per container as `micro_batch_pairs`). Ruling: sized from GPU memory, not from a measured saturation point (no extra calibration run).
+- Time per point: the whole handler (tokenise, micro-batched forward, CUDA sync, copy back) and, on every 10th repetition, GPU-only on pre-tokenised inputs. Warm-up: at least 20 iterations and 2 s. Timed: at least 300 repetitions and 10 s. Each point is capped at 60 s (slow points get fewer reps; n is stored). Median, p90, p99, IQR, n stored, plus raw handler samples. A container that hits its deadline keeps its measured points, flagged `aborted`.
+- Latency is a function of pairs per forward pass P = B x k, measured at 256 and 512 padded tokens (20-token query). Container 1: powers of two to 256 plus every B x k, plus the dense B=1..32 at k=20, 256 tokens (primary model; matches rerank-std so interpolation error is checked). Other containers: only the B x k points behind the table keys. Points are shuffled per container; an ascent probe stops at OOM or a 90 s median. bge-m3 is swept at 512 tokens, P <= 64.
+- Containers: 5 on A100-40GB and L40S (likely oracle GPUs), 3 elsewhere; `nvidia-smi` identity, clocks, power limit before and after.
+- Cold start: `min_containers=0`, `scaledown_window=2`, 30 s wait before each sample, new container id asserted, snapshots off; `cold_ms = t_loaded - t0`.
+- O1: no-op round trip with realistic payloads (0, 40 KB, 100 KB), 50 warm-up + 500 calls each, from the local client (sequential, under 1 Mbit/s; the client location is recorded as `client_o1`). O2 (per-request overhead at batch 1, 4, 16, 32) and the O3 saturation phase need 30-130 Mbit/s of upload with 40 KB bodies, so they run inside Modal: a CPU-only function (`o2_o3_driver`, 4 cores, 4 GiB, `timeout=1800`, `min_containers=0`) calls the GPU classes of the same app and returns the measurements (`client_o2_o3` provenance: Modal region/cloud). The tier-1 validation load runs the same way (`validation_driver`). The CPU function's cost is booked in the ledger (CPU price x duration) and included in the estimate. The achieved `upload_mbit_s` is stored with O3. O3: `max_containers=1`, batch 32, 128 threads, 60 s, k=1 (Ruling: at k=20 the handler is seconds long and 90 ms of overhead is below the noise), each call carrying a realistic 40 KB request body. Throughput counts only completions inside the window (first 5 s and the drain tail excluded); `blocking_ms` is the median idle gap between consecutive full batches measured inside the container (needs >= 90% full batches, else verdict `unsaturated` and no table).
+- Converter: median across containers per P (only P measured by all containers), PAV to non-decreasing, linear interpolation in P at B x k, `overhead_blocking_ms` added to the table, `overhead_nonblocking_ms` NOT added but exposed on each GPU entry and in provenance (render and generator are unchanged here; a later change subtracts it from the graded p95 target). Price = GPU + 2 cores + 8 GiB. p90 and slowest-container tables in `sensitivity`. Interpolation error from the dense pass in provenance.
+- Tier-1 validation (not run): one fixed container, `max_batch_size=16`, `wait_ms=10`, rerank-std shape, open-loop Poisson at 50% and 80% of capacity for 120 s each; simulated p95 (this folder's one-container simulation over the built table) must be within +-10% of the measured client p95.
+
+## Abort rules (enforced in code)
+
+$15 per session and $50 in total (ledger); stop if O1 median is outside 50-150 ms or its IQR exceeds 30 ms; if the spread across containers (B=16, k=20) exceeds 25%; if validation misses on 2 or more GPUs; if A100-40GB cannot be scheduled (the container does not report `started` within 15 min, twice; the entrypoint prints `CB_SCHEDULE_TIMEOUT=1`, and any other failure is reported with its real output; record the A100-80GB substitution); if teardown fails: the script fails, or our own `modal app list --json` still shows a running `capacitybench*` app.
+
+## Cost estimate (Modal list prices; GPU-seconds x price, includes cpu/memory)
+
+Estimator inputs: 60 s boot per container, analytic forward time at 22% of fp16 peak, points above the 90 s ceiling skipped, 60 s cap per point. With the spec timing (at least 300 reps and 10 s per point) every point costs at least 12 s, so the full plan is far above the design report's about $23. It is an estimate; the guard enforces the real cap from measured container seconds. Retries are not included.
+
+| GPU | containers | billed $/s | sweeps | cold starts (10 x 3 models) | O1-O3 | validation | total |
+|---|---|---|---|---|---|---|---|
+| T4 | 3 | 0.00019396 | $2.69 | $0.15 | $0.12 | $0.09 | $3.04 |
+| L4 | 3 | 0.00024996 | $3.33 | $0.19 | $0.15 | $0.11 | $3.78 |
+| A10 | 3 | 0.00031896 | $4.24 | $0.24 | $0.19 | $0.13 | $4.80 |
+| L40S | 5 | 0.00059696 | $10.70 | $0.45 | $0.33 | $0.22 | $11.71 |
+| A100-40GB | 5 | 0.00065196 | $11.94 | $0.49 | $0.36 | $0.24 | $13.03 |
+| **Full plan** | | | $32.90 | $1.51 | $1.16 | $0.79 | **$36.35** (3 sessions: $11.95 + $11.74 + $12.67) |
+| **Pilot (T4 + A100-40GB, 2 containers each)** | | | | | | | **$5.15** (run with `--budget-usd 6`) |
+| H100 (optional `--h100`) | 3 | 0.00123596 | | | | | +$14.2 |
+| Pinned us-east control (optional) | 1 | 1.75x | | | | | +$1.02 |
+
+Ways to bring the full plan down if needed: 3 instead of 5 containers on L40S/A100 (about -$7), or fewer models on the non-primary sweeps.
+
+## Pilot findings (2026-12-23, first partial run; ledger $1.6244, session "pilot")
+
+- T4 O3, sweep (2 containers) and cold starts completed; the A100 O3 completed (verdict `blocks`, 247 rps). The run then
+  aborted on the O1 IQR rule: the local-client O1 IQR was 81 ms on the A100 (17.6 ms on the T4), which is home-network
+  jitter. O1 is now measured from inside Modal (`o2_o3_driver`, 500 sequential no-op calls with the 40 KB body) and that value
+  drives the abort rule, the blocking clip and the converter. The spec asks for a co-located (us-east) client, which the
+  in-Modal driver approximates, so the in-Modal O1 is the end-to-end overhead we want; the local O1 is stored as `o1_local`
+  for information. Because the earlier T4 O3 record has only a local O1, `--resume` re-runs it.
+- T4 container 1 (region eu-west) hit its in-container deadline at 3314 s and is flagged `aborted` (its measured points are
+  kept); container 2 ran in ap-southeast and finished in 1881 s. Containers land in different regions (default region is not
+  pinned). The first container carries the full grid plus the dense pass, which is what takes too long on a T4. Options for
+  the full plan, none applied yet: put the dense pass in its own container, shrink the T4 grid (fewer points above 160 pairs,
+  where latency is multiple seconds), or raise the item budget and Modal timeout for slow GPUs.
+
+Resume: `python -m modal_profiling.run_plan --pilot --budget-usd 6 --resume` skips items whose records are complete (the
+session total carries over from the ledger: a $6 cap includes the $1.6244 already spent).
+
+## Known limits
+
+- The harness is untested against real Modal: unit tests mock Modal entirely. Expect to fix small API details in the pilot (notably `Dict.ephemeral()` passed to a spawned call, the module being imported by the image-build step, and `single_use_containers` giving a fresh container per call). Each batched class has exactly one batched method, per the Modal docs.
+- Container identity relies on `MODAL_TASK_ID` / `MODAL_REGION` / `MODAL_CLOUD_PROVIDER`; sequential single-use containers may share a host (GPU UUIDs are recorded).
+- Billing start for a cold start (boot vs `@modal.enter`) is not documented; the estimate assumes it all bills.
+- The client for O1-O3 and validation is wherever `modal run` executes; overhead is for that client location (the pinned control only pins the container).
+
+### Round 5 additions
+
+- **Hard session cap.** `o3`, `cold` and `validate` steps whose estimate exceeds what is left of the session are skipped and recorded in `data/measured/skipped_steps.json` (they spend their full cost whatever budget they are given). Each sweep's budget has 2 x 300 s of GPU time held back for deadline overrun, so ledger + new spend stays under the cap.
+- **O1 source.** O1 is measured in the same driver call sequence as O3, on a separate no-op container (`O1Noop`). A no-op through `O3Score` itself would add its 100 ms `wait_ms` and a batched class cannot hold a second method. `container_id` and `region` are recorded for every O1, O2, O3 and validation response, and the O3 record carries `region_mismatch` (O1 region differs from the scorer's region). Read the O1 number with that flag.
+- **Converter.** Blocking overhead is the unclipped in-container gap between full batches. Non-blocking is `max(0, O1 - gap)`.
+- **`--pin-overhead-region REGION`** (default off). Pins the O1/O2/O3 GPU classes, the CPU drivers and the validation classes to REGION, never the sweep or cold-start classes. Billed at Modal's regional multiplier (docs: broad region such as `us` 1.15x, narrow such as `us-east` 1.75x). With it, the O1 abort uses IQR > 30 ms or median outside 5-300 ms; unpinned keeps 50-150 ms.
+- **Known gap (T4 dense container).** The aborted dense T4 container (deadline hit at 3,314 s) lacks the rerank-std points at B = 2, 4 and 32 (P = 40, 80, 640); 23 of 32 dense points. Those keys are interpolated from points both containers share, and `interp_error` is `None`. The spread between the two T4 containers is 16%, under the 25% limit. Accepted for the pilot.
+
+### Round 6: region experiment (owner cap $1, ledger session "region-exp")
+
+```
+python -m modal_profiling.run_plan --region-exp --budget-usd 1 --dry-run   # estimate and commands, runs nothing
+python -m modal_profiling.run_plan --region-exp --budget-usd 1             # after review; teardown runs at the end
+```
+
+- **Gap probe (`::gap`, CPU only, about $0.09).** Four `@modal.batched` no-op classes (us-east / us-west x wait_ms 10 / 100), driver in us-east, payload about 100 B or 40 KB: 8 cells, 60 s each, 192 closed-loop callers. The in-container gap between consecutive full batches (median, IQR, `full_frac`, saturated flag), container ids and regions are written to `data/measured/gap_probe.json`. A cell the driver cannot saturate is flagged, not hidden.
+- **T4 in us-east (about $0.26 + $0.23).** `o3` and `validate` with every overhead, driver and validation class pinned to `us-east` (1.75x booked). Sweep and cold-start classes are never pinned.
+- **Per-host validation.** The `Fixed` container times the table keys B = 1, 2, 4, 8, 16 (k = 20, 256 tokens) on its own GPU at start-up and returns per-batch timestamps. The simulation uses that host's table plus the blocking overhead and loads of 50% / 80% of that host's capacity; `ok` and `rel_error` refer to it. The same arrivals are also simulated against the median table (`median_table`) and `host_vs_median_ratio` gives the host variance.
+- **Converter fix.** `build_validation_profiles` no longer rebuilds `data/v2/profiles_measured.json` for the GPU being validated only; it merges every measured GPU, and a GPU with an unusable overhead is listed under `skipped_gpus` instead of dropping the others.
+- Validation abort checks look at the latest run's entries only; earlier runs stay in the file as evidence.
+
+Round 7 changes to the region experiment: the probe handler sleeps 150 ms (`GAP_HANDLER_MS`) so one driver can saturate a co-located class; each cell stores `capacity_rps` = batch / (handler + gap), `achieved_over_capacity` and `client_limited` (not saturated, or below 90% of capacity). The gap classes use `cpu=2`. `--region-exp` writes to `data/measured/region_exp/` (seeded with a copy of the baseline measurement files) and builds its own `region_exp/profiles_measured.json`; the tracked baseline `bge-reranker-v2-m3.json` and `data/v2/profiles_measured.json` are not touched. The spend ledger stays the shared `data/measured/spend_ledger.json` (passed to the entrypoints as `CB_LEDGER`).
+
+### Round H: schedule limits, billing clocks, wall limits, logs, validate-only
+
+- **Schedule limit (600 s)** on the first call to every GPU container (O1Noop warm-up, O2 and O3 servers, Fixed, Cold) via `first_call`, with the same `CB_SCHEDULE_TIMEOUT=1` marker as the sweep rule. A timeout books only the CPU driver time actually used.
+- **Queue time is not billed:** GPU clocks start when the first call returns (o3) or from the container's own start (`Fixed.t_enter`, validate). `BOOT_S` allowances stay.
+- **Wall limit per step** (`runner.item_wall_limit_s`): queue allowance + step budget at the worst-case rate; a child that exceeds it is killed and the step budget is booked (worst case).
+- **Logs:** every child's stdout+stderr goes to `<out_dir>/logs/<plan>-<kind>-<gpu>-<n>.log`.
+- **`--validate-only GPU`:** one validate step (GPU classes in the broad region `us`, 1.15x). The entrypoint first calls the GPU container to learn its region, then runs the CPU driver in that region (`validation_driver_east` / `_west`, otherwise the pinned default); `gpu_region`, `driver_region` and `gpu_driver_mismatch` are recorded. Writes to `data/measured/region_exp/`, shared ledger.
+
+```
+python -m modal_profiling.run_plan --validate-only T4 --budget-usd 0.5 --dry-run
+```

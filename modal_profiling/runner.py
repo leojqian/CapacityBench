@@ -1,0 +1,337 @@
+"""Result IO and the plan driver. No Modal import: subprocess and clock are injectable for tests."""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from modal_profiling import abort as A
+from modal_profiling import plan as P
+from modal_profiling import specs as S
+
+ROOT = Path(__file__).resolve().parent.parent
+MEASURED_DIR = ROOT / "data" / "measured"
+COST_RE = re.compile(r"CB_COST_USD=([0-9.]+)")
+LEDGER_PATH = MEASURED_DIR / "spend_ledger.json"
+PINNED_DIR = MEASURED_DIR / "pinned"
+
+
+def ledger_total(path: Path | str = LEDGER_PATH) -> float:
+    p = Path(path)
+    return float(json.loads(p.read_text())["total_usd"]) if p.exists() else 0.0
+
+
+def ledger_add(session: str, usd: float, path: Path | str = LEDGER_PATH) -> float:
+    """Append spend under a file lock; the running total feeds the $50 rule. Every spending path calls this."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p.with_suffix(".lock"), "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        doc = json.loads(p.read_text()) if p.exists() else {"total_usd": 0.0, "sessions": []}
+        doc["sessions"].append({"session": session, "usd": round(usd, 4), "date": time.strftime("%Y-%m-%d")})
+        doc["total_usd"] = round(sum(x["usd"] for x in doc["sessions"]), 4)
+        p.write_text(json.dumps(doc, indent=1))
+    return doc["total_usd"]
+
+
+def ledger_session_total(name: str, path: Path | str = LEDGER_PATH) -> float:
+    p = Path(path)
+    if not p.exists():
+        return 0.0
+    return sum(x["usd"] for x in json.loads(p.read_text())["sessions"] if x["session"] == name)
+
+
+def item_done(it: P.Item, out_dir: Path | str = MEASURED_DIR) -> bool:
+    """Is this plan item's record already in the measured file, complete enough to skip on --resume?"""
+    if it.kind == "gap":
+        p = Path(out_dir) / gap_file()
+        return p.exists() and len(json.loads(p.read_text()).get("cells", [])) >= S.GAP_CELLS
+    if it.kind in ("probe_inputplane", "waitprobe"):
+        return (Path(out_dir) / (S.INPUTPLANE_FILE if it.kind == "probe_inputplane" else S.WAITPROBE_FILE)).exists()
+    path = measurement_path(it.model, Path(out_dir) / "pinned" if it.region else out_dir)
+    if not path.exists():
+        return False
+    g = json.loads(path.read_text()).get("gpus", {}).get(it.gpu, {})
+    if it.kind == "o3":
+        oh = g.get("overhead") or {}
+        if it.pin and (oh.get("o3") or {}).get("pinned_region") != it.pin:
+            return False  # an unpinned (or other-region) O3 does not answer a pinned step
+        return "o1_modal" in oh and bool((oh.get("o3") or {}).get("verdict"))  # needs the in-Modal O1 (and a finished O3)
+    if it.kind == "sweep":
+        return len(g.get("containers", [])) >= it.count  # an aborted container is kept and counts as done
+    if it.kind == "cold":
+        return len(g.get("cold_starts", [])) >= it.count
+    if it.kind == "validate":
+        val = [v for v in g.get("validation", []) if not it.pin or v.get("pinned_region") == it.pin]
+        return len(val) >= len(S.VALIDATION_LOADS)
+    return False
+
+
+def resume_plan(plan: P.Plan, out_dir: Path | str, ledger: Path | str) -> tuple[P.Plan, float]:
+    """The plan without finished items, and what this session (same plan name) already spent in the ledger."""
+    left = [it for it in plan.items if not item_done(it, out_dir)]
+    return P.Plan(plan.name, left), ledger_session_total(plan.name, ledger)
+
+
+def record_spend(kind: str, gpu: str, model: str, usd: float, out_dir: Path | str) -> None:
+    """Entrypoint side: when run by hand (not by the driver), log this run's spend to the ledger itself."""
+    if os.environ.get("CB_DRIVER") != "1":
+        ledger_add(f"manual-{kind}-{gpu}-{model}", usd, Path(out_dir) / "spend_ledger.json")
+
+
+def check_model_record(rec: dict, model_key: str) -> None:
+    """A container must report the model it actually measured; env vars do not reach containers by themselves."""
+    m = S.MODELS[model_key]
+    if (rec.get("model_key"), rec.get("hf_id"), rec.get("revision")) != (model_key, m["hf_id"], m["revision"]):
+        raise ValueError(f"container measured {rec.get('model_key')} but {model_key} was requested")
+
+
+def measurement_path(model_key: str, out_dir: Path | str = MEASURED_DIR) -> Path:
+    return Path(out_dir) / f"{model_key}.json"
+
+
+def merge_measurement(path: Path | str, model_key: str, gpu: str, section: str, payload) -> None:
+    """Read-merge-write under an exclusive file lock so one process per GPU can share <model>.json.
+
+    section: "containers" / "cold_starts" / "validation" extend a list; "overhead" replaces a dict.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = path.with_suffix(".lock")
+    with open(lock, "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        doc = json.loads(path.read_text()) if path.exists() else {}
+        m = S.MODELS[model_key]
+        doc.setdefault("model", model_key)
+        doc.setdefault("hf_id", m["hf_id"])
+        doc.setdefault("revision", m["revision"])
+        doc.setdefault("dtype", "float16")
+        doc.setdefault("software", S.SOFTWARE)
+        doc.setdefault("resources", {"cpu": S.CPU_CORES, "memory_mib": S.MEMORY_MIB})
+        doc["date"] = time.strftime("%Y-%m-%d")
+        g = doc.setdefault("gpus", {}).setdefault(gpu, {"gpu": gpu})
+        if section in ("containers", "cold_starts", "validation"):
+            g.setdefault(section, []).extend(payload)
+        elif section == "overhead":
+            g["overhead"] = payload
+        else:
+            raise ValueError(section)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, indent=1))
+        os.replace(tmp, path)
+
+
+PROFILES_PATH = ROOT / "data" / "v2" / "profiles_measured.json"
+SCHEDULE_MARKER = "CB_SCHEDULE_TIMEOUT=1"
+GAP_FILE = "gap_probe.json"
+
+
+def gap_file() -> str:
+    """gap_probe.json for the default us-east driver, gap_probe_<region>.json otherwise (never overwrites the baseline)."""
+    return GAP_FILE if S.GAP_DRIVER_REGION == "us-east" else f"gap_probe_{S.GAP_DRIVER_REGION}.json"
+S_SKIP_NAME = "skipped_steps.json"
+
+
+def item_command(it: P.Item, budget: float, profiles_path: Path | str = PROFILES_PATH,
+                 base_dir: Path | str = MEASURED_DIR, ledger: Path | str | None = None) -> dict:
+    out_dir = str(Path(base_dir) / "pinned" if it.region else base_dir)
+    env = {"CB_DRIVER": "1"} if it.kind in P.CPU_KINDS else {"CB_GPU": it.gpu, "CB_MODEL": it.model, "CB_DRIVER": "1", **({"CB_REGION": it.region} if it.region else {}),
+           **({"CB_OVERHEAD_REGION": it.pin} if it.pin else {})}
+    if ledger:  # shared ledger when the run writes to its own out dir (region experiment)
+        env["CB_LEDGER"] = str(ledger)
+    argv = ["modal", "run", f"modal_profiling/profile_modal.py::{it.kind}", "--budget-usd", str(round(budget, 4)),
+            "--out-dir", out_dir]
+    if it.kind == "sweep":
+        argv += ["--containers", str(it.count)] + (["--dense"] if it.dense else [])
+    if it.kind == "cold":
+        argv += ["--samples", str(it.count)]
+    if it.kind == "validate":
+        argv += ["--profiles", str(profiles_path)]
+    return {"item": it, "env": env, "argv": argv}
+
+
+def item_budget(it: P.Item, session_budget: float, remaining: float | None = None) -> float:
+    """1.5 x the item's estimate, never more than the session budget or what the session has left."""
+    b = min(session_budget, 1.5 * it.cost_usd() + 0.05)
+    if remaining is None:
+        return b
+    if it.kind == "sweep":  # hold back deadline overrun (2 x 300 s of GPU time) so the session cap stays hard
+        remaining -= S.SWEEP_OVERRUN_RESERVE_S * P.price_per_s(it.gpu, it.region_mult)
+    return min(b, max(0.0, remaining))
+
+
+def combo_commands(plan: P.Plan, budget_usd: float, profiles_path: Path | str = PROFILES_PATH,
+                   base_dir: Path | str = MEASURED_DIR, ledger: Path | str | None = None) -> list[dict]:
+    """The commands as planned up front (dry run); run_plan recomputes each budget from what is left."""
+    return [item_command(it, item_budget(it, budget_usd), profiles_path, base_dir, ledger) for it in plan.items]
+
+
+def seed_out_dir(out_dir: Path | str, from_dir: Path | str = MEASURED_DIR) -> None:
+    """Copy the baseline measurement files into a separate out dir (never the other way), so a run there can build
+    and validate against the baseline sweeps without touching the tracked baseline files."""
+    import shutil
+
+    out_dir, from_dir = Path(out_dir), Path(from_dir)
+    if out_dir.resolve() == from_dir.resolve():
+        return
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for f in from_dir.glob("*.json"):
+        if f.name not in ("spend_ledger.json", S_SKIP_NAME) and not (out_dir / f.name).exists():
+            shutil.copy2(f, out_dir / f.name)
+
+
+def build_validation_profiles(gpu: str, out_dir: Path | str, profiles_path: Path | str) -> None:
+    """Build the profile file in-process from the measured records before a validate step (no stale or missing file)."""
+    from modal_profiling import build_profiles as BP
+
+    out = BP.build_all(Path(out_dir))  # every measured GPU: the file must never shrink to the GPU being validated
+    if gpu not in out.get("rerank-std", {}).get("gpus", {}):
+        why = out.get("rerank-std", {}).get("skipped_gpus", {}).get(gpu, "no measured record")
+        raise RuntimeError(f"cannot validate {gpu}: no rerank-std table could be built from {out_dir} ({why})")
+    Path(profiles_path).parent.mkdir(parents=True, exist_ok=True)
+    Path(profiles_path).write_text(json.dumps(out, indent=1) + "\n")
+
+
+def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
+    """Abort rules that read the files a finished item wrote."""
+    if item.kind in P.CPU_KINDS:
+        return
+    path = measurement_path(item.model, Path(out_dir) / "pinned" if item.region else out_dir)
+    if not path.exists():
+        return
+    doc = json.loads(path.read_text())
+    g = doc.get("gpus", {}).get(item.gpu, {})
+    if item.kind == "o3" and g.get("overhead"):
+        oh = g["overhead"]
+        A.check_overhead(oh["o1_median_ms"], oh.get("o1_iqr_ms", 0.0), pinned=bool(item.pin))
+    if item.kind == "sweep":
+        A.check_spread([c for c in g.get("containers", []) if not c.get("aborted")], item.gpu)
+    if item.kind == "validate":
+        n = len(S.VALIDATION_LOADS)  # only this run's entries: older runs (other regions or tables) are kept as evidence
+        failed = [gpu for gpu, d in doc.get("gpus", {}).items()
+                  if any(not v.get("ok", True) for v in d.get("validation", [])[-n:])]
+        A.check_validation(failed)
+
+
+def item_wall_limit_s(it: P.Item, budget: float) -> float:
+    """Wall-clock limit for one child: the queue allowance (not billed) + the budget at the worst-case spend rate.
+
+    Rate = GPU price at the item's region multiplier + the CPU driver (at the narrow-region 1.75x when pinned)."""
+    rate = 0.0
+    if it.kind not in P.CPU_KINDS:
+        rate += P.price_per_s(it.gpu, it.region_mult)
+    if it.kind in ("o3", "validate") + P.CPU_KINDS:
+        rate += P.driver_price_per_s() * (S.REGION_MULT_PINNED if (it.pin or it.region or it.kind in P.CPU_KINDS) else 1.0)
+    queue = 2 * S.A100_SCHEDULE_TIMEOUT_S if it.kind == "sweep" else S.SCHEDULE_TIMEOUT_S
+    return queue + budget / rate
+
+
+def save_log(out_dir: Path | str, plan_name: str, it: P.Item, text: str) -> Path:
+    """Full stdout+stderr of a child, success or failure: <out_dir>/logs/<plan>-<kind>-<gpu>-<n>.log (never overwritten)."""
+    d = Path(out_dir) / "logs"
+    d.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while (d / f"{plan_name}-{it.kind}-{it.gpu}-{n}.log").exists():
+        n += 1
+    p = d / f"{plan_name}-{it.kind}-{it.gpu}-{n}.log"
+    p.write_text(text)
+    return p
+
+
+def _text(x) -> str:
+    return x.decode(errors="replace") if isinstance(x, bytes) else (x or "")
+
+
+def record_skip(out_dir: Path | str, it: P.Item, reason: str) -> None:
+    path = Path(out_dir) / "skipped_steps.json"
+    doc = json.loads(path.read_text()) if path.exists() else []
+    doc.append({"kind": it.kind, "gpu": it.gpu, "model": it.model, "reason": reason, "date": time.strftime("%Y-%m-%d")})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, indent=1))
+
+
+def _tail(text: str, n: int = 600) -> str:
+    return text.strip()[-n:]
+
+
+def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True, log=print,
+             out_dir: Path | str = MEASURED_DIR, ledger: Path | str | None = None,
+             profiles_path: Path | str | None = None, resume: bool = False, seed_from: Path | str | None = None) -> float:
+    """Check the estimate, run each item, charge the reported cost, apply the abort rules.
+
+    The session budget is capped at $15 and the ledger enforces $50 in total. Each item's budget is cut to what the
+    session has left. scripts/modal_teardown.sh always runs at the end; afterwards our own `modal app list --json`
+    check must show no running capacitybench app. Returns this session's reported spend.
+    """
+    ledger = Path(ledger) if ledger else Path(out_dir) / "spend_ledger.json"
+    if seed_from:
+        seed_out_dir(out_dir, seed_from)
+    profiles_path = profiles_path or (PROFILES_PATH if Path(out_dir) == MEASURED_DIR else Path(out_dir) / "profiles_measured.json")
+    session_prior = 0.0
+    if resume:  # skip finished items; the session total (cap) includes what the ledger already holds under this name
+        plan, session_prior = resume_plan(plan, out_dir, ledger)
+        log(f"resume: {len(plan.items)} items left, session '{plan.name}' already spent ${session_prior:.4f}")
+    guard = P.BudgetGuard(budget_usd, prior_total_usd=ledger_total(ledger) - session_prior, session_spent_usd=session_prior)
+    guard.check_estimate(plan)
+    log(f"plan '{plan.name}': estimated ${plan.cost_usd():.2f} of ${budget_usd:.2f}; prior total ${guard.prior_total_usd:.2f}")
+    try:
+        for it in plan.items:
+            if guard.remaining_usd() <= 0:
+                raise P.BudgetExceeded("budget exhausted")
+            # hard cap: fixed-cost steps that do not fit in what is left are skipped (and recorded), not launched
+            if it.kind in ("o3", "cold", "validate") and it.cost_usd() > guard.remaining_usd():
+                msg = f"insufficient budget: estimate ${it.cost_usd():.2f} > ${guard.remaining_usd():.2f} left in the session"
+                log(f"SKIP {it.kind} {it.gpu}: {msg}")
+                record_skip(out_dir, it, msg)
+                continue
+            if it.kind == "sweep" and item_budget(it, budget_usd, guard.remaining_usd()) <= 0:
+                record_skip(out_dir, it, "insufficient budget after the deadline-overrun reserve")
+                continue
+            if it.kind == "validate":
+                try:
+                    build_validation_profiles(it.gpu, out_dir, profiles_path)
+                except (RuntimeError, ValueError, KeyError) as e:  # not fatal: record why, go on so the next GPU still gets measured
+                    log(f"SKIP validate {it.gpu}: {e}")
+                    record_skip(out_dir, it, str(e))
+                    continue
+            c = item_command(it, item_budget(it, budget_usd, guard.remaining_usd()), profiles_path, out_dir, ledger)
+            log(f"run {it.kind} {it.gpu} {it.model} (budget ${c['argv'][c['argv'].index('--budget-usd') + 1]})")
+            budget_i = float(c["argv"][c["argv"].index("--budget-usd") + 1])
+            try:  # the wall limit includes queue time, so one step can never run (and bill) past its budget unnoticed
+                res = run(c["argv"], env={**os.environ, **c["env"]}, capture_output=True, text=True, cwd=ROOT,
+                          timeout=item_wall_limit_s(it, budget_i))
+            except BaseException as e:  # timeout, Ctrl-C etc.: the child's spend is unknown, book the item's budget (worst case)
+                guard.charge_usd(budget_i)
+                save_log(out_dir, plan.name, it, f"[{type(e).__name__}] {e}\n--- stdout\n{_text(getattr(e, 'stdout', None))}\n--- stderr\n{_text(getattr(e, 'stderr', None))}")
+                raise
+            out = (res.stdout or "") + (res.stderr or "")
+            save_log(out_dir, plan.name, it, f"rc={res.returncode}\n--- stdout\n{res.stdout or ''}\n--- stderr\n{res.stderr or ''}")
+            m = COST_RE.findall(out)
+            reported = float(m[-1]) if m else it.cost_usd()  # unknown cost: book the estimate
+            guard.charge_usd(reported)  # the entrypoint already priced GPU seconds, region multiplier and CPU drivers
+            if SCHEDULE_MARKER in out:
+                A.check_scheduled(it.gpu, False)
+            if res.returncode != 0 and it.kind == "validate":  # not fatal: record why, keep measuring
+                log(f"SKIP validate {it.gpu}: failed at runtime (rc={res.returncode})")
+                record_skip(out_dir, it, f"failed at runtime (rc={res.returncode}): {_tail(out)}")
+                continue
+            if res.returncode != 0:
+                raise RuntimeError(f"{it.kind} {it.gpu} {it.model} failed (rc={res.returncode}): {_tail(out)}")
+            if guard.spent_usd > guard.budget_usd:
+                raise P.BudgetExceeded(f"spent ${guard.spent_usd:.4f} exceeds budget ${guard.budget_usd:.2f}")
+            post_checks(it, out_dir)
+    finally:
+        try:
+            ledger_add(plan.name, guard.spent_usd - guard.session_spent_at_start, ledger)
+        finally:
+            if teardown:
+                td = run(["bash", str(ROOT / "scripts" / "modal_teardown.sh")], capture_output=True, text=True, cwd=ROOT)
+                A.check_teardown(td.returncode, (td.stdout or "") + (td.stderr or ""))
+                lst = run(["modal", "app", "list", "--json"], capture_output=True, text=True, cwd=ROOT)
+                A.check_apps_stopped(lst.stdout or "")
+    return guard.spent_usd

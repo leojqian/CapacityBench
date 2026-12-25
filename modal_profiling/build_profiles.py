@@ -1,0 +1,272 @@
+"""Turn data/measured/<model>.json into v2 profiles (data/v2/profiles_measured.json). No Modal import.
+
+python -m modal_profiling.build_profiles --fold-overhead auto
+One request = one query + k passages, so a batch of B requests is B*k pairs per forward pass.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import time
+from pathlib import Path
+
+import numpy as np
+
+from modal_profiling import plan as P
+from modal_profiling import specs as S
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT_PATH = ROOT / "data" / "v2" / "profiles_measured.json"
+
+# name -> (model, tokens, k). Embedder: k = passages per ingestion request.
+DEFAULT_PROFILES = {
+    "rerank-std": ("bge-reranker-v2-m3", 256, 20),
+    "rerank-deep": ("bge-reranker-v2-m3", 512, 50),
+    "rerank-qwen3-std": ("qwen3-reranker-0.6b", 256, 20),
+    "rerank-qwen3-deep": ("qwen3-reranker-0.6b", 512, 50),
+    "embed-bge-m3": ("bge-m3", 512, 1),  # one 512-token passage per call (ingestion traffic)
+}
+
+
+def pav(values: list[float]) -> list[float]:
+    """Pool-adjacent-violators: closest non-decreasing sequence in least squares."""
+    blocks: list[list[float]] = []  # [mean, count]
+    for v in values:
+        blocks.append([float(v), 1])
+        while len(blocks) > 1 and blocks[-2][0] > blocks[-1][0]:
+            m2, c2 = blocks.pop()
+            m1, c1 = blocks.pop()
+            blocks.append([(m1 * c1 + m2 * c2) / (c1 + c2), c1 + c2])
+    out: list[float] = []
+    for m, c in blocks:
+        out += [m] * c
+    return out
+
+
+def container_curve(container: dict, tokens: int, layer: str = "handler", stat: str = "median") -> dict[int, float]:
+    shape = container["shapes"].get(str(tokens), {})
+    return {int(p): float(v[layer][stat]) for p, v in shape.get("points", {}).items() if layer in v}
+
+
+def aggregate_curve(containers: list[dict], tokens: int, how: str = "median") -> dict[int, float]:
+    """Per pairs-per-forward value across containers: median of per-container medians, p90s, or the slowest.
+
+    Only pairs counts measured by every container are used: dense-pass points exist on one container, and mixing
+    container sets per point would bias the curve (PAV would then pool the steps).
+    """
+    stat = "p90" if how == "p90" else "median"
+    per: dict[int, list[float]] = {}
+    for c in containers:
+        for p, v in container_curve(c, tokens, stat=stat).items():
+            per.setdefault(p, []).append(v)
+    agg = max if how == "slowest" else statistics.median
+    return {p: agg(vs) for p, vs in sorted(per.items()) if len(vs) == len(containers)}
+
+
+def common_pmax(containers: list[dict], tokens: int) -> int:
+    """Largest P measured by every container (conservative: the profile never extrapolates)."""
+    maxes = [max(container_curve(c, tokens), default=0) for c in containers]
+    return min(maxes) if maxes else 0
+
+
+def curve_to_table(curve: dict[int, float], k: int, pmax: int) -> dict[int, float]:
+    """Latency per batch size B (keys 1,2,4,.. with B*k <= pmax): PAV on the P-curve, then linear interpolation."""
+    ps = sorted(curve)
+    ys = pav([curve[p] for p in ps])
+    keys = [b for b in S.BATCH_KEYS if b * k <= pmax]
+    return {b: float(np.interp(b * k, ps, ys)) for b in keys}
+
+
+def flag_outliers(containers: list[dict], tokens: int, k: int) -> list[dict]:
+    """Container whose median at B=16 (P=16*k) is >25% off the median of the others. Reported, never dropped."""
+    ref = 16 * k
+    vals = {c.get("container_id", i): container_curve(c, tokens).get(ref) for i, c in enumerate(containers)}
+    flags = []
+    for cid, v in vals.items():
+        others = [w for o, w in vals.items() if o != cid and w is not None]
+        if v is None or not others:
+            continue
+        rel = v / statistics.median(others) - 1
+        if abs(rel) > S.OUTLIER_FRAC:
+            flags.append({"container_id": cid, "rel_dev": rel, "at_pairs": ref})
+    return flags
+
+
+def interp_error(containers: list[dict], tokens: int, k: int) -> dict | None:
+    """Worst relative error of the 6-key interpolation vs every B=1..32 measured on a dense container."""
+    for c in containers:
+        cur = container_curve(c, tokens)
+        dense = {b: cur[b * k] for b in range(1, 33) if b * k in cur}
+        if len(dense) == 32:
+            keys = {b: dense[b] for b in S.BATCH_KEYS}
+            ks = sorted(keys)
+            worst, at = 0.0, None
+            for b, truth in dense.items():
+                est = float(np.interp(b, ks, [keys[x] for x in ks]))
+                err = abs(est - truth) / truth
+                if err > worst:
+                    worst, at = err, b
+            return {"max_rel_error": worst, "at_batch": at, "container_id": c.get("container_id")}
+    return None
+
+
+def decide_overhead(mode: str, gpu_doc: dict, overhead: dict | None = None) -> dict:
+    """Split the per-call overhead for --fold-overhead auto|always|never.
+
+    blocking_ms: serialises with the GPU, so it goes into the latency table (and cuts simulated capacity, correctly).
+    nonblocking_ms: overlaps execution; it is NOT added to the table. It is exposed so a later render/grader change
+    can subtract it from the graded p95 target. blocking + nonblocking = the O1 median overhead.
+    auto uses O3's measured blocking fraction (an inconclusive O3 without an estimate folds everything).
+    """
+    oh = gpu_doc.get("overhead") or overhead or {}
+    o1 = float(oh.get("o1_median_ms", 0.0))
+    if mode == "never":
+        return {"blocking_ms": 0.0, "nonblocking_ms": o1, "reason": "forced never", "o1_ms": o1}
+    if o1 <= 0:
+        raise ValueError("no overhead measurement (O1) for this GPU; run the o3 mode or pass --fold-overhead never")
+    if mode == "always":
+        return {"blocking_ms": o1, "nonblocking_ms": 0.0, "reason": "forced always", "o1_ms": o1}
+    o3 = oh.get("o3")
+    if not o3:
+        raise ValueError("no O3 result for this GPU; run the o3 mode or choose --fold-overhead always|never")
+    if "blocking_ms" in o3:
+        if o3["blocking_ms"] is None:
+            raise ValueError(f"O3 verdict '{o3.get('verdict')}' has no blocking estimate (not saturated); rerun the o3 mode")
+        blk = max(float(o3["blocking_ms"]), 0.0)  # unclipped in-container gap
+        return {"blocking_ms": blk, "nonblocking_ms": max(0.0, o1 - blk), "reason": f"O3 {o3.get('verdict')}: measured blocking part", "o1_ms": o1}
+    verdict = o3.get("verdict")
+    if verdict == "overlaps":
+        return {"blocking_ms": 0.0, "nonblocking_ms": o1, "reason": "O3: overhead overlaps execution", "o1_ms": o1}
+    if verdict in ("blocks", "inconclusive"):
+        return {"blocking_ms": o1, "nonblocking_ms": 0.0, "reason": f"O3 {verdict}: folded", "o1_ms": o1}
+    raise ValueError("unreadable O3 verdict")
+
+
+def cold_start_ms(gpu_doc: dict) -> int:
+    samples = [s["cold_ms"] for s in gpu_doc.get("cold_starts", []) if "cold_ms" in s]
+    if not samples:
+        raise ValueError("no cold-start samples")
+    return int(round(statistics.median(samples)))
+
+
+def build_profile(meas: dict, tokens: int, k: int, fold_mode: str = "auto", overhead_by_gpu: dict | None = None,
+                  only_gpus: set | None = None, skip_unusable: bool = False) -> dict:
+    """skip_unusable: a GPU whose overhead cannot be decided is listed under skipped_gpus instead of raising, so one
+    unsaturated or unmeasured GPU never drops the others from the merged file."""
+    gpus, sens, skipped = {}, {}, {}
+    for gpu, gdoc in meas["gpus"].items():
+        if only_gpus is not None and gpu not in only_gpus:
+            continue
+        # aborted containers keep their measured points (flagged in provenance); the common-P rule limits the table
+        conts = [c for c in gdoc.get("containers", []) if any(s.get("points") for s in c.get("shapes", {}).values())]
+        if not conts:
+            skipped[gpu] = "no complete container"
+            continue
+        pmax = common_pmax(conts, tokens)
+        med = aggregate_curve(conts, tokens, "median")
+        if not med:
+            skipped[gpu] = f"no points for tokens={tokens}"
+            continue
+        base = curve_to_table(med, k, pmax)
+        if not base:
+            skipped[gpu] = f"B=1 needs {k} pairs, measured up to {pmax}"
+            continue
+        try:
+            ovh = decide_overhead(fold_mode, gdoc, (overhead_by_gpu or {}).get(gpu))
+        except (ValueError, RuntimeError, KeyError) as e:
+            if not skip_unusable:
+                raise
+            skipped[gpu] = f"overhead: {e}"
+            continue
+        add = ovh["blocking_ms"]
+        table = {b: v + add for b, v in base.items()}
+        assert all(table[a] <= table[b] for a, b in zip(list(table), list(table)[1:])), "table not monotone"
+        per_item = [table[b] / b for b in table]
+        gpus[gpu] = {
+            "name": gpu,
+            "price_per_s": P.price_per_s(gpu),
+            "cold_start_ms": cold_start_ms(gdoc),
+            "max_batch": max(table),
+            # exposed only; render/generator are not changed here. Subtract nonblocking_ms from the graded target.
+            "overhead_blocking_ms": ovh["blocking_ms"],
+            "overhead_nonblocking_ms": ovh["nonblocking_ms"],
+            "latency_ms": {str(b): round(v, 3) for b, v in table.items()},
+            "provenance": {
+                "measured": True,
+                "overhead_mode": fold_mode,
+                "overhead_folded": ovh["blocking_ms"] > 0,
+                "overhead_reason": ovh["reason"],
+                "overhead_ms": ovh["o1_ms"],
+                "blocking_exceeds_o1": ovh["blocking_ms"] > ovh["o1_ms"],
+                "region_mismatch": bool(((gdoc.get("overhead") or (overhead_by_gpu or {}).get(gpu) or {}).get("o3") or {}).get("region_mismatch")),
+                "overhead_blocking_ms": ovh["blocking_ms"],
+                "overhead_nonblocking_ms": ovh["nonblocking_ms"],
+                "n_containers": len(conts),
+                "aborted_containers": [c.get("container_id") for c in conts if c.get("aborted")],
+                "container_ids": [c.get("container_id") for c in conts],
+                "gpu_names": sorted({c.get("gpu_name") for c in conts if c.get("gpu_name")}),
+                "regions": sorted({c.get("region") for c in conts if c.get("region")}),
+                "max_pairs_measured": pmax,
+                "per_item_latency_non_increasing": all(a >= b - 1e-9 for a, b in zip(per_item, per_item[1:])),
+                "outlier_containers": flag_outliers(conts, tokens, k),
+                "interp_error": interp_error(conts, tokens, k),
+                "o3": (gdoc.get("overhead") or (overhead_by_gpu or {}).get(gpu) or {}).get("o3"),
+            },
+        }
+        sens[gpu] = {}
+        for how in ("p90", "slowest"):
+            cur = aggregate_curve(conts, tokens, how)
+            t = curve_to_table(cur, k, pmax)
+            sens[gpu][how] = {str(b): round(v + add, 3) for b, v in t.items()}
+    return {
+        "provenance": {
+            "model": meas["model"], "hf_id": meas["hf_id"], "revision": meas["revision"], "date": meas["date"],
+            "tokens_per_pair": tokens, "k_per_request": k, "dtype": meas["dtype"],
+            "software": meas["software"], "resources": meas["resources"],
+            "rule": "batch of B requests = B*k pairs per forward; median across containers; PAV monotone; linear in pairs",
+        },
+        "gpus": gpus,
+        "sensitivity": sens,
+        "skipped_gpus": skipped,
+    }
+
+
+def build_all(meas_dir: Path, profiles: dict | None = None, fold_mode: str = "auto", only_gpus: set | None = None) -> dict:
+    profiles = profiles or DEFAULT_PROFILES
+    out = {"_meta": {
+        "built": time.strftime("%Y-%m-%d"),
+        "price_formula": "GPU list + 2 cores x 0.0000131 + 8 GiB x 0.00000222 per second",
+        "fold_overhead_mode": fold_mode,
+        "sensitivity_note": "'sensitivity' holds p90 and slowest-container tables (overhead added as in the main table); not graded data",
+        "source_dir": "data/measured",
+    }}
+    cache: dict[str, dict] = {}
+    prim = Path(meas_dir) / f"{S.PRIMARY_MODEL}.json"  # O1/O3 are measured once per GPU, on the primary model
+    overhead_by_gpu = {}
+    if prim.exists():
+        overhead_by_gpu = {g: d["overhead"] for g, d in json.loads(prim.read_text()).get("gpus", {}).items() if d.get("overhead")}
+    for name, (model, tokens, k) in profiles.items():
+        if model not in cache:
+            path = Path(meas_dir) / f"{model}.json"
+            cache[model] = json.loads(path.read_text()) if path.exists() else {}
+        if not cache[model]:
+            continue
+        out[name] = build_profile(cache[model], tokens, k, fold_mode, overhead_by_gpu, only_gpus, skip_unusable=True)
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--measured-dir", default=str(ROOT / "data" / "measured"))
+    ap.add_argument("--out", default=str(OUT_PATH))
+    ap.add_argument("--fold-overhead", choices=["auto", "always", "never"], default="auto")
+    a = ap.parse_args(argv)
+    out = build_all(Path(a.measured_dir), fold_mode=a.fold_overhead)
+    Path(a.out).write_text(json.dumps(out, indent=1) + "\n")
+    print(f"wrote {a.out}: {[k for k in out if k != '_meta']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
