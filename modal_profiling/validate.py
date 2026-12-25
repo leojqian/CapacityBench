@@ -188,20 +188,24 @@ def inrun_handler_table(entry: dict, warmup_s: float = WARMUP_S) -> dict[int, fl
 
 def profile_check(entry: dict, profile_table: dict[int, float], warmup_s: float = WARMUP_S) -> dict:
     """Ratio of a profile table (handler only: the blocking overhead removed) to the in-run handler median, per batch
-    size in the in-run table (the profile linearly interpolated there), and the mean log ratio weighted by the requests
-    each size served (n_batches x size)."""
+    size in the in-run table (the profile linearly interpolated there), and the mean log ratio weighted two ways: by
+    the batches at each size (batch_weighted_*: the decision rule) and by the requests each size served
+    (weighted_*: n_batches x size). n_sizes == 0 means the in-run table is empty (the means are then NaN)."""
     sizes, _ = _inrun_handlers(entry, warmup_s)
     inrun = inrun_handler_table(entry, warmup_s)
     prof = {int(k): float(v) for k, v in profile_table.items()}
     per = {s: {"profile_ms": interp(prof, s), "inrun_ms": v, "ratio": interp(prof, s) / v,
                "n_batches": int(np.sum(sizes == s))} for s, v in inrun.items()}
-    w = np.array([p["n_batches"] * s for s, p in per.items()], dtype=float)
+    nb = np.array([p["n_batches"] for p in per.values()], dtype=float)
     lr = np.log([p["ratio"] for p in per.values()])
-    wlr = float(np.sum(w * lr) / np.sum(w)) if len(w) else float("nan")
-    return {"per_size": per, "weighted_log_ratio": wlr, "weighted_ratio": float(np.exp(wlr)), "warmup_s": warmup_s}
+    mean = lambda w: float(np.sum(w * lr) / np.sum(w)) if len(w) else float("nan")  # noqa: E731
+    wlr, blr = mean(nb * np.array(list(per), dtype=float)), mean(nb)
+    return {"per_size": per, "n_sizes": len(per), "batch_weighted_log_ratio": blr,
+            "batch_weighted_ratio": float(np.exp(blr)), "weighted_log_ratio": wlr, "weighted_ratio": float(np.exp(wlr)),
+            "warmup_s": warmup_s}
 
 
-def _conditional(entry: dict, calibration: str = "startup"):
+def _conditional(entry: dict, calibration: str = "startup", warmup_s: float = WARMUP_S):
     """The run's arrivals, the host's in-run gap, its table with that gap, and the non-blocking remainder.
 
     calibration "startup": the host's start-up timings (cal_ms). "inrun": its in-run handler medians after warm-up,
@@ -217,23 +221,24 @@ def _conditional(entry: dict, calibration: str = "startup"):
     nonblock = max(0.0, entry["overheads"]["o1_driver_ms"] - gap)  # same split as the driver (blocking part in the table)
     cal = {int(b): float(v) for b, v in entry["host"]["cal_ms"].items()}
     if calibration == "inrun":
-        cal.update(inrun_handler_table(entry))
+        cal.update(inrun_handler_table(entry, warmup_s))
     return arr, gaps, gap, host_table(cal, gap), nonblock
 
 
 def mechanism_check(entry: dict, block_s: float = BOOT_BLOCK_S, n_boot: int = BOOT_N, seed: int = BOOT_SEED,
-                    calibration: Literal["inrun", "startup"] = "inrun") -> dict:
+                    calibration: Literal["inrun", "startup"] = "inrun", warmup_s: float = WARMUP_S) -> dict:
     """B1.8 mechanism check for one host and load: simulated p95 with the host's own table and measured in-run gap,
     against a block-bootstrap interval of the measured p95, decided by TOST (+-10%, alpha 0.05 each side).
     calibration "inrun" (default) times the table from the run's own back-to-back batches after warm-up; "startup"
     uses the host's start-up calibration (the registered B1.8 behaviour, kept for the record)."""
-    arr, gaps, gap, table, nonblock = _conditional(entry, calibration)
+    arr, gaps, gap, table, nonblock = _conditional(entry, calibration, warmup_s)
     sim = p95(simulate(arr, table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, nonblock))
     t, lat, src = measured_requests(entry, arr)
     boot = block_bootstrap_p95(t, lat, block_s, n_boot, seed)
     meas = float(entry["measured_p95_ms"])
-    return {"calibration": calibration, "host_gap_ms": gap, "n_busy_gaps": int(len(gaps)), "nonblocking_ms": nonblock,
-            "sim_p95_ms": sim, "measured_p95_ms": meas, "rel_error": sim / meas - 1, "latency_source": src, "block_s": block_s,
+    return {"calibration": calibration, "warmup_s": warmup_s, "host_gap_ms": gap, "n_busy_gaps": int(len(gaps)),
+            "nonblocking_ms": nonblock, "sim_p95_ms": sim, "measured_p95_ms": meas, "rel_error": sim / meas - 1,
+            "latency_source": src, "block_s": block_s,
             "n_boot": n_boot, "boot_interval_90": [float(np.percentile(boot, 5)), float(np.percentile(boot, 95))],
             **tost(sim, boot)}
 

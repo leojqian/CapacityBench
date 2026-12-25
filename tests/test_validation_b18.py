@@ -149,10 +149,32 @@ def test_profile_check_ratio(monkeypatch):
     r = V.profile_check(e, {1: 110.0, 2: 220.0, 4: 440.0})  # the sweep table, blocking overhead already removed
     assert r["weighted_log_ratio"] == pytest.approx(np.log(1.1))
     assert {s: v["ratio"] for s, v in r["per_size"].items()} == {1: pytest.approx(1.1), 2: pytest.approx(1.1)}
-    # size-weighted: each batch size counts by the requests it served (n_batches x size)
+    assert r["batch_weighted_log_ratio"] == pytest.approx(np.log(1.1)) and r["n_sizes"] == 2
+    # requests-weighted: each size counts by the requests it served (n_batches x size); batch-weighted: by n_batches
     r2 = V.profile_check(e, {1: 100.0, 2: 220.0})
     n1, n2 = r2["per_size"][1]["n_batches"], r2["per_size"][2]["n_batches"]
+    assert (n1, n2) == (10, 10)
     assert r2["weighted_log_ratio"] == pytest.approx(2 * n2 * np.log(1.1) / (n1 + 2 * n2))
+    assert r2["batch_weighted_log_ratio"] == pytest.approx(n2 * np.log(1.1) / (n1 + n2))
+    assert r2["batch_weighted_ratio"] == pytest.approx(np.exp(r2["batch_weighted_log_ratio"]))
+    # an empty in-run table (every batch inside the warm-up) is explicit, not a silent NaN
+    empty = V.profile_check(e, {1: 110.0, 2: 220.0}, warmup_s=1e6)
+    assert empty["n_sizes"] == 0 and empty["per_size"] == {} and np.isnan(empty["batch_weighted_log_ratio"])
+
+
+def test_mechanism_threads_warmup_to_the_inrun_table(monkeypatch):
+    seen = []
+    real = V.inrun_handler_table
+
+    def spy(entry, warmup_s=V.WARMUP_S):
+        seen.append(warmup_s)
+        return real(entry, warmup_s)
+
+    monkeypatch.setattr(V, "inrun_handler_table", spy)
+    e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)
+    assert V.mechanism_check(e, n_boot=10)["warmup_s"] == 60.0
+    assert V.mechanism_check(e, n_boot=10, warmup_s=30.0)["warmup_s"] == 30.0
+    assert seen == [60.0, 30.0]
 
 
 def test_mechanism_inrun_default():
