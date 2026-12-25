@@ -28,7 +28,7 @@ Equivalence is tested over k independent runs per GPU, so between-host variance 
 - **The repo is public:** no absolute local paths or personal data in committed files. Raw run logs stay gitignored.
 - **Pre-registration discipline.** The amendment (Task 4) is dated and committed before any new validation run. It states that it was written after the 120 s runs failed and why. The original B1.8 failure stays reported, and nothing registered is silently rewritten.
 - **Margin stays ±10% relative**, on the log scale: |log(sim/measured)| ≤ log(1.10) for the upper bound and log(1/0.90) for the lower. The equivalence test is TOST at α = 0.05 per side, that is, a 90% interval inside the margin.
-- **Power target:** for an exact simulator (true ratio 1), the chance of passing is at least 0.80 at the chosen k and run length, per GPU.
+- **Power target:** for an exact simulator (true ratio 1), the chance that every condition passes is at least 0.80 at the chosen k and run length, family-wise over the m conditions (GPUs × loads) that must all pass, so each condition is sized for power ≥ 0.80^(1/m) (Ruling P1, which superseded the earlier "0.80 per GPU"). The target covers the mechanism TOST only, not the PIT gate (B1.8a addendum, 2026-12-25).
 - **Warm-up exclusion:** the first 60 s of every validation run are excluded from in-run calibration and from the measured p95 (literature: AIPerf excludes warm-up, and start-up clocks and JIT differ).
 - Commits end with a blank line and `Claude-Session: https://claude.ai/code/session_015aWRaByQgLxcxCoHX1EFFc`.
 - Work in worktree `cb-v2-integrate` (branch `v2-integrate`; v2-redesign with both lanes merged). Never push.
@@ -111,8 +111,9 @@ Equivalence is tested over k independent runs per GPU, so between-host variance 
 
 **Interfaces:**
 - Consumes: Task 2's `paired_log_ratio` on the 4 existing us-west conditions, which gives the within-run SE at 120 s. It also reads the sweep containers in `data/measured/*.json`: per GPU, the spread across containers of the size-weighted handler level, the between-host SD on the log scale.
-- Produces: `validation_power.plan(within_se_120s: dict, between_sd: dict, rates: dict, prices) -> dict`. For each GPU it searches run length L ∈ {5, 10, 15, 20, 30} min and k ∈ {3, …, 20}. It uses within-run SE scaled by sqrt(120/(L·60 − 60)) after the 60 s warm-up, and total SE² = (within² + between²)/k.
-  - It finds the cheapest (L, k) giving power ≥ 0.80 at true ratio 1 with the ±10% log margin, using a t-based TOST power formula (Lakens 2017; noncentral t, or normal with a df correction).
+- Produces: `validation_power.plan(within_se_120s: dict, between_sd: dict, rates: dict, prices) -> dict`. For each GPU it searches run length L ∈ {5, 10, 15, 20, 30} min and k ∈ {3, …, 20}. It uses within-run SE scaled by sqrt(60/(60·L)), from the existing runs' 60 s scored window (120 s minus the 60 s warm-up) to L scored minutes after a separate 60 s warm-up, and total SE² = (within² + between²)/k.
+  - Ruling (2026-12-25, final review M5): the code's sqrt(window_s/(60·L)) with window_s = 60 (`analysis/validation_power.within_se`) is correct, and this line originally read sqrt(120/(L·60 − 60)), which wrongly took the 120 s run, warm-up included, as the scored window and counted the warm-up inside L — why: B1.8a registers L as measured minutes after the warm-up, and the existing runs scored 60 s.
+  - It finds the cheapest (L, k) giving power ≥ 0.80^(1/m) per condition (Ruling P1) at true ratio 1 with the ±10% log margin, using a t-based TOST power formula (Lakens 2017; noncentral t, or normal with a df correction).
   - Cost comes from `modal_profiling.plan` prices: GPU at the us-west multiplier, the CPU driver, and the cold start per run.
   - It writes, per GPU and in total, L, k, power, cost and an `infeasible` flag (Review Focus 5).
   - Between-host SD for a GPU with fewer than 3 sweep containers falls back to the largest SD across GPUs, labelled.

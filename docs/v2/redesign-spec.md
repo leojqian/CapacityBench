@@ -52,8 +52,6 @@ unprompted in oneshot. V2 is positive by construction for any pair where A is mo
   - `grade.py`, `oracle.py` and `search.py`: pass the trace seed, check the gap hash, and add the floor term to the lower bound;
   - `prompts_v2.py`: one rendering block.
   They are pre-registered in `docs/v2/preregistration.md` section 3.2 (Amendment B1) and disclosed in thesis A9 at the tag.
-  Amended 2026-12-25: for runs after the 120 s validation failure, the validation rules are those of Amendment B1.8a
-  (`docs/v2/preregistration.md` section 3.2; round 9, `docs/research/2026-12-25-validation-run-length/`).
   Owner decision (2026-12-24): Poisson plus the slow OU drift is the graded sub-second mode, as the pre-registered
   rule decides; tick release is a sensitivity arm reported next to every result, and Gamma is a stress arm. Two
   disclosures go with it:
@@ -68,6 +66,9 @@ unprompted in oneshot. V2 is positive by construction for any pair where A is mo
     steady is labelled realistic. How the label scope is set for the scored draw is an open owner decision.
   - Task targets are calibrated on that smoother traffic. On real-window replay about half of the oracle configs fail:
     6 of 12 tasks in `data/v2/subsecond_fit.json` (`cross_evaluation_on_bootstrap`).
+  Amended 2026-12-25: for runs after the 120 s validation failure, the validation rules are those of Amendment B1.8a
+  and its addendum of the same date (`docs/v2/preregistration.md` section 3.2; round 9,
+  `docs/research/2026-12-25-validation-run-length/`). No B1.8a run may start until the addendum's prerequisites land.
 
 ## Generator changes (doc section "Generator redesign")
 - max_containers: draw each peak as a multiple (≈3–12×) of one container's throughput on the task's GPUs, so 4 is too

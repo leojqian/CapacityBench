@@ -17,7 +17,7 @@ One report and one notes file, written 2026-12-25, with two toy simulations. The
 - [`notes/q.py`](notes/q.py): the variability of a sample p95 of M/M/1 and M/D/1 sojourn times against run length.
 - [`notes/paired.py`](notes/paired.py): a trace-driven (paired) against an unpaired comparison of a lognormal-service system with a deterministic model.
 
-Both scripts need only numpy. Run them from this folder with `python -I q.py` and `python -I paired.py` (about 15 s and 6 s). Their output reproduces the "own simulation" figures in the report.
+Both scripts need only numpy and sit in `notes/`. Run them from that folder with `python -I q.py` and `python -I paired.py` (about 15 s and 6 s). Their output reproduces the "own simulation" figures in the report.
 
 ## Key findings
 
@@ -52,7 +52,27 @@ Both scripts need only numpy. Run them from this folder with `python -I q.py` an
 
 ## Later evidence (after the round)
 
-The in-run recalibration of plan Task 1 shrank the L4 mechanism errors (+11.1% to +2.6% and +17.5% to +5.5% on the whole run). The paired reading after the 60 s warm-up still puts L4 at load 0.8 at +10.5% (90% interval +5.4% to +15.5%). Calibration explains part of the L4 offset, not all of it. These are diagnostics on seen data, not validation.
+Corrected 2026-12-25 after the final review: an earlier version of this paragraph gave L4 figures (+11.1% to +2.6%, +17.5% to +5.5%) that the committed code does not reproduce. The figures below come from `modal_profiling.validate.mechanism_check` on the four us-west seed-7 runs in `data/measured/bge-reranker-v2-m3.json`, as `sim p95 / measured p95 − 1` for T4 load 0.5, T4 0.8, L4 0.5 and L4 0.8:
+
+| Calibration and window | T4 0.5 | T4 0.8 | L4 0.5 | L4 0.8 |
+|---|---|---|---|---|
+| Start-up, whole run (`calibration="startup"`; registered B1.8) | +8.5% | −5.0% | +11.1% | +17.5% |
+| In-run, whole run (`calibration="inrun", warmup_s=0`) | +7.3% | −5.9% | +1.7% | +6.2% |
+| In-run, after the 60 s warm-up (`calibration="inrun", warmup_s=60`; the B1.8a setting) | +11.0% | −4.2% | +2.2% | +11.2% |
+
+In-run calibration removes most of the L4 offset at load 0.5 but not at load 0.8, and changes T4 little. The paired reading under the B1.8a setting (`paired_log_ratio`, 60 s warm-up, 6 blocks) still puts L4 at load 0.8 at log ratio +0.105, a ratio of 1.110 (90% interval +5.4% to +15.5%). Calibration explains part of the L4 offset, not all of it. These are diagnostics on seen data, not validation.
+
+Reproduce from the repository root:
+
+```bash
+python -c "import json; from modal_profiling import validate as V
+d = json.load(open('data/measured/bge-reranker-v2-m3.json'))
+for g in ('T4', 'L4'):
+    for e in d['gpus'][g]['validation']:
+        if 'batches' in e:
+            print(g, e['load'], [round(100 * V.mechanism_check(e, calibration=c, warmup_s=w)['rel_error'], 1)
+                                 for c, w in (('startup', 0.0), ('inrun', 0.0), ('inrun', 60.0))])"
+```
 
 ## Open questions
 
