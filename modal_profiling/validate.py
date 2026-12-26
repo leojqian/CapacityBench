@@ -1855,6 +1855,21 @@ def inputplane_stats(times_s) -> dict:
     return {"n": int(len(t)), "idc_10ms": i10, "idc_1s": i1s, "share_sub_ms": sub, "clumped": c, "not_contradicted": c}
 
 
+def echo_container_stats(calls: list[dict]) -> dict:
+    """Echo probe (Task 7), one container: the per-call overhead outside the handler, (t_recv - t_send) -
+    (t_exit - t_entry), which needs no clock sync between client and container, and the handler time, in ms."""
+    def summ(xs):
+        xs = np.asarray(xs, dtype=float)
+        return {"median": float(np.median(xs)), "p90": float(np.percentile(xs, 90)),
+                "iqr": float(np.percentile(xs, 75) - np.percentile(xs, 25))}
+
+    handler = [(c["t_exit"] - c["t_entry"]) * 1000 for c in calls]
+    total = [(c["t_recv"] - c["t_send"]) * 1000 for c in calls]
+    return {"n": len(calls), "outside_handler_ms": summ([t - h for t, h in zip(total, handler)]),
+            "handler_ms": summ(handler), "round_trip_ms": summ(total),
+            "container_ids": sorted({c.get("container_id") or "?" for c in calls})}
+
+
 def wait_probe_summary(blocks: list[dict]) -> dict:
     """Per-level median of the per-block median gaps, their difference (10 minus 100), and whether the levels ran on
     different containers (then container and wait_ms are confounded)."""

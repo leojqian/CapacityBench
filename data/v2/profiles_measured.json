@@ -1,6 +1,6 @@
 {
  "_meta": {
-  "built": "2026-12-25",
+  "built": "2026-12-26",
   "price_formula": "GPU list + 2 cores x 0.0000131 + 8 GiB x 0.00000222 per second",
   "fold_overhead_mode": "auto",
   "sensitivity_note": "'sensitivity' holds p90 and slowest-container tables (overhead added as in the main table); not graded data",
@@ -35,6 +35,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 129.47871150000267,
     "overhead_nonblocking_ms": 12.29431700000029,
+    "overhead_nonblocking_unclipped_ms": 12.29431700000029,
     "latency_ms": {
      "1": 275.434,
      "2": 423.06,
@@ -133,6 +134,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 129.48804099999478,
     "overhead_nonblocking_ms": 16.05460799999392,
+    "overhead_nonblocking_unclipped_ms": 16.05460799999392,
     "latency_ms": {
      "1": 153.465,
      "2": 175.193,
@@ -233,6 +235,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 140.65445699999657,
     "overhead_nonblocking_ms": 0.0,
+    "overhead_nonblocking_unclipped_ms": -11.693150500008187,
     "latency_ms": {
      "1": 226.71,
      "2": 327.514,
@@ -327,6 +330,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 126.18618999999853,
     "overhead_nonblocking_ms": 9.490183000018249,
+    "overhead_nonblocking_unclipped_ms": 9.490183000018249,
     "latency_ms": {
      "1": 193.55,
      "2": 256.166,
@@ -420,6 +424,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 130.0515889999989,
     "overhead_nonblocking_ms": 0.0,
+    "overhead_nonblocking_unclipped_ms": -5.626138500014463,
     "latency_ms": {
      "1": 160.345,
      "2": 186.734,
@@ -604,7 +609,8 @@
     }
    }
   },
-  "skipped_gpus": {}
+  "skipped_gpus": {},
+  "nonblocking_overhead_ms": 4.2
  },
  "rerank-deep": {
   "provenance": {
@@ -635,6 +641,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 129.47871150000267,
     "overhead_nonblocking_ms": 12.29431700000029,
+    "overhead_nonblocking_unclipped_ms": 12.29431700000029,
     "latency_ms": {
      "1": 917.899,
      "2": 1704.888,
@@ -733,6 +740,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 129.48804099999478,
     "overhead_nonblocking_ms": 16.05460799999392,
+    "overhead_nonblocking_unclipped_ms": 16.05460799999392,
     "latency_ms": {
      "1": 240.578,
      "2": 349.03,
@@ -829,6 +837,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 140.65445699999657,
     "overhead_nonblocking_ms": 0.0,
+    "overhead_nonblocking_unclipped_ms": -11.693150500008187,
     "latency_ms": {
      "1": 619.251,
      "2": 1099.506,
@@ -923,6 +932,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 126.18618999999853,
     "overhead_nonblocking_ms": 9.490183000018249,
+    "overhead_nonblocking_unclipped_ms": 9.490183000018249,
     "latency_ms": {
      "1": 455.38,
      "2": 774.498,
@@ -1016,6 +1026,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 130.0515889999989,
     "overhead_nonblocking_ms": 0.0,
+    "overhead_nonblocking_unclipped_ms": -5.626138500014463,
     "latency_ms": {
      "1": 263.58,
      "2": 409.488,
@@ -1196,7 +1207,8 @@
     }
    }
   },
-  "skipped_gpus": {}
+  "skipped_gpus": {},
+  "nonblocking_overhead_ms": 4.2
  },
  "rerank-qwen3-std": {
   "provenance": {
@@ -1227,6 +1239,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 129.47871150000267,
     "overhead_nonblocking_ms": 12.29431700000029,
+    "overhead_nonblocking_unclipped_ms": 12.29431700000029,
     "latency_ms": {
      "1": 1057.809,
      "2": 1057.809,
@@ -1321,6 +1334,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 140.65445699999657,
     "overhead_nonblocking_ms": 0.0,
+    "overhead_nonblocking_unclipped_ms": -11.693150500008187,
     "latency_ms": {
      "1": 367.46,
      "2": 687.779,
@@ -1412,6 +1426,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 126.18618999999853,
     "overhead_nonblocking_ms": 9.490183000018249,
+    "overhead_nonblocking_unclipped_ms": 9.490183000018249,
     "latency_ms": {
      "1": 316.51,
      "2": 491.794,
@@ -1504,6 +1519,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 130.0515889999989,
     "overhead_nonblocking_ms": 0.0,
+    "overhead_nonblocking_unclipped_ms": -5.626138500014463,
     "latency_ms": {
      "1": 190.323,
      "2": 269.669,
@@ -1598,6 +1614,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 129.48804099999478,
     "overhead_nonblocking_ms": 16.05460799999392,
+    "overhead_nonblocking_unclipped_ms": 16.05460799999392,
     "latency_ms": {
      "1": 200.381,
      "2": 269.997,
@@ -1779,7 +1796,8 @@
     }
    }
   },
-  "skipped_gpus": {}
+  "skipped_gpus": {},
+  "nonblocking_overhead_ms": 4.2
  },
  "rerank-qwen3-deep": {
   "provenance": {
@@ -1810,6 +1828,7 @@
     "max_batch": 8,
     "overhead_blocking_ms": 129.47871150000267,
     "overhead_nonblocking_ms": 12.29431700000029,
+    "overhead_nonblocking_unclipped_ms": 12.29431700000029,
     "latency_ms": {
      "1": 6216.873,
      "2": 6216.873,
@@ -1902,6 +1921,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 140.65445699999657,
     "overhead_nonblocking_ms": 0.0,
+    "overhead_nonblocking_unclipped_ms": -11.693150500008187,
     "latency_ms": {
      "1": 1565.659,
      "2": 2979.288,
@@ -1993,6 +2013,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 126.18618999999853,
     "overhead_nonblocking_ms": 9.490183000018249,
+    "overhead_nonblocking_unclipped_ms": 9.490183000018249,
     "latency_ms": {
      "1": 1001.522,
      "2": 1865.467,
@@ -2085,6 +2106,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 130.0515889999989,
     "overhead_nonblocking_ms": 0.0,
+    "overhead_nonblocking_unclipped_ms": -5.626138500014463,
     "latency_ms": {
      "1": 597.411,
      "2": 1105.788,
@@ -2179,6 +2201,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 129.48804099999478,
     "overhead_nonblocking_ms": 16.05460799999392,
+    "overhead_nonblocking_unclipped_ms": 16.05460799999392,
     "latency_ms": {
      "1": 461.729,
      "2": 785.474,
@@ -2356,7 +2379,8 @@
     }
    }
   },
-  "skipped_gpus": {}
+  "skipped_gpus": {},
+  "nonblocking_overhead_ms": 4.2
  },
  "embed-bge-m3": {
   "provenance": {
@@ -2387,6 +2411,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 129.47871150000267,
     "overhead_nonblocking_ms": 12.29431700000029,
+    "overhead_nonblocking_unclipped_ms": 12.29431700000029,
     "latency_ms": {
      "1": 323.693,
      "2": 323.693,
@@ -2478,6 +2503,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 140.65445699999657,
     "overhead_nonblocking_ms": 0.0,
+    "overhead_nonblocking_unclipped_ms": -11.693150500008187,
     "latency_ms": {
      "1": 228.808,
      "2": 228.808,
@@ -2570,6 +2596,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 126.18618999999853,
     "overhead_nonblocking_ms": 9.490183000018249,
+    "overhead_nonblocking_unclipped_ms": 9.490183000018249,
     "latency_ms": {
      "1": 194.016,
      "2": 194.016,
@@ -2661,6 +2688,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 130.0515889999989,
     "overhead_nonblocking_ms": 0.0,
+    "overhead_nonblocking_unclipped_ms": -5.626138500014463,
     "latency_ms": {
      "1": 160.287,
      "2": 160.287,
@@ -2755,6 +2783,7 @@
     "max_batch": 32,
     "overhead_blocking_ms": 129.48804099999478,
     "overhead_nonblocking_ms": 16.05460799999392,
+    "overhead_nonblocking_unclipped_ms": 16.05460799999392,
     "latency_ms": {
      "1": 154.307,
      "2": 154.307,
@@ -2938,6 +2967,7 @@
     }
    }
   },
-  "skipped_gpus": {}
+  "skipped_gpus": {},
+  "nonblocking_overhead_ms": 4.2
  }
 }

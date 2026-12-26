@@ -574,9 +574,10 @@ def test_modal_code_follows_protocol_settings():
     assert "scaledown_window=specs.COLD_SCALEDOWN_S" in src and S.COLD_SCALEDOWN_S == 2 and S.COLD_WAIT_S >= 30
     assert "max_containers=1" in src and S.O3_THREADS == 128 and S.O3_BATCH == 32 and S.O3_DURATION_S == 60
     assert "cpu=CPU, memory=MEMORY" in src and (S.CPU_CORES, S.MEMORY_MIB) == (2, 8192)
-    # sweep/cold/O-classes take the region only via **REGION_KW / **OH_REGION_KW; the gap probe hard-codes its own
+    # sweep/cold/O-classes take the region only via **REGION_KW / **OH_REGION_KW; the probes hard-code their own
     assert "region" not in {k.arg for n, d in _modal_decorator_calls(src)
-                            if not n.lower().startswith(("gap", "inputplane", "wait")) and not n.endswith(("_east", "_west"))
+                            if not n.lower().startswith(("gap", "inputplane", "wait", "echo"))
+                            and not n.endswith(("_east", "_west"))
                             for k in d.keywords}
     assert 'os.environ.get("CB_REGION")' in src and src.count("**REGION_KW") >= 2 and src.count("**OH_REGION_KW") >= 2
     assert 'attn_implementation="sdpa"' in src and "torch.compile" not in src.replace("no torch.compile", "")
@@ -630,7 +631,8 @@ def test_c1_batched_classes_have_one_batched_method_and_no_other_methods():
         checked += 1
         others = [f.name for f in fns if f not in batched and not any(_is_deco(d, "enter") for d in f.decorator_list)]
         assert len(batched) == 1 and not others, f"{cls.name}: batched={len(batched)} others={others}"
-    assert checked == 10  # O1Noop, O2Noop, O3Score, Fixed + 4 CPU-only gap probe classes + 2 wait_ms probe classes
+    assert checked == 11  # O1Noop, O2Noop, O3Score, Fixed + 4 CPU-only gap probe classes + 2 wait_ms probe classes
+    #                       + EchoNoop (Task 7)
 
 
 def test_c2_text_is_about_tokens_plus_16_not_4096_words():
@@ -813,7 +815,7 @@ def test_n1_load_generators_run_in_a_modal_cpu_function():
                 if isinstance(d, ast.Call) and _is_deco(d, "function"):
                     funcs[n.name] = {k.arg for k in d.keywords}
     assert set(funcs) == {"o2_o3_driver", "validation_driver", "validation_driver_east", "validation_driver_west", "gap_driver",
-                          "inputplane_driver", "inputplane_sink", "wait_driver"}
+                          "inputplane_driver", "inputplane_sink", "wait_driver", "echo_driver"}
     for kws in funcs.values():
         assert {"timeout", "min_containers", "cpu", "memory"} <= kws and "gpu" not in kws
     assert "O3Score()" in SRC[SRC.index("def o2_o3_driver"):SRC.index("def _validation_body")]  # same-app Cls reference
@@ -1889,3 +1891,98 @@ def test_b18a_min_budget_keeps_a_wall_margin():
         assert runner.item_wall_limit_s(it, runner.item_budget(it, S.SESSION_CAP_USD)) > child + 120
         assert it.cost_usd() == pytest.approx(P.b18a_billed_s() * (P.price_per_s(it.gpu, it.region_mult)
                                                                      + P.driver_price_per_s() * it.region_mult))
+
+
+# ------------------------------------------------------------------ Task 7: pooled non-blocking overhead, echo probe
+def _stored_gpus():
+    return json.loads((ROOT / "data" / "measured" / f"{S.PRIMARY_MODEL}.json").read_text())["gpus"]
+
+
+def test_pooled_overhead_unclipped_mean():
+    """From the stored rerank-std O1/O3 values the per-GPU differences are kept unclipped (L4 and L40S negative) and
+    the pooled value is their mean."""
+    est = bp.nonblocking_estimate(_stored_gpus())
+    per = est["per_gpu_unclipped_ms"]
+    assert {g: round(v, 1) for g, v in per.items()} == {"T4": 12.3, "A100-40GB": 16.1, "A10": 9.5, "L4": -11.7,
+                                                        "L40S": -5.6}
+    assert est["pooled_ms"] == pytest.approx((12.3 + 16.1 + 9.5 - 11.7 - 5.6) / 5, abs=0.1)
+    assert est["pooled_ms"] == pytest.approx(sum(per.values()) / 5)
+
+
+def test_not_separable_on_current_data():
+    """One O1 container and one O3 container per GPU: no per-GPU interval can be estimated, so separability is not
+    established (Ruling P7-1)."""
+    est = bp.nonblocking_estimate(_stored_gpus())
+    assert est["separable"] is False and "not estimable" in est["separable_note"]
+    assert set(est["per_gpu_ci95_ms"]) == set(S.DEFAULT_GPUS)
+    assert all(v is None for v in est["per_gpu_ci95_ms"].values())
+    assert est["n_o1_containers"] == {g: 1 for g in S.DEFAULT_GPUS} == est["n_o3_containers"]
+
+
+def test_pooled_ci_is_a_t_interval_and_the_bootstrap_is_report_only():
+    """ci95_ms: mean +- t(0.975, 4) sd / sqrt(5) over the 5 GPU values; the seeded percentile bootstrap over the same
+    values is kept as ci95_bootstrap_ms (report only), reproducible."""
+    import numpy as np
+
+    est = bp.nonblocking_estimate(_stored_gpus())
+    v = np.array(list(est["per_gpu_unclipped_ms"].values()))
+    half = 2.776445 * v.std(ddof=1) / np.sqrt(5)
+    assert est["ci95_ms"] == pytest.approx([v.mean() - half, v.mean() + half])
+    lo, hi = est["ci95_bootstrap_ms"]
+    assert est["ci95_ms"][0] < lo < est["pooled_ms"] < hi < est["ci95_ms"][1]  # the n=5 bootstrap is narrower
+    assert est["bootstrap"]["B"] == 10000 and est["bootstrap"]["seed_key"] == ["overhead", "stability", 0]
+    assert bp.nonblocking_estimate(_stored_gpus()) == est
+
+
+def test_profile_level_overhead_is_the_pooled_value_clipped_at_zero(tmp_path):
+    """build_all writes the pooled value as the profile-level nonblocking_overhead_ms (clipped at 0, 0.1 ms up) and
+    keeps each GPU's unclipped difference; the per-GPU clipped field is unchanged."""
+    def meas(blocks):
+        m = _meas(OH_BLOCKS)
+        m["gpus"] = {g: {**m["gpus"]["T4"], "overhead": {"o1_median_ms": 100.0, "o3": {"verdict": "blocks",
+                                                                                        "blocking_ms": b}}}
+                     for g, b in blocks.items()}
+        return m
+
+    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(meas({"T4": 90.0, "L4": 104.0})))
+    out = bp.build_all(tmp_path, {"rerank-test": (S.PRIMARY_MODEL, 256, 20)})["rerank-test"]
+    assert out["nonblocking_overhead_ms"] == 3.0  # mean(10, -4)
+    assert out["gpus"]["L4"]["overhead_nonblocking_unclipped_ms"] == pytest.approx(-4.0)
+    assert out["gpus"]["L4"]["overhead_nonblocking_ms"] == 0.0
+    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(meas({"T4": 101.0, "L4": 104.0})))
+    out = bp.build_all(tmp_path, {"rerank-test": (S.PRIMARY_MODEL, 256, 20)})["rerank-test"]
+    assert out["nonblocking_overhead_ms"] == 0.0  # mean(-1, -4) < 0: clipped only here
+
+
+def test_echo_probe_cost_estimate():
+    """The echo probe (code only, never run here): a no-op handler on each of the 5 GPUs, >= 3 fresh containers each,
+    pinned to the probe region; its cost is the plan's cost."""
+    plan = P.probe_plan("echo")
+    assert sorted(i.gpu for i in plan.items) == sorted(S.DEFAULT_GPUS)
+    assert all(i.kind == "echo" and i.count == S.ECHO_CONTAINERS >= 3 and i.region == S.PROBE_REGION
+               for i in plan.items)
+    mult = S.region_mult(S.PROBE_REGION)
+    want = sum(S.ECHO_CONTAINERS * P.ECHO_CONTAINER_S * P.price_per_s(g, mult)
+               + P.ECHO_DRIVER_S * P.driver_price_per_s() * mult for g in S.DEFAULT_GPUS)
+    assert P.probe_cost_usd("echo") == pytest.approx(want) == pytest.approx(plan.cost_usd())
+    assert 0.5 < P.probe_cost_usd("echo") < 3.0
+    assert P.probe_cost_usd("waitprobe") == pytest.approx(P.probe_plan("waitprobe").cost_usd())  # unchanged
+
+
+def test_echo_probe_code_timestamps_and_fresh_containers():
+    src = (ROOT / "modal_profiling" / "profile_modal.py").read_text()
+    cls = src[src.index("class EchoNoop"):src.index("def echo_driver")]
+    assert "t_entry" in cls and "t_exit" in cls
+    drv = src[src.index("def echo_driver"):src.index("# ----", src.index("def echo_driver"))]
+    assert "t_send" in drv and "t_recv" in drv and "with_options" in drv  # a new variant per container: fresh
+    assert "def echo(" in src and "V.echo_container_stats" in src
+
+
+def test_echo_container_stats():
+    """Per container: the overhead outside the handler, (recv - send) - (exit - entry), which needs no clock sync."""
+    calls = [{"t_send": 0.0, "t_entry": 5.050, "t_exit": 5.051, "t_recv": 0.130, "container_id": "a"},
+             {"t_send": 1.0, "t_entry": 6.060, "t_exit": 6.062, "t_recv": 1.142, "container_id": "a"},
+             {"t_send": 2.0, "t_entry": 7.060, "t_exit": 7.060, "t_recv": 2.120, "container_id": "a"}]
+    st = V.echo_container_stats(calls)
+    assert st["outside_handler_ms"]["median"] == pytest.approx(129.0)
+    assert st["handler_ms"]["median"] == pytest.approx(1.0) and st["n"] == 3 and st["container_ids"] == ["a"]

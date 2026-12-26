@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 import time
 from pathlib import Path
@@ -134,13 +135,76 @@ def decide_overhead(mode: str, gpu_doc: dict, overhead: dict | None = None) -> d
         if o3["blocking_ms"] is None:
             raise ValueError(f"O3 verdict '{o3.get('verdict')}' has no blocking estimate (not saturated); rerun the o3 mode")
         blk = max(float(o3["blocking_ms"]), 0.0)  # unclipped in-container gap
-        return {"blocking_ms": blk, "nonblocking_ms": max(0.0, o1 - blk), "reason": f"O3 {o3.get('verdict')}: measured blocking part", "o1_ms": o1}
+        return {"blocking_ms": blk, "nonblocking_ms": max(0.0, o1 - blk), "nonblocking_unclipped_ms": o1 - blk,
+                "reason": f"O3 {o3.get('verdict')}: measured blocking part", "o1_ms": o1}
     verdict = o3.get("verdict")
     if verdict == "overlaps":
         return {"blocking_ms": 0.0, "nonblocking_ms": o1, "reason": "O3: overhead overlaps execution", "o1_ms": o1}
     if verdict in ("blocks", "inconclusive"):
         return {"blocking_ms": o1, "nonblocking_ms": 0.0, "reason": f"O3 {verdict}: folded", "o1_ms": o1}
     raise ValueError("unreadable O3 verdict")
+
+
+T975_DF4 = 2.776445  # Student t 0.975 quantile, 4 degrees of freedom (standard t table, e.g. NIST/SEMATECH e-Handbook 1.3.6.7.2)
+OVERHEAD_SEED_KEY = ("overhead", "stability", 0)  # derive_seed(*key): the report-only bootstrap stream
+OVERHEAD_BOOTSTRAP_B = 10000
+
+
+def nonblocking_estimate(gpus: dict) -> dict:
+    """The pooled non-blocking overhead from the stored O1/O3 values (gpus: GPU -> measurement doc with "overhead").
+
+    Per GPU: O1 median minus the O3 blocking gap, NOT clipped. pooled_ms is their mean. Each GPU has one O1 and one
+    O3 container, so no per-GPU interval can be estimated and separability is not established (Ruling P7-1). Both
+    pooled intervals resample GPUs, not containers: under the pooled model each GPU's value is one draw of
+    constant + container noise. ci95_ms is the t interval (df = n - 1); ci95_bootstrap_ms (report only) is a seeded
+    percentile bootstrap of the mean, which under-covers at n = 5.
+    """
+    from capacitybench.schema import derive_seed
+
+    per, n_o1, n_o3, skipped = {}, {}, {}, {}
+    for gpu, gdoc in gpus.items():
+        oh = gdoc.get("overhead") or {}
+        o3 = oh.get("o3") or {}
+        if not oh.get("o1_median_ms") or o3.get("blocking_ms") is None:
+            skipped[gpu] = "no O1 median or no O3 blocking estimate"
+            continue
+        per[gpu] = float(oh["o1_median_ms"]) - float(o3["blocking_ms"])
+        n_o1[gpu] = len((oh.get("o1_modal") or {}).get("container_ids", []))
+        n_o3[gpu] = len((o3.get("where") or {}).get("o3_container_ids", []))
+    v = np.array(list(per.values()))
+    if len(v) == 0:
+        raise ValueError("no GPU has both an O1 median and an O3 blocking estimate")
+    pooled = float(v.mean())
+    ci = None
+    if len(v) == 5:  # the only df with a hard-coded quantile (no scipy)
+        half = T975_DF4 * float(v.std(ddof=1)) / math.sqrt(len(v))
+        ci = [pooled - half, pooled + half]
+    rng = np.random.default_rng(derive_seed(*OVERHEAD_SEED_KEY))
+    means = v[rng.integers(0, len(v), size=(OVERHEAD_BOOTSTRAP_B, len(v)))].mean(axis=1)
+    boot = [float(x) for x in np.percentile(means, [2.5, 97.5])]
+    return {
+        "per_gpu_unclipped_ms": per,
+        "per_gpu_ci95_ms": {g: None for g in per},
+        "n_o1_containers": n_o1,
+        "n_o3_containers": n_o3,
+        "pooled_ms": pooled,
+        "ci95_ms": ci,
+        "ci95_method": f"mean +- t(0.975, df={len(v) - 1}) * sd(ddof=1) / sqrt({len(v)}) over the per-GPU values",
+        "ci95_bootstrap_ms": boot,
+        "bootstrap": {"seed_key": list(OVERHEAD_SEED_KEY), "B": OVERHEAD_BOOTSTRAP_B,
+                      "method": "percentile 2.5/97.5 of the mean of the per-GPU values resampled with replacement",
+                      "report_only": True},
+        "resampling_unit": "GPU, not container: each GPU's value is one O1 container median minus one O3 container "
+                           "gap, treated as constant + container noise under the pooled model",
+        "separable": False,
+        "separable_note": "not established: per-GPU intervals not estimable from 1 container each",
+        "skipped_gpus": skipped,
+    }
+
+
+def shipped_nonblocking_ms(pooled_ms: float) -> float:
+    """The profile-level value: the pooled mean clipped at 0, rounded up to 0.1 ms (the generator's resolution)."""
+    return math.ceil(round(max(pooled_ms, 0.0) * 10, 6)) / 10
 
 
 def cold_start_ms(gpu_doc: dict) -> int:
@@ -191,6 +255,8 @@ def build_profile(meas: dict, tokens: int, k: int, fold_mode: str = "auto", over
             # exposed only; render/generator are not changed here. Subtract nonblocking_ms from the graded target.
             "overhead_blocking_ms": ovh["blocking_ms"],
             "overhead_nonblocking_ms": ovh["nonblocking_ms"],
+            # O1 median minus the O3 gap, not clipped (Task 7): the pooled profile-level value is their mean
+            "overhead_nonblocking_unclipped_ms": ovh.get("nonblocking_unclipped_ms", ovh["nonblocking_ms"]),
             "latency_ms": {str(b): round(v, 3) for b, v in table.items()},
             "provenance": {
                 "measured": True,
@@ -253,6 +319,9 @@ def build_all(meas_dir: Path, profiles: dict | None = None, fold_mode: str = "au
         if not cache[model]:
             continue
         out[name] = build_profile(cache[model], tokens, k, fold_mode, overhead_by_gpu, only_gpus, skip_unusable=True)
+        unclipped = [g["overhead_nonblocking_unclipped_ms"] for g in out[name]["gpus"].values()]
+        if unclipped:  # Task 7: one pooled constant for every GPU, clipped at 0 only here
+            out[name]["nonblocking_overhead_ms"] = shipped_nonblocking_ms(float(np.mean(unclipped)))
     return out
 
 

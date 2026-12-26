@@ -216,7 +216,11 @@ def test_v2_load_test_uses_dev_seed(monkeypatch, tiny_task_with_oracle, with_mod
     from capacitybench.generate_v2 import nonblocking_overhead_ms
     from capacitybench.schema import GapModel, HandlerModel
 
+    from capacitybench import generate_v2 as g2
+
     t = tiny_task_with_oracle
+    raw = g2._profile_raw()  # the hand profile, registered at 0 ms: readers refuse a profile not in the file (Task 7)
+    monkeypatch.setattr(g2, "_profile_raw", lambda: {**raw, t.profile: {"nonblocking_overhead_ms": 0.0}})
     if with_models:
         t = t.model_copy(update={"gap_model": GapModel(), "handler_model": HandlerModel()})
     monkeypatch.setitem(it._TASKS, t.task_id, t)

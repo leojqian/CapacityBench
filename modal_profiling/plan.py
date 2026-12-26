@@ -55,9 +55,15 @@ PROBE_CLASS_S = {"probe_inputplane": (1, BOOT_S / 2 + S.INPUTPLANE_S + 10),
 PROBE_DRIVER_S = {"probe_inputplane": BOOT_S + S.INPUTPLANE_S + 10,
                   "waitprobe": BOOT_S / 2 + WAIT_BLOCKS_S + len(S.WAITPROBE_WAITS_MS) * BOOT_S / 2}
 CPU_KINDS = ("gap", "probe_inputplane", "waitprobe")  # no GPU, no model
+# Echo probe (Task 7, GPU, pinned to S.PROBE_REGION): per container a boot, the warm-up and timed calls, the scaledown
+# window; the CPU driver runs the containers of one GPU in turn.
+ECHO_CONTAINER_S = BOOT_S + (S.ECHO_WARMUP + S.ECHO_CALLS) * S.ECHO_CALL_S + S.ECHO_SCALEDOWN_S
+ECHO_DRIVER_S = BOOT_S / 2 + S.ECHO_CONTAINERS * ECHO_CONTAINER_S
 
 
 def probe_cost_usd(kind: str) -> float:
+    if kind == "echo":
+        return probe_plan("echo").cost_usd()
     mult = S.region_mult(S.PROBE_REGION)
     n, cls_s = PROBE_CLASS_S[kind]
     cls = (S.GAP_CPU * S.CPU_PRICE_PER_CORE_S + S.GAP_MEM_MIB / 1024 * S.MEM_PRICE_PER_GIB_S) * mult
@@ -129,7 +135,7 @@ def sweep_seconds(gpu: str, model: str, dense: bool, keys_only: bool = False) ->
 
 @dataclass(frozen=True)
 class Item:
-    kind: str  # "sweep" | "cold" | "o3" | "validate" | "gap" | "probe_inputplane" | "waitprobe"
+    kind: str  # "sweep" | "cold" | "o3" | "validate" | "gap" | "probe_inputplane" | "waitprobe" | "echo"
     gpu: str
     model: str
     count: int = 1  # sweep: containers; cold: samples
@@ -154,6 +160,8 @@ class Item:
         if self.kind in PROBE_CLASS_S:
             n, cls_s = PROBE_CLASS_S[self.kind]
             return n * cls_s
+        if self.kind == "echo":
+            return self.count * ECHO_CONTAINER_S
         if self.kind == "sweep":
             return sum(sweep_seconds(self.gpu, self.model, self.dense and i == 0, keys_only=i > 0) for i in range(self.count))
         if self.kind == "cold":
@@ -165,6 +173,8 @@ class Item:
         raise ValueError(self.kind)
 
     def driver_seconds(self) -> float:
+        if self.kind == "echo":
+            return ECHO_DRIVER_S
         return b18a_billed_s() if self.b18a else DRIVER_S.get(self.kind, 0.0)
 
     def cost_usd(self) -> float:
@@ -338,7 +348,11 @@ def b18a_topup_replacements(doc: dict) -> list[Item]:
 
 
 def probe_plan(kind: str) -> Plan:
-    """One Task 6 probe (probe_inputplane or waitprobe), CPU only. Runs only with the owner's go-ahead."""
+    """One Task 6 probe (probe_inputplane or waitprobe, CPU only) or the Task 7 echo probe (one item per default GPU,
+    S.ECHO_CONTAINERS fresh containers each, pinned to S.PROBE_REGION). Runs only with the owner's go-ahead."""
+    if kind == "echo":
+        return Plan("probe-echo", [Item("echo", g, S.PRIMARY_MODEL, count=S.ECHO_CONTAINERS, region=S.PROBE_REGION)
+                                   for g in S.DEFAULT_GPUS])
     return Plan(f"probe-{kind}", [Item(kind, "CPU", "none")])
 
 

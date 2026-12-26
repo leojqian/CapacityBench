@@ -694,3 +694,25 @@ Every re-solve found a passing config, so no zero here comes from a re-solve wit
 - **Caveat:** whether any of this carries over to the real re-tune depends on the profile set, which the owner has not chosen.
 
 **Note (fix round 1, Minor 1; no code change).** `prompts_v2.py:176-178` and `inspect_task_v2.py:95` call `nonblocking_overhead_ms(task.profile)` without a profiles path. For a profile that is not in `data/v2/profiles.json`, which includes every measured profile, they silently get 0.0. A measured-profile task served to an agent would then show an end-to-end target and latencies off by the overhead, with no error. This must be fixed (the path, or a per-GPU overhead, carried to the prompt and Inspect paths) before measured tasks reach an agent.
+
+**Sensitivity: the pooled overhead** (validation prerequisites Task 7, 2026-12-26; a sensitivity, not a re-tune; `analysis/overhead_sensitivity.py`, `data/v2/overhead_estimate.json`). It supersedes the subset run above, which re-solved 6 oracles at 0 ms only.
+
+Method:
+- The shipped overhead is now one pooled, unclipped constant: the mean of the five per-GPU differences O1 − O3 gap, 4.10 ms, shipped as 4.2 ms (clipped at 0, rounded up to 0.1 ms) in `data/v2/profiles_measured.json`. Its 95% t interval over the 5 GPU values is −10.9 to +19.1 ms. Each GPU has 1 O1 and 1 O3 container, so per-GPU intervals cannot be estimated.
+- All 45 accepted dev8 draws were re-drawn at c = 0, 4.2, −10.9 and 19.1 ms (same seed 1008, slot index, attempt and tightness; only the snapped target moves), and every oracle was re-solved (oracle only, no acceptance): 180 solves. c = 16.1 ms uses the stored dev8 oracles; the redraw at 16.1 ms reproduced all 45 stored targets.
+- Run: 8 workers, 69.4 min wall, 396 CPU-minutes (`/usr/bin/time`: 23,466 s user, 310 s sys). The load average was 20–52 on 14 cores from other work, which inflated CPU time per solve about 4× over a quiet single-task check (28 CPU-s per solve). The CPU caps were raised by the controller (60 → 150 → 400 CPU-min, $0).
+
+Results:
+- **The oracle GPU changes on 26 of 45 tasks somewhere on the grid.** Against the shipped 4.2 ms: 3 tasks at 0 ms, 14 at 16.1 ms, 15 at 19.1 ms and 14 at −10.9 ms.
+- **Oracle GPU mix** (null = no config passes ≥ 4 of 5 oracle seeds at a finite target; such a draw would be rejected and re-drawn):
+  | c (ms) | A100-40GB | L40S | A10 | L4 | T4 | null |
+  |---|---|---|---|---|---|---|
+  | −10.9 | 18 | 16 | 8 | 0 | 0 | 3 |
+  | 0 | 20 | 12 | 8 | 2 | 0 | 3 |
+  | 4.2 (shipped) | 21 | 12 | 9 | 2 | 0 | 1 |
+  | 16.1 (dev8 as drawn) | 22 | 15 | 3 | 4 | 1 | 0 |
+  | 19.1 | 21 | 16 | 3 | 4 | 1 | 0 |
+- The 200 ms std tasks move between A10 (c ≤ 4.2) and L40S or A100 (c ≥ 16.1), as in the subset run. A smaller c snaps some draws down a menu step (350 → 200 and 750 → 500 ms); 3 of them have no oracle at c ≤ 0 and 1 (steady-std-t0.8-k1-a0, 200 ms) at 4.2 ms.
+- **What this means.** The dev8 GPU-share and effective-GPU readings depend on an overhead known only to about ±15 ms. A point value cannot fix that; the echo probe (`plan.probe_plan("echo")`, about $1.31 per session, owner go-ahead needed) is what would narrow it or separate the GPUs.
+
+**Resolved (Task 7):** the reader note above. `prompts_v2.render` and `inspect_task_v2.load_test_v2` now raise `ValueError` for a profile that is not in `data/v2/profiles.json`, instead of returning 0.

@@ -159,6 +159,17 @@ def _overhead_line(over: float, mode: str) -> str:
             f"does not occupy a container; {what}.")
 
 
+def served_overhead_ms(profile: str) -> float:
+    """The profile's non-blocking overhead from data/v2/profiles.json, for what the agent sees (prompt and load_test).
+    A profile missing from that file is refused: a silent 0 would misstate the end-to-end target and latencies."""
+    from capacitybench import generate_v2 as g2  # lazy: reads data/v2/profiles.json
+
+    if profile not in g2._profile_raw():
+        raise ValueError(f"profile {profile!r} is not in {g2.V2_PROFILES_PATH.name}: its non-blocking overhead is "
+                         "unknown, so the end-to-end target cannot be shown")
+    return g2.nonblocking_overhead_ms(profile)
+
+
 # Everything after the first line of v1's OUTPUT (the JSON template and the optional-fields note) is reused as is.
 _OUTPUT_TAIL = v1.OUTPUT.split("\n", 1)[1]
 
@@ -167,15 +178,14 @@ def render(
     task: TaskSpec, mode: Literal["oneshot", "loadtest"], budget: int, variant: int = 0
 ) -> str:
     """The p95 target shown is end to end: the simulated target plus the profile's non-blocking per-call overhead
-    (data/v2/profiles.json; 0 when it has none, and then nothing about it is shown)."""
+    (data/v2/profiles.json; 0 when it has none, and then nothing about it is shown). A profile missing from that file
+    raises ValueError."""
     if variant not in VARIANTS:
         raise ValueError(f"variant must be one of {VARIANTS}, got {variant!r}")
     if mode not in ("oneshot", "loadtest"):
         raise ValueError(f"mode must be 'oneshot' or 'loadtest', got {mode!r}")
     tg = task.targets
-    from capacitybench.generate_v2 import nonblocking_overhead_ms  # lazy: reads data/v2/profiles.json
-
-    over = nonblocking_overhead_ms(task.profile)
+    over = served_overhead_ms(task.profile)
     p95_shown = round(tg.p95_ms + over, 1) if over else tg.p95_ms
     tools = (_TOOLS_LOADTEST if mode == "loadtest" else _TOOLS_ONESHOT)[variant].format(budget=budget)
     parts = [

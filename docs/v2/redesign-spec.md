@@ -73,6 +73,38 @@ unprompted in oneshot. V2 is positive by construction for any pair where A is mo
   `docs/research/2026-12-25-validation-run-prerequisites/` and `docs/research/2026-12-25-pit-nuisance-variance/`)
   registers the sized rules: the Potvin-B interim states and top-up, the skew-fitted FIFO rule, and the PIT redesign
   in which the p95 TOST is the sole pass/fail criterion. Caps: $60 for validation, $110 project-wide.
+  Amended 2026-12-26 (validation prerequisites Task 7; owner decision of 2026-12-25: one pooled overhead, not per-GPU
+  grading): **the non-blocking overhead is one pooled, unclipped constant** (`data/v2/overhead_estimate.json`).
+  - *Three overheads, three quantities.* (a) The 75–105 ms of `docs/thesis.md` A9 limitations (and A6's Modal calibration): v1, CPU
+    sleep containers, a local client; it is the excess of real over simulated latency per batched call after the
+    178.6 ms median no-op round trip was subtracted, i.e. a per-call cost v1's simulator did not model. (b) O1, about
+    124–146 ms (`data/measured/bge-reranker-v2-m3.json`, `o1_median_ms`): the median round trip of a no-op
+    `@modal.batched` call with the 40 KB rerank-std body, from a Modal CPU client to a GPU container in us-west, i.e.
+    the whole per-call overhead outside the handler. (c) The O3 gap, about 126–141 ms: the in-container gap between
+    consecutive full batches at saturation, the part that occupies the container; it is folded into every latency
+    table. The non-blocking term is (b) − (c): the part of the round trip that does not occupy a container, added to
+    the end-to-end latency only. It is −11.7 to +16.1 ms per GPU, unclipped. (a) cannot be compared with (b) or
+    (c) numerically (different client location, container type and subtraction), and it is not the non-blocking term:
+    it is closest in kind to the per-batch cost that (c) now folds into the tables.
+  - *Clipping history.* Until this amendment `build_profiles` clipped each GPU's (b) − (c) at 0 (L4 −11.7 and L40S
+    −5.6 became 0), and the measured-profile reader took the largest per-GPU value, 16.1 ms, for every GPU (Task 5
+    ruling, `1ec0f98`); the dev8 reading was drawn at 16.1 ms. Now each GPU's difference is kept unclipped
+    (`overhead_nonblocking_unclipped_ms`), the pooled value is their mean, 4.10 ms, and it is clipped at 0 and rounded
+    up to 0.1 ms only as the profile-level `nonblocking_overhead_ms` of `data/v2/profiles_measured.json`: 4.2 ms. The
+    per-GPU clipped field and `data/v2/profiles.json` are unchanged.
+  - *Uncertainty and separability.* Each GPU has one O1 and one O3 container, so no per-GPU interval can be estimated
+    and per-GPU separability is untestable on the current data. The 95% interval of the pooled value, a t interval
+    over the 5 GPU values (each treated as constant + container noise), is −10.9 to +19.1 ms; a seeded percentile
+    bootstrap (report only) gives −5.7 to +13.2 ms. The echo probe (`plan.probe_plan("echo")`, code only: a no-op
+    handler, ≥ 3 fresh containers per GPU, four timestamps per call) is what would test separability; it costs about
+    $1.31 per session, $2.61 for the 2 sessions the rule needs, and needs the owner's go-ahead before any run.
+  - *Sensitivity* (45 accepted dev8 draws, oracles re-solved at c = 0, 4.2, −10.9 and 19.1 ms; 16.1 ms uses the stored
+    oracles). The oracle GPU changes on 26 of 45 tasks somewhere on that grid. Against the shipped 4.2 ms it changes
+    on 3 tasks at 0 ms, 14 at 16.1 ms, 15 at 19.1 ms and 14 at −10.9 ms. So the oracle GPU mix depends on an overhead
+    known only to about ±15 ms; the remedy is the echo probe, not a different point value.
+  - *Readers.* `prompts_v2.render` and `inspect_task_v2.load_test_v2` read `data/v2/profiles.json` and now raise
+    `ValueError` for a profile that is not in it, instead of silently using 0 ms. A measured-profile task cannot reach
+    an agent until its overhead is in that file.
 
 ## Generator changes (doc section "Generator redesign")
 - max_containers: draw each peak as a multiple (≈3–12×) of one container's throughput on the task's GPUs, so 4 is too

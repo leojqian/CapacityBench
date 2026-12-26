@@ -80,11 +80,13 @@ def _profile_raw_at(path: Path) -> dict:
 
 
 def _measured_nonblocking_ms(raw_profile: dict) -> float:
-    """The measured schema (data/v2/profiles_measured.json) has `overhead_nonblocking_ms` per GPU and no profile
-    value: take the largest, rounded up to 0.1 ms, so a config that meets the simulated target meets the end-to-end
-    one on every GPU (Ruling, plan 2026-12-25 Task 5)."""
-    vals = [float(g.get("overhead_nonblocking_ms", 0.0)) for g in raw_profile.get("gpus", {}).values()]
-    return math.ceil(round(max(vals, default=0.0) * 10, 6)) / 10
+    """A measured-schema profile without a profile-level value: the pooled mean of the per-GPU unclipped differences
+    (`overhead_nonblocking_unclipped_ms`, else the clipped `overhead_nonblocking_ms`), clipped at 0 only for this
+    pooled value and rounded up to 0.1 ms (validation prerequisites Task 7; it replaced the largest per-GPU value)."""
+    vals = [float(g.get("overhead_nonblocking_unclipped_ms", g.get("overhead_nonblocking_ms", 0.0)))
+            for g in raw_profile.get("gpus", {}).values()]
+    pooled = sum(vals) / len(vals) if vals else 0.0
+    return math.ceil(round(max(pooled, 0.0) * 10, 6)) / 10
 
 
 def nonblocking_overhead_ms(profile: str, path: Path | None = None) -> float:

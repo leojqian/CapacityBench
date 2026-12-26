@@ -800,6 +800,39 @@ def wait_driver(spec: dict) -> dict:
     return {"blocks": blocks, "client": container_meta(), "driver_s": time.time() - t_all}
 
 
+# ---------------------------------------------------------------------------------------------- echo probe (GPU)
+# Task 7 (owner go-ahead needed before any run): the Clipper method. A no-op handler on this process's GPU, the
+# production request body, timestamps at client send, handler entry, handler exit and client receive. Each container
+# index gets its own with_options variant, which autoscales on its own, so every container is fresh (ids recorded).
+@app.cls(image=image, gpu=GPU, cpu=CPU, memory=MEMORY, max_containers=1, min_containers=0, timeout=600,
+         scaledown_window=specs.ECHO_SCALEDOWN_S, secrets=SECRETS, region=specs.PROBE_REGION)
+class EchoNoop:
+    @modal.batched(max_batch_size=1, wait_ms=0)
+    def echo(self, payloads: list[str]) -> list[dict]:
+        t_entry = time.time()
+        meta = container_meta()
+        return [{"t_entry": t_entry, "t_exit": time.time(), "echo_bytes": len(p), **meta} for p in payloads]
+
+
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=1200, min_containers=0,
+              secrets=SECRETS, region=specs.PROBE_REGION)
+def echo_driver(spec: dict) -> dict:
+    """ECHO_CONTAINERS fresh containers in turn; per container ECHO_WARMUP untimed then ECHO_CALLS timed calls."""
+    t_all, body, containers = time.time(), "x" * specs.PAYLOAD_BYTES["std"], []
+    for i in range(spec["containers"]):
+        inst = EchoNoop.with_options(env={"CB_ECHO_CONTAINER": str(i)})()  # a new variant: a fresh container
+        first_call(inst.echo.remote, body)  # boot, outside the timed calls
+        for _ in range(specs.ECHO_WARMUP):
+            inst.echo.remote(body)
+        calls = []
+        for _ in range(specs.ECHO_CALLS):
+            t_send = time.time()
+            r = inst.echo.remote(body)
+            calls.append({**r, "t_send": t_send, "t_recv": time.time()})
+        containers.append({"index": i, "calls": calls})
+    return {"containers": containers, "client": container_meta(), "driver_s": time.time() - t_all}
+
+
 # ---------------------------------------------------------------------------------------------- entrypoints
 def _plan():
     from modal_profiling import plan, runner
@@ -1186,3 +1219,30 @@ def waitprobe(budget_usd: float, out_dir: str = "data/measured"):
            "blocks": d["blocks"], **V.wait_probe_summary(d["blocks"]), "client": d["client"]}
     _write(out_dir, specs.WAITPROBE_FILE, doc)
     print({k: doc[k] for k in ("median_gap_ms", "block_range_ms", "diff_10_minus_100_ms", "confounded_with_container")})
+
+
+@app.local_entrypoint()
+def echo(budget_usd: float, out_dir: str = "data/measured"):
+    """Echo probe on CB_GPU (Task 7): writes ECHO_FILE for this GPU. Never run without the owner's go-ahead."""
+    import validate as V
+
+    plan, runner = _plan()
+    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.environ.get("CB_LEDGER") or os.path.join(out_dir, "spend_ledger.json")))
+    item = next(i for i in plan.probe_plan("echo").items if i.gpu == GPU)
+    guard.check_estimate(plan.Plan("probe-echo-" + GPU, [item]))
+    try:
+        try:
+            d = echo_driver.remote({"containers": item.count})
+        except Exception:
+            guard.charge_usd(item.cost_usd())
+            raise
+        guard.charge_usd(item.cost_usd() * d["driver_s"] / plan.ECHO_DRIVER_S)
+    finally:
+        _finish("echo", guard, out_dir)
+    per = [{"index": c["index"], **V.echo_container_stats(c["calls"])} for c in d["containers"]]
+    ids = [x for c in per for x in c["container_ids"]]
+    doc = {"date": time.strftime("%Y-%m-%d"), "gpu": GPU, "region": specs.PROBE_REGION,
+           "payload_bytes": specs.PAYLOAD_BYTES["std"], "containers": per, "all_fresh": len(ids) == len(set(ids)),
+           "calls": d["containers"], "client": d["client"]}
+    _write(out_dir, specs.ECHO_FILE.format(gpu=GPU), doc)
+    print({"gpu": GPU, "all_fresh": doc["all_fresh"], "outside_handler_median_ms": [c["outside_handler_ms"]["median"] for c in per]})

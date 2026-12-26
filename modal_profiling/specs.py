@@ -146,6 +146,14 @@ INPUTPLANE_FILE = "inputplane_probe.json"
 WAITPROBE_WAITS_MS, WAITPROBE_BLOCKS, WAITPROBE_BLOCK_S, WAITPROBE_SKIP_S = (10, 100), 3, 20, 2.0
 WAITPROBE_SCALEDOWN_S = 60  # longer than one block of the other level, so each level keeps its container
 WAITPROBE_FILE = "wait_probe.json"
+# Echo probe (validation prerequisites Task 7; GPU, owner go-ahead needed before any run): a no-op handler on each GPU
+# with the production request body (PAYLOAD_BYTES["std"]), timestamped at client send, handler entry, handler exit and
+# client receive, over ECHO_CONTAINERS fresh containers per GPU. Per-GPU overheads are kept only if the per-GPU
+# intervals separate in 2 sessions on different days (research: validation run prerequisites, item 4).
+ECHO_CONTAINERS, ECHO_CALLS, ECHO_WARMUP = 3, 200, 20
+ECHO_CALL_S = 0.2  # planning allowance per sequential call (O1 medians are 124-146 ms)
+ECHO_SCALEDOWN_S = 2
+ECHO_FILE = "echo_probe_{gpu}.json"
 VALIDATION_LOADS, VALIDATION_S, VALIDATION_BATCH, VALIDATION_WAIT_MS = (0.5, 0.8), 120, 16, 10
 # Hard guard (preregistration B1.8a addendum, 2026-12-25): no validation run may start until the B1.8a execution
 # prerequisites are implemented, tested and reviewed. runner.run_plan and profile_modal.py::validate refuse every

@@ -26,8 +26,7 @@ from capacitybench.inspect_task import (  # noqa: F401  (re-exported: v2 scoring
     load_tasks,
     load_test,
 )
-from capacitybench.generate_v2 import nonblocking_overhead_ms
-from capacitybench.prompts_v2 import VARIANTS, assistant_prompt, render
+from capacitybench.prompts_v2 import VARIANTS, assistant_prompt, render, served_overhead_ms
 
 
 def with_overhead(out: str, over: float) -> str:
@@ -92,7 +91,7 @@ def load_test_v2() -> Tool:
         """
         out = await _load_test(config_json)
         spec = _spec(store().get("task_id"), store().get("tasks_path"))
-        return with_overhead(out, nonblocking_overhead_ms(spec.profile))
+        return with_overhead(out, served_overhead_ms(spec.profile))  # refuses a profile not in data/v2/profiles.json
 
     return execute
 
