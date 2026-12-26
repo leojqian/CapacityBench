@@ -541,7 +541,7 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
     """
     if not S.B18A_READY and any(it.kind == "validate" for it in plan.items):
         raise RuntimeError("validate items are blocked: the B1.8a execution prerequisites (preregistration B1.8a "
-                           "addendum, 2026-12-25) are not implemented; specs.B18A_READY is False")
+                           "addendum 2, item 7) are implemented, but specs.B18A_READY has not been set by the owner")
     if S.B18A_READY and any(it.kind == "validate" and not it.b18a for it in plan.items):
         raise RuntimeError("legacy (non-B1.8a) validate items are refused once specs.B18A_READY is True: only the "
                            "registered B1.8a protocol may spend on validation")

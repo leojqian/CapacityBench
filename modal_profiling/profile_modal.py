@@ -1042,8 +1042,8 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
     import validate as V
 
     if not specs.B18A_READY:  # before any spend: see specs.B18A_READY and the preregistration B1.8a addendum
-        raise RuntimeError("validate is blocked: the B1.8a execution prerequisites are not implemented "
-                           "(specs.B18A_READY is False)")
+        raise RuntimeError("validate is blocked: the B1.8a execution prerequisites are implemented, but "
+                           "specs.B18A_READY has not been set by the owner")
     if container_index < 0:  # addendum 2 item 7: once READY, only the registered B1.8a protocol spends on validation
         raise RuntimeError("legacy (non-B1.8a) validate runs are refused once specs.B18A_READY is True: pass the plan "
                            "item's --container-index, or use run_plan --b18a; nothing was run or booked")
@@ -1071,9 +1071,15 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
 
     # Ruling L-4: a manual run holds the run_plan session lock (a runner-launched child's parent already holds it)
     lock = runner._b18a_session_lock(out_dir) if os.environ.get("CB_DRIVER") != "1" else None
-    try:  # before any Modal object or spend: a stored stop, a done item, then the $60 B1.8a cap at its booked cost
+    try:  # before any Modal object or spend: a B1.8a GPU, a stored stop, a done item, then the caps at its booked cost
+        if GPU not in plan.B18A_GPU_ORDER:
+            raise RuntimeError(f"{GPU} is not a B1.8a GPU {plan.B18A_GPU_ORDER}; nothing was run or booked")
         runner._refuse_after_b18a_stop(out_dir)
         item, b18a_spent = plan.b18a_item(GPU, container_index), runner.b18a_spent_usd(ledger, measured=mpath)
+        if guard.prior_total_usd + item.cost_usd() > specs.TOTAL_CAP_USD:  # M4: the $110 project total cap
+            raise RuntimeError(f"B1.8a {GPU} container {container_index}: ${guard.prior_total_usd:.2f} total spend + "
+                               f"${item.cost_usd():.2f} would pass the ${specs.TOTAL_CAP_USD:.0f} total cap; "
+                               "nothing was run or booked")
         if runner.item_done(item, out_dir):  # Ruling L-5: a second host group for one index is never analysable
             raise RuntimeError(f"B1.8a {GPU} container {container_index} is already done (both phases or its exclusion "
                                "are stored); a rerun is refused; nothing was run or booked")

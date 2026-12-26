@@ -42,6 +42,10 @@ def main(argv=None) -> int:
     if a.topup and not a.b18a:
         ap.error("--topup needs --b18a")
     if a.b18a:
+        if a.resume:
+            ap.error("--b18a always resumes (finished containers are never bought again): drop --resume")
+        if a.no_teardown:
+            ap.error("--b18a always tears down after each session: drop --no-teardown")
         mode = [f"--{k.replace('_', '-')}" for k in B18A_EXCLUSIVE if getattr(a, k) != ap.get_default(k)]
         if mode:
             ap.error(f"--b18a runs alone: drop {' '.join(mode)}")
@@ -89,7 +93,7 @@ def main(argv=None) -> int:
     return 0
 
 
-# every mode or plan flag that --b18a refuses (--resume is implied, --dry-run and --no-teardown apply)
+# every mode or plan flag that --b18a refuses (--resume and --no-teardown are refused above; --dry-run applies)
 B18A_EXCLUSIVE = ("pilot", "session", "gpus", "h100", "pinned_control", "containers", "cold_samples",
                   "pin_overhead_region", "region_exp", "validate_only", "gap_driver_region", "validate_region",
                   "declared_blocking_ms", "probe")
@@ -142,7 +146,7 @@ def b18a_main(a) -> int:
           f"${S.B18A_BUDGET_USD:.0f} cap; session budget ${a.budget_usd:.2f}")
     if a.dry_run:
         return 0
-    spent_now = runner.run_plan(plan, a.budget_usd, teardown=not a.no_teardown, out_dir=runner.MEASURED_DIR,
+    spent_now = runner.run_plan(plan, a.budget_usd, teardown=True, out_dir=runner.MEASURED_DIR,
                                 ledger=runner.LEDGER_PATH)
     left = _b18a_left(plan)
     print(f"reported spend ${spent_now:.2f}; " + (f"{len(left)} B1.8a items left: run again" if left else

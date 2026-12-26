@@ -167,7 +167,7 @@ def test_b18a_guard_blocks_validate_items_before_any_spend(tmp_path):
     assert S.B18A_READY is False  # the committed value: no B1.8a run may start until the addendum's items land
     calls = []
     plan = P.Plan("v", [P.Item("o3", "T4", S.PRIMARY_MODEL), P.Item("validate", "T4", S.PRIMARY_MODEL)])
-    with pytest.raises(RuntimeError, match="B1.8a"):
+    with pytest.raises(RuntimeError, match="implemented, but specs.B18A_READY has not been set by the owner"):  # M7
         _run_plan(plan, 6.0, _fake(calls=calls), tmp_path)
     assert calls == []  # refused before any child, teardown or ledger write
     assert not (tmp_path / "spend_ledger.json").exists()
@@ -2622,3 +2622,39 @@ def test_b18a_session_reads_stored_containers_when_the_ledger_lost_a_session(tmp
     with pytest.raises(P.BudgetExceeded, match="cap"):
         runner.run_plan(plan, 15.0, run=_b18a_fake(tmp_path, ran), log=logs.append, out_dir=tmp_path)
     assert ran == [] and f"B1.8a spend ${stored:.2f}" in next(m for m in logs if m.startswith("plan 'b18a'"))
+
+
+# ------------------------------------------------------------------ final-review fix wave: M4, M6
+def test_validate_refuses_over_the_total_cap(tmp_path, monkeypatch):
+    """M4: the manual / B1.8a entrypoint also checks the $110 project total cap at the item's booked cost, before any
+    Modal object."""
+    pm, calls, prof = _pm_validate(monkeypatch, tmp_path)
+    item_usd = P.b18a_item("A100-40GB", 0).cost_usd()
+    runner.ledger_add("other", S.TOTAL_CAP_USD - item_usd + 0.01, tmp_path / "spend_ledger.json")
+    before = (tmp_path / "spend_ledger.json").read_bytes()
+    with pytest.raises(RuntimeError, match="total cap"):
+        pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=0)
+    assert calls == [] and (tmp_path / "spend_ledger.json").read_bytes() == before
+    sys.modules.pop("profile_modal", None)
+
+
+def test_validate_refuses_a_gpu_outside_b18a(tmp_path, monkeypatch):
+    """M4: CB_GPU must be one of the B1.8a GPUs (plan.B18A_GPU_ORDER), checked before any Modal object."""
+    pm, calls, prof = _pm_validate(monkeypatch, tmp_path, gpu="H100")
+    with pytest.raises(RuntimeError, match="not a B1.8a GPU"):
+        pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=0)
+    assert calls == [] and not (tmp_path / "spend_ledger.json").exists()
+    sys.modules.pop("profile_modal", None)
+
+
+@pytest.mark.parametrize("flag, why", [("--no-teardown", "always tears down"), ("--resume", "always resumes")])
+def test_b18a_cli_refuses_no_teardown_and_resume(tmp_path, monkeypatch, capsys, flag, why):
+    """M6: --b18a refuses --no-teardown and --resume with a clear message."""
+    from modal_profiling import run_plan
+
+    _cli_dirs(monkeypatch, tmp_path)
+    monkeypatch.setattr(runner, "run_plan", lambda *a, **kw: pytest.fail("refused flags must run nothing"))
+    with pytest.raises(SystemExit):
+        run_plan.main(["--b18a", flag, "--budget-usd", "15", "--dry-run"])
+    err = capsys.readouterr().err
+    assert flag in err and why in err
