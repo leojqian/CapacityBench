@@ -1996,6 +1996,10 @@
     "mu=0.013,s=0.013": 0.3999234924540089,
     "mu=0,s=0.026": 0.3476062799880603
    },
+   "full_design_df": 54,
+   "chi2_q95_full_design_df": 0.38304434076921,
+   "df_scale": 1.0588159005216269,
+   "df_rule": "T_crit(df) = Q95(|ln(chi^2_df / df)|) x df_scale, df = the gatekept u values - the gatekept conditions; df_scale = T_critical / Q95 at the full-design df (validate.dispersion_critical); Q95 by a fixed-seed Monte Carlo of 1,000,000 draws (validate.dispersion_q95)",
    "shortfall_from_max": {
     "mu=0,s=0": 0.008703445219927419,
     "mu=0,s=0.013": 0.0,

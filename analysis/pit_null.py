@@ -441,9 +441,16 @@ def registered_values(null: dict) -> dict:
     short = {key: (top - v) / top for key, v in q.items()}
     ok = all(d <= ARM_AGREEMENT for d in short.values())
     ref = null[arm_key(*REFERENCE_ARM)]
+    full_df = int(ref["n_values"]) - 2 * len(ref["k"])  # values - conditions (2 loads per GPU)
+    theory = V.dispersion_q95(full_df)
     return {
         "dispersion": {
             "T_critical": top if ok else None, "needs_context": not ok, "q95_per_arm": q,
+            "full_design_df": full_df, "chi2_q95_full_design_df": theory,
+            "df_scale": top / theory if ok else None,
+            "df_rule": "T_crit(df) = Q95(|ln(chi^2_df / df)|) x df_scale, df = the gatekept u values - the gatekept "
+                       "conditions; df_scale = T_critical / Q95 at the full-design df (validate.dispersion_critical); "
+                       "Q95 by a fixed-seed Monte Carlo of 1,000,000 draws (validate.dispersion_q95)",
             "shortfall_from_max": short, "agreement_limit": ARM_AGREEMENT,
             "rule": "T = |ln(pooled within-condition variance of norm_ppf(u))|; critical value = the largest "
                     "inverted-CDF 95th percentile of T over the drift arms (1,000 studies each), registered only if "

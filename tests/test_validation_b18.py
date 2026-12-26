@@ -1136,6 +1136,9 @@ def test_startup_fit_chooses_additive_or_affine_by_leave_one_size_out():
     assert aff["a_ms"] == pytest.approx(5.0) and aff["beta"] == pytest.approx(1.2)
     two = V.startup_fit({"1": 31.0, "2": 36.0}, inrun)  # 2 shared sizes: the affine form cannot be scored
     assert two["form"] == "additive" and two["loo_rmse"]["affine"] is None and two["a_ms"] == 11.0
+    only_affine = V.startup_fit({"1": 3, "2": 5, "4": 30}, {1: 2, 2: 4, 4: 8})  # the additive LOO is degenerate
+    assert only_affine["loo_rmse"]["additive"] is None and only_affine["loo_rmse"]["affine"] is not None
+    assert only_affine["form"] == "affine"
     one = V.startup_fit({"1": 31.0, "8": 70.0}, inrun)
     assert one["flag"] and one["form"] is None and "need 2" in one["reason"]
     bad = V.startup_fit({"1": 31.0, "2": 36.0, "16": 5.0}, inrun)  # a = 11 ms above the 16 timing: no rescale
@@ -1304,16 +1307,34 @@ def test_dispersion_statistic_is_location_free():
 def test_dispersion_check_is_gatekept_and_never_decides():
     rng = np.random.default_rng(4)
     rows = _disp_rows({("T4", 0.5): rng.standard_normal(13), ("T4", 0.8): 3 * rng.standard_normal(13)})
-    reg = {"dispersion": {"T_critical": 0.36}}
+    reg = {"dispersion": {"T_critical": 0.36, "df_scale": 1.05}}
     one = V.dispersion_check(rows, {("T4", 0.5)}, reg)  # only the TOST-passed condition is tested
     assert one["evaluated"] and one["conditions"] == [("T4", 0.5)] and one["df"] == 12 and one["decides"] is False
+    assert one["T_critical"] == pytest.approx(V.dispersion_q95(12) * 1.05) and one["T_critical_full_design"] == 0.36
     assert one["claim"] == V.DISPERSION_CLAIMS[one["pass"]]
     both = V.dispersion_check(rows, {("T4", 0.5), ("T4", 0.8)}, reg)
     assert not both["pass"] and both["direction"] == "predictive too narrow" and both["claim"] == V.DISPERSION_CLAIMS[False]
     assert V.dispersion_check(rows, set(), reg) == {"evaluated": False, "decides": False,
                                                      "reason": "no condition passed the TOST"}
     with pytest.raises(RuntimeError, match="no registered dispersion"):
-        V.dispersion_check(rows, {("T4", 0.5)}, {"dispersion": {"T_critical": None}})
+        V.dispersion_check(rows, {("T4", 0.5)}, {"dispersion": {"T_critical": None, "df_scale": None}})
+
+
+def test_dispersion_critical_depends_on_df():
+    """T_crit(df) = Q95(|ln(chi^2_df / df)|) x df_scale: equal to the registered value at the full-design df, and
+    larger as df falls (a smaller gatekept subset spreads T wider under the null)."""
+    reg = V.pit_null_registered()
+    d = reg["dispersion"]
+    assert d["full_design_df"] == 2 * (sum(V.planned_containers().values()) - len(V.planned_containers()))
+    assert V.dispersion_critical(d["full_design_df"], reg) == pytest.approx(d["T_critical"], rel=1e-12)
+    crit = [V.dispersion_critical(df, reg) for df in (54, 40, 26, 12, 5, 2, 1)]
+    assert all(a < b for a, b in zip(crit, crit[1:]))
+    assert V.dispersion_q95(54) == V.dispersion_q95(54) == d["chi2_q95_full_design_df"]  # fixed seed
+    x = np.random.default_rng(0).chisquare(54, 200_000)  # an independent check of the Monte Carlo quantile
+    assert V.dispersion_q95(54) == pytest.approx(np.quantile(np.abs(np.log(x / 54)), 0.95), abs=0.003)
+    for bad in (0, 2.5):
+        with pytest.raises(ValueError):
+            V.dispersion_q95(bad)
 
 
 def test_b18a_secondary_reads_the_tost_verdicts(monkeypatch):
@@ -1327,8 +1348,9 @@ def test_b18a_secondary_reads_the_tost_verdicts(monkeypatch):
     monkeypatch.setattr(V, "condition_verdicts", lambda d, k=None: {
         "T4 load=0.5": {"gpu": "T4", "load": 0.5, "state": "PASS"},
         "T4 load=0.8": {"gpu": "T4", "load": 0.8, "state": "FAIL"}})
-    r = V.b18a_secondary(doc, registered={"dispersion": {"T_critical": 5.0}})
+    r = V.b18a_secondary(doc, registered={"dispersion": {"T_critical": 5.0, "df_scale": 1.0}})
     assert r["evaluated"] and r["conditions"] == [("T4", 0.5)] and r["df"] == 2 and r["pass"]
+    assert r["T_critical"] == V.dispersion_q95(2)  # at the gatekept subset's df
 
 
 def _diag(flag=False, ad=12.0, ks=0.4):

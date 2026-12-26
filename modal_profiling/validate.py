@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import bisect
 import math
+from functools import lru_cache
 from typing import Literal
 
 import numpy as np
@@ -597,7 +598,7 @@ def startup_fit(startup_ms: dict, inrun_ms: dict) -> dict:
     at small b and one scale factor over-corrects the large sizes). Two forms: additive (beta = 1) and affine; each
     is scored by leave-one-batch-size-out prediction error, the RMS over the shared sizes of log((h_start(b) - a) /
     beta / h_inrun(b)) with (a, beta) fitted on the other sizes (affine only where 2 remain, i.e. 3 or more shared
-    sizes), and the lower error wins (a tie, or no affine score: additive, the form the mechanism predicts). `flag`
+    sizes), and the lower error wins (a None score counts as +inf; a tie, or neither scored: additive, the form the mechanism predicts). `flag`
     (no rescale): fewer than 2 shared sizes, or the chosen fit gives a non-positive or degenerate timing."""
     st = {int(b): float(v) for b, v in startup_ms.items()}
     shared = sorted(set(st) & set(int(b) for b in inrun_ms))
@@ -618,7 +619,8 @@ def startup_fit(startup_ms: dict, inrun_ms: dict) -> dict:
                 break
             errs.append(math.log((y[i] - line[0]) / line[1] / x[i]))
         loo[form] = float(np.sqrt(np.mean(np.square(errs)))) if errs else None
-    form = "affine" if loo["affine"] is not None and loo["affine"] < loo["additive"] else "additive"
+    score = {f: math.inf if v is None else v for f, v in loo.items()}  # no leave-one-out score: never preferred
+    form = "affine" if score["affine"] < score["additive"] else "additive"
     line = _startup_line(x, y, form)
     out = {**out, "loo_rmse": loo, "form": form}
     if line is None or line[1] <= 0 or any(v - line[0] <= 0 for v in st.values()):
@@ -1366,21 +1368,51 @@ DISPERSION_CLAIMS = {True: "p95 level within +-10% and trace-to-trace spread con
                             "measurement: disclosed with its direction; the TOST verdict stands)"}
 
 
+DISPERSION_Q = 0.95
+DISPERSION_MC_DRAWS = 1_000_000
+DISPERSION_MC_BASE = "pit_dispersion_critical"
+
+
+@lru_cache(maxsize=None)
+def dispersion_q95(df: int) -> float:
+    """The 95th percentile of |ln(X / df)|, X ~ chi^2_df: T's null distribution when every condition's z values
+    are iid N(0, sigma^2 = 1) and centred within the condition (df = values - conditions). Fixed-seed Monte Carlo of
+    1,000,000 draws (default_rng(derive_seed('pit_dispersion_critical', 'stability', df))), inverted-CDF quantile;
+    its Monte Carlo SE is under 0.1% of the value at df >= 12."""
+    from capacitybench.schema import derive_seed  # local import: this module also runs inside the Modal image
+
+    if int(df) != df or df < 1:
+        raise ValueError(f"df must be a positive integer, got {df!r}")
+    x = np.random.default_rng(derive_seed(DISPERSION_MC_BASE, "stability", int(df))).chisquare(int(df),
+                                                                                               DISPERSION_MC_DRAWS)
+    return float(np.quantile(np.abs(np.log(x / df)), DISPERSION_Q, method="inverted_cdf"))
+
+
+def dispersion_critical(df: int, registered: dict | None = None) -> float:
+    """T's critical value at the gatekept subset's df: T_crit(df) = dispersion_q95(df) x scale, scale = the
+    registered T_critical (the synthetic null's, at the full design) / dispersion_q95(full-design df), so T_crit
+    equals the registered value at the full design and grows as df falls."""
+    d = (registered if registered is not None else pit_null_registered())["dispersion"]
+    if d.get("T_critical") is None:
+        raise RuntimeError("no registered dispersion critical value (the null arms disagreed; see pit_null.json)")
+    return dispersion_q95(int(df)) * float(d["df_scale"])
+
+
 def dispersion_check(pits, passed, registered: dict | None = None) -> dict:
     """The gatekept secondary test (registered): evaluated only on the rows of conditions (GPU, load) whose TOST
-    passed (`passed`: a set of (gpu, load)). T (dispersion_statistic) against the registered T critical value; a
+    passed (`passed`: a set of (gpu, load)). T (dispersion_statistic) against T_crit at those rows' df
+    (dispersion_critical: values - conditions); a
     failure narrows the claim to the p95 level (DISPERSION_CLAIMS) with a disclosure. It never changes the TOST
     verdict, condition_state, gpu verdicts or the abort."""
     rows = [r for r in _pit_rows(pits) if (r.get("gpu"), r["load"]) in set(passed)]
     if not rows:
         return {"evaluated": False, "decides": False, "reason": "no condition passed the TOST"}
     reg = registered if registered is not None else pit_null_registered()
-    crit = reg["dispersion"]["T_critical"]
-    if crit is None:
-        raise RuntimeError("no registered dispersion critical value (the null arms disagreed; see pit_null.json)")
     st = dispersion_statistic(rows)
+    crit = dispersion_critical(st["df"], reg)
     ok = bool(st["T"] <= crit)
-    return {"evaluated": True, "decides": False, **st, "T_critical": float(crit), "pass": ok,
+    return {"evaluated": True, "decides": False, **st, "T_critical": crit,
+            "T_critical_full_design": float(reg["dispersion"]["T_critical"]), "pass": ok,
             "conditions": sorted({(r.get("gpu"), r["load"]) for r in rows}, key=str), "claim": DISPERSION_CLAIMS[ok]}
 
 

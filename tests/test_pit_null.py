@@ -158,7 +158,8 @@ def test_study_seeds_are_disjoint_from_real_runs():
 
 def _fake_arm(t95):
     per = {"ad_q": 3.0, "ks_d_q": 0.2, "area_q": 0.1, "fail_rate_ks_textbook": 0.02}
-    return {"T": {"q95": t95}, "pooled": dict(per), "per_load": {"0.5": dict(per), "0.8": dict(per)}}
+    return {"T": {"q95": t95}, "pooled": dict(per), "per_load": {"0.5": dict(per), "0.8": dict(per)},
+            "k": {"T4": 2, "L4": 2}, "n_values": 8}
 
 
 def test_registered_values_rules():
@@ -167,11 +168,29 @@ def test_registered_values_rules():
     null = {N.arm_key(m, s): _fake_arm(t) for (m, s), t in zip(N.ARMS, (0.35, 0.33, 0.36, 0.34, 0.30))}
     r = N.registered_values(null)
     assert r["dispersion"]["T_critical"] == 0.36 and not r["dispersion"]["needs_context"]
+    assert r["dispersion"]["full_design_df"] == 4 and r["dispersion"]["df_scale"] == 0.36 / V.dispersion_q95(4)
     assert r["diagnostics"]["ad_critical"] == 3.0 and r["diagnostics"]["source_arm"] == [0.0, 0.0]
     assert r["diagnostics"]["use_synthetic_critical"] is False
     null[N.arm_key(0.0, 0.026)] = _fake_arm(0.25)  # 31% below the max
     bad = N.registered_values(null)
     assert bad["dispersion"]["T_critical"] is None and bad["dispersion"]["needs_context"]
+    assert bad["dispersion"]["df_scale"] is None
+
+
+def test_chi2_theory_matches_the_synthetic_null():
+    """At the full-design df, the chi-square theory Q95 of |ln(chi^2_df / df)| agrees with the (0, 0) arm's synthetic
+    q95 of T within its Monte Carlo error (1,000 studies: SE = sqrt(0.05 x 0.95 / 1000) / density at the quantile,
+    the density from the theory distribution)."""
+    d = json.loads((ROOT / "data" / "v2" / "pit_null.json").read_text())
+    reg, ref = d["registered"]["dispersion"], d["null"][N.arm_key(*N.REFERENCE_ARM)]
+    df = reg["full_design_df"]
+    assert df == ref["n_values"] - 2 * len(ref["k"]) == 54
+    theory = V.dispersion_q95(df)
+    x = np.abs(np.log(np.random.default_rng(1).chisquare(df, 1_000_000) / df))
+    dens = np.mean(np.abs(x - theory) < 0.005) / 0.01
+    se = np.sqrt(0.05 * 0.95 / ref["n_studies"]) / dens
+    assert abs(theory - ref["T"]["q95"]) < 2 * se
+    assert reg["chi2_q95_full_design_df"] == theory and reg["df_scale"] == pytest.approx(reg["T_critical"] / theory)
 
 
 def test_registered_values_in_json():
@@ -191,4 +210,6 @@ def test_registered_values_in_json():
     assert r["pooled"]["ad_reference_critical"] == reg["diagnostics"]["ad_critical"]
     if reg["dispersion"]["T_critical"] is not None:
         rows = [{"gpu": "T4", "container": i, "load": 0.5, "pit": u} for i, u in enumerate((0.2, 0.5, 0.7))]
-        assert V.dispersion_check(rows, {("T4", 0.5)})["T_critical"] == reg["dispersion"]["T_critical"]
+        got = V.dispersion_check(rows, {("T4", 0.5)})  # df = 3 values - 1 condition
+        assert got["T_critical"] == V.dispersion_critical(2, reg) > got["T_critical_full_design"]
+        assert got["T_critical_full_design"] == reg["dispersion"]["T_critical"]
