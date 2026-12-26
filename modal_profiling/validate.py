@@ -1331,17 +1331,27 @@ def apply_b18(entry: dict, other: dict | None = None) -> dict:
     uses its own seed base (pit_seed_base) for the paired jitter replications; its cross-fitted PIT needs the drift
     law of the other containers, so it is computed over the whole validation by b18a_pits (here it is marked
     deferred, or excluded with reason "incomplete_trace" when `other`, the other load phase of its container, is
-    None). A legacy record keeps the B1.8 in-run PIT. Mutates and returns entry."""
+    None). A legacy record keeps the B1.8 in-run PIT. A B1.8a record's paired ratio (the decision) is computed first,
+    and each diagnostic (the mechanism check, the PIT) is guarded on its own: one that raises stores {"error": ...} in
+    its own field and never fails the record, so it never becomes b18_error. Mutates and returns entry."""
     entry["ok_point"] = entry.get("ok_point", entry["ok"])
     fifo = clock_line(entry)  # B1.8a: fitted once, shared by the three checks; None for a legacy record
-    entry["mechanism"] = mechanism_check(entry, fifo=fifo)
     if entry.get("protocol") == S.B18A_PROTOCOL:
         base = pit_seed_base(entry)
-        entry["pit"] = (pit_value(entry, fifo=fifo, seed_base=base) if other is None else
-                        {"pit": None, "calibration": "crossfit", "excluded": False, "deferred": True,
-                         "detail": "computed over the whole validation by b18a_pits (leave-one-container-out drift)"})
         entry["paired"] = paired_log_ratio(entry, fifo=fifo, seed_base=base)
+        try:
+            entry["mechanism"] = mechanism_check(entry, fifo=fifo)
+        except Exception as ex:  # a diagnostic: reported, never decides
+            entry["mechanism"] = {"error": repr(ex)}
+        try:
+            entry["pit"] = (pit_value(entry, fifo=fifo, seed_base=base) if other is None else
+                            {"pit": None, "calibration": "crossfit", "excluded": False, "deferred": True,
+                             "detail": "computed over the whole validation by b18a_pits "
+                                       "(leave-one-container-out drift)"})
+        except Exception as ex:
+            entry["pit"] = {"pit": None, "calibration": "crossfit", "excluded": False, "error": repr(ex)}
     else:
+        entry["mechanism"] = mechanism_check(entry, fifo=fifo)
         entry["pit"] = pit_value(entry, calibration="inrun", fifo=fifo)
         entry["paired"] = paired_log_ratio(entry, fifo=fifo)
     entry["ok"] = None

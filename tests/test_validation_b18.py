@@ -1882,3 +1882,29 @@ def test_only_660s_b18a_phases_enter_a_condition():
     assert V.b18a_containers(doc, "T4") == {} and V.condition_verdicts(doc, {"T4": 3}) == {}
     doc["gpus"]["T4"]["validation"] += [_b18a_entry(3, ld, 0.0) for ld in S.VALIDATION_LOADS]
     assert list(V.b18a_containers(doc, "T4")) == [3]
+
+
+def test_b18a_diagnostic_errors_never_make_a_container_unusable(monkeypatch):
+    """Final review minor: apply_b18 computes a B1.8a record's paired ratio first and guards each diagnostic (the
+    mechanism check, the PIT) on its own, so a diagnostic that raises is stored in that diagnostic and never becomes
+    b18_error (which would make the container unusable and count toward the error stop). Legacy records keep their
+    behaviour."""
+    def boom(*a, **k):
+        raise ValueError("no back-to-back batches")
+
+    monkeypatch.setattr(V, "clock_line", lambda e, *a: None)
+    monkeypatch.setattr(V, "paired_log_ratio", lambda e, **k: {"log_ratio": 0.01, "se": 0.02, "excluded": False})
+    rec = {"protocol": S.B18A_PROTOCOL, "ok": False, "pit_seed_base": "validate:T4:0.5:0", "load": 0.5}
+    for broken in ("mechanism_check", "pit_value"):
+        with monkeypatch.context() as m:
+            m.setattr(V, broken, boom)
+            if broken == "pit_value":
+                m.setattr(V, "mechanism_check", lambda e, **k: {"ok": True})
+            out = V.apply_b18(dict(rec))  # other None: the PIT path that raises
+        assert out["paired"]["log_ratio"] == 0.01 and out["ok"] is None and "b18_error" not in out
+        diag = out["mechanism" if broken == "mechanism_check" else "pit"]
+        assert "no back-to-back batches" in diag["error"]
+    with monkeypatch.context() as m:  # legacy: unchanged, the error still propagates
+        m.setattr(V, "mechanism_check", boom)
+        with pytest.raises(ValueError):
+            V.apply_b18({"ok": False, "load": 0.5})
