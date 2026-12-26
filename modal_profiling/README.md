@@ -184,9 +184,8 @@ python -m modal_profiling.run_plan --probe wait --budget-usd 0.1 --dry-run
 
 ### B1.8a validation run: the owner's run sheet
 
-Every command below costs nothing while `specs.B18A_READY` is False: the dry runs only read files, and a real run
-refuses before any Modal call. Flipping `B18A_READY` to True is the owner's step, in a reviewed commit that names the
-commits closing each prerequisite (preregistration item 7). Running the planned design then needs the owner's
+`specs.B18A_READY` is True since 2026-12-26 (the owner's step, in a reviewed commit that names the commits closing
+each prerequisite; preregistration item 7). The dry runs only read files and cost nothing; a real run spends. Running the planned design then needs the owner's
 go-ahead at $37.40. That go-ahead also covers the planned stage's replacements, each at its booked price-sheet cost
 (1700 billed seconds), within the $60 cap (owner decision, 2026-12-26). Sessions do not pause before a replacement.
 

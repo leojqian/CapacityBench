@@ -163,8 +163,9 @@ def _without_validate(plan):
     return P.Plan(plan.name, [i for i in plan.items if i.kind != "validate"], plan.planned_k)
 
 
-def test_b18a_guard_blocks_validate_items_before_any_spend(tmp_path):
-    assert S.B18A_READY is False  # the committed value: no B1.8a run may start until the addendum's items land
+def test_b18a_guard_blocks_validate_items_before_any_spend(tmp_path, monkeypatch):
+    assert S.B18A_READY is True  # the committed value: set by the owner on 2026-12-26 (preregistration item 7)
+    monkeypatch.setattr(S, "B18A_READY", False)  # the guard itself, as it stood before the owner's flip
     calls = []
     plan = P.Plan("v", [P.Item("o3", "T4", S.PRIMARY_MODEL), P.Item("validate", "T4", S.PRIMARY_MODEL)])
     with pytest.raises(RuntimeError, match="implemented, but specs.B18A_READY has not been set by the owner"):  # M7

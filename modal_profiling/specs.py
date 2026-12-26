@@ -163,8 +163,9 @@ VALIDATION_LOADS, VALIDATION_S, VALIDATION_BATCH, VALIDATION_WAIT_MS = (0.5, 0.8
 # counting with replace-once; I1c a k-container-per-GPU us-west plan, round-robin, with a per-container resume;
 # I2 protocol and duration_s stamped and filtered, so non-B1.8a runs are never pooled; I3 a run-length-independent
 # FIFO rule (registered in a further addendum); I4 the offline PIT false-fail check and distinct PIT seeds per run;
-# M1 arrival seeds keyed by (GPU, load, run index).
-B18A_READY = False
+# M1 arrival seeds keyed by (GPU, load, run index). Set to True by the owner on 2026-12-26, after the final review;
+# the closing commits are named in that commit's message and in preregistration item 7.
+B18A_READY = True
 # B1.8a decision constants (validation prerequisites, Task 2). Potvin et al. (2008) Method B: alpha 0.0294 per side
 # (a 94.12% interval) at the planned look and after the top-up. A condition is (GPU, load) in B18A_REGION only.
 B18A_PROTOCOL, B18A_ALPHA, B18A_REGION = "B1.8a", 0.0294, "us-west"
