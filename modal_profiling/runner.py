@@ -82,10 +82,12 @@ def resume_plan(plan: P.Plan, out_dir: Path | str, ledger: Path | str) -> tuple[
     return P.Plan(plan.name, left, plan.planned_k), ledger_session_total(plan.name, ledger)
 
 
-def record_spend(kind: str, gpu: str, model: str, usd: float, out_dir: Path | str) -> None:
-    """Entrypoint side: when run by hand (not by the driver), log this run's spend to the ledger itself."""
+def record_spend(kind: str, gpu: str, model: str, usd: float, out_dir: Path | str, session: str | None = None,
+                 ledger: Path | str | None = None) -> None:
+    """Entrypoint side: when run by hand (not by the driver), log this run's spend to the ledger itself. Ruling L-4: a
+    manual B1.8a run passes session "b18a" and the ledger its cap check read, so b18a_spent_usd counts it."""
     if os.environ.get("CB_DRIVER") != "1":
-        ledger_add(f"manual-{kind}-{gpu}-{model}", usd, Path(out_dir) / "spend_ledger.json")
+        ledger_add(session or f"manual-{kind}-{gpu}-{model}", usd, ledger or Path(out_dir) / "spend_ledger.json")
 
 
 def check_model_record(rec: dict, model_key: str) -> None:
@@ -651,6 +653,11 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
             guard.charge_usd(reported)  # the entrypoint already priced GPU seconds, region multiplier and CPU drivers
             if it.b18a and res.returncode != 0 and not item_done(it, out_dir):  # classified by its evidence
                 detail = f"failed at runtime (rc={res.returncode}): {_tail(out)}"
+                if S.B18A_WRONG_GPU_MARKER in out:  # the probe's host is another GPU: a host property, not a failure
+                    host = out.split(S.B18A_WRONG_GPU_MARKER, 1)[1].partition("\n")[0]
+                    record_b18a_exclusion(it, "wrong_gpu", host, out_dir)  # replaced once; never in `failures`
+                    log(f"EXCLUDED validate {it.gpu} container {it.container_index}: wrong_gpu {host}")
+                    continue
                 if S.B18A_MODEL_MARKER in out:  # the container measured another model: a plan stop, not a container property
                     raise RuntimeError(f"B1.8a validate {it.gpu} container {it.container_index}: model record mismatch; "
                                        f"nothing recorded, fix the image or model pin and --resume: {detail}")

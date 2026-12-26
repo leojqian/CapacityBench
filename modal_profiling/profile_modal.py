@@ -863,10 +863,10 @@ def _schedule_failed(e) -> bool:
     return False
 
 
-def _finish(kind, guard, out_dir):
+def _finish(kind, guard, out_dir, session=None, ledger=None):
     """Always report the cost actually booked, and log it to the ledger when run by hand (not by the driver)."""
     _, runner = _plan()
-    runner.record_spend(kind, GPU, MODEL_KEY, guard.spent_usd, out_dir)
+    runner.record_spend(kind, GPU, MODEL_KEY, guard.spent_usd, out_dir, session, ledger)
     print(f"CB_COST_USD={guard.spent_usd:.4f}")
 
 
@@ -1044,7 +1044,11 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
     if not specs.B18A_READY:  # before any spend: see specs.B18A_READY and the preregistration B1.8a addendum
         raise RuntimeError("validate is blocked: the B1.8a execution prerequisites are not implemented "
                            "(specs.B18A_READY is False)")
+    if container_index < 0:  # addendum 2 item 7: once READY, only the registered B1.8a protocol spends on validation
+        raise RuntimeError("legacy (non-B1.8a) validate runs are refused once specs.B18A_READY is True: pass the plan "
+                           "item's --container-index, or use run_plan --b18a; nothing was run or booked")
     plan, runner = _plan()
+    ledger = os.environ.get("CB_LEDGER") or os.path.join(out_dir, "spend_ledger.json")
     mpath = runner.measurement_path(MODEL_KEY, out_dir)
     prior = (json.load(open(mpath)).get("gpus", {}).get(GPU, {}).get("validation", [])) if os.path.exists(mpath) else []
     b18a = container_index >= 0
@@ -1055,7 +1059,7 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
     else:
         run_index, derived = V.next_run(prior)
         seed = derived if seed < 0 else seed
-    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.environ.get("CB_LEDGER") or os.path.join(out_dir, "spend_ledger.json")))
+    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(ledger))
     mult = specs.region_mult(OH_REGION)  # the Fixed, O1Noop and driver functions are all pinned together
 
     def model_ok(rec):  # a mismatch is a plan stop for the runner (specs.B18A_MODEL_MARKER), never an excluded container
@@ -1065,6 +1069,19 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
             print(f"{specs.B18A_MODEL_MARKER}1", flush=True)
             raise
 
+    # Ruling L-4: a manual run holds the run_plan session lock (a runner-launched child's parent already holds it)
+    lock = runner._b18a_session_lock(out_dir) if os.environ.get("CB_DRIVER") != "1" else None
+    try:  # before any Modal object or spend: a stored stop, then the $60 B1.8a cap at the item's booked cost
+        runner._refuse_after_b18a_stop(out_dir)
+        item, b18a_spent = plan.b18a_item(GPU, container_index), runner.b18a_spent_usd(ledger)
+        if not runner.b18a_budget_ok(item, b18a_spent):
+            raise RuntimeError(f"B1.8a {GPU} container {container_index}: ${b18a_spent:.2f} spent + "
+                               f"${item.cost_usd():.2f} would pass the ${specs.B18A_BUDGET_USD:.0f} B1.8a cap; "
+                               "nothing was run or booked")
+    except BaseException:
+        if lock is not None:
+            lock.close()
+        raise
     try:
         gpus = json.load(open(profiles))["rerank-std"]["gpus"]
         if GPU not in gpus:
@@ -1089,6 +1106,13 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
         except ValueError:
             guard.charge(GPU, time.time() - probe["t_enter"] + plan.BOOT_S, mult, enforce=False)
             raise
+        name = (probe.get("fp_before") or {}).get("name")  # missing: proceed, the analysis flags it (gpu_name_missing)
+        if b18a and name and not V.gpu_name_matches(GPU, name):  # addendum 2 item 1, decided at probe time
+            print(specs.B18A_WRONG_GPU_MARKER + json.dumps({"name": name, "region": probe.get("region"),
+                                                            "container_id": probe.get("container_id")}), flush=True)
+            guard.charge(GPU, time.time() - probe["t_enter"] + plan.BOOT_S, mult, enforce=False)  # the probe only
+            raise RuntimeError(f"B1.8a {GPU} container {container_index}: the host reports {name!r} (wrong_gpu); "
+                               "excluded and replaced once by run_plan")
         gpu_region = probe.get("region")
         if b18a:  # evidence for the runner: the GPU container answered, and where
             print(specs.B18A_PROBE_MARKER + json.dumps({"region": gpu_region, "container_id": probe.get("container_id")}),
@@ -1136,7 +1160,11 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
                                                                             "pit": (r.get("pit") or {}).get("pit")}
                for r in recs])
     finally:
-        _finish("validate", guard, out_dir)
+        try:  # Ruling L-4: a manual B1.8a run books under "b18a" in the ledger its cap check read
+            _finish("validate", guard, out_dir, session="b18a", ledger=ledger)
+        finally:
+            if lock is not None:
+                lock.close()
 
 
 @app.local_entrypoint()

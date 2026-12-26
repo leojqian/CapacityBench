@@ -207,6 +207,9 @@ B18A_WALL_MARGIN_S = 120  # fixed slack past probe + driver start + timeout in t
 B18A_PROBE_MARKER, B18A_PHASE_MARKER = "CB_B18A_PROBE=", "CB_B18A_PHASE="
 # A model-record mismatch (runner.check_model_record) printed by the entrypoint: a plan stop, never an exclusion.
 B18A_MODEL_MARKER = "CB_B18A_MODEL_MISMATCH="
+# The probe's host is not the requested GPU (validate.gpu_name_matches on nvidia-smi's name), printed by the entrypoint
+# with JSON {name, region, container_id}: an excluded container (wrong_gpu, replaced once), never a runtime failure.
+B18A_WRONG_GPU_MARKER = "CB_B18A_WRONG_GPU="
 A100_SCHEDULE_TIMEOUT_S = 15 * 60  # queue time before the container reports "started"
 SCHEDULE_TIMEOUT_S = 600  # first call to any GPU container (O1Noop warm-up, O2/O3 server, Fixed, Cold): queue + boot limit
 # Echo driver: each of its containers may wait the full schedule limit (first_call), then makes its warm-up and timed

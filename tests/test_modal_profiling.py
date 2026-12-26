@@ -2317,3 +2317,185 @@ def test_echo_driver_timeout_covers_its_schedule_waits_and_calls():
     assert "timeout=specs.ECHO_DRIVER_TIMEOUT_S" in deco
     drv = src[src.index("def echo_driver"):src.index("# ----", src.index("def echo_driver"))]
     assert "limit=specs.SCHEDULE_TIMEOUT_S" in drv  # the limit the bound assumes
+
+
+# ------------------------------------------------------------------ B1.8a launch Task 2: entrypoint guards, wrong_gpu
+class _Reached(Exception):
+    """The stub driver was called: the entrypoint got past the probe."""
+
+
+def _pm_validate(monkeypatch, tmp_path, gpu="A100-40GB", probe=None, driver=True):
+    """Import profile_modal against a stub `modal` with READY lifted on its own `specs`, and stub the Modal objects
+    `validate` touches: Fixed (the probe) and the CPU drivers. Returns (module, calls, profiles path)."""
+    stubmod = types.ModuleType("modal")
+    ident = lambda *a, **k: (lambda f: f)  # noqa: E731
+    stubmod.App = lambda name: types.SimpleNamespace(cls=ident, function=ident, local_entrypoint=ident)
+    stubmod.Image = types.SimpleNamespace(debian_slim=lambda **k: types.SimpleNamespace(
+        pip_install=lambda *a: types.SimpleNamespace(add_local_python_source=lambda *a, **k: types.SimpleNamespace(
+            run_function=lambda *a, **k: "image"))))
+    stubmod.Secret = types.SimpleNamespace(from_dict=lambda d: d)
+    stubmod.method = stubmod.enter = ident
+    stubmod.batched = stubmod.concurrent = lambda **k: (lambda f: f)
+    monkeypatch.setitem(sys.modules, "modal", stubmod)
+    monkeypatch.setenv("CB_GPU", gpu)
+    for k in ("CB_OVERHEAD_REGION", "CB_REGION", "CB_LEDGER", "CB_DRIVER", "CB_DECLARED_BLOCKING_MS"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.syspath_prepend(str(ROOT / "modal_profiling"))
+    monkeypatch.delitem(sys.modules, "profile_modal", raising=False)
+    import importlib
+    import time as _time
+
+    pm = importlib.import_module("profile_modal")
+    monkeypatch.setattr(pm.specs, "B18A_READY", True)
+    monkeypatch.setattr(S, "B18A_READY", True)
+    calls = []
+    reply = probe if probe is not None else {"t_enter": _time.time(), "region": "us-west",
+                                             "container_id": "ta-1", "fp_before": {"name": "NVIDIA A100-SXM4-40GB"},
+                                             **{k: S.MODELS[S.PRIMARY_MODEL][k] for k in ("hf_id", "revision")},
+                                             "model_key": S.PRIMARY_MODEL}
+
+    def score(x):
+        calls.append("probe")
+        return reply
+
+    def drive(spec):
+        calls.append("driver")
+        raise _Reached()
+
+    monkeypatch.setattr(pm, "Fixed", lambda: (calls.append("Fixed()"), types.SimpleNamespace(
+        score=types.SimpleNamespace(remote=score)))[1])
+    for d in ("validation_driver", "validation_driver_east", "validation_driver_west"):
+        monkeypatch.setattr(pm, d, types.SimpleNamespace(remote=drive))
+    prof = tmp_path / "profiles.json"
+    prof.write_text(json.dumps({"rerank-std": {"gpus": {gpu: {"latency_ms": {}}}}}))
+    return pm, calls, prof
+
+
+def test_validate_refuses_legacy_when_ready(tmp_path, monkeypatch):
+    """Addendum 2 item 7: once READY, a run without --container-index (legacy) is refused before any Modal call."""
+    pm, calls, prof = _pm_validate(monkeypatch, tmp_path)
+    with pytest.raises(RuntimeError, match="container-index"):
+        pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=-1)
+    assert calls == [] and not (tmp_path / "spend_ledger.json").exists()
+    sys.modules.pop("profile_modal", None)
+
+
+def test_validate_refuses_after_stop(tmp_path, monkeypatch):
+    """Addendum 2 item 7: a stored B1.8a stop refuses the manual entrypoint before any Modal call or spend."""
+    pm, calls, prof = _pm_validate(monkeypatch, tmp_path)
+    runner.measurement_path(S.PRIMARY_MODEL, tmp_path).write_text(json.dumps({V.STOP_KEY: {"reason": "budget"}}))
+    with pytest.raises(RuntimeError, match="stopped"):
+        pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=0)
+    assert calls == [] and not (tmp_path / "spend_ledger.json").exists()
+    sys.modules.pop("profile_modal", None)
+
+
+def test_validate_refuses_over_b18a_cap(tmp_path, monkeypatch):
+    """The $60 B1.8a cap: ledger B1.8a spend + the item's booked cost over the cap refuses before any Modal call, with
+    the ledger at CB_LEDGER when set."""
+    pm, calls, prof = _pm_validate(monkeypatch, tmp_path)
+    item_usd = P.b18a_item("A100-40GB", 0).cost_usd()
+    led = tmp_path / "elsewhere" / "ledger.json"
+    runner.ledger_add("b18a", S.B18A_BUDGET_USD - item_usd + 0.01, led)
+    monkeypatch.setenv("CB_LEDGER", str(led))
+    before = led.read_bytes()
+    with pytest.raises(RuntimeError, match="cap"):
+        pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=0)
+    assert calls == [] and led.read_bytes() == before and not (tmp_path / "spend_ledger.json").exists()
+    monkeypatch.delenv("CB_LEDGER")
+    runner.ledger_add("b18a-topup", S.B18A_BUDGET_USD - item_usd + 0.01, tmp_path / "spend_ledger.json")
+    with pytest.raises(RuntimeError, match="cap"):  # the out dir's ledger; top-up spend counts too
+        pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=0)
+    assert calls == []
+    sys.modules.pop("profile_modal", None)
+
+
+def test_probe_wrong_gpu_marker(tmp_path, monkeypatch, capsys):
+    """Addendum 2 item 1 at probe time: an 80 GB host for A100-40GB prints the marker, books only the probe's GPU time
+    (from t_enter, plus BOOT_S), raises, and never calls the driver. A manual run books it under "b18a" (Ruling L-4)."""
+    import time as _t
+
+    t_enter = _t.time() - 30.0
+    probe = {"t_enter": t_enter, "region": "us-west", "container_id": "ta-9",
+             "fp_before": {"name": "NVIDIA A100 80GB PCIe"}, "model_key": S.PRIMARY_MODEL,
+             **{k: S.MODELS[S.PRIMARY_MODEL][k] for k in ("hf_id", "revision")}}
+    pm, calls, prof = _pm_validate(monkeypatch, tmp_path, probe=probe)
+    t0 = _t.time()
+    with pytest.raises(RuntimeError, match="wrong_gpu"):
+        pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=2)
+    t1 = _t.time()
+    out = capsys.readouterr().out
+    assert calls == ["Fixed()", "probe"]  # the driver never ran
+    line = next(ln for ln in out.splitlines() if ln.startswith(S.B18A_WRONG_GPU_MARKER))
+    assert json.loads(line[len(S.B18A_WRONG_GPU_MARKER):]) == {"name": "NVIDIA A100 80GB PCIe", "region": "us-west",
+                                                               "container_id": "ta-9"}
+    assert S.B18A_PROBE_MARKER not in out and S.B18A_PHASE_MARKER not in out
+    rate = P.price_per_s("A100-40GB")
+    lo, hi = (t0 - t_enter + P.BOOT_S) * rate, (t1 - t_enter + P.BOOT_S) * rate
+    booked = runner.ledger_session_total("b18a", tmp_path / "spend_ledger.json")
+    assert lo - 1e-4 <= booked <= hi + 1e-4
+    assert runner.b18a_spent_usd(tmp_path / "spend_ledger.json") == pytest.approx(booked)
+    sys.modules.pop("profile_modal", None)
+    # a matching name, and a missing one (flagged later by the analysis), both proceed to the driver
+    for fp in ({"name": "NVIDIA A100-SXM4-40GB"}, {}, None):
+        pm, calls, prof = _pm_validate(monkeypatch, tmp_path, probe={**probe, "fp_before": fp})
+        with pytest.raises(_Reached):
+            pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=2)
+        assert calls == ["Fixed()", "probe", "driver"]
+        assert S.B18A_WRONG_GPU_MARKER not in capsys.readouterr().out
+        sys.modules.pop("profile_modal", None)
+
+
+def test_validate_manual_run_takes_the_session_lock(tmp_path, monkeypatch):
+    """Ruling L-4: a manual B1.8a run takes the run_plan session lock and refuses, before any Modal call or ledger
+    write, while a session holds it; a runner-launched child (CB_DRIVER=1) does not take it (its parent holds it)."""
+    pm, calls, prof = _pm_validate(monkeypatch, tmp_path)
+    held = runner._b18a_session_lock(tmp_path)
+    try:
+        with pytest.raises(RuntimeError, match="another B1.8a session"):
+            pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=0)
+        assert calls == [] and not (tmp_path / "spend_ledger.json").exists()
+        monkeypatch.setenv("CB_DRIVER", "1")
+        with pytest.raises(_Reached):
+            pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=0)
+        assert calls[-1] == "driver" and not (tmp_path / "spend_ledger.json").exists()  # the parent books a child
+    finally:
+        held.close()
+    monkeypatch.delenv("CB_DRIVER")
+    with pytest.raises(_Reached):  # manual, no session: runs, books under "b18a", and releases the lock
+        pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=0)
+    sessions = json.loads((tmp_path / "spend_ledger.json").read_text())["sessions"]
+    assert [s["session"] for s in sessions] == ["b18a"]
+    runner._b18a_session_lock(tmp_path).close()
+    sys.modules.pop("profile_modal", None)
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_runner_classifies_wrong_gpu(tmp_path, monkeypatch):
+    """Addendum 2 item 1: a child that printed the wrong-GPU marker is excluded as wrong_gpu and replaced once; it never
+    counts toward B18A_RUNTIME_FAILURE_STOP, and the marker wins over the schedule, phase and probe markers."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2, "L4": 2})))
+    ran, ok = [], _b18a_fake(tmp_path, [])
+    wrong = (S.B18A_WRONG_GPU_MARKER + '{"name": "NVIDIA L40S", "region": "us-west", "container_id": "ta-1"}\n'
+             + S.B18A_PROBE_MARKER + '{"region": "us-west"}\n' + S.B18A_PHASE_MARKER + "0.5\n"
+             + runner.SCHEDULE_MARKER + "\nRuntimeError: wrong_gpu\n")
+    fail = {("T4", 0), ("L4", 1)}  # two in one session: a runtime-failure pair would stop the plan
+
+    def run(argv, env=None, **kw):
+        if argv[:2] == ["modal", "run"]:
+            key = (env["CB_GPU"], int(argv[argv.index("--container-index") + 1]))
+            ran.append(key)
+            if key in fail:
+                return _Done("CB_COST_USD=0.05\n" + wrong, 1)
+        return ok(argv, env=env, **kw)
+
+    _run_plan(plan, 15.0, run, tmp_path)
+    doc = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())
+    assert V.STOP_KEY not in doc
+    for g, ci in fail:
+        stub = [e for e in doc["gpus"][g]["validation"] if e["container_index"] == ci]
+        assert [(e["load"], e["excluded"], e["reason"]) for e in stub] == [(ld, True, "wrong_gpu")
+                                                                           for ld in S.VALIDATION_LOADS]
+        assert '"NVIDIA L40S"' in stub[0]["detail"]
+    assert sorted(ran) == sorted([("T4", 0), ("T4", 1), ("T4", 2), ("L4", 0), ("L4", 1), ("L4", 2)])  # one each
