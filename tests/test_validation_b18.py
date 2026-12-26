@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from capacitybench.schema import derive_seed
+from modal_profiling import abort as A
 from modal_profiling import plan as P
 from modal_profiling import runner
 from modal_profiling import specs as S
@@ -788,7 +789,7 @@ def test_b18a_constants():
 
     assert S.B18A_ALPHA == 0.0294 == vp.POTVIN_B_ALPHA and S.B18A_REGION == "us-west" and S.B18A_PROTOCOL == "B1.8a"
     assert S.B18A_REASONS == ("did_not_start", "wrong_gpu", "loadgen_error", "incomplete_trace", "fifo", "region",
-                              "schedule_timeout")
+                              "schedule_timeout", "count_mismatch")  # count_mismatch: deviation 2026-12-26
     pj = json.loads((ROOT / "data" / "v2" / "validation_power.json").read_text())["variants"]["L10_potvinB"]
     assert pj["alpha"] == S.B18A_ALPHA and V.planned_containers() == pj["summary"]["m10"]["k"]
     assert V.planned_containers() == {"T4": 13, "L4": 6, "A10": 5, "L40S": 4, "A100-40GB": 4}
@@ -1873,6 +1874,43 @@ def test_analyse_b18a_excludes_a_wrong_gpu_before_r(tmp_path, monkeypatch):
     cont = V.b18a_containers(doc, "A10")
     assert cont[0]["status"] == "excluded" and cont[0]["reason"] == "wrong_gpu" and cont[2]["status"] == "usable"
     assert [(i.gpu, i.container_index) for i in P.b18a_replacements(doc, {"A10": 3})] == [("A10", 3)]
+
+
+def test_analyse_b18a_excludes_a_count_mismatch_before_r(tmp_path, monkeypatch):
+    """Deviation 2026-12-26 (during the run): a B1.8a record whose batch sizes do not cover exactly the requests the
+    client sent (the container executed more or fewer inputs than were sent) is excluded with reason count_mismatch
+    before its r is computed, and its container is replaced once. A record already stored with the FIFO assignment's
+    count error is reclassified, its error kept as superseded_b18_error, so the analysis-error stop no longer counts
+    it. A record whose counts match is analysed as before."""
+    calls = []
+    monkeypatch.setattr(V, "apply_b18", lambda e, other=None: calls.append((e["container_index"], e["load"])) or
+                        e.update(paired={"log_ratio": 0.0, "se": 0.02, "excluded": False}) or e)
+
+    def rec(ci, ld, n, sizes, **extra):
+        return {"protocol": S.B18A_PROTOCOL, "container_index": ci, "run_index": ci, "load": ld, "gpu": "A10",
+                "duration_s": S.B18A_PHASE_S, "host": {"fp_before": {"name": "NVIDIA A10"}}, "n": n,
+                "requests": [[i * 0.1, 100.0] for i in range(n)],
+                "batches": [[i * 1.0, i * 1.0 + 0.5, s] for i, s in enumerate(sizes)],
+                "where": {"fixed": {"container_ids": [f"h{ci}"], "regions": ["us-west"]}}, **extra}
+
+    err = "ValueError('batch sizes cover 7 requests, the run sent 5')"
+    vals = [rec(0, 0.5, 5, [2, 3]), rec(0, 0.8, 5, [2, 3, 2], ok=None, ok_point=True, b18_error=err),  # stored error
+            rec(1, 0.5, 5, [2, 3]), rec(1, 0.8, 6, [2, 3])]  # a new phase: one input fewer than sent
+    path = tmp_path / f"{S.PRIMARY_MODEL}.json"
+    path.write_text(json.dumps({"gpus": {"A10": {"validation": vals}}}))
+    runner.analyse_b18a(path)
+    doc = json.loads(path.read_text())
+    a10 = doc["gpus"]["A10"]["validation"]
+    assert calls == [(0, 0.5), (1, 0.5)]  # the mismatched phases are never analysed: excluded before r
+    assert [(e.get("excluded"), e.get("reason")) for e in a10] == [
+        (None, None), (True, "count_mismatch"), (None, None), (True, "count_mismatch")]
+    assert "b18_error" not in a10[1] and a10[1]["superseded_b18_error"] == err
+    assert "7" in a10[1]["detail"] and "5" in a10[1]["detail"] and "paired" not in a10[3]
+    assert A.analysis_error_containers(a10) == []
+    cont = V.b18a_containers(doc, "A10")
+    assert [cont[i]["status"] for i in (0, 1)] == ["excluded", "excluded"]
+    assert cont[0]["reason"] == "count_mismatch"
+    assert [(i.gpu, i.container_index) for i in P.b18a_replacements(doc, {"A10": 2})] == [("A10", 2), ("A10", 3)]
 
 
 def test_only_660s_b18a_phases_enter_a_condition():
