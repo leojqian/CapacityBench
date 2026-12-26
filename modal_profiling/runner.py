@@ -393,8 +393,9 @@ def analyse_b18a(path: Path | str) -> int:
     not its GPU (validate.gpu_name_matches) is excluded with reason wrong_gpu, so its r is never computed and the
     container is replaced once; a record without the name is flagged (`gpu_name_missing`) and analysed. Likewise a
     record whose batch sizes do not sum to the requests the client sent (`n`; and `requests`, when stored, holds n rows) is excluded
-    with reason count_mismatch (deviation 2026-12-26); a stored analysis error on such a record is kept as
-    `superseded_b18_error`, so the analysis-error stop does not count it. Returns the number of records analysed or
+    with reason count_mismatch (deviation 2026-12-26), together with its container's other unanalysed load phase (same
+    container_index and host); a stored analysis error on such a record is kept as `superseded_b18_error`, so the
+    analysis-error stop does not count it. Returns the number of records analysed or
     excluded."""
     from modal_profiling import validate as V
 
@@ -405,21 +406,32 @@ def analyse_b18a(path: Path | str) -> int:
     with open(path.with_suffix(".lock"), "w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
         doc = json.loads(path.read_text())
-        for gpu, g in doc.get("gpus", {}).items():  # wrong_gpu: decided before r, like every exclusion cause
-            for e in g.get("validation", []):
-                if e.get("protocol") != S.B18A_PROTOCOL or e.get("excluded") or "paired" in e:
+        for gpu, g in doc.get("gpus", {}).items():  # count_mismatch, wrong_gpu: decided before r, like every cause
+            pending = [e for e in g.get("validation", [])
+                       if e.get("protocol") == S.B18A_PROTOCOL and not e.get("excluded") and "paired" not in e]
+            bad = set()  # (container_index, host) of a phase whose counts do not reconcile: the whole container goes
+            for e in pending:
+                sent = e.get("n")
+                if sent is None or "batches" not in e:
                     continue
-                sent, served = e.get("n"), sum(int(b[2]) for b in e.get("batches") or [])
+                served = sum(int(b[2]) for b in e["batches"])
                 rows = len(e["requests"]) if "requests" in e else sent  # records without rows: batches only
-                if sent is not None and (served != sent or rows != sent):
+                if served != sent or rows != sent:
                     e.update(excluded=True, reason="count_mismatch",
                              detail=f"the container's batches hold {served} requests and the client stored "
                                     f"{rows} rows; the client sent {sent}")
+                    bad.add((e.get("container_index"), _b18a_host(e)))
+            for e in pending:  # the container's other unanalysed load phase: excluded with it, never analysed
+                if not e.get("excluded") and (e.get("container_index"), _b18a_host(e)) in bad:
+                    e.update(excluded=True, reason="count_mismatch",
+                             detail="the other load phase of this container does not reconcile its request counts")
+            for e in pending:
+                if e.get("reason") == "count_mismatch":
                     if "b18_error" in e:
                         e["superseded_b18_error"] = e.pop("b18_error")
                     n += 1
-                    continue
-                if "b18_error" in e:
+            for e in pending:
+                if e.get("excluded") or "b18_error" in e:
                     continue
                 name = ((e.get("host") or {}).get("fp_before") or {}).get("name")
                 if not name:

@@ -84,7 +84,7 @@ The overhead work lives in `modal_profiling/build_profiles.py` and `capacitybenc
 **Interfaces:**
 - Produces:
   - `specs.B18A_ALPHA = 0.0294` and `specs.B18A_REGION = "us-west"`.
-  - `specs.B18A_REASONS = ("did_not_start", "wrong_gpu", "loadgen_error", "incomplete_trace", "fifo", "region", "schedule_timeout")`. These are the only exclusion causes, and each is decided before r is computed.
+  - `specs.B18A_REASONS = ("did_not_start", "wrong_gpu", "loadgen_error", "incomplete_trace", "fifo", "region", "schedule_timeout")`, plus `"count_mismatch"` added during the run (preregistration Deviations row of 2026-12-26). These are the only exclusion causes, and each is decided before r is computed.
   - `validate.condition_state(ratios: list[dict], planned_k: int, topped_up: bool) -> dict`. The result has `state` ∈ {"NONEQUIV", "PENDING", "PASS", "FAIL"} plus the fields of `equivalence_over_runs` at α = 0.0294, and `noneq_interval` (the 90% interval).
   - `condition_verdicts(doc, planned_k: dict[str,int] | None = None)`. It is keyed `"<GPU> load=<load>"`; a non-us-west host becomes an excluded run with reason `"region"`; only entries whose `protocol == "B1.8a"` are counted.
   - `gpu_verdicts`: False if any condition is NONEQUIV or FAIL, True if all are PASS, otherwise None.
