@@ -1071,9 +1071,12 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
 
     # Ruling L-4: a manual run holds the run_plan session lock (a runner-launched child's parent already holds it)
     lock = runner._b18a_session_lock(out_dir) if os.environ.get("CB_DRIVER") != "1" else None
-    try:  # before any Modal object or spend: a stored stop, then the $60 B1.8a cap at the item's booked cost
+    try:  # before any Modal object or spend: a stored stop, a done item, then the $60 B1.8a cap at its booked cost
         runner._refuse_after_b18a_stop(out_dir)
         item, b18a_spent = plan.b18a_item(GPU, container_index), runner.b18a_spent_usd(ledger)
+        if runner.item_done(item, out_dir):  # Ruling L-5: a second host group for one index is never analysable
+            raise RuntimeError(f"B1.8a {GPU} container {container_index} is already done (both phases or its exclusion "
+                               "are stored); a rerun is refused; nothing was run or booked")
         if not runner.b18a_budget_ok(item, b18a_spent):
             raise RuntimeError(f"B1.8a {GPU} container {container_index}: ${b18a_spent:.2f} spent + "
                                f"${item.cost_usd():.2f} would pass the ${specs.B18A_BUDGET_USD:.0f} B1.8a cap; "

@@ -2499,3 +2499,23 @@ def test_runner_classifies_wrong_gpu(tmp_path, monkeypatch):
                                                                            for ld in S.VALIDATION_LOADS]
         assert '"NVIDIA L40S"' in stub[0]["detail"]
     assert sorted(ran) == sorted([("T4", 0), ("T4", 1), ("T4", 2), ("L4", 0), ("L4", 1), ("L4", 2)])  # one each
+
+
+def test_validate_refuses_a_done_container(tmp_path, monkeypatch):
+    """Ruling L-5: a container index whose item is already done refuses (manual run or runner child) before any Modal
+    call or ledger row: a rerun would make a second complete host group for that index, which b18a_containers refuses."""
+    pm, calls, prof = _pm_validate(monkeypatch, tmp_path)
+    runner.merge_measurement(runner.measurement_path(S.PRIMARY_MODEL, tmp_path), S.PRIMARY_MODEL, "A100-40GB",
+                             "validation", _b18a_rec("A100-40GB", 0))
+    assert runner.item_done(P.b18a_item("A100-40GB", 0), tmp_path)
+    for driver in (None, "1"):
+        if driver:
+            monkeypatch.setenv("CB_DRIVER", driver)
+        with pytest.raises(RuntimeError, match="already done"):
+            pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=0)
+        assert calls == [] and not (tmp_path / "spend_ledger.json").exists()
+    monkeypatch.delenv("CB_DRIVER")
+    runner._b18a_session_lock(tmp_path).close()  # the manual refusal released the lock
+    with pytest.raises(_Reached):  # the next index is not done: it runs
+        pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=1)
+    sys.modules.pop("profile_modal", None)
