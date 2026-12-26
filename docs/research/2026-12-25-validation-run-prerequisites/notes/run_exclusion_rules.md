@@ -71,7 +71,7 @@ These are my own calculations from the numbers in the brief. I do not have the p
   - These are squarely in the typical range above.
 - **Runs 1 and 2 bind inside the first half.** The whole-run slack equals the first-half slack (−0.49 and −0.64 ms), so the binding constraints lie inside the first 60 s. That points to a few early batches, such as a start-up transient, rather than drift. A share-based rule would tolerate a handful of such batches; inspect which batches they are.
 - **Consequence for 600 s runs.** At 5–30 ppm, a 600 s run accumulates 3–18 ms of offset drift. Without a skew term, the current −2 ms rule would exclude most or all 10-minute runs regardless of FIFO validity.
-- **Illustrative simulation (not evidence about the real system).** I ran a toy model: 10 batches/s, per-batch timestamp jitter N(0, 0.15 ms), interval half-widths Exp(mean 1.5 ms). Script: a throwaway `sim_excl.py`, run with argument 0.15; it is not kept in the repository.
+- **Illustrative simulation (not evidence about the real system).** I ran a toy model: 10 batches/s, per-batch timestamp jitter N(0, 0.15 ms), interval half-widths Exp(mean 1.5 ms). Script: `sim_excl.py` in this folder, run with argument 0.15.
   - With no skew, the median global slack eroded only slowly with length: −0.57, −0.65 and −0.81 ms at 60, 120 and 600 s. That is extreme-value growth in log n.
   - At 10 ppm it went −0.87, −1.47, −6.28 ms, and P(slack < −2 ms) rose from 0.000 at 60 s to 1.000 at 600 s.
   - At 30 ppm, P(slack < −2 ms) was 0.25, 1.00 and 1.00 at 60, 120 and 600 s.

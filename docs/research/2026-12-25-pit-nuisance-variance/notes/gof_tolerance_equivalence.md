@@ -2,7 +2,7 @@
 
 Scope: how the statistics, simulation-validation and VV&UQ literature handles the mismatch between an exact-fit null ("the model's distribution equals the system's") and a validation goal of "fit within a practical tolerance". The aim is to choose a defensible secondary distributional check for a simulator whose primary criterion is a TOST that simulated p95 is within ±10% of measured p95. The secondary check pools about 64 randomised PIT values, one per (container, load).
 
-Some numbers below come from a small numpy Monte Carlo I ran in this session (a throwaway script, `pitsim.py`, run with the project venv; it is not kept in the repository). They are marked "[computed]". They are my own computations, not literature findings.
+Some numbers below come from a small numpy Monte Carlo I ran in this session (`pitsim.py` in this folder, run with the project venv). They are marked "[computed]". They are my own computations, not literature findings.
 
 ## Q1. Equivalence tests for distributions (GoF with a tolerance): what metrics exist, and how are tolerances chosen?
 

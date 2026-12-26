@@ -18,7 +18,21 @@ One report and three notes, written 2026-12-25. The notes are the raw evidence a
 - [`notes/gof_tolerance_equivalence.md`](notes/gof_tolerance_equivalence.md): over-sensitive exact-fit tests, tolerance and equivalence alternatives, and gatekept secondary claims (Sargent et al.; FDA multiple endpoints).
 - [`notes/gpu_load_startup_effects.md`](notes/gpu_load_startup_effects.md): power throttling under sustained load, per-shape start-up costs, and how serving simulators calibrate.
 
-The stylised Monte Carlo figures ("own calculation", "[computed]") came from a throwaway numpy script that is not in the repository. The only edit to the copied notes replaces that script's local path with this statement.
+The stylised Monte Carlo figures ("own calculation", "[computed]") come from four numpy scripts, kept in `notes/`. Each runs in a few seconds from the repository root with the project venv:
+
+- [`notes/pitsim.py`](notes/pitsim.py): KS rejection of a small level bias against the predictive's log-SD (93% at 1% bias and log-SD 0.02), and the DKW half-width at n = 64.
+- [`notes/pit_nuisance_sim.py`](notes/pit_nuisance_sim.py): the stylised model (32 containers × 2 loads, cross-fitted PIT, omitted drift) and the choice of τ = 0.02 that reproduces the synthetic null (19% at s = 1.3%, 96% at 2.6%). The other two scripts import it.
+- [`notes/pit_options.py`](notes/pit_options.py): the options table (AD with drift omitted at 2.49 and 10.96, Berger–Boos, AD with a leave-one-out drift at 2.49 and bootstrap critical values, per-load split).
+- [`notes/pit_shape.py`](notes/pit_shape.py): the dispersion statistic's critical value (0.358) and its size and power column.
+
+```bash
+.venv/bin/python -I docs/research/2026-12-25-pit-nuisance-variance/notes/pitsim.py
+.venv/bin/python -I docs/research/2026-12-25-pit-nuisance-variance/notes/pit_nuisance_sim.py
+.venv/bin/python -I docs/research/2026-12-25-pit-nuisance-variance/notes/pit_options.py
+.venv/bin/python -I docs/research/2026-12-25-pit-nuisance-variance/notes/pit_shape.py
+```
+
+The scripts were copied in with their numerical code unchanged, except that `pit_options.py` and `pit_shape.py` now find `pit_nuisance_sim.py` in their own folder instead of a former local path. No script is missing. Re-run on 2026-12-25, they reproduce the report's figures. The only edit to the copied notes is the one line that gave `pitsim.py`'s former local path: it now points here.
 
 ## Key findings
 

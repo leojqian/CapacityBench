@@ -161,7 +161,7 @@ Equivalence is tested over k independent runs per GPU, so between-host variance 
    - Maricq et al. OSDI 2018.
 
 - [ ] **Step 1: Write the docs.** Re-read each file right before editing, and edit surgically.
-- [ ] **Step 2: Verify.** `git grep -n "/Users/\|/private/tmp"` shows nothing except grep patterns inside verification commands. The figures in B1.8a match `data/v2/validation_power.json` and the Task 6 offline report output (re-run `python -m modal_profiling.validate --b18 data/measured/bge-reranker-v2-m3.json`).
+- [ ] **Step 2: Verify.** A `git grep` for absolute local paths (home directories, the system temp folder) shows nothing except grep patterns inside verification commands. The figures in B1.8a match `data/v2/validation_power.json` and the Task 6 offline report output (re-run `python -m modal_profiling.validate --b18 data/measured/bge-reranker-v2-m3.json`).
 - [ ] **Step 3: Commit.** Message: `docs(v2): prereg B1.8a (validation redesign after the 120 s failure: paired, in-run, k-run TOST, power-sized) and research round 9`.
 
 ### Task 5: Dev reading on the measured profiles

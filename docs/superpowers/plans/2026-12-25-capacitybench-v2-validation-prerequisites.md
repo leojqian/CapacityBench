@@ -15,7 +15,7 @@ The overhead work lives in `modal_profiling/build_profiles.py` and `capacitybenc
 
 **Spec:**
 - `docs/v2/preregistration.md` B1.8a and its "B1.8a addendum (2026-12-25, after the final review, before any data)".
-- `reports/CapacityBench validation run prerequisites.md` (research round 10). Its last section, "Rules to register before the first run", is binding for Tasks 1–7.
+- Research round 10, `docs/research/2026-12-25-validation-run-prerequisites/report.md` (written outside the repo and copied in by Task 8). Its last section, "Rules to register before the first run", is binding for Tasks 1–7.
 - Owner decisions of 2026-12-25, in the ledger of the previous plan.
 
 ## Global Constraints
@@ -28,6 +28,7 @@ The overhead work lives in `modal_profiling/build_profiles.py` and `capacitybenc
 - **Power target:** 0.80^(1/10) per condition at true r = 0, so the family of 10 conditions has power of at least 0.80 (ruling P1). The target covers the TOST only.
 - **Scope:** 5 GPUs (T4, L4, A10, L40S, A100-40GB) × loads (0.5, 0.8), in us-west. Each container runs both loads.
 - **Budget:** a $40 cap on the whole design, planned runs plus any top-up. A top-up is capped at min(budget, 3 × planned k).
+  (2026-12-25: the owner raised this cap to $60, `specs.B18A_BUDGET_USD`; see `docs/v2/preregistration.md` B1.8a addendum 2.)
 - **Warm-up:** the first 60 s of every load phase is excluded. A B1.8a phase is 60 s of warm-up plus 600 s scored (L = 10).
 - **Owner decisions of 2026-12-25:**
   - (2) An analysis-error stop makes every condition short of its planned k "not passed", and errors on replacement runs count toward the limit of 2.
@@ -35,7 +36,7 @@ The overhead work lives in `modal_profiling/build_profiles.py` and `capacitybenc
   - (1) This plan includes per-GPU overhead. Task 7 follows the research finding instead: it ships one pooled constant, plus a probe to test whether per-GPU values separate. The owner must confirm this change. See Task 7.
 - Commits end with a blank line and then `Claude-Session: https://claude.ai/code/session_015aWRaByQgLxcxCoHX1EFFc`.
 - Work in worktree `cb-v2-integrate` (branch `v2-integrate`). Never push.
-- **Test command:** `PYTHONPATH=$PWD .venv/bin/python -m pytest -q -o addopts=""`. The suite is at 795 passed at the base.
+- **Test command:** `PYTHONPATH=$PWD .venv/bin/python -m pytest -q -o addopts=""` (the project venv). The suite is at 795 passed at the base.
 
 ## Review Focus
 
@@ -219,6 +220,7 @@ The overhead work lives in `modal_profiling/build_profiles.py` and `capacitybenc
 
 - [ ] **Step 1: Write the failing tests.**
   - `test_topup_all_or_none`: if the total exceeds $40, no item is planned.
+    (2026-12-25: the owner raised this cap to $60, `specs.B18A_BUDGET_USD`; see `docs/v2/preregistration.md` B1.8a addendum 2.)
   - `test_topup_drops_k_gt_20`.
   - `test_topup_min_two`.
   - `test_end_to_end_uses_profile_not_inrun`.
@@ -271,6 +273,7 @@ The overhead work lives in `modal_profiling/build_profiles.py` and `capacitybenc
 1. **The interim and top-up rule from Tasks 1, 2 and 6:**
    - the states, and α = 0.0294 at both looks;
    - the planned k and cost from `L10_potvinB`, and whether they fit the $40 cap;
+     (2026-12-25: the owner raised this cap to $60, `specs.B18A_BUDGET_USD`; see `docs/v2/preregistration.md` B1.8a addendum 2.)
    - the simulated false-PASS, false-abort and joint-power rates from `two_stage_sim.json`, and any GPU where the false-PASS rate exceeds 0.05, with the registered response;
    - the exclusion causes and replace-once;
    - the analysis-error stop with owner decision (2);
@@ -287,9 +290,9 @@ The overhead work lives in `modal_profiling/build_profiles.py` and `capacitybenc
 
 **Literature:** cite the sources the research round relied on (Xu et al. 2016; Potvin 2008 through Xu; Glimm, Yau & Woehling 2019; Fuglsang 2014; Paxson 1998; Moon, Skelly & Towsley 1999; RFC 5905; Rossi & Sekhposyan; Knüppel; Bröcker 2018; Talts et al. 2018; Ferson, Oberkampf & Ginzburg 2008; Clipper NSDI 2017; MLPerf Inference rules). Mark the items not verified against the primary source as such.
 
-- [ ] **Step 1: Write the docs.** Re-read each file right before editing it, and edit surgically. Copy the research round from `reports/CapacityBench validation run prerequisites.md` and its notes folder, stripping every absolute path and the scratchpad script paths.
+- [ ] **Step 1: Write the docs.** Re-read each file right before editing it, and edit surgically. Copy the research round (its report and notes folder, kept outside the repo) into `docs/research/`, stripping every absolute path and the scratchpad script paths.
 - [ ] **Step 2: Verify.**
-  - `git grep -n "/Users/\|/private/tmp"` shows nothing new.
+  - A `git grep` for absolute local paths (home directories, the system temp folder, the owner's user name) shows nothing new.
   - Every figure in the addendum matches its JSON; check with one-liners.
   - Run the full suite.
 - [ ] **Step 3: Commit** with message `docs(v2): B1.8a addendum 2 (sized rules: Potvin-B interim/top-up, skew-fitted FIFO, synthetic-null PIT, pooled overhead) and research round 10`.

@@ -4,7 +4,7 @@ Setting under study: about 54 PIT values u = F_sim(measured p95), 27 containers 
 
 Note on sources. Three PDFs were downloaded and their text was extracted and read in this session: Talts et al. 2018, the Rossi & Sekhposyan working paper and the Knüppel 2011 discussion paper. Section and table numbers quoted from them come from that text. A fourth PDF, a Sandia slide deck by Oberkampf & Ferson (SAND2007-7612C), was read the same way. For Ferson et al. 2008 the original CMAME paper was not reached; its definition is quoted through Ling & Mahadevan 2013 (arXiv 1206.5014, read in full). Hamill 2001 (403 from AMS), Gneiting et al. 2007, Dawid 1984, Diebold et al. 1998, Lilliefors 1967, Durbin 1973 and Babu & Rao 2004 were not opened. Statements about them are marked as resting on secondary sources or on well-known content, and are listed under Gaps where they are not verified.
 
-The stylised Monte Carlo numbers in the inferences (marked **[own MC]**) were computed in this session by a throwaway script (`size.py`, numpy and scipy) that is not kept in the repository. They illustrate mechanisms. They are not a sizing of the CapacityBench pipeline itself.
+The stylised Monte Carlo numbers in the inferences (marked **[own MC]**) were computed in this session by `size.py` (numpy and scipy), kept in this folder. They illustrate mechanisms. They are not a sizing of the CapacityBench pipeline itself.
 
 ## 1. What the PIT/calibration literature says, especially about dependence
 

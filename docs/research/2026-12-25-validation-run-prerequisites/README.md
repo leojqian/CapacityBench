@@ -25,7 +25,22 @@ One report and four notes, written 2026-12-25. The notes are the raw evidence an
 - [`notes/pit_ks_dependence.md`](notes/pit_ks_dependence.md): PIT and u-pooling with few, dependent or in-sample-calibrated values (Knüppel, Rossi & Sekhposyan, Bröcker, Talts et al.).
 - [`notes/per_gpu_overhead.md`](notes/per_gpu_overhead.md): non-blocking per-request overhead in serving simulators and SLO definitions (Clipper, Clockwork, Vidur, MLPerf).
 
-Figures marked "own calculation" or "[own MC]" come from small numpy Monte Carlo scripts run during the round. Those scripts were throwaway and are not in the repository. The only edits to the copied notes replace the scripts' local paths with that statement; nothing else was changed.
+Figures marked "own calculation" or "[own MC]" come from small Monte Carlo scripts run during the round, kept in `notes/`. Run them from the repository root:
+
+- [`notes/tost.py`](notes/tost.py) (numpy and scipy, about 1 s): the largest sample SD that still passes TOST at k = 3–11, and the TOST pass and NONEQUIV rates of an exact simulator at σ = 0.03–0.10 (19.7% at k = 3 and σ = 0.08; at most 0.0032 NONEQUIV at k = 3).
+- [`notes/sim_excl.py`](notes/sim_excl.py) (numpy, about 3 s; argument: the timestamp jitter SD in ms, 0.15 in the notes): the old min/max slack rule against a share-of-violations rule over run length and skew.
+- [`notes/size.py`](notes/size.py) (numpy and scipy, about 4 minutes): the stylised KS and AD false-fail table at n = 54 and 27.
+
+```bash
+.venv/bin/python -I docs/research/2026-12-25-validation-run-prerequisites/notes/sim_excl.py 0.15
+# tost.py and size.py need scipy, which the project venv does not have:
+uv run --with numpy --with scipy python -I docs/research/2026-12-25-validation-run-prerequisites/notes/tost.py
+uv run --with numpy --with scipy python -I docs/research/2026-12-25-validation-run-prerequisites/notes/size.py
+```
+
+A few other "own calculation" figures (t critical values, the 1 − (1 − p)^n arithmetic, the sample SD of the five overheads) are hand arithmetic with no script. No script the notes refer to is missing. The scripts were copied in with their numerical code unchanged. The only edits to the copied notes are the three lines that gave the scripts' former local paths: they now point here.
+
+Note on [`notes/per_gpu_overhead.md`](notes/per_gpu_overhead.md): its reference to `reports/CapacityBench profile measurement design.md` is to a working report kept outside this repository; it is not in this repo.
 
 Each note says which sources were read in full and which only through abstracts, index records or secondary accounts. The preregistration's literature list (B1.8a addendum 2) marks those that were not verified against the primary source.
 

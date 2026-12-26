@@ -90,7 +90,7 @@
     - the validation statistics;
     - the reliability audit.
   - The README covers the question, method, findings, verdict, the open questions, and the literature check.
-  - Check: `grep -rn "/Users/\|/private/tmp" docs/research/2026-12-24-subsecond-gap` prints nothing.
+  - Check: a `grep -rn` for absolute local paths (home directories, the system temp folder) in `docs/research/2026-12-24-subsecond-gap` prints nothing.
 - [ ] **Step 2: Add row 8 to `docs/research/README.md`.** It qualifies round 7's CV target of 1.68: real CV rises with rate.
 - [ ] **Step 3: Amend spec R6** (owner approval, 2026-12-24). All changes are additive and off by default:
   - `schema.py`: `SubsecondSpec`, `GapModel`, `HandlerModel`, `TaskSpec.gap_model`, `.handler_model`, `.gap_sha256`;

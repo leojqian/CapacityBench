@@ -91,7 +91,7 @@ Qwen3-Reranker, and `embed-bge-m3` (one 512-token passage per call). `data/profi
 
 ## Abort rules (enforced in code)
 
-$15 per session and $110 in total (ledger; the B1.8a validation's own $60 cap, planned runs, replacements and any top-up, bounds the top-up decision in `validate.topup_plan`); stop if O1 median is outside 50-150 ms or its IQR exceeds 30 ms; if the spread across containers (B=16, k=20) exceeds 25%; if validation misses on 2 or more GPUs; if A100-40GB cannot be scheduled (the container does not report `started` within 15 min, twice; the entrypoint prints `CB_SCHEDULE_TIMEOUT=1`, and any other failure is reported with its real output; record the A100-80GB substitution); if teardown fails: the script fails, or our own `modal app list --json` still shows a running `capacitybench*` app.
+$15 per session and $110 in total (ledger; the B1.8a validation's own $60 cap, planned runs, replacements and any top-up, bounds the top-up decision in `validate.topup_plan`); stop if O1 median is outside 50-150 ms or its IQR exceeds 30 ms; if the spread across containers (B=16, k=20) exceeds 25%; if validation conditions on 2 or more GPUs are NONEQUIV (B1.8a; legacy records: the old point rule); if A100-40GB cannot be scheduled (the container does not report `started` within 15 min, twice; the entrypoint prints `CB_SCHEDULE_TIMEOUT=1`, and any other failure is reported with its real output; record the A100-80GB substitution); if teardown fails: the script fails, or our own `modal app list --json` still shows a running `capacitybench*` app.
 
 ## Cost estimate (Modal list prices; GPU-seconds x price, includes cpu/memory)
 
