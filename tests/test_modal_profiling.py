@@ -1597,13 +1597,14 @@ def test_b18a_timeouts_cover_body():
 
 
 @pytest.mark.usefixtures("b18a_ready")
-def test_b18a_item_is_skipped_when_the_budget_cannot_cover_its_timeout(tmp_path, monkeypatch):
+def test_b18a_item_ends_the_session_when_the_budget_cannot_cover_its_timeout(tmp_path, monkeypatch):
+    """Launch plan Task 1: the item is not launched, and the session ends there with no skip record (run order)."""
     monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
     it = P.b18a_plan(str(_power_json(tmp_path, {"T4": 1}))).items[0]
     ran = []
     _run_plan(P.Plan("b18a", [it], planned_k={"T4": 1}), (it.cost_usd() + runner.b18a_min_budget_usd(it)) / 2,
               _b18a_fake(tmp_path, ran), tmp_path)
-    assert ran == [] and "insufficient budget" in json.loads((tmp_path / "skipped_steps.json").read_text())[0]["reason"]
+    assert ran == [] and not (tmp_path / "skipped_steps.json").exists()
 
 
 @pytest.mark.usefixtures("b18a_ready")
@@ -1891,6 +1892,189 @@ def test_b18a_min_budget_keeps_a_wall_margin():
         assert runner.item_wall_limit_s(it, runner.item_budget(it, S.SESSION_CAP_USD)) > child + 120
         assert it.cost_usd() == pytest.approx(P.b18a_billed_s() * (P.price_per_s(it.gpu, it.region_mult)
                                                                      + P.driver_price_per_s() * it.region_mult))
+
+
+# ------------------------------------------------------------------ B1.8a launch command (run_plan --b18a)
+def _costing(inner, cost):
+    """Wrap a fake run: every `modal run` child reports `cost` instead of the inner fake's cost line."""
+    def run(argv, env=None, **kw):
+        r = inner(argv, env=env, **kw)
+        if argv[:2] == ["modal", "run"]:
+            r.stdout = f"CB_COST_USD={cost}\n"
+        return r
+    return run
+
+
+@pytest.mark.usefixtures("b18a_ready")
+@pytest.mark.parametrize("budget", [15.0, 1.0])  # 1.0: the session could not afford it either; the cap check comes first
+def test_b18a_budget_stop(tmp_path, monkeypatch, budget):
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    ledger = tmp_path / "spend_ledger.json"
+    runner.ledger_add("b18a", 59.0, ledger)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"A100-40GB": 2})))
+    it = plan.items[0]
+    assert it.cost_usd() > 1.0 and budget < runner.b18a_min_budget_usd(it) or budget == 15.0
+    ran = []
+    with pytest.raises(P.BudgetExceeded, match="cap"):
+        _run_plan(plan, budget, _b18a_fake(tmp_path, ran), tmp_path)
+    assert ran == []
+    stop = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())[V.STOP_KEY]
+    assert stop["reason"] == "budget" and (stop["gpu"], stop["container_index"]) == ("A100-40GB", 0)
+    assert stop["spent_usd"] == pytest.approx(59.0) and stop["item_usd"] == pytest.approx(it.cost_usd())
+    assert stop["cap_usd"] == S.B18A_BUDGET_USD
+    assert not (tmp_path / "skipped_steps.json").exists()
+    with pytest.raises(RuntimeError, match="stop"):  # the budget stop is final like the others
+        _run_plan(plan, 15.0, _b18a_fake(tmp_path, ran), tmp_path)
+    assert ran == []
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_budget_counts_session_spend(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    ledger = tmp_path / "spend_ledger.json"
+    runner.ledger_add("b18a", 50.0, ledger)
+    runner.ledger_add("b18a-s1", 5.0, ledger)  # another session name: not B1.8a spend
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 1, "A100-40GB": 1})))
+    assert [(i.gpu, i.container_index) for i in plan.items] == [("T4", 0), ("A100-40GB", 0)]
+    assert runner.b18a_spent_usd(ledger) == pytest.approx(50.0)
+    assert runner.b18a_spent_usd(ledger, 9.5) == pytest.approx(59.5)
+    a100 = plan.items[1]
+    assert runner.b18a_budget_ok(a100, 60.0 - a100.cost_usd()) and not runner.b18a_budget_ok(a100, 59.5)
+    ran = []
+    with pytest.raises(P.BudgetExceeded):
+        _run_plan(plan, 15.0, _costing(_b18a_fake(tmp_path, ran), "9.50"), tmp_path)
+    assert ran == [("T4", 0)]
+    stop = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())[V.STOP_KEY]
+    assert stop["reason"] == "budget" and stop["gpu"] == "A100-40GB"
+    assert stop["spent_usd"] == pytest.approx(59.5) and stop["last_index"] == {"T4": 0}
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_session_shortfall_ends_session_in_order(tmp_path, monkeypatch):
+    """A session that cannot cover item n's minimum budget ends there: item n is not skipped (no skip record) and no
+    later, cheaper item runs; the next session starts at item n."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2, "L40S": 1})))
+    assert [(i.gpu, i.container_index) for i in plan.items] == [("T4", 0), ("L40S", 0), ("T4", 1)]
+    lo_t4, lo_l40s = runner.b18a_min_budget_usd(plan.items[2]), runner.b18a_min_budget_usd(plan.items[1])
+    assert lo_t4 < 15.0 - 13.0 < lo_l40s  # after $13 the session still fits T4 1, but not L40S 0
+    ran = []
+    _run_plan(plan, 15.0, _costing(_b18a_fake(tmp_path, ran), "13.00"), tmp_path)
+    assert ran == [("T4", 0)]
+    assert not (tmp_path / "skipped_steps.json").exists()
+    again = []
+    _run_plan(plan, 15.0, _b18a_fake(tmp_path, again), tmp_path)
+    assert again == [("L40S", 0), ("T4", 1)]
+
+
+@pytest.mark.usefixtures("b18a_ready")
+@pytest.mark.parametrize("case", ["analysis_errors", "nonequiv_abort"])
+def test_b18a_start_runs_stop_checks(tmp_path, monkeypatch, case):
+    """A crash between storing records and post_checks: the next session runs the stop checks before it buys anything."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    if case == "analysis_errors":
+        for ci in range(2):
+            recs = [{**e, "b18_error": "ValueError('x')"} for e in _pending_rec("T4", ci)]
+            runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", recs)
+    else:
+        for gpu in ("L40S", "A10"):
+            for ci, x in enumerate((0.30, 0.31, 0.32)):
+                recs = [{**r, "paired": {"log_ratio": x, "se": 0.02, "excluded": False}} for r in _b18a_rec(gpu, ci)]
+                runner.merge_measurement(path, S.PRIMARY_MODEL, gpu, "validation", recs)
+    assert V.STOP_KEY not in json.loads(path.read_text())
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 4, "L40S": 4, "A10": 4})))
+    calls = []
+    with pytest.raises(A.AbortRule):
+        _run_plan(plan, 15.0, _fake(calls=calls), tmp_path)
+    assert not any(c[:2] == ["modal", "run"] for c in calls)
+    assert json.loads(path.read_text())[V.STOP_KEY]["reason"] == case
+
+
+def test_item_done_requires_660s(tmp_path):
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    short = [{**e, "duration_s": 120} for e in _b18a_rec("T4", 0)]
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", short)
+    assert not runner.item_done(P.b18a_item("T4", 0), tmp_path)
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", _b18a_rec("T4", 1))
+    assert runner.item_done(P.b18a_item("T4", 1), tmp_path)
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_topup_decision_persisted_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    ledger = tmp_path / "spend_ledger.json"
+    runner.ledger_add("b18a", 5.0, ledger)
+    runner.ledger_add("b18a-topup", 0.5, ledger)
+    plan = P.b18a_plan()  # the registered design: the top-up decision reads the registered planned k
+    ran = []
+    _run_plan(plan, 15.0, _b18a_fake(tmp_path, ran), tmp_path)
+    assert len(ran) == len(plan.items)
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    top = json.loads(path.read_text())[V.TOPUP_KEY]
+    assert top["decided"] and top["spent_usd"] == pytest.approx(5.5 + 0.10 * len(plan.items))
+    runner.ledger_add("b18a", 1.0, ledger)  # a later session would see other spend: it must not re-decide
+    again = []
+    _run_plan(plan, 15.0, _b18a_fake(tmp_path, again), tmp_path)
+    assert again == [] and json.loads(path.read_text())[V.TOPUP_KEY] == top
+    runner.record_b18a_topup(path, {**top, "spent_usd": 99.0})  # the stored decision stands
+    assert json.loads(path.read_text())[V.TOPUP_KEY] == top
+
+
+def _cli_dirs(monkeypatch, tmp_path):
+    monkeypatch.setattr(runner, "MEASURED_DIR", tmp_path)
+    monkeypatch.setattr(runner, "LEDGER_PATH", tmp_path / "spend_ledger.json")
+
+
+def test_topup_requires_stored_runs_decision(tmp_path, monkeypatch, capsys):
+    from modal_profiling import run_plan
+
+    _cli_dirs(monkeypatch, tmp_path)
+    got = []
+    monkeypatch.setattr(runner, "run_plan", lambda plan, *a, **kw: got.append((plan, kw)) or 0.0)
+    argv = ["--b18a", "--topup", "--budget-usd", "15"]
+    with pytest.raises(SystemExit, match="no stored top-up decision"):
+        run_plan.main(argv)
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", _b18a_rec("T4", 0))
+    with pytest.raises(SystemExit, match="no stored top-up decision"):
+        run_plan.main(argv)
+    stored = {"decided": True, "runs": False, "reason": None, "cost_usd": 0.0, "planned_k": {"T4": 13},
+              "gpus": {"T4": {"status": "refused", "start_index": 13, "extra_k": 2}}}
+    runner.record_b18a_topup(path, stored)
+    with pytest.raises(SystemExit, match="does not run"):
+        run_plan.main(argv)
+    doc = json.loads(path.read_text())
+    doc[V.TOPUP_KEY] = {**stored, "runs": True, "cost_usd": 1.52, "gpus": {"T4": {**stored["gpus"]["T4"], "status": "topup"}}}
+    path.write_text(json.dumps(doc))
+    assert got == []
+    assert run_plan.main(argv) == 0
+    plan, kw = got[0]
+    assert plan.name == "b18a-topup" and plan.items == P.b18a_topup_plan(doc[V.TOPUP_KEY]).items
+    assert [i.container_index for i in plan.items] == [13, 14]
+    assert kw["out_dir"] == tmp_path and kw["ledger"] == tmp_path / "spend_ledger.json"
+    assert "$1.52" in capsys.readouterr().out
+
+
+def test_b18a_cli_dry_run(tmp_path, monkeypatch, capsys):
+    from modal_profiling import run_plan
+
+    _cli_dirs(monkeypatch, tmp_path)
+    monkeypatch.setattr(runner, "run_plan", lambda *a, **kw: pytest.fail("the dry run must run nothing"))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("the dry run must call nothing"))
+    runner.ledger_add("b18a", 4.0, runner.LEDGER_PATH)
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", _b18a_rec("T4", 0))
+    assert run_plan.main(["--b18a", "--budget-usd", "15", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    plan = P.b18a_plan()
+    left = plan.cost_usd() - plan.items[0].cost_usd()
+    assert f"${left:.2f}" in out and f"{len(plan.items) - 1} items" in out
+    assert "$4.00" in out and f"${S.B18A_BUDGET_USD - 4.0:.2f}" in out
+    with pytest.raises(SystemExit):  # no other mode flag alongside --b18a
+        run_plan.main(["--b18a", "--pilot", "--budget-usd", "15", "--dry-run"])
+    with pytest.raises(SystemExit):
+        run_plan.main(["--topup", "--budget-usd", "15", "--dry-run"])
 
 
 # ------------------------------------------------------------------ Task 7: pooled non-blocking overhead, echo probe

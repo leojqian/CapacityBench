@@ -5,6 +5,7 @@ Nothing here runs unless you omit --dry-run.  Teardown (scripts/modal_teardown.s
 from __future__ import annotations
 
 import argparse
+import json
 import os
 
 from modal_profiling import plan as P
@@ -33,7 +34,18 @@ def main(argv=None) -> int:
     ap.add_argument("--resume", action="store_true", help="skip items whose records are complete; the session total (same plan name) carries over from the ledger")
     ap.add_argument("--dry-run", action="store_true", help="print the estimate and commands, run nothing")
     ap.add_argument("--no-teardown", action="store_true")
+    ap.add_argument("--b18a", action="store_true", help="the registered B1.8a validation run (blocked until specs.B18A_READY): "
+                    "always resumes; run again until it reports the queue empty")
+    ap.add_argument("--topup", action="store_true", help="with --b18a: run the stored top-up decision (the owner's go-ahead "
+                    "at its printed cost)")
     a = ap.parse_args(argv)
+    if a.topup and not a.b18a:
+        ap.error("--topup needs --b18a")
+    if a.b18a:
+        mode = [f"--{k.replace('_', '-')}" for k in B18A_EXCLUSIVE if getattr(a, k) != ap.get_default(k)]
+        if mode:
+            ap.error(f"--b18a runs alone: drop {' '.join(mode)}")
+        return b18a_main(a)
     gpus = tuple(a.gpus.split(",")) + (("H100",) if a.h100 else ())
     if a.declared_blocking_ms:
         os.environ["CB_DECLARED_BLOCKING_MS"] = str(a.declared_blocking_ms)
@@ -74,6 +86,51 @@ def main(argv=None) -> int:
     kw = dict(out_dir=out_dir, ledger=runner.LEDGER_PATH, profiles_path=profiles_path, seed_from=runner.MEASURED_DIR) if own_dir else {}
     spent = runner.run_plan(plan, a.budget_usd, teardown=not a.no_teardown, resume=a.resume, **kw)
     print(f"reported spend ${spent:.2f}")
+    return 0
+
+
+# every mode or plan flag that --b18a refuses (--resume is implied, --dry-run and --no-teardown apply)
+B18A_EXCLUSIVE = ("pilot", "session", "gpus", "h100", "pinned_control", "containers", "cold_samples",
+                  "pin_overhead_region", "region_exp", "validate_only", "gap_driver_region", "validate_region",
+                  "declared_blocking_ms", "probe")
+
+
+def _b18a_left(plan: P.Plan) -> list[P.Item]:
+    """The plan's items still to run, plus the replacements the recorded containers call for, in run order."""
+    left = [it for it in plan.items if not runner.item_done(it, runner.MEASURED_DIR)]
+    return runner.b18a_queue(left, plan.planned_k, runner.MEASURED_DIR, set())
+
+
+def b18a_main(a) -> int:
+    """run_plan --b18a [--topup]: the B1.8a plan (or the stored top-up) in run order, always resumed, in the measured
+    dir. No Plan.split: a session ends when the next item does not fit; run it again for the next session."""
+    from modal_profiling import validate as V
+
+    P.BudgetGuard(a.budget_usd)  # refuses a --budget-usd over the session cap
+    if a.topup:
+        path = runner.measurement_path(S.PRIMARY_MODEL, runner.MEASURED_DIR)
+        top = (json.loads(path.read_text()) if path.exists() else {}).get(V.TOPUP_KEY)
+        if not top:
+            raise SystemExit("--topup refused: no stored top-up decision; run --b18a until its queue is empty first")
+        if not top.get("runs"):
+            raise SystemExit(f"--topup refused: the stored top-up decision does not run ({top.get('reason') or top.get('gpus')})")
+        print(f"stored top-up decision: ${top['cost_usd']:.2f} (extra_k {top.get('extra_k')}); running it is the "
+              "owner's go-ahead at that cost")
+        plan = P.b18a_topup_plan(top)
+    else:
+        plan = P.b18a_plan()
+    spent = runner.b18a_spent_usd(runner.LEDGER_PATH)
+    left = _b18a_left(plan)
+    print(f"B1.8a plan {plan.name}: {len(left)} items left, estimate ${sum(i.cost_usd() for i in left):.2f}; "
+          f"B1.8a spend so far ${spent:.2f}; headroom ${S.B18A_BUDGET_USD - spent:.2f} under the "
+          f"${S.B18A_BUDGET_USD:.0f} cap; session budget ${a.budget_usd:.2f}")
+    if a.dry_run:
+        return 0
+    spent_now = runner.run_plan(plan, a.budget_usd, teardown=not a.no_teardown, out_dir=runner.MEASURED_DIR,
+                                ledger=runner.LEDGER_PATH)
+    left = _b18a_left(plan)
+    print(f"reported spend ${spent_now:.2f}; " + (f"{len(left)} B1.8a items left: run again" if left else
+                                                  "B1.8a queue empty"))
     return 0
 
 

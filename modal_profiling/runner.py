@@ -66,9 +66,9 @@ def item_done(it: P.Item, out_dir: Path | str = MEASURED_DIR) -> bool:
         return len(g.get("containers", [])) >= it.count  # an aborted container is kept and counts as done
     if it.kind == "cold":
         return len(g.get("cold_starts", [])) >= it.count
-    if it.b18a:  # the container it names has both load phases recorded (a stored exclusion record counts)
+    if it.b18a:  # the container it names has both 660 s load phases recorded (a stored exclusion record counts)
         loads = {v.get("load") for v in g.get("validation", []) if v.get("protocol") == it.protocol
-                 and v.get("container_index") == it.container_index}
+                 and v.get("container_index") == it.container_index and v.get("duration_s") == S.B18A_PHASE_S}
         return set(S.VALIDATION_LOADS) <= loads
     if it.kind == "validate":
         val = [v for v in g.get("validation", []) if not it.pin or v.get("pinned_region") == it.pin]
@@ -218,46 +218,59 @@ def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
     if item.kind == "sweep":
         A.check_spread([c for c in g.get("containers", []) if not c.get("aborted")], item.gpu)
     if item.kind == "validate":  # B1.8a states per condition and GPU; only NONEQUIV on 2+ GPUs aborts
-        from modal_profiling import validate as V
-
-        if item.b18a:
-            analyse_b18a(path)
-            doc = json.loads(path.read_text())
-            g = doc.get("gpus", {}).get(item.gpu, {})
-
+        if item.b18a:  # (check_validation_analysis skips B1.8a records)
+            b18a_stop_checks(path)
+            return
         A.check_validation_analysis(item.gpu, g.get("validation", [])[-len(S.VALIDATION_LOADS):])  # legacy runs only
-        session = [{**e, "gpu": gpu} for gpu, x in doc.get("gpus", {}).items() for e in x.get("validation", [])
-                   if e.get("protocol") == S.B18A_PROTOCOL]
-        try:
-            A.check_analysis_errors(session)
-        except A.AbortRule:
-            record_b18a_stop(path, {"reason": "analysis_errors", "containers": A.analysis_error_containers(session)})
-            raise
-        cv = V.condition_verdicts(doc)
-        print(json.dumps({k: {f: c[f] for f in ("state", "state_reason", "k", "planned_k", "verdict", "mean_log_ratio",
-                                               "interval", "noneq_interval", "excluded_reasons")}
-                          for k, c in cv.items()}, indent=1))
-        noneq = sorted({c["gpu"] for c in cv.values() if c["state"] == "NONEQUIV"})
-        try:
-            A.check_validation(noneq)
-        except A.AbortRule:  # the 2-GPU NONEQUIV abort stops the session: no top-up can run after it
-            record_b18a_stop(path, {"reason": "nonequiv_abort", "gpus": noneq})
-            raise
+        _b18a_verdict_checks(path, doc)
+
+
+def b18a_stop_checks(path: Path | str) -> None:
+    """The B1.8a stop checks on the measured file: analyse what is pending (analyse_b18a), then the analysis-error stop
+    and the 2-GPU NONEQUIV abort, each recorded as a stop (record_b18a_stop) before A.AbortRule is raised. post_checks
+    runs them after every B1.8a item, and run_plan at the start of a B1.8a session, so records stored by a session
+    that crashed before its post_checks are checked before anything is bought."""
+    path = Path(path)
+    analyse_b18a(path)
+    _b18a_verdict_checks(path, json.loads(path.read_text()))
+
+
+def _b18a_verdict_checks(path: Path, doc: dict) -> None:
+    from modal_profiling import validate as V
+
+    session = [{**e, "gpu": gpu} for gpu, x in doc.get("gpus", {}).items() for e in x.get("validation", [])
+               if e.get("protocol") == S.B18A_PROTOCOL]
+    try:
+        A.check_analysis_errors(session)
+    except A.AbortRule:
+        record_b18a_stop(path, {"reason": "analysis_errors", "containers": A.analysis_error_containers(session)})
+        raise
+    cv = V.condition_verdicts(doc)
+    print(json.dumps({k: {f: c[f] for f in ("state", "state_reason", "k", "planned_k", "verdict", "mean_log_ratio",
+                                           "interval", "noneq_interval", "excluded_reasons")}
+                      for k, c in cv.items()}, indent=1))
+    noneq = sorted({c["gpu"] for c in cv.values() if c["state"] == "NONEQUIV"})
+    try:
+        A.check_validation(noneq)
+    except A.AbortRule:  # the 2-GPU NONEQUIV abort stops the session: no top-up can run after it
+        record_b18a_stop(path, {"reason": "nonequiv_abort", "gpus": noneq})
+        raise
 
 
 def record_b18a_stop(path: Path | str, stop: dict) -> None:
     """Write the B1.8a stop record (validate.STOP_KEY) into the measured file, under its lock: the analysis-error
-    stop, the 2-GPU NONEQUIV abort, the runtime-failure stop, and the $60 budget stop of the launch command (a
-    follow-on, reason "budget") all use it. It stores `last_index`, each GPU's last B1.8a container_index at the
+    stop, the 2-GPU NONEQUIV abort, the runtime-failure stop, and the $60 budget stop of the launch command (reason
+    "budget") all use it. It stores `last_index`, each GPU's last B1.8a container_index at the
     stop: condition_verdicts judges a stopped doc only on the containers up to it, so a container recorded later never
     counts. From then on every condition short of its planned k is FAIL ("stopped_short"), one awaiting a top-up FAIL
     ("stopped_awaiting_topup"), and run_plan refuses every B1.8a item. The first stop stands: a later call keeps it."""
     from modal_profiling import validate as V
 
     path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_suffix(".lock"), "w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
-        doc = json.loads(path.read_text())
+        doc = json.loads(path.read_text()) if path.exists() else {}  # a budget stop can precede any record
         if doc.get(V.STOP_KEY):
             return
         last = {}
@@ -270,6 +283,37 @@ def record_b18a_stop(path: Path | str, stop: dict) -> None:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(doc, indent=1))
         os.replace(tmp, path)
+
+
+def record_b18a_topup(path: Path | str, decision: dict) -> None:
+    """Store the B1.8a top-up decision (validate.topup_plan's result) under validate.TOPUP_KEY in the measured file,
+    under its lock. The decision is made once: if one is already stored, it stands and `decision` is dropped."""
+    from modal_profiling import validate as V
+
+    path = Path(path)
+    with open(path.with_suffix(".lock"), "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        doc = json.loads(path.read_text())
+        if doc.get(V.TOPUP_KEY):
+            return
+        doc[V.TOPUP_KEY] = decision
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, indent=1))
+        os.replace(tmp, path)
+
+
+B18A_SESSIONS = ("b18a", "b18a-topup")  # the ledger session names of B1.8a spend (plan.b18a_plan, b18a_topup_plan)
+
+
+def b18a_spent_usd(ledger: Path | str, session_spent: float = 0.0) -> float:
+    """Billed B1.8a spend: the ledger totals of the B1.8a sessions plus `session_spent`, this session's spend so far
+    (not yet in the ledger, which run_plan writes at the end)."""
+    return sum(ledger_session_total(n, ledger) for n in B18A_SESSIONS) + float(session_spent)
+
+
+def b18a_budget_ok(it: P.Item, spent_usd: float) -> bool:
+    """Does the item's booked cost (price sheet, 1700 billed seconds) keep billed B1.8a spend within the $60 cap?"""
+    return spent_usd + it.cost_usd() <= S.B18A_BUDGET_USD
 
 
 def _refuse_after_b18a_stop(out_dir: Path | str) -> None:
@@ -422,6 +466,26 @@ def _topup_ready(doc: dict, gpu: str, out_dir: Path | str) -> bool:
     return all(item_done(P.b18a_item(gpu, j), out_dir) for j in range(s, s + r["extra_k"]))
 
 
+def _decide_b18a_topup(out_dir: Path | str, spent_usd: float, log=print) -> None:
+    """Once the queue is empty and there is no stop: make the top-up decision (validate.topup_plan, at the billed B1.8a
+    spend) and store it when it is decided. A stored decision is never made again."""
+    from modal_profiling import validate as V
+
+    path = measurement_path(S.PRIMARY_MODEL, out_dir)
+    doc = json.loads(path.read_text()) if path.exists() else {}
+    if not doc or doc.get(V.STOP_KEY) or doc.get(V.TOPUP_KEY):
+        return
+    top = V.topup_plan(doc, None, None, spent_usd)
+    if not top["decided"]:
+        return
+    record_b18a_topup(path, top)
+    if top["runs"]:
+        log(f"B1.8a top-up decided: ${top['cost_usd']:.2f} (extra_k {top['extra_k']}); running it needs the owner's "
+            "go-ahead: run_plan --b18a --topup")
+    else:
+        log(f"B1.8a top-up decided: none runs (extra_k {top['extra_k']}, cost ${top['cost_usd']:.2f})")
+
+
 def save_log(out_dir: Path | str, plan_name: str, it: P.Item, text: str) -> Path:
     """Full stdout+stderr of a child, success or failure: <out_dir>/logs/<plan>-<kind>-<gpu>-<n>.log (never overwritten)."""
     d = Path(out_dir) / "logs"
@@ -478,11 +542,16 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
         plan, session_prior = resume_plan(plan, out_dir, ledger)
         log(f"resume: {len(plan.items)} items left, session '{plan.name}' already spent ${session_prior:.4f}")
     guard = P.BudgetGuard(budget_usd, prior_total_usd=ledger_total(ledger) - session_prior, session_spent_usd=session_prior)
-    guard.check_estimate(plan)
+    if not plan.planned_k:  # B1.8a: no whole-plan estimate; each item must fit the $60 cap and what the session has left
+        guard.check_estimate(plan)
     log(f"plan '{plan.name}': estimated ${plan.cost_usd():.2f} of ${budget_usd:.2f}; prior total ${guard.prior_total_usd:.2f}")
     queue, tried, failures = list(plan.items), set(), []
-    if plan.planned_k:  # B1.8a: analyse what a crashed session left, then add the replacements it calls for
-        analyse_b18a(measurement_path(S.PRIMARY_MODEL, out_dir))
+    if plan.planned_k:  # B1.8a: analyse what a crashed session left, run its stop checks, then add its replacements
+        mpath = measurement_path(S.PRIMARY_MODEL, out_dir)
+        analyse_b18a(mpath)
+        if mpath.exists():  # a crash before post_checks: the stops apply before anything is bought
+            b18a_stop_checks(mpath)
+        _refuse_after_b18a_stop(out_dir)
     try:
         while True:
             if plan.planned_k:
@@ -490,11 +559,21 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
             if not queue:
                 if plan.planned_k:  # every container is in: the PITs with the leave-one-container-out drift law
                     analyse_b18a_pit(measurement_path(S.PRIMARY_MODEL, out_dir))
+                    _decide_b18a_topup(out_dir, b18a_spent_usd(ledger, guard.spent_usd - guard.session_spent_at_start),
+                                       log)
                 break
             it = queue.pop(0)
             if it.b18a:
                 _refuse_after_b18a_stop(out_dir)
                 tried.add((it.gpu, it.container_index))
+                spent = b18a_spent_usd(ledger, guard.spent_usd - guard.session_spent_at_start)
+                if not b18a_budget_ok(it, spent):  # the $60 cap, before the session check: a budget stop
+                    record_b18a_stop(measurement_path(it.model, out_dir),
+                                     {"reason": "budget", "gpu": it.gpu, "container_index": it.container_index,
+                                      "spent_usd": spent, "item_usd": it.cost_usd(), "cap_usd": S.B18A_BUDGET_USD})
+                    raise P.BudgetExceeded(f"B1.8a {it.gpu} container {it.container_index}: ${spent:.2f} spent + "
+                                           f"${it.cost_usd():.2f} would pass the ${S.B18A_BUDGET_USD:.0f} B1.8a cap; "
+                                           "recorded as a budget stop")
             if guard.remaining_usd() <= 0:
                 raise P.BudgetExceeded("budget exhausted")
             # hard cap: fixed-cost steps that do not fit in what is left are skipped (and recorded), not launched
@@ -502,6 +581,9 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
             if it.kind in ("o3", "cold", "validate") and need > guard.remaining_usd():
                 msg = (f"insufficient budget: {'needs' if it.b18a else 'estimate'} ${need:.2f} > "
                        f"${guard.remaining_usd():.2f} left in the session")
+                if it.b18a:  # run order: the session ends here, and the next session starts with this item
+                    log(f"END of session at validate {it.gpu} container {it.container_index}: {msg}; run again")
+                    break
                 log(f"SKIP {it.kind} {it.gpu}: {msg}")
                 record_skip(out_dir, it, msg)
                 continue
