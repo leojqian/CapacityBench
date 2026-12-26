@@ -225,9 +225,10 @@ A100-40GB 4) of 1700 billed seconds each. The total is at most $60 including rep
 planned stage takes at least 3 sessions. The rehearsal (`tests/test_b18a_rehearsal.py`) ran the planned stage in 3
 sessions and an 8-container L40S top-up in 2 more.
 
-The $60 cap counts booked price-sheet cost (`Item.cost_usd()`). A child may bill up to its own item budget,
-min(15, 1.5 x cost + $0.05), so actual billed spend on the last item can pass $60 by about 0.5 x its cost + $0.05
-(A100-40GB: about $1.11). With the ledger at $46.50, the $110 project total leaves $63.50, so the $60 cap binds first.
+Before each item the $60 cap check adds two amounts: the B1.8a spend so far, which is the billed amount in the ledger,
+and the next item's booked price-sheet cost (`Item.cost_usd()`, 1700 billed seconds). Only the next item is counted at
+its booked cost. That item may bill up to its own budget, min(15, 1.5 x cost + $0.05), so the last item can push billed
+spend past $60 by about 0.5 x its cost + $0.05 (A100-40GB: about $1.11). With the ledger at $46.50, the $110 project total leaves $63.50, so the $60 cap binds first.
 
 **What a session can print.**
 - `END of session at validate <GPU> container <n> ... run again for the next session`: that item did not fit what the
