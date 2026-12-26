@@ -1024,6 +1024,14 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
         seed = derived if seed < 0 else seed
     guard = plan.BudgetGuard(budget_usd, runner.ledger_total(os.environ.get("CB_LEDGER") or os.path.join(out_dir, "spend_ledger.json")))
     mult = specs.region_mult(OH_REGION)  # the Fixed, O1Noop and driver functions are all pinned together
+
+    def model_ok(rec):  # a mismatch is a plan stop for the runner (specs.B18A_MODEL_MARKER), never an excluded container
+        try:
+            runner.check_model_record({k: rec.get(k) for k in ("model_key", "hf_id", "revision")}, MODEL_KEY)
+        except ValueError:
+            print(f"{specs.B18A_MODEL_MARKER}1", flush=True)
+            raise
+
     try:
         gpus = json.load(open(profiles))["rerank-std"]["gpus"]
         if GPU not in gpus:
@@ -1043,6 +1051,11 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
         except ScheduleTimeout as e:
             _schedule_failed(e)
             raise  # nothing ran: nothing booked
+        try:  # before any probe or phase marker: the reply carries the model identity
+            model_ok(probe)
+        except ValueError:
+            guard.charge(GPU, time.time() - probe["t_enter"] + plan.BOOT_S, mult, enforce=False)
+            raise
         gpu_region = probe.get("region")
         if b18a:  # evidence for the runner: the GPU container answered, and where
             print(specs.B18A_PROBE_MARKER + json.dumps({"region": gpu_region, "container_id": probe.get("container_id")}),
@@ -1071,7 +1084,7 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
                        "pinned_region": OH_REGION or None}
         d["region"]["gpu_driver_mismatch"] = d["region"]["gpu_region"] != d["region"]["driver_region"]
         d["where"]["region_mismatch"] = d["where"]["region_mismatch"] or d["region"]["gpu_driver_mismatch"]
-        runner.check_model_record(d["model"], MODEL_KEY)
+        model_ok(d["model"])
         recs = [{**r, "client": d["client"], "overheads": d["overheads"], "where": d["where"],
                  "host": d["host"], "region_mismatch": d["where"]["region_mismatch"], "regions": d["region"],
                  "pinned_region": OH_REGION or None, "run_index": run_index}

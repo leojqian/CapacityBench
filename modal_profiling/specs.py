@@ -181,6 +181,8 @@ def _fifo_rule() -> tuple:
 
 B18A_FIFO_TAU_MS, B18A_FIFO_PMAX = _fifo_rule()
 B18A_ANALYSIS_ERROR_STOP = 2  # containers with an analysis error in one session (replacements included): the plan stops
+B18A_RUNTIME_FAILURE_STOP = 2  # runtime-failure exclusions (did_not_start, incomplete_trace) in one run_plan session:
+# the plan stops, recorded as a stop (validate.STOP_KEY), as a systematic failure would otherwise burn every container
 # B1.8a load phase: 60 s warm-up + 600 s scored (L = 10). VALIDATION_S = 120 stays: legacy records and legacy runs.
 B18A_PHASE_S = 660
 # Modal timeout= of the validation drivers (the CPU functions that run a B1.8a phase pair). Modal (docs, Timeouts, read
@@ -194,6 +196,8 @@ B18A_DRIVER_START_S = 120  # the CPU driver's own queue and boot before its time
 # Evidence a failed B1.8a child leaves in its output, for the runner: the GPU probe answered (its region and container),
 # and a load phase finished (printed by the driver, streamed by `modal run`, and again by the entrypoint on return).
 B18A_PROBE_MARKER, B18A_PHASE_MARKER = "CB_B18A_PROBE=", "CB_B18A_PHASE="
+# A model-record mismatch (runner.check_model_record) printed by the entrypoint: a plan stop, never an exclusion.
+B18A_MODEL_MARKER = "CB_B18A_MODEL_MISMATCH="
 A100_SCHEDULE_TIMEOUT_S = 15 * 60  # queue time before the container reports "started"
 SCHEDULE_TIMEOUT_S = 600  # first call to any GPU container (O1Noop warm-up, O2/O3 server, Fixed, Cold): queue + boot limit
 SCHEDULE_MSG = "CB_SCHEDULE_TIMEOUT"  # in the exception text and printed as CB_SCHEDULE_TIMEOUT=1 for the runner

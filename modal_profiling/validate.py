@@ -1081,6 +1081,13 @@ def b18a_containers(doc: dict, gpu: str) -> dict:
     return out
 
 
+def _before_stop(doc: dict, gpu: str, ci) -> bool:
+    """Does container `ci` of `gpu` count under the doc's stop record? Every container counts without a stop (or under
+    one stored without `last_index`); under one, only those up to the GPU's last container_index at the stop."""
+    last = (doc.get(STOP_KEY) or {}).get("last_index")
+    return last is None or not isinstance(ci, int) or ci <= last.get(gpu, -1)
+
+
 def _exhausted(cont: dict, pk: int, start: int = 0) -> bool:
     """Every planned container (indices start..pk - 1; a top-up's are its own range) and the one replacement each
     excluded or errored one calls for (pk + j) have both load phases recorded and analysed (B1.8a top-up step 3): the
@@ -1103,7 +1110,8 @@ def condition_verdicts(doc: dict, planned_k: dict[str, int] | None = None) -> di
     repeated entries are averaged. planned_k: per GPU, None reads L10_potvinB. Once a GPU's planned containers and
     their one-time replacements have all run (`replacements_exhausted`), it is analysed with the usable containers it
     has (planned_k = that k, registered_k = the plan); below 3 the condition is NOT_TESTABLE (gpu_verdicts None).
-    Under a session stop (doc[STOP_KEY]) every planned condition is listed, those short of their planned k FAIL
+    Under a session stop (doc[STOP_KEY]) every planned condition is listed, judged only on the containers up to the
+    stop (its `last_index`; a container recorded later never counts), those short of their planned k FAIL
     ("stopped_short"), and those at it awaiting a top-up FAIL ("stopped_awaiting_topup").
     The stored top-up decision (doc[TOPUP_KEY], topup_plan's result; `topup` per condition: its GPU's status) sets
     topped_up. "refused" (the cap) or "underpowered": topped_up now, so a condition that did not pass is FAIL
@@ -1118,7 +1126,7 @@ def condition_verdicts(doc: dict, planned_k: dict[str, int] | None = None) -> di
     exhausted: dict = {}
     top_exh: dict = {}
     for gpu in doc.get("gpus", {}):
-        cont = b18a_containers(doc, gpu)
+        cont = {k: c for k, c in b18a_containers(doc, gpu).items() if _before_stop(doc, gpu, k)}
         rec = top.get(gpu) or {}
         if rec.get("status") == "topup":
             top_exh[gpu] = _exhausted(cont, rec["start_index"] + rec["extra_k"], rec["start_index"])
@@ -1625,13 +1633,14 @@ def phase_drift(pairs, warmup_s: float = WARMUP_S, fifos=None) -> dict:
 
 def _b18a_pairs(doc: dict) -> dict:
     """The usable B1.8a load-phase pairs of a measurement file: {(gpu, container_index, host): {load: record}} for
-    records recorded in us-west, not excluded, analysed without error, with a usable paired result; both loads."""
+    records recorded in us-west, not excluded, analysed without error, with a usable paired result; both loads. Under
+    a stop record, only the containers up to the stop (_before_stop)."""
     out: dict = {}
     for gpu, g in doc.get("gpus", {}).items():
         for e in g.get("validation", []):
             if (e.get("protocol") != S.B18A_PROTOCOL or e.get("excluded") or e.get("container_index") is None
                     or "b18_error" in e or not e.get("paired") or e["paired"].get("excluded")
-                    or _run_region(e) != S.B18A_REGION):
+                    or _run_region(e) != S.B18A_REGION or not _before_stop(doc, gpu, e["container_index"])):
                 continue
             host = ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or [])
             out.setdefault((gpu, e["container_index"], host), {})[e.get("load")] = e

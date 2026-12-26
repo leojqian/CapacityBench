@@ -1759,7 +1759,8 @@ def test_stop_fails_a_condition_awaiting_topup(tmp_path):
     with pytest.raises(runner.A.AbortRule, match="NONEQUIV"):
         runner.post_checks(P.b18a_item("L40S", 2), tmp_path)
     stored = json.loads(path.read_text())
-    assert stored[V.STOP_KEY] == {"reason": "nonequiv_abort", "gpus": ["A10", "L40S"]}
+    assert stored[V.STOP_KEY] == {"reason": "nonequiv_abort", "gpus": ["A10", "L40S"],
+                                  "last_index": {"T4": 12, "A10": 2, "L40S": 2}}  # the freeze point (final review)
     cv = V.condition_verdicts(stored)
     assert {(cv[f"T4 load={ld}"]["state"], cv[f"T4 load={ld}"]["state_reason"]) for ld in S.VALIDATION_LOADS} == \
         {("FAIL", "stopped_awaiting_topup")}

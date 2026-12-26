@@ -246,19 +246,40 @@ def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
 
 
 def record_b18a_stop(path: Path | str, stop: dict) -> None:
-    """Write the B1.8a session stop record (validate.STOP_KEY: the analysis-error stop or the 2-GPU NONEQUIV abort) into
-    the measured file, under its lock. From then on condition_verdicts marks every condition short of its planned k
-    FAIL ("stopped_short"), and one awaiting a top-up FAIL ("stopped_awaiting_topup")."""
+    """Write the B1.8a stop record (validate.STOP_KEY) into the measured file, under its lock: the analysis-error
+    stop, the 2-GPU NONEQUIV abort, the runtime-failure stop, and the $60 budget stop of the launch command (a
+    follow-on, reason "budget") all use it. It stores `last_index`, each GPU's last B1.8a container_index at the
+    stop: condition_verdicts judges a stopped doc only on the containers up to it, so a container recorded later never
+    counts. From then on every condition short of its planned k is FAIL ("stopped_short"), one awaiting a top-up FAIL
+    ("stopped_awaiting_topup"), and run_plan refuses every B1.8a item. The first stop stands: a later call keeps it."""
     from modal_profiling import validate as V
 
     path = Path(path)
     with open(path.with_suffix(".lock"), "w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
         doc = json.loads(path.read_text())
-        doc[V.STOP_KEY] = stop
+        if doc.get(V.STOP_KEY):
+            return
+        last = {}
+        for gpu, g in doc.get("gpus", {}).items():
+            idx = [e["container_index"] for e in g.get("validation", [])
+                   if e.get("protocol") == S.B18A_PROTOCOL and isinstance(e.get("container_index"), int)]
+            if idx:
+                last[gpu] = max(idx)
+        doc[V.STOP_KEY] = {**stop, "last_index": last}
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(doc, indent=1))
         os.replace(tmp, path)
+
+
+def _refuse_after_b18a_stop(out_dir: Path | str) -> None:
+    """No B1.8a item runs once the measured file holds a stop record (validate.STOP_KEY): the stop is final."""
+    from modal_profiling import validate as V
+
+    path = measurement_path(S.PRIMARY_MODEL, out_dir)
+    stop = json.loads(path.read_text()).get(V.STOP_KEY) if path.exists() else None
+    if stop:
+        raise RuntimeError(f"B1.8a is stopped ({stop.get('reason')}, recorded in {path.name}): no B1.8a item may run")
 
 
 def _wall_rate(it: P.Item) -> float:
@@ -430,15 +451,19 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
     ledger = Path(ledger) if ledger else Path(out_dir) / "spend_ledger.json"
     if seed_from:
         seed_out_dir(out_dir, seed_from)
+    if any(it.b18a for it in plan.items):
+        _refuse_after_b18a_stop(out_dir)
     profiles_path = profiles_path or (PROFILES_PATH if Path(out_dir) == MEASURED_DIR else Path(out_dir) / "profiles_measured.json")
     session_prior = 0.0
+    if plan.planned_k:  # B1.8a: a finished container is never bought again, whatever `resume` says
+        plan = P.Plan(plan.name, [it for it in plan.items if not (it.b18a and item_done(it, out_dir))], plan.planned_k)
     if resume:  # skip finished items; the session total (cap) includes what the ledger already holds under this name
         plan, session_prior = resume_plan(plan, out_dir, ledger)
         log(f"resume: {len(plan.items)} items left, session '{plan.name}' already spent ${session_prior:.4f}")
     guard = P.BudgetGuard(budget_usd, prior_total_usd=ledger_total(ledger) - session_prior, session_spent_usd=session_prior)
     guard.check_estimate(plan)
     log(f"plan '{plan.name}': estimated ${plan.cost_usd():.2f} of ${budget_usd:.2f}; prior total ${guard.prior_total_usd:.2f}")
-    queue, tried = list(plan.items), set()
+    queue, tried, failures = list(plan.items), set(), []
     if plan.planned_k:  # B1.8a: analyse what a crashed session left, then add the replacements it calls for
         analyse_b18a(measurement_path(S.PRIMARY_MODEL, out_dir))
     try:
@@ -451,6 +476,7 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
                 break
             it = queue.pop(0)
             if it.b18a:
+                _refuse_after_b18a_stop(out_dir)
                 tried.add((it.gpu, it.container_index))
             if guard.remaining_usd() <= 0:
                 raise P.BudgetExceeded("budget exhausted")
@@ -489,6 +515,9 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
             guard.charge_usd(reported)  # the entrypoint already priced GPU seconds, region multiplier and CPU drivers
             if it.b18a and res.returncode != 0 and not item_done(it, out_dir):  # classified by its evidence
                 detail = f"failed at runtime (rc={res.returncode}): {_tail(out)}"
+                if S.B18A_MODEL_MARKER in out:  # the container measured another model: a plan stop, not a container property
+                    raise RuntimeError(f"B1.8a validate {it.gpu} container {it.container_index}: model record mismatch; "
+                                       f"nothing recorded, fix the image or model pin and --resume: {detail}")
                 if SCHEDULE_MARKER in out:
                     why = ("schedule_timeout", "not scheduled within the schedule limit")
                 elif S.B18A_PHASE_MARKER in out:  # some phase data, not recorded
@@ -500,18 +529,25 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
                                        f"region or GPU evidence; nothing recorded, fix it and --resume: {detail}")
                 record_b18a_exclusion(it, *why, out_dir)  # an excluded container, replaced once (addendum item 4)
                 log(f"EXCLUDED validate {it.gpu} container {it.container_index}: {why[0]}")
+                if why[0] in ("did_not_start", "incomplete_trace"):
+                    failures.append([it.gpu, it.container_index])
+                    if len(failures) >= S.B18A_RUNTIME_FAILURE_STOP:  # systematic, not a host property: stop
+                        record_b18a_stop(measurement_path(it.model, out_dir),
+                                         {"reason": "runtime_failures", "containers": failures})
+                        raise A.AbortRule(f"B1.8a: {len(failures)} containers failed at runtime in this session "
+                                          f"({failures}); fix the cause before more runs")
                 continue
-            if it.b18a and res.returncode != 0:  # its records were stored before the failure: they stand
+            if it.b18a and res.returncode != 0:  # its records were stored before the failure: they stand, analysed below
                 log(f"validate {it.gpu} container {it.container_index}: rc={res.returncode} after its records were stored")
-                continue
-            if SCHEDULE_MARKER in out:
-                A.check_scheduled(it.gpu, False)
-            if res.returncode != 0 and it.kind == "validate":  # not fatal: record why, keep measuring
-                log(f"SKIP validate {it.gpu}: failed at runtime (rc={res.returncode})")
-                record_skip(out_dir, it, f"failed at runtime (rc={res.returncode}): {_tail(out)}")
-                continue
-            if res.returncode != 0:
-                raise RuntimeError(f"{it.kind} {it.gpu} {it.model} failed (rc={res.returncode}): {_tail(out)}")
+            else:
+                if SCHEDULE_MARKER in out:
+                    A.check_scheduled(it.gpu, False)
+                if res.returncode != 0 and it.kind == "validate":  # not fatal: record why, keep measuring
+                    log(f"SKIP validate {it.gpu}: failed at runtime (rc={res.returncode})")
+                    record_skip(out_dir, it, f"failed at runtime (rc={res.returncode}): {_tail(out)}")
+                    continue
+                if res.returncode != 0:
+                    raise RuntimeError(f"{it.kind} {it.gpu} {it.model} failed (rc={res.returncode}): {_tail(out)}")
             if guard.spent_usd > guard.budget_usd:
                 raise P.BudgetExceeded(f"spent ${guard.spent_usd:.4f} exceeds budget ${guard.budget_usd:.2f}")
             post_checks(it, out_dir)

@@ -1715,3 +1715,156 @@ def test_b18a_failure_is_classified_by_its_evidence(tmp_path, monkeypatch, out, 
     val = SRC[SRC.index("def validate("):SRC.index("def gap(")]
     body = SRC[SRC.index("def _validation_body"):SRC.index("def _plan()")]
     assert "specs.B18A_PROBE_MARKER" in val and "specs.B18A_PHASE_MARKER" in val and "specs.B18A_PHASE_MARKER" in body
+
+
+# ------------------------------------------------------------------ final review fix wave: runner spending safety
+def _pending_rec(gpu, ci):
+    """Both load phases of one B1.8a container as the entrypoint stores them: unanalysed (no paired result)."""
+    return [{k: v for k, v in e.items() if k != "paired"} for e in _b18a_rec(gpu, ci)]
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_rerun_without_resume_launches_nothing(tmp_path, monkeypatch):
+    """Final review item 1: a B1.8a plan always skips its finished containers, whatever `resume` says, so a rerun never
+    buys a finished container again (on a new host it would leave two complete records of one container_index)."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 3, "L4": 3})))
+    ran = []
+    _run_plan(plan, 15.0, _b18a_fake(tmp_path, ran), tmp_path)
+    assert len(ran) == 6
+    again = []
+    _run_plan(plan, 15.0, _b18a_fake(tmp_path, again), tmp_path, resume=False)
+    assert again == []
+    V.condition_verdicts(json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text()))  # no raise
+
+
+@pytest.mark.usefixtures("b18a_ready")
+@pytest.mark.parametrize("resume", [True, False])
+def test_b18a_stop_record_blocks_later_sessions(tmp_path, monkeypatch, resume):
+    """Final review item 2 (ruling): run_plan refuses B1.8a items once the measured file holds a stop record."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 4, "L4": 4})))
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    for ci in range(2):
+        runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", _b18a_rec("T4", ci))
+    runner.record_b18a_stop(path, {"reason": "analysis_errors", "containers": [["T4", 0], ["L4", 0]]})
+    calls = []
+    with pytest.raises(RuntimeError, match="stop"):
+        _run_plan(plan, 15.0, _fake(calls=calls), tmp_path, resume=resume)
+    assert not any(c[:2] == ["modal", "run"] for c in calls)
+
+
+def test_b18a_stop_freezes_the_verdicts_at_the_stop(tmp_path):
+    """Final review item 2 (ruling): the stop record stores each GPU's last container_index at the stop, and a stopped
+    doc is judged only on the containers up to it: a container recorded later never counts."""
+    import numpy as np
+
+    pk = {"T4": 4, "L4": 4}
+    z = np.array([-1.5, -0.5, 0.5, 1.5]) / np.std([-1.5, -0.5, 0.5, 1.5], ddof=1)
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+
+    def rec(gpu, ci):
+        return [{**r, "paired": {"log_ratio": float(0.01 * z[ci]), "se": 0.02, "excluded": False}}
+                for r in _b18a_rec(gpu, ci)]
+
+    for ci in range(3):
+        runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", rec("T4", ci))
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "L4", "validation", rec("L4", 0))
+    runner.record_b18a_stop(path, {"reason": "nonequiv_abort", "gpus": ["A10", "L40S"]})
+    stop = json.loads(path.read_text())[V.STOP_KEY]
+    assert stop["last_index"] == {"T4": 2, "L4": 0} and stop["reason"] == "nonequiv_abort"
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", rec("T4", 3))  # after the stop
+    doc = json.loads(path.read_text())
+    unstopped = {k: v for k, v in doc.items() if k != V.STOP_KEY}
+    assert V.condition_verdicts(unstopped, pk)["T4 load=0.5"]["state"] == "PASS"  # k = 4 would pass
+    cv = V.condition_verdicts(doc, pk)
+    for ld in S.VALIDATION_LOADS:
+        assert cv[f"T4 load={ld}"]["k"] == 3 and cv[f"T4 load={ld}"]["state"] == "FAIL"
+        assert cv[f"T4 load={ld}"]["state_reason"] == "stopped_short"
+    assert V.gpu_verdicts(doc, cv)["T4"] is False
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_model_record_mismatch_is_a_plan_stop(tmp_path, monkeypatch):
+    """Final review item 3 (ruling): a model-record mismatch is a plan stop, never an excluded container, even when
+    phase markers were printed before it."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2})))
+    calls = []
+    out = (S.B18A_PROBE_MARKER + '{"region": "us-west", "container_id": "ta-1"}\n' + S.B18A_PHASE_MARKER + "0.5\n"
+           + S.B18A_PHASE_MARKER + "0.8\n" + S.B18A_MODEL_MARKER + "1\nValueError: container measured x\n")
+
+    def run(argv, env=None, **kw):
+        calls.append(argv)
+        if argv[:2] == ["modal", "run"]:
+            return _Done("CB_COST_USD=0.50\n" + out, 1)
+        return _Done("[]") if argv[0] == "modal" else _Done("td")
+
+    with pytest.raises(RuntimeError, match="model"):
+        _run_plan(plan, 15.0, run, tmp_path)
+    assert sum(c[:2] == ["modal", "run"] for c in calls) == 1
+    assert not runner.measurement_path(S.PRIMARY_MODEL, tmp_path).exists()  # nothing recorded, nothing excluded
+
+
+def test_b18a_entrypoint_checks_the_model_before_any_phase_marker():
+    val = SRC[SRC.index("def validate("):SRC.index("def gap(")]
+    first_check = val.index("model_ok(probe)")
+    assert first_check < val.index("specs.B18A_PROBE_MARKER") and first_check < val.index("driver.remote(spec)")
+    assert "specs.B18A_MODEL_MARKER" in val
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_two_runtime_failures_stop_the_plan(tmp_path, monkeypatch):
+    """Final review item 3 (ruling): the second runtime-failure exclusion (did_not_start / incomplete_trace) in one
+    session stops the plan, recorded as a stop with the same freezing as the other stops."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 3, "L4": 3})))
+    ran, ok = [], _b18a_fake(tmp_path, [])
+    fail = {("T4", 0): S.B18A_PROBE_MARKER + '{"region": "us-west"}\n',
+            ("A10", 0): "",  # not in the plan
+            ("L4", 1): S.B18A_PROBE_MARKER + '{"region": "us-west"}\n' + S.B18A_PHASE_MARKER + "0.5\n"}
+
+    def run(argv, env=None, **kw):
+        if argv[:2] == ["modal", "run"]:
+            key = (env["CB_GPU"], int(argv[argv.index("--container-index") + 1]))
+            ran.append(key)
+            if key in fail:
+                return _Done("CB_COST_USD=0.20\n" + fail[key], 1)
+        return ok(argv, env=env, **kw)
+
+    with pytest.raises(runner.A.AbortRule, match="runtime"):
+        _run_plan(plan, 15.0, run, tmp_path)
+    assert ran == [("T4", 0), ("L4", 0), ("T4", 1), ("L4", 1)]
+    doc = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())
+    stop = doc[V.STOP_KEY]
+    assert stop["reason"] == "runtime_failures" and stop["containers"] == [["T4", 0], ["L4", 1]]
+    assert stop["last_index"] == {"T4": 1, "L4": 1}
+    with pytest.raises(RuntimeError, match="stop"):  # and no later session runs
+        _run_plan(plan, 15.0, run, tmp_path, resume=True)
+    assert len(ran) == 4
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_record_stored_before_a_failure_is_analysed_and_replaced(tmp_path, monkeypatch):
+    """Final review minor: a child that stored its records and then exited non-zero still goes through post_checks:
+    its records are analysed, and an excluded container is replaced even when it was the last item."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    monkeypatch.setattr(V, "apply_b18", lambda e, other=None: e.update(
+        paired={"excluded": True, "reason": "fifo", "detail": "x"} if e["container_index"] == 0
+        else {"log_ratio": 0.0, "se": 0.02, "excluded": False}) or e)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 1})))
+    ran = []
+
+    def run(argv, env=None, **kw):
+        if argv[:2] == ["modal", "run"]:
+            ci = int(argv[argv.index("--container-index") + 1])
+            ran.append(ci)
+            runner.merge_measurement(runner.measurement_path(S.PRIMARY_MODEL, tmp_path), S.PRIMARY_MODEL, "T4",
+                                     "validation", _pending_rec("T4", ci))
+            return _Done("CB_COST_USD=0.10\n", 1 if ci == 0 else 0)
+        return _Done("[]") if argv[0] == "modal" else _Done("td")
+
+    _run_plan(plan, 15.0, run, tmp_path)
+    assert ran == [0, 1]
+    doc = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())
+    assert all("paired" in e for e in doc["gpus"]["T4"]["validation"])
