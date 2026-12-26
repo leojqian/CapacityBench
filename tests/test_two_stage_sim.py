@@ -1,6 +1,7 @@
 """Simulated Potvin-B two-look procedure (analysis/two_stage_sim.py). Offline, no Modal calls."""
 import json
 import math
+import os
 from pathlib import Path
 
 import pytest
@@ -107,3 +108,10 @@ def test_search_k_adds_a_container_to_each_gpu_over_the_limit():
         assert b["k"] == {g: a["k"][g] + (g in a["over_0.05"]) for g in K}
     assert steps[-1]["over_0.05"] == [] or any(k[g] >= ts.K_GRID_MAX for g in steps[-1]["over_0.05"])
     assert {c["gpu"] for c in cells} == set(K) and ts._fp_max(cells) == steps[-1]["false_pass_max"]
+
+
+@pytest.mark.skipif(not os.environ.get("CB_SLOW"), reason="the full study takes about 90 s: CB_SLOW=1")
+def test_study_regenerates_committed_json():
+    """data/v2/two_stage_sim.json is exactly what `python -m analysis.two_stage_sim` writes (seeded, byte for byte)."""
+    path = Path(vp.ROOT) / "data" / "v2" / "two_stage_sim.json"
+    assert json.dumps(ts.study(100_000, DOC), indent=1) + "\n" == path.read_text()
