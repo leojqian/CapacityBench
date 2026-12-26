@@ -59,8 +59,8 @@ def test_host_params_from_the_stored_runs():
     doc = json.loads((ROOT / N.MEASURED).read_text())
     ds = []
     for gpu in ("T4", "L4"):
-        es = sorted((e for e in doc["gpus"][gpu]["validation"] if e.get("pinned_region") == "us-west"
-                     and e.get("batches")), key=lambda e: e["load"])
+        es = sorted((e for e in doc["gpus"][gpu]["validation"] if not e.get("protocol")  # as N._us_west_pairs
+                     and e.get("pinned_region") == "us-west" and e.get("batches")), key=lambda e: e["load"])
         a, b = (V.inrun_handler_table(e, V.WARMUP_S) for e in es)
         ds.append(np.mean([np.log(b[k] / a[k]) for k in sorted(set(a) & set(b))]))
     pd = h["phase_drift"]
