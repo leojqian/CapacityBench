@@ -307,10 +307,24 @@ def record_b18a_topup(path: Path | str, decision: dict) -> None:
 B18A_SESSIONS = ("b18a", "b18a-topup")  # the ledger session names of B1.8a spend (plan.b18a_plan, b18a_topup_plan)
 
 
-def b18a_spent_usd(ledger: Path | str, session_spent: float = 0.0) -> float:
-    """Billed B1.8a spend: the ledger totals of the B1.8a sessions plus `session_spent`, this session's spend so far
-    (not yet in the ledger, which run_plan writes at the end)."""
-    return sum(ledger_session_total(n, ledger) for n in B18A_SESSIONS) + float(session_spent)
+def b18a_stored_usd(measured: Path | str) -> float:
+    """Booked cost (plan.b18a_item(...).cost_usd()) of every B1.8a container with stored phase records in the primary
+    measured file, each container once. Exclusion stubs (record_b18a_exclusion: no phase data, no "where") count 0."""
+    p = Path(measured)
+    doc = json.loads(p.read_text()) if p.exists() else {}
+    seen = {(gpu, e["container_index"]) for gpu, g in doc.get("gpus", {}).items() for e in g.get("validation", [])
+            if e.get("protocol") == S.B18A_PROTOCOL and isinstance(e.get("container_index"), int) and "where" in e}
+    return sum(P.b18a_item(gpu, ci).cost_usd() for gpu, ci in sorted(seen))
+
+
+def b18a_spent_usd(ledger: Path | str, session_spent: float = 0.0, measured: Path | str | None = None) -> float:
+    """Billed B1.8a spend: the larger of the ledger totals of the B1.8a sessions and the booked cost of the containers
+    stored in the primary measured file (b18a_stored_usd; `measured` defaults to the one next to the ledger), plus
+    `session_spent`, this session's spend since it read them. The stored sum covers a session killed before its
+    ledger write (SIGKILL, power loss), up to the item in flight."""
+    led = sum(ledger_session_total(n, ledger) for n in B18A_SESSIONS)
+    m = measured if measured is not None else measurement_path(S.PRIMARY_MODEL, Path(ledger).parent)
+    return max(led, b18a_stored_usd(m)) + float(session_spent)
 
 
 def b18a_budget_ok(it: P.Item, spent_usd: float) -> bool:
@@ -535,9 +549,42 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
         return _run_session(plan, budget_usd, run, teardown, log, out_dir, ledger, profiles_path, resume, seed_from)
     lock = _b18a_session_lock(out_dir)  # Ruling L-3: one B1.8a session at a time, held through the teardown
     try:
-        return _run_session(plan, budget_usd, run, teardown, log, out_dir, ledger, profiles_path, resume, seed_from)
+        restore = _session_signals()  # SIGTERM / SIGHUP raise, so booking, the ledger write and teardown still run
+        try:
+            return _run_session(plan, budget_usd, run, teardown, log, out_dir, ledger, profiles_path, resume, seed_from)
+        finally:
+            restore()
     finally:
         lock.close()
+
+
+class SessionInterrupted(KeyboardInterrupt):
+    """SIGTERM or SIGHUP (a closed terminal) during a B1.8a session, raised like Ctrl-C."""
+
+
+def _session_signals():
+    """Install SIGTERM and SIGHUP handlers that raise SessionInterrupted once (a second signal is ignored, so the
+    booking, the ledger write and the teardown can finish); return a function that restores the previous handlers.
+    Main thread only: elsewhere Python cannot install handlers, and nothing changes."""
+    import signal
+    import threading
+
+    if threading.current_thread() is not threading.main_thread():
+        return lambda: None
+    fired = []
+
+    def handler(signum, frame):
+        if fired:
+            return
+        fired.append(signum)
+        raise SessionInterrupted(f"{signal.Signals(signum).name} during the B1.8a session")
+
+    prev = {s: signal.signal(s, handler) for s in (signal.SIGTERM, signal.SIGHUP)}
+
+    def restore():
+        for s, h in prev.items():
+            signal.signal(s, h if h is not None else signal.SIG_DFL)
+    return restore
 
 
 def _b18a_session_lock(out_dir: Path | str):
@@ -572,7 +619,8 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
         plan, session_prior = resume_plan(plan, out_dir, ledger)
         log(f"resume: {len(plan.items)} items left, session '{plan.name}' already spent ${session_prior:.4f}")
     guard = P.BudgetGuard(budget_usd, prior_total_usd=ledger_total(ledger) - session_prior, session_spent_usd=session_prior)
-    b18a_prior = b18a_spent_usd(ledger) if plan.planned_k else 0.0  # read once: the session lock bars other writers
+    b18a_prior = (b18a_spent_usd(ledger, measured=measurement_path(S.PRIMARY_MODEL, out_dir)) if plan.planned_k
+                  else 0.0)  # read once: the session lock bars other writers, and this session's rows add session spend
     if plan.planned_k:  # B1.8a: no whole-plan estimate; each item must fit the $60 cap and what the session has left
         log(f"plan '{plan.name}': {len(plan.items)} items left, estimate ${plan.cost_usd():.2f}; session cap "
             f"${budget_usd:.2f}; B1.8a spend ${b18a_prior:.2f}, headroom ${S.B18A_BUDGET_USD - b18a_prior:.2f} of "
@@ -586,6 +634,13 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
         if mpath.exists():  # a crash before post_checks: the stops apply before anything is bought
             b18a_stop_checks(mpath)  # analyse_b18a first
         _refuse_after_b18a_stop(out_dir)
+    booked = [0.0, 0]  # this session's spend already in the ledger, and its rows
+
+    def book(usd: float) -> None:  # every charge reaches the ledger when it is made: a killed process loses nothing booked
+        ledger_add(plan.name, usd, ledger)
+        booked[0] += usd
+        booked[1] += 1
+
     try:
         while True:
             if plan.planned_k:
@@ -644,6 +699,10 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
                           timeout=item_wall_limit_s(it, budget_i))
             except BaseException as e:  # timeout, Ctrl-C etc.: the child's spend is unknown, book the item's budget (worst case)
                 guard.charge_usd(budget_i)
+                try:
+                    book(budget_i)
+                except Exception:  # never mask the interruption; the final booking writes what is missing
+                    pass
                 save_log(out_dir, plan.name, it, f"[{type(e).__name__}] {e}\n--- stdout\n{_text(getattr(e, 'stdout', None))}\n--- stderr\n{_text(getattr(e, 'stderr', None))}")
                 raise
             out = (res.stdout or "") + (res.stderr or "")
@@ -651,6 +710,7 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
             m = COST_RE.findall(out)
             reported = float(m[-1]) if m else it.cost_usd()  # unknown cost: book the estimate
             guard.charge_usd(reported)  # the entrypoint already priced GPU seconds, region multiplier and CPU drivers
+            book(reported)
             if it.b18a and res.returncode != 0 and not item_done(it, out_dir):  # classified by its evidence
                 detail = f"failed at runtime (rc={res.returncode}): {_tail(out)}"
                 if S.B18A_WRONG_GPU_MARKER in out:  # the probe's host is another GPU: a host property, not a failure
@@ -696,7 +756,9 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
             post_checks(it, out_dir)
     finally:
         try:
-            ledger_add(plan.name, guard.spent_usd - guard.session_spent_at_start, ledger)
+            rest = guard.spent_usd - guard.session_spent_at_start - booked[0]  # only what is not booked yet
+            if abs(rest) > 1e-9 or not booked[1]:
+                ledger_add(plan.name, rest, ledger)
         finally:
             if teardown:
                 td = run(["bash", str(ROOT / "scripts" / "modal_teardown.sh")], capture_output=True, text=True, cwd=ROOT)

@@ -135,7 +135,7 @@ def b18a_main(a) -> int:
         plan = P.b18a_topup_plan(top)
     else:
         plan = P.b18a_plan()
-    spent = runner.b18a_spent_usd(runner.LEDGER_PATH)
+    spent = runner.b18a_spent_usd(runner.LEDGER_PATH, measured=path)
     left = _b18a_left(plan)
     print(f"B1.8a plan {plan.name}: {len(left)} items left, estimate ${sum(i.cost_usd() for i in left):.2f}; "
           f"B1.8a spend so far ${spent:.2f}; headroom ${S.B18A_BUDGET_USD - spent:.2f} under the "

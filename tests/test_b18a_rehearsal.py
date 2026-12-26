@@ -155,7 +155,9 @@ def test_rehearsal_pass_path(rig):
     booked = sum(P.b18a_item(g, ci).cost_usd() for g, ci in ran if (g, ci) != ("A10", 0))
     assert rig.spent() == pytest.approx(booked, abs=CENT)
     rows = [s["usd"] for s in json.loads(rig.ledger.read_text())["sessions"] if s["session"] == "b18a"]
-    assert len(rows) == len(per) and max(rows) <= S.SESSION_CAP_USD  # one row per session, under the name the cap reads
+    # one row per launched item, booked as it was charged (final-review C1), under the name the cap reads; no
+    # remainder rows, so nothing is counted twice
+    assert len(rows) == len(ran) and sum(rows) == pytest.approx(booked, abs=CENT) and max(rows) <= S.SESSION_CAP_USD
 
     doc = rig.doc()
     top = doc[V.TOPUP_KEY]  # decided once, at the billed B1.8a spend when the planned stage emptied

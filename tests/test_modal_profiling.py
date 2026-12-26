@@ -2519,3 +2519,106 @@ def test_validate_refuses_a_done_container(tmp_path, monkeypatch):
     with pytest.raises(_Reached):  # the next index is not done: it runs
         pm.validate(1.0, out_dir=str(tmp_path), profiles=str(prof), container_index=1)
     sys.modules.pop("profile_modal", None)
+
+
+# ------------------------------------------------------------------ final-review fix wave: C1 (a killed session's spend)
+@pytest.mark.usefixtures("b18a_ready")
+@pytest.mark.parametrize("signame", ["SIGTERM", "SIGHUP"])
+def test_b18a_signal_books_the_worst_case_and_tears_down(tmp_path, monkeypatch, signame):
+    """C1 (b): SIGTERM or SIGHUP (a closed terminal) mid-item raises in the session, so the item's budget is booked at
+    worst case, the ledger is written and the teardown runs; the previous handler is restored afterwards."""
+    import os
+    import signal
+    import time
+
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    sig = getattr(signal, signame)
+
+    class Outer(Exception):
+        pass
+
+    def outer(signum, frame):  # safety net: without the session's handler the signal must not kill the test process
+        raise Outer(signum)
+
+    prev = signal.signal(sig, outer)
+    try:
+        plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2})))
+        seen, budgets = [], []
+
+        def run(argv, env=None, **kw):
+            seen.append(argv[0])
+            if argv[:2] == ["modal", "run"]:
+                budgets.append(float(argv[argv.index("--budget-usd") + 1]))
+                assert signal.getsignal(sig) is not outer  # the session installed its own handler
+                os.kill(os.getpid(), sig)
+                time.sleep(5)  # the handler raises here
+                pytest.fail("the signal was not delivered")
+            return _Done("[]") if argv[0] == "modal" else _Done("td")
+
+        with pytest.raises(runner.SessionInterrupted):
+            _run_plan(plan, 15.0, run, tmp_path)
+        assert signal.getsignal(sig) is outer  # restored on exit
+    finally:
+        signal.signal(sig, prev)
+    assert len(budgets) == 1 and "bash" in seen  # one item started; the teardown ran
+    assert runner.ledger_session_total("b18a", tmp_path / "spend_ledger.json") == pytest.approx(budgets[0], abs=1e-4)
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_run_plan_books_each_item_as_it_is_charged(tmp_path, monkeypatch):
+    """C1 (a): each item's charge reaches the ledger when it is charged, not only at the end of the session, and the
+    final booking adds only the remainder (no double counting)."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    ledger = tmp_path / "spend_ledger.json"
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2})))
+    budgets = []
+
+    def run(argv, env=None, **kw):
+        if argv[:2] == ["modal", "run"]:
+            ci = int(argv[argv.index("--container-index") + 1])
+            budgets.append(float(argv[argv.index("--budget-usd") + 1]))
+            if ci == 0:
+                runner.merge_measurement(runner.measurement_path(S.PRIMARY_MODEL, tmp_path), S.PRIMARY_MODEL, "T4",
+                                         "validation", _b18a_rec("T4", 0))
+                return _Done("CB_COST_USD=0.30\n")
+            assert runner.ledger_session_total("b18a", ledger) == pytest.approx(0.30)  # booked before item 2 started
+            raise RuntimeError("network lost")
+        return _Done("[]") if argv[0] == "modal" else _Done("td")
+
+    with pytest.raises(RuntimeError, match="network lost"):
+        _run_plan(plan, 15.0, run, tmp_path)
+    assert runner.ledger_session_total("b18a", ledger) == pytest.approx(0.30 + budgets[1], abs=1e-4)
+    assert runner.ledger_total(ledger) == pytest.approx(0.30 + budgets[1], abs=1e-4)
+
+
+def test_b18a_spent_counts_stored_containers(tmp_path):
+    """C1 (c): billed B1.8a spend is at least the booked cost of every container with stored phase records, so a
+    session killed before its ledger write (SIGKILL, power loss) still counts; exclusion stubs count 0."""
+    ledger = tmp_path / "spend_ledger.json"
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", _b18a_rec("T4", 0))
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "L4", "validation", _pending_rec("L4", 0))
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "L4", "validation", _b18a_rec("L4", 0))  # a rerun: counted once
+    runner.record_b18a_exclusion(P.b18a_item("A10", 0), "schedule_timeout", "x", tmp_path)  # no phase data
+    stored = P.b18a_item("T4", 0).cost_usd() + P.b18a_item("L4", 0).cost_usd()
+    assert runner.b18a_spent_usd(ledger) == pytest.approx(stored)  # the ledger lacks the session
+    assert runner.b18a_spent_usd(ledger, 1.5) == pytest.approx(stored + 1.5)
+    assert runner.b18a_spent_usd(tmp_path / "elsewhere.json", measured=path) == pytest.approx(stored)
+    runner.ledger_add("b18a", 1.0, ledger)
+    runner.ledger_add("b18a-topup", stored, ledger)
+    assert runner.b18a_spent_usd(ledger) == pytest.approx(stored + 1.0, abs=1e-4)  # the ledger (4-decimal rows)
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_session_reads_stored_containers_when_the_ledger_lost_a_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"A100-40GB": 30})))
+    for ci in range(28):  # a killed session stored 28 containers and never wrote the ledger
+        runner.merge_measurement(path, S.PRIMARY_MODEL, "A100-40GB", "validation", _b18a_rec("A100-40GB", ci))
+    stored = 28 * P.b18a_item("A100-40GB", 0).cost_usd()
+    assert stored <= 60.0 < stored + P.b18a_item("A100-40GB", 28).cost_usd()
+    ran, logs = [], []
+    with pytest.raises(P.BudgetExceeded, match="cap"):
+        runner.run_plan(plan, 15.0, run=_b18a_fake(tmp_path, ran), log=logs.append, out_dir=tmp_path)
+    assert ran == [] and f"B1.8a spend ${stored:.2f}" in next(m for m in logs if m.startswith("plan 'b18a'"))
