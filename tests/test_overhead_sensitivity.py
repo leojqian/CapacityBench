@@ -58,3 +58,8 @@ def test_committed_overhead_estimate():
     assert "go-ahead" in doc["echo_probe"]["status"]
     text = json.dumps(doc)
     assert not re.search(r"/(Users|private|tmp|home)/", text)  # repo-relative paths only
+
+
+def test_c_grid_refuses_an_estimate_without_an_interval():
+    with pytest.raises(ValueError, match="ci95_ms"):
+        osens.c_grid({"pooled_ms": 4.1, "ci95_ms": None})

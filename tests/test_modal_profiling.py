@@ -1986,3 +1986,14 @@ def test_echo_container_stats():
     st = V.echo_container_stats(calls)
     assert st["outside_handler_ms"]["median"] == pytest.approx(129.0)
     assert st["handler_ms"]["median"] == pytest.approx(1.0) and st["n"] == 3 and st["container_ids"] == ["a"]
+
+
+def test_echo_driver_timeout_covers_its_schedule_waits_and_calls():
+    """Review minor: each of the driver's containers may wait the full schedule limit, then makes its calls."""
+    bound = S.ECHO_CONTAINERS * (S.SCHEDULE_TIMEOUT_S + (S.ECHO_WARMUP + S.ECHO_CALLS) * S.ECHO_CALL_S)
+    assert S.ECHO_DRIVER_TIMEOUT_S >= bound
+    src = (ROOT / "modal_profiling" / "profile_modal.py").read_text()
+    deco = src[src.index("def echo_driver") - 300:src.index("def echo_driver")]
+    assert "timeout=specs.ECHO_DRIVER_TIMEOUT_S" in deco
+    drv = src[src.index("def echo_driver"):src.index("# ----", src.index("def echo_driver"))]
+    assert "limit=specs.SCHEDULE_TIMEOUT_S" in drv  # the limit the bound assumes

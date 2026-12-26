@@ -814,14 +814,14 @@ class EchoNoop:
         return [{"t_entry": t_entry, "t_exit": time.time(), "echo_bytes": len(p), **meta} for p in payloads]
 
 
-@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=1200, min_containers=0,
-              secrets=SECRETS, region=specs.PROBE_REGION)
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=specs.ECHO_DRIVER_TIMEOUT_S,
+              min_containers=0, secrets=SECRETS, region=specs.PROBE_REGION)
 def echo_driver(spec: dict) -> dict:
     """ECHO_CONTAINERS fresh containers in turn; per container ECHO_WARMUP untimed then ECHO_CALLS timed calls."""
     t_all, body, containers = time.time(), "x" * specs.PAYLOAD_BYTES["std"], []
     for i in range(spec["containers"]):
         inst = EchoNoop.with_options(env={"CB_ECHO_CONTAINER": str(i)})()  # a new variant: a fresh container
-        first_call(inst.echo.remote, body)  # boot, outside the timed calls
+        first_call(inst.echo.remote, body, limit=specs.SCHEDULE_TIMEOUT_S)  # boot, outside the timed calls
         for _ in range(specs.ECHO_WARMUP):
             inst.echo.remote(body)
         calls = []

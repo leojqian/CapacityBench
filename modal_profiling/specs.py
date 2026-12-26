@@ -209,6 +209,9 @@ B18A_PROBE_MARKER, B18A_PHASE_MARKER = "CB_B18A_PROBE=", "CB_B18A_PHASE="
 B18A_MODEL_MARKER = "CB_B18A_MODEL_MISMATCH="
 A100_SCHEDULE_TIMEOUT_S = 15 * 60  # queue time before the container reports "started"
 SCHEDULE_TIMEOUT_S = 600  # first call to any GPU container (O1Noop warm-up, O2/O3 server, Fixed, Cold): queue + boot limit
+# Echo driver: each of its containers may wait the full schedule limit (first_call), then makes its warm-up and timed
+# calls in turn, so its Modal timeout covers ECHO_CONTAINERS x (schedule limit + call time).
+ECHO_DRIVER_TIMEOUT_S = int(ECHO_CONTAINERS * (SCHEDULE_TIMEOUT_S + (ECHO_WARMUP + ECHO_CALLS) * ECHO_CALL_S)) + 1
 SCHEDULE_MSG = "CB_SCHEDULE_TIMEOUT"  # in the exception text and printed as CB_SCHEDULE_TIMEOUT=1 for the runner
 
 

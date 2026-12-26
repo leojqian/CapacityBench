@@ -211,12 +211,11 @@ def test_v2_load_test_uses_dev_seed(monkeypatch, tiny_task_with_oracle, with_mod
     import asyncio
 
     from capacitybench import inspect_task as it
+    from capacitybench import generate_v2 as g2
     from capacitybench import inspect_task_v2 as it2
     from capacitybench import sim, traffic
     from capacitybench.generate_v2 import nonblocking_overhead_ms
     from capacitybench.schema import GapModel, HandlerModel
-
-    from capacitybench import generate_v2 as g2
 
     t = tiny_task_with_oracle
     raw = g2._profile_raw()  # the hand profile, registered at 0 ms: readers refuse a profile not in the file (Task 7)

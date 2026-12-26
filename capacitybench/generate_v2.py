@@ -613,7 +613,7 @@ def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightn
     p95 = p95_target(tightness, ref.p95_ms)
     if st.get("p95_targets_ms") and math.isfinite(p95):
         # The calibrated target, made end-to-end, snapped UP to the profile's menu, then back to simulated time.
-        over = float(st.get("nonblocking_overhead_ms",  # override: tests only
+        over = float(st.get("nonblocking_overhead_ms",  # override: tests and the overhead sensitivity analyses
                             nonblocking_overhead_ms(profile, profiles_path)))
         p95 = round(snap_target(p95 + over, st["p95_targets_ms"]) - over, 1)  # inf above the menu: rejected
         if p95 <= 0:

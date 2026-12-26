@@ -712,6 +712,8 @@ Results:
   | 4.2 (shipped) | 21 | 12 | 9 | 2 | 0 | 1 |
   | 16.1 (dev8 as drawn) | 22 | 15 | 3 | 4 | 1 | 0 |
   | 19.1 | 21 | 16 | 3 | 4 | 1 | 0 |
+- The 16.1 ms column has 0 null draws by selection: it holds the stored oracles of accepted draws, while the other columns are re-solved without acceptance.
+- The effective lower bound is 0 ms, since the shipped rule clips at 0: the −10.9 ms column describes a draw the pipeline cannot produce, and the conclusion holds from the upper side alone (14 changes at 16.1 ms, 15 at 19.1 ms).
 - The 200 ms std tasks move between A10 (c ≤ 4.2) and L40S or A100 (c ≥ 16.1), as in the subset run. A smaller c snaps some draws down a menu step (350 → 200 and 750 → 500 ms); 3 of them have no oracle at c ≤ 0 and 1 (steady-std-t0.8-k1-a0, 200 ms) at 4.2 ms.
 - **What this means.** The dev8 GPU-share and effective-GPU readings depend on an overhead known only to about ±15 ms. A point value cannot fix that; the echo probe (`plan.probe_plan("echo")`, about $1.31 per session, owner go-ahead needed) is what would narrow it or separate the GPUs.
 

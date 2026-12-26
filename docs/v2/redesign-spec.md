@@ -101,7 +101,9 @@ unprompted in oneshot. V2 is positive by construction for any pair where A is mo
   - *Sensitivity* (45 accepted dev8 draws, oracles re-solved at c = 0, 4.2, −10.9 and 19.1 ms; 16.1 ms uses the stored
     oracles). The oracle GPU changes on 26 of 45 tasks somewhere on that grid. Against the shipped 4.2 ms it changes
     on 3 tasks at 0 ms, 14 at 16.1 ms, 15 at 19.1 ms and 14 at −10.9 ms. So the oracle GPU mix depends on an overhead
-    known only to about ±15 ms; the remedy is the echo probe, not a different point value.
+    known only to about ±15 ms; the remedy is the echo probe, not a different point value. The effective lower bound
+    is 0 ms, since the shipped rule clips at 0: the −10.9 ms column describes a draw the pipeline cannot produce, and
+    the conclusion holds from the upper side alone (14 changes at 16.1 ms, 15 at 19.1 ms).
   - *Readers.* `prompts_v2.render` and `inspect_task_v2.load_test_v2` read `data/v2/profiles.json` and now raise
     `ValueError` for a profile that is not in it, instead of silently using 0 ms. A measured-profile task cannot reach
     an agent until its overhead is in that file.

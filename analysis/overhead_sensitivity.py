@@ -42,6 +42,9 @@ BASE = "16.1"
 
 def c_grid(est: dict) -> dict[str, float]:
     """label -> c (ms, 0.1 ms resolution like the generator): 0, the shipped pooled value, the t-interval bounds, 16.1."""
+    if est.get("ci95_ms") is None:
+        raise ValueError("the estimate has no ci95_ms (the t interval needs exactly 5 GPUs with O1 and O3); "
+                         "the sensitivity grid cannot be built")
     lo, hi = est["ci95_ms"]
     return {"0": 0.0, "pooled": bp.shipped_nonblocking_ms(est["pooled_ms"]), "ci_low": round(lo, 1),
             "ci_high": round(hi, 1), BASE: BASE_C}
