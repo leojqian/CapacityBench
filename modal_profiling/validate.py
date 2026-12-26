@@ -782,6 +782,20 @@ def paired_log_ratio(entry: dict, n_sim: int = PIT_MIN_DRAWS, warmup_s: float = 
                                         ).choice(resid, size=len(arr))
         sims[i] = np.asarray(simulate(arr, table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, nonblock, jitter_ms=jit))[keep]
     sim_p95, meas_p95 = float(np.mean(p95(sims, axis=1))), p95(meas_lat)
+    bt = _paired_boot(sims, meas_lat, tw, warmup_s, block_s, n_boot, seed)
+    lr = math.log(sim_p95 / meas_p95)
+    return {**base, "excluded": False, "log_ratio": lr, "ratio": math.exp(lr), "se": bt["se"],
+            "interval_90": bt["interval_90"], "se_unpaired": bt["se_unpaired"], "sim_p95_ms": sim_p95,
+            "measured_p95_ms": meas_p95, "host_gap_ms": gap, "n_busy_gaps": int(len(gaps)), "nonblocking_ms": nonblock,
+            "jitter_n": int(len(resid)), "n_requests": int(keep.sum()), "n_sim": n_sim, "block_s": block_s,
+            "n_blocks": bt["n_blocks"], "n_boot": n_boot}
+
+
+def _paired_boot(sims: np.ndarray, meas_lat: np.ndarray, tw: np.ndarray, warmup_s: float, block_s: float, n_boot: int,
+                 seed: int) -> dict:
+    """The paired block bootstrap of log(mean simulated p95 / measured p95) over the post-warm-up window: the same
+    block_s blocks of arrival time drawn for the simulated rows (`sims`, one per replication) and the measured
+    latencies. se_unpaired draws the simulated blocks independently (for comparison only)."""
     blk = np.floor((tw - warmup_s) / block_s).astype(int)
     blocks = [np.flatnonzero(blk == k) for k in np.unique(blk)]
     rng = np.random.default_rng(seed)
@@ -796,12 +810,57 @@ def paired_log_ratio(entry: dict, n_sim: int = PIT_MIN_DRAWS, warmup_s: float = 
         m = p95(meas_lat[j])
         paired[r] = math.log(float(np.mean(p95(sims[:, j], axis=1))) / m)
         unpaired[r] = math.log(float(np.mean(p95(sims[:, ju], axis=1))) / m)
-    lr = math.log(sim_p95 / meas_p95)
-    return {**base, "excluded": False, "log_ratio": lr, "ratio": math.exp(lr), "se": float(np.std(paired, ddof=1)),
+    return {"se": float(np.std(paired, ddof=1)),
             "interval_90": [float(np.percentile(paired, 5)), float(np.percentile(paired, 95))],
-            "se_unpaired": float(np.std(unpaired, ddof=1)), "sim_p95_ms": sim_p95, "measured_p95_ms": meas_p95,
-            "host_gap_ms": gap, "n_busy_gaps": int(len(gaps)), "nonblocking_ms": nonblock, "jitter_n": int(len(resid)),
-            "n_requests": int(keep.sum()), "n_sim": n_sim, "block_s": block_s, "n_blocks": len(blocks), "n_boot": n_boot}
+            "se_unpaired": float(np.std(unpaired, ddof=1)), "n_blocks": len(blocks)}
+
+
+def end_to_end_check(entry: dict, profile_table: dict[int, float], blocking_ms: float, gap_model,
+                     n_sim: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_S, block_s: float = BOOT_BLOCK_S,
+                     n_boot: int = BOOT_N, seed: int = BOOT_SEED, fifo: dict | None = None) -> dict:
+    """B1.8a end-to-end check for one run (reported, never decides): paired_log_ratio's r with the graded profile in
+    place of the host's in-run calibration, so nothing in it is fitted on the scored run.
+
+    profile_table: the graded rerank-std latency_ms table (blocking overhead folded in); blocking_ms: that overhead.
+    gap_model (capacitybench.schema.GapModel, or None): with it, a batch of b takes (profile_table(b) - blocking_ms)
+    + g_i (preregistration B1.4-B1.5: with a gap model latency_ms holds handler time), where replication i takes g_i,
+    the gap of container i in the grader's gap table for this run's arrival seed (sim.gap_table), and the simulated
+    p95 is the mean over n_sim replications; without one, the table as it is (one deterministic replication). There is
+    no per-batch jitter (the grader has none). The non-blocking remainder is o1_driver_ms - blocking_ms, the driver's
+    own split. The run's arrival trace is replayed after warm-up and the SE comes from the paired block bootstrap
+    (_paired_boot), as in paired_log_ratio. A B1.8a record is read on its fitted clock line (clock_line; `fifo` if
+    already computed) and gives no value when that rule excludes it; a legacy record is excluded past FIFO_TOL_MS."""
+    arr, dur, src = run_trace(entry)
+    _check_window(dur, warmup_s)
+    base = {"check": "end_to_end", "decides": False, "trace": src, "warmup_s": warmup_s, "window_s": dur - warmup_s,
+            "blocking_ms": float(blocking_ms), "gap_model": None if gap_model is None else gap_model.model_dump()}
+    line = None
+    if entry.get("protocol") == S.B18A_PROTOCOL:
+        line = fifo if fifo is not None else clock_line(entry, arr)
+        if line["excluded"]:
+            return {**base, "excluded": True, "reason": "fifo", "detail": "the B1.8a FIFO rule excludes the run"}
+    elif fifo_slack_ms(arr, entry["batches"]) < -FIFO_TOL_MS:
+        return {**base, "excluded": True, "reason": "fifo", "detail": "FIFO reconstruction infeasible"}
+    prof = {int(b): float(v) for b, v in profile_table.items()}
+    if gap_model is None:
+        tables = [prof]
+    else:
+        from capacitybench.sim import gap_table  # local import: this module also runs inside the Modal image
+
+        tables = [{b: v - blocking_ms + float(g) for b, v in prof.items()}
+                  for g in gap_table(gap_model, int(entry["seed"]))[:n_sim]]
+    nonblock = max(0.0, entry["overheads"]["o1_driver_ms"] - blocking_ms)
+    t, lat, _ = measured_requests(entry, arr, line)
+    keep = t >= warmup_s
+    meas_lat, tw = lat[keep], t[keep]
+    sims = np.vstack(simulate_many([arr] * len(tables), tables, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS,
+                                   nonblock))[:, keep]
+    sim_p95, meas_p95 = float(np.mean(p95(sims, axis=1))), p95(meas_lat)
+    bt = _paired_boot(sims, meas_lat, tw, warmup_s, block_s, n_boot, seed)
+    lr = math.log(sim_p95 / meas_p95)
+    return {**base, "excluded": False, "log_ratio": lr, "ratio": math.exp(lr), **bt, "sim_p95_ms": sim_p95,
+            "measured_p95_ms": meas_p95, "nonblocking_ms": nonblock, "n_requests": int(keep.sum()),
+            "n_sim": len(tables), "block_s": block_s, "n_boot": n_boot}
 
 
 def _betacf(a: float, b: float, x: float) -> float:
@@ -877,7 +936,9 @@ def equivalence_over_runs(ratios: list[dict], alpha: float = TOST_ALPHA) -> dict
 
 # ---------------------------------------------------------------------------------------------- B1.8a condition states
 B18A_TARGET = 0.80 ** (1 / 10)  # per-condition TOST power at true r = 0 (family m10)
-STOP_KEY = "b18a_stop"  # doc-level session stop record, written by runner.post_checks when the error stop fires
+STOP_KEY = "b18a_stop"  # doc-level session stop record: runner.post_checks writes it at the error stop or the abort
+TOPUP_KEY = "b18a_topup"  # doc-level top-up decision record: topup_plan's result, stored when the decision is made
+TOPUP_MIN, TOPUP_K_MAX, TOPUP_MULT = 2, 20, 3  # B1.8a top-up: at least +2; underpowered past k 20 or 3 x planned k
 POWER_JSON, POWER_VARIANT = "data/v2/validation_power.json", "L10_potvinB"
 
 
@@ -908,7 +969,8 @@ def condition_state(ratios: list[dict], planned_k: int, topped_up: bool, stopped
     PASS: at the planned k, or once the top-up decision is made, the 94.12% interval (alpha 0.0294) lies inside.
     FAIL: `topped_up` (the top-up ran, was refused by the cap, or the GPU is underpowered) and neither of the above;
     or at the planned k when the power at the observed SD already meets B18A_TARGET (the first look is final); or,
-    under a session stop (`stopped`), any condition short of its planned k ("stopped_short", owner decision 2).
+    under a session stop (`stopped`), any condition short of its planned k ("stopped_short", owner decision 2), and
+    one at its planned k awaiting a top-up, which can then never run ("stopped_awaiting_topup").
     PENDING: otherwise, never FAIL at an interim k; at the planned k it is `awaiting_topup`.
     The observed SD (B1.8a top-up step 1): w = RMS of the runs' within-run SEs (`se`, 0 if absent), between-host SD
     sqrt(max(0, s^2 - w^2)); condition_verdicts sets `first_look_final` per GPU (the larger SD over its loads, every
@@ -942,6 +1004,8 @@ def condition_state(ratios: list[dict], planned_k: int, topped_up: bool, stopped
     final = out["power_at_sd"] >= B18A_TARGET if first_look_final is None else first_look_final
     if final:
         return {**out, "state": "FAIL", "state_reason": "equivalence not demonstrated"}
+    if stopped:
+        return {**out, "state": "FAIL", "state_reason": "stopped_awaiting_topup"}
     return {**out, "state": "PENDING", "awaiting_topup": True}
 
 
@@ -1011,15 +1075,16 @@ def b18a_containers(doc: dict, gpu: str) -> dict:
     return out
 
 
-def _exhausted(cont: dict, pk: int) -> bool:
-    """Every planned container and the one replacement each excluded or errored one calls for have both load phases
-    recorded and analysed (B1.8a top-up step 3): the GPU will get no further containers."""
+def _exhausted(cont: dict, pk: int, start: int = 0) -> bool:
+    """Every planned container (indices start..pk - 1; a top-up's are its own range) and the one replacement each
+    excluded or errored one calls for (pk + j) have both load phases recorded and analysed (B1.8a top-up step 3): the
+    GPU will get no further containers."""
     def done(ci):
         return ci in cont and cont[ci]["complete"] and cont[ci]["status"] != "pending"
 
-    if not all(done(ci) for ci in range(pk)):
+    if not all(done(ci) for ci in range(start, pk)):
         return False
-    bad = sum(cont[ci]["status"] in ("excluded", "error") for ci in range(pk))
+    bad = sum(cont[ci]["status"] in ("excluded", "error") for ci in range(start, pk))
     return all(done(pk + j) for j in range(bad))
 
 
@@ -1033,13 +1098,24 @@ def condition_verdicts(doc: dict, planned_k: dict[str, int] | None = None) -> di
     their one-time replacements have all run (`replacements_exhausted`), it is analysed with the usable containers it
     has (planned_k = that k, registered_k = the plan); below 3 the condition is NOT_TESTABLE (gpu_verdicts None).
     Under a session stop (doc[STOP_KEY]) every planned condition is listed, those short of their planned k FAIL
-    ("stopped_short"). The top-up decision is not recorded yet, so topped_up is False here."""
+    ("stopped_short"), and those at it awaiting a top-up FAIL ("stopped_awaiting_topup").
+    The stored top-up decision (doc[TOPUP_KEY], topup_plan's result; `topup` per condition: its GPU's status) sets
+    topped_up. "refused" (the cap) or "underpowered": topped_up now, so a condition that did not pass is FAIL
+    ("underpowered"). "topup": a condition that was PASS or NONEQUIV at the first look (its containers before the
+    top-up's start_index) keeps that state; the others are judged on all their containers at the planned plus top-up
+    k (the usable k they have once the top-up containers and their one-time replacements have all run), PENDING
+    below it and topped_up at it."""
     pk = planned_containers() if planned_k is None else planned_k
     stopped = bool(doc.get(STOP_KEY))
+    top = (doc.get(TOPUP_KEY) or {}).get("gpus", {})
     groups: dict = {}
     exhausted: dict = {}
+    top_exh: dict = {}
     for gpu in doc.get("gpus", {}):
         cont = b18a_containers(doc, gpu)
+        rec = top.get(gpu) or {}
+        if rec.get("status") == "topup":
+            top_exh[gpu] = _exhausted(cont, rec["start_index"] + rec["extra_k"], rec["start_index"])
         for key, c in cont.items():
             if c["status"] in ("error", "pending"):
                 continue
@@ -1069,13 +1145,13 @@ def condition_verdicts(doc: dict, planned_k: dict[str, int] | None = None) -> di
             if all(r.get("se") is not None for r in rs):
                 v["se"] = math.sqrt(sum(r["se"] ** 2 for r in rs)) / len(rs)
             vals.append(v)
-        per[(gpu, load)] = ([label for _, label, _ in rows], vals)
+        per[(gpu, load)] = ([label for _, label, _ in rows], vals, [key for key, _, _ in rows])
 
     def look_k(gpu, vals):
         k = sum(not v.get("excluded") for v in vals)
         return min(pk[gpu], k) if exhausted.get(gpu) else pk[gpu]
 
-    first = {key: condition_state(vals, look_k(key[0], vals), False, stopped) for key, (_, vals) in per.items()}
+    first = {key: condition_state(vals, look_k(key[0], vals), False, stopped) for key, (_, vals, _) in per.items()}
     final = {}
     for gpu in dict.fromkeys(key[0] for key in per):  # the first look is per GPU: the larger SD over its loads, every load powered
         cs = [first.get((gpu, load)) for load in S.VALIDATION_LOADS]
@@ -1083,14 +1159,104 @@ def condition_verdicts(doc: dict, planned_k: dict[str, int] | None = None) -> di
             b = max(c["between_sd_hat"] for c in cs)
             final[gpu] = all(_potvin_power(c["within_se_rms"], b, c["k"]) >= B18A_TARGET for c in cs)
     out = {}
-    for (gpu, load), (hosts, vals) in per.items():
-        st = condition_state(vals, look_k(gpu, vals), False, stopped, final.get(gpu, False))
-        st.update(registered_k=pk[gpu], replacements_exhausted=bool(exhausted.get(gpu)))
+    for (gpu, load), (hosts, vals, keys) in per.items():
+        status = (top.get(gpu) or {}).get("status")
+        if status == "topup":
+            st = _topup_state(top[gpu], vals, keys, look_k, gpu, stopped, top_exh.get(gpu, False))
+        else:
+            tu = status in ("refused", "underpowered")
+            st = condition_state(vals, look_k(gpu, vals), tu, stopped, final.get(gpu, False))
+            if tu and st["state_reason"] == "equivalence not demonstrated":
+                st["state_reason"] = "underpowered"
+        st.update(registered_k=pk[gpu], replacements_exhausted=bool(exhausted.get(gpu)), topup=status)
         if exhausted.get(gpu) and st["k"] < EQ_MIN_RUNS:
             st.update(state="NOT_TESTABLE", state_reason=f"{st['k']} usable container(s) after replacement; the "
                                                          f"across-run interval needs at least {EQ_MIN_RUNS}")
         out[f"{gpu} load={load}"] = {"gpu": gpu, "load": load, "hosts": hosts, **st}
     return out
+
+
+def _topup_state(rec: dict, vals: list[dict], keys: list, look_k, gpu: str, stopped: bool, exhausted: bool) -> dict:
+    """condition_state of one condition of a GPU whose top-up was planned (status "topup"): its first-look state
+    (containers before rec["start_index"]) if that was PASS or NONEQUIV, else the second look over all its containers
+    at rec["k"] + rec["extra_k"] (the usable k once the top-up is exhausted, if fewer), topped_up when reached."""
+    v1 = [v for key, v in zip(keys, vals) if isinstance(key, int) and key < rec["start_index"]]
+    st = condition_state(v1, look_k(gpu, v1), False, stopped, False)
+    if st["state"] in ("PASS", "NONEQUIV"):
+        return st
+    k = sum(not v.get("excluded") for v in vals)
+    target = rec["k"] + rec["extra_k"]
+    lk = min(target, k) if exhausted else target
+    return condition_state(vals, lk, k >= lk, stopped, False)
+
+
+def topup_plan(doc: dict, power_json=None, budget_usd: float | None = None, spent_usd: float = 0.0) -> dict:
+    """The B1.8a one-stage top-up (internal-pilot re-estimate, Potvin Method B), decided once every planned condition
+    has had its first look (condition_verdicts: none PENDING short of its planned k). Per GPU (planned k from
+    `power_json`, variant L10_potvinB; None reads the registered file), "status":
+    - "not_testable": a condition is NOT_TESTABLE (fewer than 3 usable containers): no top-up, no cost;
+    - "none": no condition awaits a top-up (PASS, NONEQUIV or a final first look);
+    - else the between-host SD is re-estimated as the larger over its loads of between_sd_hat, and required_k is the
+      smallest k above the usable k at which every load meets B18A_TARGET (_potvin_power: tost_power at alpha 0.0294,
+      as analysis/validation_power.py and two_stage_sim.py); "underpowered" when no k <= TOPUP_K_MAX (20) does or it
+      exceeds TOPUP_MULT x planned k (no top-up, no cost); otherwise "topup" with extra_k = max(TOPUP_MIN, required_k
+      - usable k) containers from start_index (one past the GPU's last container_index, replacements included).
+    All or none: the top-ups run (`runs`) only if their total cost (plan.b18a_item cost, the B1.8a billing formula)
+    is at most budget_usd (None: specs.B18A_BUDGET_USD) minus spent_usd (the billed B1.8a spend so far, from the
+    ledger); otherwise none runs and those GPUs are "refused" (their conditions reported "underpowered"). `extra_k`:
+    {gpu: k or "underpowered"} for every GPU that needed one. A session stop means no top-up. The decision is made once:
+    a doc that already stores one (TOPUP_KEY) is refused. plan.b18a_topup_plan turns the result into run items; runs
+    only after the owner's go-ahead at cost_usd."""
+    from modal_profiling import plan as P  # local import: plan imports this module lazily too
+
+    if doc.get(TOPUP_KEY):
+        raise ValueError("the B1.8a top-up is decided once (one stage, no second re-estimate); this doc stores it")
+    pk = planned_containers(power_json)
+    budget = S.B18A_BUDGET_USD if budget_usd is None else float(budget_usd)
+    out = {"budget_usd": budget, "spent_usd": float(spent_usd), "remaining_usd": budget - float(spent_usd),
+           "planned_k": dict(pk), "alpha": S.B18A_ALPHA, "target_power": B18A_TARGET, "k_max": TOPUP_K_MAX,
+           "min_extra": TOPUP_MIN, "max_multiple": TOPUP_MULT, "stored": False, "decided": False, "reason": None,
+           "runs": False, "cost_usd": 0.0, "extra_k": {}, "gpus": {}}
+    if doc.get(STOP_KEY):
+        return {**out, "reason": f"session stopped ({doc[STOP_KEY].get('reason')}): no top-up can run"}
+    cv = condition_verdicts(doc, pk)
+    short = [f"{g} load={ld}" for g in pk for ld in S.VALIDATION_LOADS
+             if f"{g} load={ld}" not in cv or (cv[f"{g} load={ld}"]["state"] == "PENDING"
+                                               and not cv[f"{g} load={ld}"]["awaiting_topup"])]
+    if short:
+        return {**out, "reason": f"not every condition has had its first look: {short}"}
+    for g in pk:
+        cs = [cv[f"{g} load={ld}"] for ld in S.VALIDATION_LOADS]
+        last = max(e["container_index"] for e in doc["gpus"][g]["validation"]
+                   if e.get("protocol") == S.B18A_PROTOCOL and isinstance(e.get("container_index"), int))
+        r = {"status": "none", "k": min(c["k"] for c in cs), "planned_k": pk[g], "between_sd_hat": None,
+             "within_se_rms": {str(c["load"]): c["within_se_rms"] for c in cs}, "required_k": None, "extra_k": 0,
+             "start_index": last + 1, "cost_usd": 0.0, "reason": None}
+        if any(c["state"] == "NOT_TESTABLE" for c in cs):
+            r.update(status="not_testable", reason="fewer than 3 usable containers")
+        elif any(c["awaiting_topup"] for c in cs):
+            b = max(c["between_sd_hat"] for c in cs)
+            req = next((k for k in range(r["k"] + 1, TOPUP_K_MAX + 1)
+                        if all(_potvin_power(c["within_se_rms"], b, k) >= B18A_TARGET for c in cs)), None)
+            r.update(between_sd_hat=b, required_k=req)
+            if req is None:
+                r.update(status="underpowered", reason=f"required k > {TOPUP_K_MAX} (the registered grid)")
+            elif req > TOPUP_MULT * pk[g]:
+                r.update(status="underpowered", reason=f"required k {req} > {TOPUP_MULT} x planned k {pk[g]}")
+            else:
+                n = max(TOPUP_MIN, req - r["k"])
+                r.update(status="topup", extra_k=n,
+                         cost_usd=sum(P.b18a_item(g, r["start_index"] + j).cost_usd() for j in range(n)))
+            out["extra_k"][g] = r["extra_k"] if r["status"] == "topup" else "underpowered"
+        out["gpus"][g] = r
+    cost = sum(r["cost_usd"] for r in out["gpus"].values() if r["status"] == "topup")
+    runs = 0 < cost <= out["remaining_usd"]
+    if cost > 0 and not runs:
+        for r in out["gpus"].values():
+            if r["status"] == "topup":
+                r.update(status="refused", reason=f"all-or-none top-up ${cost:.2f} over the "
+                                                  f"${out['remaining_usd']:.2f} left under the ${budget:.2f} cap")
+    return {**out, "decided": True, "runs": runs, "cost_usd": cost}
 
 
 def gpu_verdicts(doc: dict, conditions: dict | None = None) -> dict[str, bool | None]:
@@ -1494,16 +1660,89 @@ def b18a_pits(doc: dict, n_draws: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_
     return n
 
 
+def _b18a_pit_rows(doc: dict) -> list[dict]:
+    """One {gpu, container, load, pit} row per computed B1.8a PIT of the usable load-phase pairs (_b18a_pairs)."""
+    return [{"gpu": gpu, "container": f"{gpu}:{ci}:{host}", "load": ld, "pit": e["pit"]["pit"]}
+            for (gpu, ci, host), pr in _b18a_pairs(doc).items() for ld, e in pr.items()
+            if (e.get("pit") or {}).get("pit") is not None]
+
+
 def b18a_secondary(doc: dict, planned_k: dict[str, int] | None = None, registered: dict | None = None) -> dict:
     """The gatekept dispersion check of a measurement file (after b18a_pits): the rows of every computed PIT, tested
     only on the conditions condition_verdicts marks PASS (dispersion_check). Reporting only: no verdict reads it."""
     passed = {(v["gpu"], v["load"]) for v in condition_verdicts(doc, planned_k).values() if v["state"] == "PASS"}
-    rows = [{"gpu": gpu, "container": f"{gpu}:{ci}:{host}", "load": ld, "pit": e["pit"]["pit"]}
-            for (gpu, ci, host), pr in _b18a_pairs(doc).items() for ld, e in pr.items()
-            if (e.get("pit") or {}).get("pit") is not None]
+    rows = _b18a_pit_rows(doc)
     if not rows:
         return {"evaluated": False, "decides": False, "reason": "no computed B1.8a PIT (run b18a_pits)"}
     return dispersion_check(rows, passed, registered)
+
+
+PROFILES_JSON = "data/v2/profiles_measured.json"  # the graded rerank-std profile (runner.PROFILES_PATH)
+
+
+def b18a_analysis(doc: dict, power_json=None, profiles=None, registered: dict | None = None,
+                  budget_usd: float | None = None, spent_usd: float | None = None, n_sim: int = PIT_MIN_DRAWS,
+                  n_boot: int = BOOT_N) -> dict:
+    """Every B1.8a statistic of a stored measurement file, from the file alone (a session that ended early leaves its
+    PITs deferred): on a copy of `doc` (never changed), b18a_pits, then the condition states and GPU
+    verdicts (condition_verdicts, planned k from `power_json`), the gatekept dispersion test (b18a_secondary: T only
+    on the conditions whose TOST passed, against dispersion_critical at that subset's df), the report-only pooled
+    diagnostics (pooled_pit over every computed PIT), the phase drift, the end-to-end check per usable record and
+    its per-condition summary (equivalence_over_runs at alpha 0.0294 over the containers in run order), and the
+    top-up: the stored decision (TOPUP_KEY, "stored": True), else topup_plan at budget_usd and spent_usd (not decided
+    without spent_usd). The end-to-end check reads the graded rerank-std profile in `profiles` (None:
+    PROFILES_JSON): each GPU's latency_ms and overhead_blocking_ms, and the profile's gap_model if it has one, else the
+    graded defaults (GapModel(), B1.4). Reporting only: the PIT statistics, T and the end-to-end check never change
+    a TOST verdict, condition state, GPU verdict or the abort."""
+    import copy
+    import json
+    from pathlib import Path
+
+    from capacitybench.schema import GapModel  # local import: this module also runs inside the Modal image
+
+    d = copy.deepcopy(doc)
+    root = Path(__file__).resolve().parent.parent
+    pk = planned_containers(power_json)
+    reg = registered if registered is not None else pit_null_registered()
+    b18a_pits(d)
+    cv = condition_verdicts(d, pk)
+    rows = _b18a_pit_rows(d)
+    pairs, lines = _b18a_pairs(d), {}
+    for key, pr in pairs.items():
+        try:
+            lines[key] = {ld: clock_line(e) for ld, e in pr.items()}
+        except Exception:  # its end-to-end values below record the error; no drift from this container
+            lines[key] = None
+    prof = json.loads((Path(profiles) if profiles else root / PROFILES_JSON).read_text())["rerank-std"]
+    gm = GapModel(**prof["gap_model"]) if prof.get("gap_model") else GapModel()
+    e2e, by_cond = {}, {}
+    for (gpu, ci, host), pr in sorted(pairs.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+        for ld, e in sorted(pr.items()):
+            name = f"{gpu}:{ci}:{host} load={ld}"
+            try:
+                g = prof["gpus"][gpu]
+                r = end_to_end_check(e, {int(b): float(v) for b, v in g["latency_ms"].items()},
+                                     float(g["overhead_blocking_ms"]), gm, n_sim, n_boot=n_boot,
+                                     fifo=(lines[(gpu, ci, host)] or {}).get(ld))
+            except Exception as ex:  # reported, never decides: an error is stored
+                r = {"check": "end_to_end", "decides": False, "excluded": True, "reason": "error", "detail": repr(ex)}
+            e2e[name] = r
+            by_cond.setdefault(f"{gpu} load={ld}", []).append(r)
+    ok = [(list(pr.values()), lines[k]) for k, pr in pairs.items() if lines[k] is not None]
+    if spent_usd is None and not d.get(TOPUP_KEY):
+        top = {"stored": False, "decided": False, "reason": "pass spent_usd (the billed B1.8a spend, from the ledger) "
+                                                            "to size the top-up"}
+    else:
+        top = {**d[TOPUP_KEY], "stored": True} if d.get(TOPUP_KEY) else topup_plan(d, power_json, budget_usd, spent_usd)
+    return {"conditions": cv, "gpu_verdicts": gpu_verdicts(d, cv), "pits": rows,
+            "secondary": b18a_secondary(d, pk, reg),
+            "diagnostics": pooled_pit(rows, reg) if rows else {"evaluated": False, "decides": False,
+                                                               "reason": "no computed B1.8a PIT"},
+            "phase_drift": phase_drift([p for p, _ in ok], WARMUP_S, [f for _, f in ok]),
+            "end_to_end": e2e,
+            "end_to_end_summary": {c: {**equivalence_over_runs(rs, alpha=S.B18A_ALPHA), "decides": False}
+                                   for c, rs in by_cond.items()},
+            "topup": top}
 
 
 def b18_report(doc: dict, region: str = "us-west") -> dict:
@@ -1591,13 +1830,26 @@ def wait_probe_summary(blocks: list[dict]) -> dict:
 
 
 def main(argv=None) -> int:
-    """Offline B1.8 report: python -m modal_profiling.validate --b18 data/measured/bge-reranker-v2-m3.json"""
+    """Offline B1.8 report: python -m modal_profiling.validate --b18 data/measured/bge-reranker-v2-m3.json
+    B1.8a, from the stored file alone: python -m modal_profiling.validate --b18a MEASURED_JSON --spent-usd X"""
     import argparse
     import json
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("--b18", required=True, metavar="MEASURED_JSON", help="measurement file to re-judge (read only)")
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--b18", metavar="MEASURED_JSON", help="measurement file to re-judge (read only)")
+    mode.add_argument("--b18a", metavar="MEASURED_JSON", help="B1.8a analysis of a stored validation file (read only): "
+                      "PITs, dispersion test, diagnostics, phase drift, end-to-end check, top-up (b18a_analysis)")
+    ap.add_argument("--power", default=None, help="--b18a: power JSON with the planned k (default: the registered one)")
+    ap.add_argument("--profiles", default=None, help=f"--b18a: graded profile JSON (default {PROFILES_JSON})")
+    ap.add_argument("--budget-usd", type=float, default=None, help="--b18a: top-up cap (default specs.B18A_BUDGET_USD)")
+    ap.add_argument("--spent-usd", type=float, default=None, help="--b18a: billed B1.8a spend so far, from the ledger")
     a = ap.parse_args(argv)
+    if a.b18a:
+        doc = json.load(open(a.b18a))
+        print(json.dumps(b18a_analysis(doc, a.power, a.profiles, budget_usd=a.budget_usd, spent_usd=a.spent_usd),
+                         indent=1))
+        return 0
     doc = json.load(open(a.b18))
     print(json.dumps({"b18": b18_report(doc), "out_of_sample_gaps": gap_report(new_uswest_gaps(doc))}, indent=1))
     return 0

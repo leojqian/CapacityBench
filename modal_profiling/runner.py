@@ -237,12 +237,18 @@ def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
         print(json.dumps({k: {f: c[f] for f in ("state", "state_reason", "k", "planned_k", "verdict", "mean_log_ratio",
                                                "interval", "noneq_interval", "excluded_reasons")}
                           for k, c in cv.items()}, indent=1))
-        A.check_validation(sorted({c["gpu"] for c in cv.values() if c["state"] == "NONEQUIV"}))
+        noneq = sorted({c["gpu"] for c in cv.values() if c["state"] == "NONEQUIV"})
+        try:
+            A.check_validation(noneq)
+        except A.AbortRule:  # the 2-GPU NONEQUIV abort stops the session: no top-up can run after it
+            record_b18a_stop(path, {"reason": "nonequiv_abort", "gpus": noneq})
+            raise
 
 
 def record_b18a_stop(path: Path | str, stop: dict) -> None:
-    """Write the B1.8a session stop record (validate.STOP_KEY) into the measured file, under its lock. From then on
-    condition_verdicts marks every condition short of its planned k FAIL ("stopped_short")."""
+    """Write the B1.8a session stop record (validate.STOP_KEY: the analysis-error stop or the 2-GPU NONEQUIV abort) into
+    the measured file, under its lock. From then on condition_verdicts marks every condition short of its planned k
+    FAIL ("stopped_short"), and one awaiting a top-up FAIL ("stopped_awaiting_topup")."""
     from modal_profiling import validate as V
 
     path = Path(path)
@@ -366,7 +372,19 @@ def b18a_queue(queue: list[P.Item], planned_k: dict, out_dir: Path | str, tried:
     ready = {g: all(item_done(P.b18a_item(g, j), out_dir) for j in range(n)) for g, n in planned_k.items()}
     new = [i for i in P.b18a_replacements(doc, planned_k)
            if ready[i.gpu] and (i.gpu, i.container_index) not in have and not item_done(i, out_dir)]
+    new += [i for i in P.b18a_topup_replacements(doc)  # a top-up's replacements: after that GPU's top-up items
+            if _topup_ready(doc, i.gpu, out_dir) and (i.gpu, i.container_index) not in have
+            and not item_done(i, out_dir)]
     return sorted(queue + new, key=P.b18a_key)
+
+
+def _topup_ready(doc: dict, gpu: str, out_dir: Path | str) -> bool:
+    """Every top-up item of `gpu` in the stored top-up decision (validate.TOPUP_KEY) is done."""
+    from modal_profiling import validate as V
+
+    r = doc[V.TOPUP_KEY]["gpus"][gpu]
+    s = r["start_index"]
+    return all(item_done(P.b18a_item(gpu, j), out_dir) for j in range(s, s + r["extra_k"]))
 
 
 def save_log(out_dir: Path | str, plan_name: str, it: P.Item, text: str) -> Path:

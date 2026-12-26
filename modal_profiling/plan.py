@@ -307,6 +307,36 @@ def b18a_replacements(doc: dict, planned_k: dict[str, int]) -> list[Item]:
     return out
 
 
+def b18a_topup_plan(topup: dict) -> Plan:
+    """The run items of a B1.8a top-up decision (validate.topup_plan's result): none unless it `runs` (all or none
+    under the cap); else, per GPU with status "topup", extra_k us-west items from its start_index (one past its last
+    container_index, so container_index keeps increasing in run order and the seeds stay keyed by it), in run order.
+    planned_k stays the registered plan, so the runner's planned-stage replacements are already done. A top-up item
+    that ends excluded is replaced once (b18a_topup_replacements, which the runner adds)."""
+    items = [b18a_item(g, r["start_index"] + j) for g, r in topup["gpus"].items() if topup.get("runs")
+             and r["status"] == "topup" for j in range(r["extra_k"])]
+    return Plan("b18a-topup", sorted(items, key=b18a_key), dict(topup["planned_k"]))
+
+
+def b18a_topup_replacements(doc: dict) -> list[Item]:
+    """Every replacement the stored top-up's containers call for (doc[validate.TOPUP_KEY], when it runs): one per top-up
+    container that ended excluded (a GPU region other than us-west included) or with an analysis error, index
+    start_index + extra_k + j, j counting that GPU's such containers in the order their records were stored. A
+    replacement is never replaced (B1.8a top-up step 3, carried to the top-up)."""
+    from modal_profiling import validate as V
+
+    top = doc.get(V.TOPUP_KEY) or {}
+    out = []
+    for gpu, r in (top.get("gpus") or {}).items():
+        if not top.get("runs") or r["status"] != "topup":
+            continue
+        s, n = r["start_index"], r["extra_k"]
+        bad = [ci for ci, c in V.b18a_containers(doc, gpu).items()
+               if isinstance(ci, int) and s <= ci < s + n and c["status"] in ("excluded", "error")]
+        out += [b18a_item(gpu, s + n + j) for j in range(len(bad))]
+    return out
+
+
 def probe_plan(kind: str) -> Plan:
     """One Task 6 probe (probe_inputplane or waitprobe), CPU only. Runs only with the owner's go-ahead."""
     return Plan(f"probe-{kind}", [Item(kind, "CPU", "none")])

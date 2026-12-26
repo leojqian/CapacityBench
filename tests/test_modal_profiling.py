@@ -1510,6 +1510,60 @@ def test_replace_once(tmp_path, monkeypatch):
     assert [i.container_index for i in P.b18a_replacements(two, SMALL_K)] == [5, 6]
 
 
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_topup_items_follow_the_replacement_and_region_rules(tmp_path, monkeypatch):
+    """plan.b18a_topup_plan: us-west items whose container_index continues from the GPU's last index (so the
+    NONEQUIV prefixes stay in run order), seeded by (GPU, load, container_index); a top-up container outside us-west
+    is excluded (reason "region") and replaced once, after the GPU's top-up items; an excluded replacement is not
+    replaced again. The runner runs them as it runs the planned items."""
+    import numpy as np
+
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    pk = {"T4": 4, "L4": 4}
+    z = np.array([-1.5, -0.5, 0.5, 1.5]) / np.std([-1.5, -0.5, 0.5, 1.5], ddof=1)
+
+    def rec(gpu, ci, x, region="us-west"):
+        return [{**r, "paired": {"log_ratio": float(x), "se": 0.02, "excluded": False}}
+                for r in _b18a_rec(gpu, ci, region)]
+
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    for ci in range(4):
+        runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", rec("T4", ci, 0.075 * z[ci]))
+    # L4: container 1 outside us-west, replaced (index 4) under the planned stage's rule
+    for ci, x in enumerate((0.05 + 0.035 * z).tolist() + [0.05]):
+        runner.merge_measurement(path, S.PRIMARY_MODEL, "L4", "validation",
+                                 rec("L4", ci, x, "eu-west" if ci == 1 else "us-west"))
+    doc = json.loads(path.read_text())
+    top = V.topup_plan(doc, str(_power_json(tmp_path, pk)))
+    assert top["runs"] and top["extra_k"]["T4"] == 8 and top["gpus"]["L4"]["start_index"] == 5
+    doc[V.TOPUP_KEY] = top
+    path.write_text(json.dumps(doc))
+    plan = P.b18a_topup_plan(top)
+    assert plan.planned_k == pk and plan.name == "b18a-topup"
+    l4 = [i.container_index for i in plan.items if i.gpu == "L4"]
+    assert [i.container_index for i in plan.items if i.gpu == "T4"] == list(range(4, 12))
+    assert l4 == list(range(5, 5 + top["extra_k"]["L4"]))
+    assert all((i.kind, i.pin, i.protocol) == ("validate", "us-west", "B1.8a") for i in plan.items)
+    assert sorted(plan.items, key=P.b18a_key) == plan.items
+    it = plan.items[0]
+    assert runner.item_command(it, 2.0)["argv"][-2:] == ["--container-index", str(it.container_index)]
+    assert V.next_run([], gpu=it.gpu, container_index=it.container_index) == \
+        (it.container_index, {ld: V.b18a_seeds(it.gpu, ld, it.container_index) for ld in S.VALIDATION_LOADS})
+    ran = []
+    fake = _b18a_fake(tmp_path, ran, regions={("T4", 4): "ap-southeast", ("T4", 12): "eu-west"})
+    _run_plan(plan, 15.0, fake, tmp_path)
+    t4 = [ci for g, ci in ran if g == "T4"]
+    assert t4 == list(range(4, 13))  # the replacement, index 12, after T4's top-up items; 12 is not replaced again
+    assert [ci for g, ci in ran if g == "L4"] == l4
+    out = json.loads(path.read_text())
+    assert [i.container_index for i in P.b18a_topup_replacements(out)] == [12]
+    cont = V.b18a_containers(out, "T4")
+    assert cont[4]["reason"] == cont[12]["reason"] == "region"
+    cv = V.condition_verdicts(out, pk)
+    assert cv["T4 load=0.5"]["k"] == 11 and cv["T4 load=0.5"]["excluded_reasons"] == ["region", "region"]
+    assert cv["T4 load=0.5"]["state"] in ("PASS", "FAIL") and cv["T4 load=0.5"]["topped_up"]
+
+
 def test_billed_seconds_match_power_model():
     from analysis import validation_power as vp
 

@@ -1502,3 +1502,288 @@ def test_b18a_containers_group_by_host():
     twice = {"gpus": {"T4": {"validation": [rec(0, ld, h) for h in ("h1", "h3") for ld in S.VALIDATION_LOADS]}}}
     with pytest.raises(ValueError, match="complete B1.8a records on 2 hosts"):
         V.b18a_containers(twice, "T4")
+
+
+# ------------------------------------------------------------------ B1.8a end-to-end check and top-up (prerequisites Task 6)
+def test_end_to_end_uses_profile_not_inrun(monkeypatch):
+    """The end-to-end r replays the run's trace with the graded profile (its table, blocking overhead and gap model)
+    in place of the host's in-run calibration: nothing in it is read off the scored run's batches or start-up
+    timings."""
+    from capacitybench.schema import GapModel
+    from capacitybench.sim import gap_table
+
+    e = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)
+    prof = V.host_table(FAST, 30.0)  # blocking folded in, as the graded latency_ms table holds it
+    r = V.end_to_end_check(e, prof, 30.0, None, n_boot=50)
+    assert not r["excluded"] and r["decides"] is False and r["log_ratio"] == pytest.approx(0.0, abs=1e-9)
+    assert r["n_sim"] == 1 and r["nonblocking_ms"] == 0.0 and r["gap_model"] is None
+
+    def boom(*a, **k):
+        raise AssertionError("in-run calibration read")
+
+    for name in ("_inrun", "_inrun_jitter", "inrun_handler_table", "_conditional", "_handler_cal", "busy_gaps_ms"):
+        monkeypatch.setattr(V, name, boom)
+    slow_host = {**e, "host": {"cal_ms": {k: 3 * v for k, v in FAST.items()}}}
+    assert V.end_to_end_check(slow_host, prof, 30.0, None, n_boot=50)["log_ratio"] == r["log_ratio"]
+    assert V.end_to_end_check(e, {b: 1.2 * v for b, v in prof.items()}, 30.0, None, n_boot=50)["log_ratio"] > 0.1
+    # with a gap model: handler = profile - blocking, plus the gap of container i in the trace seed's table (B1.4)
+    gm = GapModel(median_ms=30.0, lo_ms=20.0, cap_ms=45.0)
+    g = V.end_to_end_check(e, prof, 30.0, gm, n_sim=3, n_boot=50)
+    arr = V.run_trace(e)[0]
+    keep = np.asarray(arr) >= V.WARMUP_S
+    want = np.mean([V.p95(np.asarray(V.simulate(arr, {b: v - 30.0 + x for b, v in prof.items()}, S.VALIDATION_BATCH,
+                                                 S.VALIDATION_WAIT_MS))[keep]) for x in gap_table(gm, e["seed"])[:3]])
+    assert g["n_sim"] == 3 and g["sim_p95_ms"] == pytest.approx(want) and g["gap_model"] == gm.model_dump()
+
+
+def test_end_to_end_reads_b18a_records_on_the_clock_line(monkeypatch):
+    """A B1.8a record (here on a container clock 30 ppm fast) is read on its fitted clock line, as paired_log_ratio
+    reads it; a record its FIFO rule excludes gives no end-to-end value."""
+    from analysis import fifo_rule_sizing as F
+
+    e = _b18a(_entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0, duration_s=660.0))
+    t0 = e["batches"][0][0]
+    twin = {**e, "batches": [[s + 30e-6 * (s - t0), x + 30e-6 * (x - t0), n] for s, x, n in e["batches"]]}
+    prof = V.host_table(FAST, 30.0)
+    calls = []
+    real = V.clock_line
+    monkeypatch.setattr(V, "clock_line", lambda x, arr=None: calls.append(1) or real(x, arr))
+    a, b = (V.end_to_end_check(x, prof, 30.0, None, n_boot=20) for x in (e, twin))
+    assert len(calls) == 2 and not b["excluded"]
+    assert b["measured_p95_ms"] == V.paired_log_ratio(twin, n_sim=2, n_boot=20)["measured_p95_ms"]
+    assert b["log_ratio"] == pytest.approx(a["log_ratio"], abs=0.005)
+    bad = _entry(rate=20.0, gap=30.0, cal=FAST, o1=10.0)
+    bad["batches"], _ = F.inject(bad["batches"], "swap", 0.2, np.random.default_rng(2))
+    x = V.end_to_end_check(_b18a(bad), prof, 30.0, None, n_boot=20)
+    assert x["excluded"] and x["reason"] == "fifo" and "log_ratio" not in x
+
+
+def _pj(tmp_path, k):
+    p = tmp_path / "power.json"
+    p.write_text(json.dumps({"variants": {V.POWER_VARIANT: {"summary": {"m10": {"k": k}}}}}))
+    return str(p)
+
+
+def _rows(xs, i0=0, loads=S.VALIDATION_LOADS):
+    """One container per value from index i0, at every load in `loads`."""
+    return [(i0 + i, ld, float(x)) for i, x in enumerate(xs) for ld in loads]
+
+
+# At k = 4 with within-run SE 0.02 (mean 0 unless shifted): AWAIT is not PASS and too noisy for the first look to be
+# final (required k 12 = 3 x 4); NEAR needs k 5 (+1, raised to the +2 minimum); MID needs 17 > 3 x 4; WIDE 28 > 20.
+def _await(k=4):
+    return 0.075 * _z(k)
+
+
+def _near():
+    return 0.05 + 0.035 * _z(4)
+
+
+def test_topup_min_two(tmp_path):
+    pk = {"T4": 4, "L4": 4}
+    doc = _b18a_doc({"T4": _rows(_near()), "L4": _rows(0.01 * _z(4))})
+    cv = V.condition_verdicts(doc, pk)
+    assert all(c["state"] == "PENDING" and c["awaiting_topup"] for c in cv.values() if c["gpu"] == "T4")
+    assert {c["state"] for c in cv.values() if c["gpu"] == "L4"} == {"PASS"}
+    top = V.topup_plan(doc, _pj(tmp_path, pk), S.B18A_BUDGET_USD, 0.0)
+    t4 = top["gpus"]["T4"]
+    assert top["decided"] and top["runs"] and top["extra_k"] == {"T4": 2}
+    assert t4["status"] == "topup" and t4["required_k"] == 5 and t4["extra_k"] == 2 and t4["start_index"] == 4
+    assert t4["between_sd_hat"] == pytest.approx(max(c["between_sd_hat"] for c in cv.values() if c["gpu"] == "T4"))
+    assert top["gpus"]["L4"]["status"] == "none" and top["gpus"]["L4"]["extra_k"] == 0
+    assert t4["cost_usd"] == pytest.approx(2 * P.b18a_item("T4", 4).cost_usd()) == top["cost_usd"]
+    assert [(i.gpu, i.container_index) for i in P.b18a_topup_plan(top).items] == [("T4", 4), ("T4", 5)]
+
+
+def test_topup_drops_k_gt_20(tmp_path):
+    """Required k > 20 (the grid), or more than 3 x planned k: "underpowered", no top-up and no top-up cost."""
+    from analysis import validation_power as vp
+
+    pk = {"T4": 4, "L4": 4, "A10": 4}
+    doc = _b18a_doc({"T4": _rows(0.12 * _z(4)), "L4": _rows(0.09 * _z(4)), "A10": _rows(_await())})
+    top = V.topup_plan(doc, _pj(tmp_path, pk), S.B18A_BUDGET_USD, 0.0)
+    g = top["gpus"]
+    assert top["extra_k"] == {"T4": "underpowered", "L4": "underpowered", "A10": 8}
+    assert g["T4"]["status"] == g["L4"]["status"] == "underpowered" and g["A10"]["status"] == "topup"
+    assert g["T4"]["required_k"] is None and "20" in g["T4"]["reason"]
+    assert g["L4"]["required_k"] == 17 and "3 x planned" in g["L4"]["reason"]
+    assert g["T4"]["cost_usd"] == g["L4"]["cost_usd"] == 0.0 and top["runs"]
+    assert top["cost_usd"] == pytest.approx(8 * vp.container_seconds(10) * vp.usd_per_container_s("A10"))
+    items = P.b18a_topup_plan(top).items
+    assert [(i.gpu, i.container_index) for i in items] == [("A10", j) for j in range(4, 12)]
+    w = g["A10"]["within_se_rms"]  # the required k is the smallest meeting the target on both loads (Task 1's power)
+    for k, ok in ((11, False), (12, True)):
+        assert all(V._potvin_power(w[str(ld)], g["A10"]["between_sd_hat"], k) >= V.B18A_TARGET
+                   for ld in S.VALIDATION_LOADS) is ok
+
+
+def test_topup_all_or_none(tmp_path):
+    """Every remaining top-up runs only if it fits in specs.B18A_BUDGET_USD minus the billed spend; otherwise none
+    does, even when one GPU's alone would fit."""
+    pk = {"T4": 4, "L4": 4}
+    pj = _pj(tmp_path, pk)
+    doc = _b18a_doc({"T4": _rows(_await()), "L4": _rows(_near())})
+    full = V.topup_plan(doc, pj, spent_usd=0.0)
+    assert full["budget_usd"] == S.B18A_BUDGET_USD and full["runs"] and full["extra_k"] == {"T4": 8, "L4": 2}
+    cost, l4 = full["cost_usd"], full["gpus"]["L4"]["cost_usd"]
+    assert len(P.b18a_topup_plan(full).items) == 10
+    over = V.topup_plan(doc, pj, S.B18A_BUDGET_USD, S.B18A_BUDGET_USD - cost + 0.01)  # the total exceeds the cap
+    assert over["decided"] and not over["runs"] and over["remaining_usd"] > l4  # L4's alone would fit: still none
+    assert P.b18a_topup_plan(over).items == []
+    assert over["gpus"]["T4"]["status"] == over["gpus"]["L4"]["status"] == "refused"
+    assert V.topup_plan(doc, pj, S.B18A_BUDGET_USD, S.B18A_BUDGET_USD - cost - 1e-6)["runs"]  # at the cap: runs
+
+
+def test_topup_waits_for_the_first_look_and_skips_not_testable(tmp_path):
+    pk = {"T4": 4, "L4": 4}
+    pj = _pj(tmp_path, pk)
+    short = _b18a_doc({"T4": _rows(_await()), "L4": _rows(_await()[:3])})  # L4 short of its planned k
+    top = V.topup_plan(short, pj)
+    assert not top["decided"] and not top["runs"] and P.b18a_topup_plan(top).items == []
+    assert "L4 load=0.5" in top["reason"]
+    # L4: two region exclusions, both replacements excluded too: 2 usable containers, NOT_TESTABLE, no top-up
+    l4 = _rows(_await()[:2]) + [(i, ld, 0.0, "eu-west") for i in range(2, 6) for ld in S.VALIDATION_LOADS]
+    doc = _b18a_doc({"T4": _rows(_await()), "L4": l4})
+    assert {c["state"] for c in V.condition_verdicts(doc, pk).values() if c["gpu"] == "L4"} == {"NOT_TESTABLE"}
+    top = V.topup_plan(doc, pj)
+    assert top["gpus"]["L4"]["status"] == "not_testable" and top["gpus"]["L4"]["cost_usd"] == 0.0
+    assert top["extra_k"] == {"T4": 8} and top["cost_usd"] == top["gpus"]["T4"]["cost_usd"]
+    stopped = {**doc, V.STOP_KEY: {"reason": "analysis_errors"}}
+    assert not V.topup_plan(stopped, pj)["decided"]
+    with pytest.raises(ValueError, match="one stage"):
+        V.topup_plan({**doc, V.TOPUP_KEY: top}, pj)
+
+
+def test_condition_verdicts_wire_topped_up(tmp_path):
+    """The stored top-up record decides topped_up: a condition awaiting a planned top-up is PENDING until its planned
+    plus top-up k (never FAIL before), then PASS or FAIL; a condition that passed at the first look stays PASS; a top-up
+    refused by the cap, or an underpowered GPU, ends its conditions that did not pass as FAIL ("underpowered")."""
+    pk = {"T4": 4, "L4": 4}
+    pj = _pj(tmp_path, pk)
+    rows = _rows(0.01 * _z(4), loads=(0.5,)) + _rows(_await(), loads=(0.8,))
+    doc = _b18a_doc({"T4": rows, "L4": _rows(_near())})
+    top = V.topup_plan(doc, pj)
+    assert top["extra_k"] == {"T4": 8, "L4": 2}
+    doc[V.TOPUP_KEY] = top
+    cv = V.condition_verdicts(doc, pk)
+    assert cv["T4 load=0.5"]["state"] == "PASS" and cv["T4 load=0.5"]["topup"] == "topup"
+    for key in ("T4 load=0.8", "L4 load=0.5"):
+        c = cv[key]
+        assert c["state"] == "PENDING" and not c["awaiting_topup"] and not c["topped_up"]
+    assert cv["T4 load=0.8"]["planned_k"] == 12 and cv["L4 load=0.5"]["planned_k"] == 6
+    t4 = doc["gpus"]["T4"]["validation"]
+    t4 += [_b18a_entry(i, ld, 0.3 if ld == 0.5 else 0.002 * (i - 7.5))
+           for i in range(4, 11) for ld in S.VALIDATION_LOADS]
+    assert V.condition_verdicts(doc, pk)["T4 load=0.8"]["state"] == "PENDING"  # 11 of 12: still pending
+    t4 += [_b18a_entry(11, ld, 0.3 if ld == 0.5 else 0.0) for ld in S.VALIDATION_LOADS]
+    l4 = doc["gpus"]["L4"]["validation"]
+    l4 += [_b18a_entry(i, ld, 0.12) for i in (4, 5) for ld in S.VALIDATION_LOADS]
+    cv = V.condition_verdicts(doc, pk)
+    assert cv["T4 load=0.5"]["state"] == "PASS" and cv["T4 load=0.5"]["k"] == 4  # the top-up values do not enter it
+    assert cv["T4 load=0.8"]["state"] == "PASS" and cv["T4 load=0.8"]["k"] == 12 and cv["T4 load=0.8"]["topped_up"]
+    assert all(cv[f"L4 load={ld}"]["state"] == "FAIL" and cv[f"L4 load={ld}"]["k"] == 6 for ld in S.VALIDATION_LOADS)
+    assert cv["L4 load=0.5"]["state_reason"] == "equivalence not demonstrated" and cv["L4 load=0.5"]["topped_up"]
+    assert V.gpu_verdicts(doc, cv) == {"T4": True, "L4": False}
+    # a top-up container outside us-west whose replacement is excluded too: analysed with the 11 usable it has
+    ex = _b18a_doc({"T4": rows + _rows(0.002 * _z(7), i0=4) + [(i, ld, 0.0, "eu-west") for i in (11, 12)
+                                                                for ld in S.VALIDATION_LOADS], "L4": _rows(_near())})
+    ex[V.TOPUP_KEY] = top
+    c = V.condition_verdicts(ex, pk)["T4 load=0.8"]
+    assert c["k"] == 11 and c["n_excluded"] == 2 and c["state"] == "PASS"
+    # refused by the cap: decided now; what did not pass is "underpowered"
+    doc2 = _b18a_doc({"T4": rows, "L4": _rows(_near())})
+    doc2[V.TOPUP_KEY] = V.topup_plan(doc2, pj, S.B18A_BUDGET_USD, S.B18A_BUDGET_USD)
+    cv = V.condition_verdicts(doc2, pk)
+    assert cv["T4 load=0.5"]["state"] == "PASS"
+    for key in ("T4 load=0.8", "L4 load=0.5", "L4 load=0.8"):
+        assert cv[key]["state"] == "FAIL" and cv[key]["state_reason"] == "underpowered" and cv[key]["topped_up"]
+        assert cv[key]["topup"] == "refused"
+    doc3 = _b18a_doc({"T4": _rows(0.12 * _z(4)), "L4": _rows(0.01 * _z(4))})
+    doc3[V.TOPUP_KEY] = V.topup_plan(doc3, pj)
+    cv = V.condition_verdicts(doc3, pk)
+    assert {(c["state"], c["state_reason"], c["topup"]) for c in cv.values() if c["gpu"] == "T4"} == \
+        {("FAIL", "underpowered", "underpowered")}
+    assert {c["state"] for c in cv.values() if c["gpu"] == "L4"} == {"PASS"}
+
+
+def test_stop_fails_a_condition_awaiting_topup(tmp_path):
+    """Under a session stop the top-up can never run, so a condition at its planned k awaiting it is FAIL: after an
+    analysis-error stop, and after the 2-GPU NONEQUIV abort (which post_checks records as a stop)."""
+    pk = {"T4": 4, "L4": 4}
+    doc = _b18a_doc({"T4": _rows(_await()), "L4": _rows(0.01 * _z(4))})
+    assert {c["state"] for c in V.condition_verdicts(doc, pk).values() if c["gpu"] == "T4"} == {"PENDING"}
+    doc[V.STOP_KEY] = {"reason": "analysis_errors", "containers": [["T4", 0], ["L4", 1]]}
+    cv = V.condition_verdicts(doc, pk)
+    assert {(c["state"], c["state_reason"]) for c in cv.values() if c["gpu"] == "T4"} == \
+        {("FAIL", "stopped_awaiting_topup")}
+    assert {c["state"] for c in cv.values() if c["gpu"] == "L4"} == {"PASS"}
+    # a top-up planned and not run when the session stops: short of its planned plus top-up k
+    planned = _b18a_doc({"T4": _rows(_await()), "L4": _rows(0.01 * _z(4))})
+    planned[V.TOPUP_KEY] = V.topup_plan(planned, _pj(tmp_path, pk))
+    planned[V.STOP_KEY] = {"reason": "analysis_errors"}
+    assert {c["state_reason"] for c in V.condition_verdicts(planned, pk).values() if c["gpu"] == "T4"} == \
+        {"stopped_short"}
+    # the 2-GPU NONEQUIV abort, at the registered planned k (T4 13): T4 at its planned k awaits a top-up
+    off = _rows([0.30, 0.31, 0.32])
+    abort = _b18a_doc({"T4": _rows(0.06 + 0.09 * _z(13)), "A10": off, "L40S": off})
+    cv = V.condition_verdicts(abort)
+    assert all(cv[f"T4 load={ld}"]["state"] == "PENDING" and cv[f"T4 load={ld}"]["awaiting_topup"]
+               for ld in S.VALIDATION_LOADS)
+    path = tmp_path / f"{S.PRIMARY_MODEL}.json"
+    path.write_text(json.dumps(abort))
+    with pytest.raises(runner.A.AbortRule, match="NONEQUIV"):
+        runner.post_checks(P.b18a_item("L40S", 2), tmp_path)
+    stored = json.loads(path.read_text())
+    assert stored[V.STOP_KEY] == {"reason": "nonequiv_abort", "gpus": ["A10", "L40S"]}
+    cv = V.condition_verdicts(stored)
+    assert {(cv[f"T4 load={ld}"]["state"], cv[f"T4 load={ld}"]["state_reason"]) for ld in S.VALIDATION_LOADS} == \
+        {("FAIL", "stopped_awaiting_topup")}
+    assert {cv[f"A10 load={ld}"]["state"] for ld in S.VALIDATION_LOADS} == {"NONEQUIV"}
+
+
+def test_b18a_analysis_from_the_stored_file(tmp_path, monkeypatch, capsys):
+    """One call on a stored validation file computes what a session that ended early left deferred: the cross-fitted
+    PITs, the gatekept dispersion test at its subset's df, the report-only diagnostics, the phase drift, the end-to-end
+    check per record and the top-up. It works on a copy and changes no TOST verdict, state or GPU verdict."""
+    import copy
+
+    pairs = [_pair(slow=s, seeds=(7 + i, 30 + i)) for i, s in enumerate((1.0, 1.02, 1.05))]
+    recs = [{**_rec_on(x, ci, ld, f"h{ci}"), "paired": {"log_ratio": 0.001 * ci, "se": 0.02, "excluded": False},
+             "pit": {"pit": None, "calibration": "crossfit", "excluded": False, "deferred": True}}
+            for ci, pr in enumerate(pairs) for x, ld in zip(pr, S.VALIDATION_LOADS)]
+    doc = {"model": S.PRIMARY_MODEL, "gpus": {"T4": {"validation": recs}}}
+    before = copy.deepcopy(doc)
+    pk = {"T4": 3}
+    pj = _pj(tmp_path, pk)
+    prof = tmp_path / "profiles.json"
+    prof.write_text(json.dumps({"rerank-std": {"gap_model": {"median_ms": 30.0, "lo_ms": 20.0, "cap_ms": 45.0},
+                                               "gpus": {"T4": {"latency_ms": V.host_table(FAST, 30.0),
+                                                               "overhead_blocking_ms": 30.0}}}}))
+    reg = V.pit_null_registered()
+    r = V.b18a_analysis(doc, pj, str(prof), reg, spent_usd=5.0, n_sim=2, n_boot=20)
+    assert doc == before and json.loads(json.dumps(r))  # the stored file is never changed; the report is JSON
+    cv = V.condition_verdicts(doc, pk)
+    assert r["conditions"] == cv and r["gpu_verdicts"] == V.gpu_verdicts(doc, cv) == {"T4": True}
+    assert len(r["pits"]) == 6 and all(0 < row["pit"] < 1 for row in r["pits"])
+    sec = r["secondary"]
+    assert sec["evaluated"] and sec["decides"] is False and sec["df"] == 4
+    assert sec["T_critical"] == V.dispersion_critical(4, reg)
+    assert r["diagnostics"]["decides"] is False and r["diagnostics"]["n"] == 6
+    assert r["phase_drift"]["n_containers"] == 3
+    assert len(r["end_to_end"]) == 6 and all(not x["excluded"] and x["decides"] is False and x["n_sim"] == 2
+                                              for x in r["end_to_end"].values())
+    summ = r["end_to_end_summary"]["T4 load=0.5"]
+    assert summ["k"] == 3 and summ["decides"] is False and summ["alpha"] == S.B18A_ALPHA
+    assert r["topup"]["decided"] and r["topup"]["gpus"]["T4"]["status"] == "none" and r["topup"]["spent_usd"] == 5.0
+    assert not V.b18a_analysis(doc, pj, str(prof), reg, n_sim=2, n_boot=20)["topup"]["decided"]
+    stored = {**doc, V.TOPUP_KEY: r["topup"]}  # a stored decision is reported as stored, never re-estimated
+    assert V.b18a_analysis(stored, pj, str(prof), reg, n_sim=2, n_boot=20)["topup"] == \
+        {**r["topup"], "stored": True}
+    # the CLI flag on the report entry point
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps(doc))
+    seen = {}
+    monkeypatch.setattr(V, "b18a_analysis", lambda d, *a, **k: seen.update(doc=d, args=a, kw=k) or {"ok": 1})
+    assert V.main(["--b18a", str(path), "--power", pj, "--profiles", str(prof), "--spent-usd", "5"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ok": 1} and seen["doc"] == doc
+    assert seen["args"] == (pj, str(prof)) and seen["kw"] == {"budget_usd": None, "spent_usd": 5.0}
