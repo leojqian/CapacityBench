@@ -31,7 +31,7 @@ Also binding: the validation-run prerequisites research report (docs/research/20
   - round-robin run order T4, L4, L40S, A100-40GB, A10 (`plan.B18A_GPU_ORDER`);
   - wrong_gpu by whole-token name match (`validate.gpu_name_matches`); a missing name is flagged, not excluded;
   - the top-up is decided once and runs only after the owner's go-ahead at its exact cost.
-- Booked cost of one B1.8a item = `it.cost_usd()`, the price-sheet cost at 1700 billed seconds. B1.8a billed spend = ledger totals of the sessions named `b18a` and `b18a-topup`, plus the current session's spend so far.
+- Booked cost of one B1.8a item = `it.cost_usd()`, the price-sheet cost at 1700 billed seconds. B1.8a billed spend = max(ledger totals of the sessions named `b18a` and `b18a-topup`, booked cost of every B1.8a container with stored phase records), plus the current session's spend so far (final-review C1(c); exclusion stubs count 0). It also feeds the stored top-up decision's `spent_usd`.
 - numpy 2.4.6 pinned. scipy is not installed; don't add it. No new dependencies.
 - The repo is public: no absolute local paths, usernames or emails in committed files. A `git grep` for absolute local paths (home directories, the system temp folder, the owner's user name) shows nothing new.
 - Test command: `PYTHONPATH=$PWD <venv>/bin/python -m pytest -q -o addopts=""`. The full suite passes.
@@ -59,7 +59,7 @@ Also binding: the validation-run prerequisites research report (docs/research/20
   - `V.topup_plan(doc, power_json, budget_usd, spent_usd)`, `V.STOP_KEY`, `V.TOPUP_KEY`;
   - `runner.record_b18a_stop`, `runner.analyse_b18a`, `runner.ledger_session_total`.
 - Produces:
-  - `runner.b18a_spent_usd(ledger, session_spent=0.0) -> float`: ledger totals of `b18a` and `b18a-topup`, plus `session_spent`.
+  - `runner.b18a_spent_usd(ledger, session_spent=0.0, measured=None) -> float`: max(ledger totals of `b18a` and `b18a-topup`, `runner.b18a_stored_usd(measured)`, the booked cost of every B1.8a container with stored phase records), plus `session_spent`. `measured` defaults to the primary measured file next to the ledger. (Final-review C1(c); the first version summed the ledger only.)
   - `runner.b18a_budget_ok(it, spent_usd) -> bool`: `spent_usd + it.cost_usd() <= S.B18A_BUDGET_USD`.
   - `runner.b18a_stop_checks(path) -> None`: the B1.8a part of `post_checks`, moved out unchanged. It covers the analysis-error stop and the NONEQUIV abort, with their stop records, and raises `A.AbortRule`. `post_checks` calls it.
   - `runner.record_b18a_topup(path, decision) -> None`: stores `decision` under `V.TOPUP_KEY` under the file lock, the same way `record_b18a_stop` does. If one is already stored, it keeps the stored one.

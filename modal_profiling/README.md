@@ -243,7 +243,8 @@ probe's $2.61 would bring the total cap into play).
   2 or more GPUs, or 2 runtime failures in a session. The stop is stored in the measured file under `b18a_stop`, and
   every later command, the dry run included, refuses and prints it.
 - After an exception, Ctrl-C, SIGTERM or SIGHUP (a closed terminal), the interrupted item's whole budget is booked as
-  the worst case, the ledger is written and the teardown runs. Every earlier item's charge is already in the ledger.
+  the worst case, the ledger is written and the teardown runs, with SIGTERM and SIGHUP ignored until it finishes.
+  Every earlier item's charge is already in the ledger, and each ledger write is atomic.
   SIGKILL or a power loss skips all of that. The next session still counts every stored container at its booked
   cost, but the item in flight is counted only if its records were stored. The next run analyses whatever the child
   stored and runs the stop checks before it buys anything. It never buys a finished container again.

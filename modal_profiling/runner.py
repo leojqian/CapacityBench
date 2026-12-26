@@ -27,7 +27,9 @@ def ledger_total(path: Path | str | None = None) -> float:
 
 
 def ledger_add(session: str, usd: float, path: Path | str = LEDGER_PATH) -> float:
-    """Append spend under a file lock; the running total feeds the total-cap rule (specs.TOTAL_CAP_USD). Every spending path calls this."""
+    """Append spend under a file lock; the running total feeds the total-cap rule (specs.TOTAL_CAP_USD). Every spending path calls this.
+    Atomic like merge_measurement: a temp file in the same directory, then os.replace, so an interruption, kill or full
+    disk mid-write leaves the previous ledger intact."""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p.with_suffix(".lock"), "w") as lf:
@@ -35,7 +37,9 @@ def ledger_add(session: str, usd: float, path: Path | str = LEDGER_PATH) -> floa
         doc = json.loads(p.read_text()) if p.exists() else {"total_usd": 0.0, "sessions": []}
         doc["sessions"].append({"session": session, "usd": round(usd, 4), "date": time.strftime("%Y-%m-%d")})
         doc["total_usd"] = round(sum(x["usd"] for x in doc["sessions"]), 4)
-        p.write_text(json.dumps(doc, indent=1))
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, indent=1))
+        os.replace(tmp, p)
     return doc["total_usd"]
 
 
@@ -558,6 +562,22 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
         lock.close()
 
 
+def _ignore_session_signals():
+    """Ignore SIGTERM and SIGHUP (the teardown's duration; its children inherit the ignored disposition); return a
+    function that restores the handlers in place before. Main thread only: elsewhere nothing changes."""
+    import signal
+    import threading
+
+    if threading.current_thread() is not threading.main_thread():
+        return lambda: None
+    prev = {s: signal.signal(s, signal.SIG_IGN) for s in (signal.SIGTERM, signal.SIGHUP)}
+
+    def restore():
+        for s, h in prev.items():
+            signal.signal(s, h if h is not None else signal.SIG_DFL)
+    return restore
+
+
 class SessionInterrupted(KeyboardInterrupt):
     """SIGTERM or SIGHUP (a closed terminal) during a B1.8a session, raised like Ctrl-C."""
 
@@ -761,8 +781,13 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
                 ledger_add(plan.name, rest, ledger)
         finally:
             if teardown:
-                td = run(["bash", str(ROOT / "scripts" / "modal_teardown.sh")], capture_output=True, text=True, cwd=ROOT)
-                A.check_teardown(td.returncode, (td.stdout or "") + (td.stderr or ""))
-                lst = run(["modal", "app", "list", "--json"], capture_output=True, text=True, cwd=ROOT)
-                A.check_apps_stopped(lst.stdout or "")
+                held = _ignore_session_signals()  # a signal now must not kill the teardown or skip its check
+                try:
+                    td = run(["bash", str(ROOT / "scripts" / "modal_teardown.sh")], capture_output=True, text=True,
+                             cwd=ROOT)
+                    A.check_teardown(td.returncode, (td.stdout or "") + (td.stderr or ""))
+                    lst = run(["modal", "app", "list", "--json"], capture_output=True, text=True, cwd=ROOT)
+                    A.check_apps_stopped(lst.stdout or "")
+                finally:
+                    held()
     return guard.spent_usd

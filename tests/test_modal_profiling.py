@@ -2658,3 +2658,61 @@ def test_b18a_cli_refuses_no_teardown_and_resume(tmp_path, monkeypatch, capsys, 
         run_plan.main(["--b18a", flag, "--budget-usd", "15", "--dry-run"])
     err = capsys.readouterr().err
     assert flag in err and why in err
+
+
+# ------------------------------------------------------------------ final-review residuals
+def test_ledger_add_is_atomic(tmp_path, monkeypatch):
+    """Residual 1: an interruption while the ledger is being written (after the file was opened and truncated) leaves
+    the previous ledger intact: ledger_add writes a temp file in the same directory, then os.replace."""
+    import pathlib
+
+    ledger = tmp_path / "spend_ledger.json"
+    runner.ledger_add("pilot", 1.25, ledger)
+    before = ledger.read_bytes()
+
+    def torn(self, *a, **kw):  # open (truncating) the target, then die before anything is written
+        open(self, "w").close()
+        raise runner.SessionInterrupted("SIGTERM during the ledger write")
+
+    monkeypatch.setattr(pathlib.Path, "write_text", torn)
+    with pytest.raises(runner.SessionInterrupted):
+        runner.ledger_add("b18a", 2.0, ledger)
+    monkeypatch.undo()
+    assert ledger.read_bytes() == before and runner.ledger_total(ledger) == pytest.approx(1.25)
+    assert runner.ledger_add("b18a", 2.0, ledger) == pytest.approx(3.25)
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_teardown_ignores_sigterm_and_sighup(tmp_path, monkeypatch):
+    """Residual 2: during the teardown SIGTERM and SIGHUP are ignored, so a signal cannot kill modal_teardown.sh or skip
+    check_apps_stopped; the session's handlers come back afterwards and run_plan then restores the originals."""
+    import os
+    import signal
+
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+
+    class Outer(Exception):
+        pass
+
+    def outer(signum, frame):
+        raise Outer(signum)
+
+    prev = {s: signal.signal(s, outer) for s in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 1})))
+        seen, inner = [], _b18a_fake(tmp_path, [])
+
+        def run(argv, env=None, **kw):
+            seen.append(argv[0] if argv[0] == "bash" else " ".join(argv[:3]))
+            if argv[0] == "bash":
+                assert signal.getsignal(signal.SIGTERM) == signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+                os.kill(os.getpid(), signal.SIGTERM)  # ignored: the teardown goes on
+                os.kill(os.getpid(), signal.SIGHUP)
+            return inner(argv, env=env, **kw)
+
+        _run_plan(plan, 15.0, run, tmp_path)
+        assert seen[-2:] == ["bash", "modal app list"]  # check_apps_stopped still ran
+        assert signal.getsignal(signal.SIGTERM) is outer and signal.getsignal(signal.SIGHUP) is outer
+    finally:
+        for s, h in prev.items():
+            signal.signal(s, h)
