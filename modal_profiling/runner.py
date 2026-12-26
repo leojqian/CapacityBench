@@ -324,7 +324,10 @@ def analyse_b18a(path: Path | str) -> int:
     the child has exited: the entrypoint stores B1.8a runs unanalysed so the GPU container is not kept up (and billed,
     scaledown_window 300 s) while the paired bootstrap runs. Each record is analysed with the other load phase of its
     container (same GPU and container_index), on which its PIT is cross-fitted. An analysis error is stored as
-    `b18_error`, as the entrypoint did. Returns the number of records analysed."""
+    `b18_error`, as the entrypoint did. Before that, a record whose host's nvidia-smi name (host.fp_before.name) is
+    not its GPU (validate.gpu_name_matches) is excluded with reason wrong_gpu, so its r is never computed and the
+    container is replaced once; a record without the name is flagged (`gpu_name_missing`) and analysed. Returns the
+    number of records analysed or excluded."""
     from modal_profiling import validate as V
 
     path = Path(path)
@@ -334,6 +337,16 @@ def analyse_b18a(path: Path | str) -> int:
     with open(path.with_suffix(".lock"), "w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
         doc = json.loads(path.read_text())
+        for gpu, g in doc.get("gpus", {}).items():  # wrong_gpu: decided before r, like every exclusion cause
+            for e in g.get("validation", []):
+                if e.get("protocol") != S.B18A_PROTOCOL or e.get("excluded") or "paired" in e or "b18_error" in e:
+                    continue
+                name = ((e.get("host") or {}).get("fp_before") or {}).get("name")
+                if not name:
+                    e["gpu_name_missing"] = True
+                elif not V.gpu_name_matches(gpu, name):
+                    e.update(excluded=True, reason="wrong_gpu", detail=f"nvidia-smi name {name!r}, planned {gpu}")
+                    n += 1
         for g in doc.get("gpus", {}).values():
             # a load phase is keyed by container_index and host (a resumed container reruns on a new host, its stale
             # partial phase staying stored); two records of one key are never resolved silently

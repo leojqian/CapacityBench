@@ -348,7 +348,7 @@ def test_post_checks_read_files(tmp_path):
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(m))
     with pytest.raises(A.AbortRule):
         runner.post_checks(P.Item("o3", "T4", S.PRIMARY_MODEL), tmp_path)
-    bad = [{"protocol": "B1.8a", "load": 0.5, "ok": None,
+    bad = [{"protocol": "B1.8a", "load": 0.5, "ok": None, "duration_s": S.B18A_PHASE_S,
             "where": {"fixed": {"container_ids": [f"c{i}"], "regions": ["us-west"]}},
             "paired": {"log_ratio": 0.3 + 0.01 * i, "excluded": False}} for i in range(3)]
     m["gpus"]["T4"]["validation"] = bad  # B1.8a: over k = 3 runs two GPUs are NONEQUIV
@@ -1115,7 +1115,7 @@ def test_item_done_is_pin_aware_and_gap_needs_all_cells(tmp_path):
 
 def test_post_check_validation_reads_only_the_paired_runs(tmp_path):
     old_fail = [{"ok": False, "pinned_region": None}] * 2  # point-rule runs: evidence, never part of the family verdict
-    new_ok = [{"protocol": "B1.8a", "load": 0.5, "ok": None, "pinned_region": "us-west",
+    new_ok = [{"protocol": "B1.8a", "load": 0.5, "ok": None, "pinned_region": "us-west", "duration_s": S.B18A_PHASE_S,
                "where": {"fixed": {"container_ids": [f"c{i}"], "regions": ["us-west"]}},
                "paired": {"log_ratio": x, "excluded": False}} for i, x in enumerate((0.0, 0.01, -0.01))]
     for gpu in ("T4", "A100-40GB"):

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import bisect
 import math
+import re
 from functools import lru_cache
 from typing import Literal
 
@@ -1015,6 +1016,18 @@ def condition_state(ratios: list[dict], planned_k: int, topped_up: bool, stopped
     return {**out, "state": "PENDING", "awaiting_topup": True}
 
 
+_GPU_NAME_ALIASES = {"A10": ("A10", "A10G")}  # Modal's A10 class is the A10G (nvidia-smi "NVIDIA A10G")
+
+
+def gpu_name_matches(label: str, name: str) -> bool:
+    """Is `name` (nvidia-smi's GPU name, e.g. "Tesla T4", "NVIDIA A100-SXM4-40GB") the plan's GPU `label`? By whole
+    tokens: every "-"-separated token of the label (A100-40GB: "A100" and "40GB") must be a token of the name (split on
+    anything not a letter or digit), so "A10" never matches "A100", "L4" never matches "L40S", and an 80GB A100 is not
+    the A100-40GB. The A10 label also accepts "A10G"."""
+    toks = set(re.split(r"[^A-Z0-9]+", name.upper()))
+    return all(any(a in toks for a in _GPU_NAME_ALIASES.get(t, (t,))) for t in label.upper().split("-"))
+
+
 def _run_region(e: dict) -> str | None:
     """The recorded GPU region of a run: the fixed container's response regions, else the probe's gpu_region."""
     regs = ((e.get("where") or {}).get("fixed") or {}).get("regions") or []
@@ -1030,10 +1043,11 @@ def b18a_containers(doc: dict, gpu: str) -> dict:
     `complete` (every load phase recorded) and `status`, decided over all its entries (one container is one replicate
     across its two loads; addendum item 4): "excluded" (a stored exclusion record, a GPU region other than us-west, or
     a paired exclusion; `reason` must be one of specs.B18A_REASONS, free text in `detail`), else "error" (an analysis
-    error), else "pending" (recorded, not analysed yet), else "usable". Legacy entries (no protocol) are never read."""
+    error), else "pending" (recorded, not analysed yet), else "usable". Only protocol B1.8a records of 660 s phases
+    (duration_s == specs.B18A_PHASE_S) are read: legacy entries (no protocol) and any other run length never are."""
     groups: dict = {}
     for i, e in enumerate(doc.get("gpus", {}).get(gpu, {}).get("validation", [])):
-        if e.get("protocol") != S.B18A_PROTOCOL:
+        if e.get("protocol") != S.B18A_PROTOCOL or e.get("duration_s") != S.B18A_PHASE_S:
             continue
         ci = e.get("container_index")
         host = ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or [])

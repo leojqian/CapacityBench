@@ -647,7 +647,7 @@ def test_oc_monotone():
 
 def _paired_doc(gpu_ratios):
     return {"model": S.PRIMARY_MODEL, "gpus": {g: {"validation": [
-        {"protocol": "B1.8a", "load": 0.5, "ok": None, "ok_point": False,
+        {"protocol": "B1.8a", "load": 0.5, "ok": None, "ok_point": False, "duration_s": S.B18A_PHASE_S,
          "where": {"fixed": {"container_ids": [f"c{i}"], "regions": ["us-west"]}},
          "paired": {"log_ratio": x, "excluded": False}} for i, x in enumerate(xs)]}
         for g, xs in gpu_ratios.items()}}
@@ -692,7 +692,7 @@ def test_b18_report_reads_ok_point():
 def _cond_doc(spec, protocol="B1.8a"):
     """spec: {gpu: [(container id, load, log ratio), ...]}; one entry per (host, load), region us-west.
     protocol None: legacy entries (no stamp)."""
-    stamp = {"protocol": protocol} if protocol else {}
+    stamp = {"protocol": protocol, "duration_s": S.B18A_PHASE_S} if protocol else {}
     return {"model": S.PRIMARY_MODEL, "gpus": {g: {"validation": [
         {**stamp, "load": load, "ok": None, "pinned_region": "us-west",
          "where": {"fixed": {"container_ids": [cid], "regions": ["us-west"]}},
@@ -768,7 +768,7 @@ def test_validation_run_seed_varies_per_run():
 def _b18a_entry(i, load, x, region="us-west", se=0.02, **kw):
     """One B1.8a load phase of container i: protocol stamp, recorded host and region, a paired log ratio."""
     return {"protocol": "B1.8a", "load": load, "ok": None, "container_index": i, "pinned_region": "us-west",
-            "where": {"fixed": {"container_ids": [f"c{i}"], "regions": [region]}},
+            "duration_s": S.B18A_PHASE_S, "where": {"fixed": {"container_ids": [f"c{i}"], "regions": [region]}},
             "paired": {"log_ratio": float(x), "se": se, "excluded": False}, **kw}
 
 
@@ -868,7 +868,8 @@ def test_non_uswest_is_excluded_not_a_condition():
 
 def _err_entry(i, load):
     return {"protocol": "B1.8a", "load": load, "ok": None, "container_index": i, "pinned_region": "us-west",
-            "where": {"fixed": {"container_ids": [f"c{i}"], "regions": ["us-west"]}}, "b18_error": "ValueError('boom')"}
+            "duration_s": S.B18A_PHASE_S, "where": {"fixed": {"container_ids": [f"c{i}"], "regions": ["us-west"]}},
+            "b18_error": "ValueError('boom')"}
 
 
 def test_second_analysis_error_stops(tmp_path):
@@ -1428,7 +1429,8 @@ def test_analyse_b18a_passes_the_other_load(tmp_path, monkeypatch):
     out = json.loads(path.read_text())["gpus"]["T4"]["validation"]
     assert out[0]["pit"]["deferred"] and out[1]["pit"]["deferred"] and out[0]["pit"]["pit"] is None
     assert out[2]["pit"]["excluded"] and out[2]["pit"]["reason"] == "incomplete_trace"
-    cont = V.b18a_containers({"gpus": {"T4": {"validation": out}}}, "T4")
+    stamped = [{**e, "duration_s": S.B18A_PHASE_S} for e in out]  # 120 s traces; only 660 s phases count
+    cont = V.b18a_containers({"gpus": {"T4": {"validation": stamped}}}, "T4")
     assert cont[0]["status"] == "usable" and cont[1]["status"] == "excluded" and cont[1]["reason"] == "incomplete_trace"
     assert runner.analyse_b18a_pit(path) == 2  # container 0's two phases; the lone phase is not a pair
     out = json.loads(path.read_text())["gpus"]["T4"]["validation"]
@@ -1486,7 +1488,7 @@ def test_b18a_containers_group_by_host():
     """A stale partial phase from a failed host never excludes the resumed container: the complete host group is the
     container, the other listed in `superseded`; two complete host groups of one index raise."""
     def rec(ci, ld, host, **kw):
-        return {"protocol": S.B18A_PROTOCOL, "container_index": ci, "load": ld,
+        return {"protocol": S.B18A_PROTOCOL, "container_index": ci, "load": ld, "duration_s": S.B18A_PHASE_S,
                 "paired": {"log_ratio": 0.01, "se": 0.02, "excluded": False},
                 "where": {"fixed": {"container_ids": [host], "regions": ["us-west"]}}, **kw}
 
@@ -1775,7 +1777,8 @@ def test_b18a_analysis_from_the_stored_file(tmp_path, monkeypatch, capsys):
 
     from capacitybench.schema import GapModel
 
-    pairs = [_pair(slow=s, seeds=(7 + i, 30 + i)) for i, s in enumerate((1.0, 1.02, 1.05))]
+    pairs = [_pair(slow=s, seeds=(7 + i, 30 + i), rate=(4.0, 6.4), duration_s=float(S.B18A_PHASE_S))
+             for i, s in enumerate((1.0, 1.02, 1.05))]  # 660 s phases, at a fifth of the rate
     recs = [{**_rec_on(x, ci, ld, f"h{ci}"), "paired": {"log_ratio": 0.001 * ci, "se": 0.02, "excluded": False},
              "pit": {"pit": None, "calibration": "crossfit", "excluded": False, "deferred": True}}
             for ci, pr in enumerate(pairs) for x, ld in zip(pr, S.VALIDATION_LOADS)]
@@ -1825,3 +1828,57 @@ def test_b18a_analysis_from_the_stored_file(tmp_path, monkeypatch, capsys):
     assert V.main(["--b18a", str(path), "--power", pj, "--profiles", str(prof), "--spent-usd", "5"]) == 0
     assert json.loads(capsys.readouterr().out) == {"ok": 1} and seen["doc"] == doc
     assert seen["args"] == (pj, str(prof)) and seen["kw"] == {"budget_usd": None, "spent_usd": 5.0}
+
+
+# ------------------------------------------------------------- final review fix wave: wrong_gpu and the 660 s filter
+@pytest.mark.parametrize("label, name", [
+    ("T4", "Tesla T4"), ("L4", "NVIDIA L4"), ("A10", "NVIDIA A10"), ("A10", "NVIDIA A10G"), ("L40S", "NVIDIA L40S"),
+    ("A100-40GB", "NVIDIA A100-SXM4-40GB"), ("A100-40GB", "NVIDIA A100-PCIE-40GB")])
+def test_gpu_name_matches_the_plan_label(label, name):
+    assert V.gpu_name_matches(label, name)
+
+
+@pytest.mark.parametrize("label, name", [
+    ("A10", "NVIDIA A100-SXM4-40GB"), ("A100-40GB", "NVIDIA A10"), ("A100-40GB", "NVIDIA A10G"),
+    ("A100-40GB", "NVIDIA A100-SXM4-80GB"), ("A100-40GB", "NVIDIA A100 80GB PCIe"), ("L4", "NVIDIA L40S"),
+    ("L40S", "NVIDIA L4"), ("T4", "NVIDIA L4"), ("L4", "Tesla T4")])
+def test_gpu_name_mismatch(label, name):
+    assert not V.gpu_name_matches(label, name)
+
+
+def test_analyse_b18a_excludes_a_wrong_gpu_before_r(tmp_path, monkeypatch):
+    """Final review item 4 (ruling): a container whose nvidia-smi name is not the plan's GPU is excluded with reason
+    wrong_gpu before its r is computed, and replaced once; a missing name is flagged, not excluded."""
+    calls = []
+    monkeypatch.setattr(V, "apply_b18", lambda e, other=None: calls.append(e["container_index"]) or
+                        e.update(paired={"log_ratio": 0.0, "se": 0.02, "excluded": False}) or e)
+
+    def rec(ci, ld, name):
+        fp = {"fp_before": {"name": name}} if name else {"fp_before": {}}
+        return {"protocol": S.B18A_PROTOCOL, "container_index": ci, "run_index": ci, "load": ld,
+                "duration_s": S.B18A_PHASE_S, "host": fp,
+                "where": {"fixed": {"container_ids": [f"h{ci}"], "regions": ["us-west"]}}}
+
+    path = tmp_path / f"{S.PRIMARY_MODEL}.json"
+    vals = [rec(0, ld, "NVIDIA A100-SXM4-40GB") for ld in S.VALIDATION_LOADS]  # an A100 answered for an A10
+    vals += [rec(1, ld, "NVIDIA A10") for ld in S.VALIDATION_LOADS] + [rec(2, ld, None) for ld in S.VALIDATION_LOADS]
+    path.write_text(json.dumps({"gpus": {"A10": {"validation": vals}}}))
+    runner.analyse_b18a(path)
+    doc = json.loads(path.read_text())
+    assert calls == [1, 1, 2, 2]  # never analysed: excluded before r
+    a10 = doc["gpus"]["A10"]["validation"]
+    assert [(e["excluded"], e["reason"]) for e in a10[:2]] == [(True, "wrong_gpu")] * 2
+    assert "A100-SXM4-40GB" in a10[0]["detail"] and "paired" not in a10[0]
+    assert all(e.get("gpu_name_missing") for e in a10[4:]) and not any(e.get("excluded") for e in a10[2:])
+    cont = V.b18a_containers(doc, "A10")
+    assert cont[0]["status"] == "excluded" and cont[0]["reason"] == "wrong_gpu" and cont[2]["status"] == "usable"
+    assert [(i.gpu, i.container_index) for i in P.b18a_replacements(doc, {"A10": 3})] == [("A10", 3)]
+
+
+def test_only_660s_b18a_phases_enter_a_condition():
+    """Final review minor (ruling): b18a_containers reads only protocol B1.8a records of 660 s phases."""
+    short = [{**_b18a_entry(i, ld, 0.0), "duration_s": S.VALIDATION_S} for i in range(3) for ld in S.VALIDATION_LOADS]
+    doc = {"gpus": {"T4": {"validation": short}}}
+    assert V.b18a_containers(doc, "T4") == {} and V.condition_verdicts(doc, {"T4": 3}) == {}
+    doc["gpus"]["T4"]["validation"] += [_b18a_entry(3, ld, 0.0) for ld in S.VALIDATION_LOADS]
+    assert list(V.b18a_containers(doc, "T4")) == [3]
