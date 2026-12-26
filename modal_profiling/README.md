@@ -210,8 +210,10 @@ python -m modal_profiling.run_plan --b18a --budget-usd 15
 bash scripts/modal_teardown.sh && modal app list
 
 # 2. read the stored top-up decision and its cost ($0). The session that empties the queue stores it once and logs
-#    "B1.8a top-up decided: $X". If no decision is stored once the queue is empty, or the decision does not run,
-#    there is no top-up and the run is complete.
+#    "B1.8a top-up decided: $X". A stored decision that does not run means there is no top-up and the run is
+#    complete. No stored decision once the queue is empty means the decision is not due yet: topup_plan returned
+#    decided False because conditions are still pending. The run is not finished, so check the dry run and the
+#    stored conditions before going on.
 python -m modal_profiling.run_plan --b18a --topup --budget-usd 15 --dry-run
 python -c "import json; print(json.dumps(json.load(open('data/measured/bge-reranker-v2-m3.json')).get('b18a_topup'), indent=1))"
 
@@ -225,10 +227,11 @@ A100-40GB 4) of 1700 billed seconds each. The total is at most $60 including rep
 planned stage takes at least 3 sessions. The rehearsal (`tests/test_b18a_rehearsal.py`) ran the planned stage in 3
 sessions and an 8-container L40S top-up in 2 more.
 
-Before each item the $60 cap check adds two amounts: the B1.8a spend so far, which is the billed amount in the ledger,
-and the next item's booked price-sheet cost (`Item.cost_usd()`, 1700 billed seconds). Only the next item is counted at
-its booked cost. That item may bill up to its own budget, min(15, 1.5 x cost + $0.05), so the last item can push billed
-spend past $60 by about 0.5 x its cost + $0.05 (A100-40GB: about $1.11). With the ledger at $46.50, the $110 project total leaves $63.50, so the $60 cap binds first.
+Before each item the $60 cap check adds two amounts: the B1.8a spend so far and the next item's booked price-sheet cost (`Item.cost_usd()`, 1700 billed seconds). The B1.8a spend so far is the larger of the billed amount in the ledger and
+the booked cost of every container with stored phase records, plus this session's spend; each charge reaches the
+ledger as it is made. Only the next item is counted at its booked cost. That item may bill up to its own budget, min(15, 1.5 x cost + $0.05), so the last item can push billed
+spend past $60 by about 0.5 x its cost + $0.05 (A100-40GB: about $1.11). With the ledger at $46.50, the $110 project total leaves $63.50, so the $60 cap binds first if no other Modal spend happens first (the echo
+probe's $2.61 would bring the total cap into play).
 
 **What a session can print.**
 - `END of session at validate <GPU> container <n> ... run again for the next session`: that item did not fit what the
@@ -237,5 +240,15 @@ spend past $60 by about 0.5 x its cost + $0.05 (A100-40GB: about $1.11). With th
 - A stop ends the B1.8a run for good: a `budget` stop at the $60 cap, two containers with analysis errors, NONEQUIV on
   2 or more GPUs, or 2 runtime failures in a session. The stop is stored in the measured file under `b18a_stop`, and
   every later command, the dry run included, refuses and prints it.
-- After a crash or Ctrl-C, the interrupted item's whole budget is booked as the worst case. The next run analyses
-  whatever the child stored and runs the stop checks before it buys anything. It never buys a finished container again.
+- After an exception, Ctrl-C, SIGTERM or SIGHUP (a closed terminal), the interrupted item's whole budget is booked as
+  the worst case, the ledger is written and the teardown runs. Every earlier item's charge is already in the ledger.
+  SIGKILL or a power loss skips all of that. The next session still counts every stored container at its booked
+  cost, but the item in flight is counted only if its records were stored. The next run analyses whatever the child
+  stored and runs the stop checks before it buys anything. It never buys a finished container again.
+
+**Operating note.** Run each session inside `tmux` or `screen`, so a closed terminal does not end it. If a session ends
+without printing "reported spend":
+- check Modal's billing page;
+- run `bash scripts/modal_teardown.sh` and `modal app list`.
+
+The next session also counts stored containers at their booked cost.
