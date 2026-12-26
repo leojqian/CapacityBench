@@ -180,7 +180,7 @@ def _fifo_rule() -> tuple:
 
 
 B18A_FIFO_TAU_MS, B18A_FIFO_PMAX = _fifo_rule()
-B18A_ANALYSIS_ERROR_STOP = 2  # containers with an analysis error in one session (replacements included): the plan stops
+B18A_ANALYSIS_ERROR_STOP = 2  # containers with an analysis error in the measured file (replacements count): plan stops
 B18A_RUNTIME_FAILURE_STOP = 2  # runtime-failure exclusions (did_not_start, incomplete_trace) in one run_plan session:
 # the plan stops, recorded as a stop (validate.STOP_KEY), as a systematic failure would otherwise burn every container
 # B1.8a load phase: 60 s warm-up + 600 s scored (L = 10). VALIDATION_S = 120 stays: legacy records and legacy runs.

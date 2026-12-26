@@ -75,8 +75,9 @@ def analysis_error_containers(session_entries: list[dict]) -> list[list]:
 
 
 def check_analysis_errors(session_entries: list[dict]) -> None:
-    """B1.8a addendum item 4 safeguard: 2 or more containers with an analysis error in a session (replacements
-    included, owner decision 2) stop the plan, since a repeated analysis error is a code defect, not a host property."""
+    """B1.8a addendum item 4 safeguard: 2 or more containers with an analysis error among `session_entries` (the
+    runner passes every B1.8a entry of the measured file, so across sessions; replacements included, owner decision
+    2) stop the plan, since a repeated analysis error is a code defect, not a host property."""
     bad = analysis_error_containers(session_entries)
     if len(bad) >= S.B18A_ANALYSIS_ERROR_STOP:
         raise AbortRule(f"B1.8a: {len(bad)} containers ended with an analysis error ({bad}); fix the analysis "
