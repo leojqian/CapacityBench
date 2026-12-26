@@ -181,3 +181,60 @@ python -m modal_profiling.run_plan --validate-only T4 --budget-usd 0.5 --dry-run
 python -m modal_profiling.run_plan --probe inputplane --budget-usd 0.1 --dry-run
 python -m modal_profiling.run_plan --probe wait --budget-usd 0.1 --dry-run
 ```
+
+### B1.8a validation run: the owner's run sheet
+
+Every command below costs nothing while `specs.B18A_READY` is False: the dry runs only read files, and a real run
+refuses before any Modal call. Flipping `B18A_READY` to True is the owner's step, in a reviewed commit that names the
+commits closing each prerequisite (preregistration item 7). Running the planned design then needs the owner's
+go-ahead at $37.40.
+
+- **Every validation run goes through `run_plan --b18a`.** The manual
+  `modal run modal_profiling/profile_modal.py::validate --container-index N` entrypoint is for debugging only. A manual
+  run whose probe finds the wrong GPU records no exclusion, so `run_plan` would retry that index instead of replacing it.
+- **The per-session budget to pass is 15** (the $15 session cap). There is no `--session N`: a session runs items in the
+  registered order (T4, L4, L40S, A100-40GB, A10 in each round) and ends at the first item it cannot afford. Run it
+  again for the next session.
+- **After each session, run `bash scripts/modal_teardown.sh && modal app list`.** `run_plan` also does this itself
+  and checks `modal app list --json`. Only one B1.8a session may run at a time on a measured dir (a session lock next
+  to the measured file).
+- **Each top-up needs its own owner go-ahead,** at the cost the stored decision shows.
+
+```bash
+# 0. dry run ($0): the items left (replacements included), their estimate, the B1.8a spend so far and the headroom
+#    under the $60 cap. It exits 1 and prints the reason when a stop is stored.
+python -m modal_profiling.run_plan --b18a --budget-usd 15 --dry-run
+
+# 1. the planned stage: run once per session until it prints "B1.8a queue empty"
+python -m modal_profiling.run_plan --b18a --budget-usd 15
+bash scripts/modal_teardown.sh && modal app list
+
+# 2. read the stored top-up decision and its cost ($0). The session that empties the queue stores it once and logs
+#    "B1.8a top-up decided: $X". If no decision is stored once the queue is empty, or the decision does not run,
+#    there is no top-up and the run is complete.
+python -m modal_profiling.run_plan --b18a --topup --budget-usd 15 --dry-run
+python -c "import json; print(json.dumps(json.load(open('data/measured/bge-reranker-v2-m3.json')).get('b18a_topup'), indent=1))"
+
+# 3. only after the owner's go-ahead at that cost: run once per session until it prints "B1.8a queue empty"
+python -m modal_profiling.run_plan --b18a --topup --budget-usd 15
+bash scripts/modal_teardown.sh && modal app list
+```
+
+**Expected cost.** The planned design costs $37.40 at the price sheet: 32 containers (T4 13, L4 6, A10 5, L40S 4,
+A100-40GB 4) of 1700 billed seconds each. The total is at most $60 including replacements and the top-up, and the
+planned stage takes at least 3 sessions. The rehearsal (`tests/test_b18a_rehearsal.py`) ran the planned stage in 3
+sessions and an 8-container L40S top-up in 2 more.
+
+The $60 cap counts booked price-sheet cost (`Item.cost_usd()`). A child may bill up to its own item budget,
+min(15, 1.5 x cost + $0.05), so actual billed spend on the last item can pass $60 by about 0.5 x its cost + $0.05
+(A100-40GB: about $1.11). With the ledger at $46.50, the $110 project total leaves $63.50, so the $60 cap binds first.
+
+**What a session can print.**
+- `END of session at validate <GPU> container <n> ... run again for the next session`: that item did not fit what the
+  session had left, so the next session starts with it.
+- `... the project total cap binds`: no further session can run.
+- A stop ends the B1.8a run for good: a `budget` stop at the $60 cap, two containers with analysis errors, NONEQUIV on
+  2 or more GPUs, or 2 runtime failures in a session. The stop is stored in the measured file under `b18a_stop`, and
+  every later command, the dry run included, refuses and prints it.
+- After a crash or Ctrl-C, the interrupted item's whole budget is booked as the worst case. The next run analyses
+  whatever the child stored and runs the stop checks before it buys anything. It never buys a finished container again.
