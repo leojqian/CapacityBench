@@ -96,9 +96,19 @@ B18A_EXCLUSIVE = ("pilot", "session", "gpus", "h100", "pinned_control", "contain
 
 
 def _b18a_left(plan: P.Plan) -> list[P.Item]:
-    """The plan's items still to run, plus the replacements the recorded containers call for, in run order."""
-    left = [it for it in plan.items if not runner.item_done(it, runner.MEASURED_DIR)]
-    return runner.b18a_queue(left, plan.planned_k, runner.MEASURED_DIR, set())
+    """The plan's items still to run, plus the replacements the recorded containers call for, in run order. Records
+    pending analysis are analysed first, as a live session does at its start, on a temporary copy of the measured
+    file (analyse_b18a writes), so the measured file is never changed here."""
+    import shutil
+    import tempfile
+
+    src = runner.measurement_path(S.PRIMARY_MODEL, runner.MEASURED_DIR)
+    with tempfile.TemporaryDirectory() as d:
+        if src.exists():
+            shutil.copy2(src, runner.measurement_path(S.PRIMARY_MODEL, d))
+            runner.analyse_b18a(runner.measurement_path(S.PRIMARY_MODEL, d))
+        left = [it for it in plan.items if not runner.item_done(it, d)]
+        return runner.b18a_queue(left, plan.planned_k, d, set())
 
 
 def b18a_main(a) -> int:
@@ -107,9 +117,15 @@ def b18a_main(a) -> int:
     from modal_profiling import validate as V
 
     P.BudgetGuard(a.budget_usd)  # refuses a --budget-usd over the session cap
+    path = runner.measurement_path(S.PRIMARY_MODEL, runner.MEASURED_DIR)
+    doc = json.loads(path.read_text()) if path.exists() else {}
+    stop = doc.get(V.STOP_KEY)
+    if stop:  # the stop is final: nothing to estimate, nothing may run
+        print(f"B1.8a is stopped: reason {stop.get('reason')}, last_index {stop.get('last_index')} "
+              f"(recorded in {path.name}); no B1.8a item can run")
+        return 1
     if a.topup:
-        path = runner.measurement_path(S.PRIMARY_MODEL, runner.MEASURED_DIR)
-        top = (json.loads(path.read_text()) if path.exists() else {}).get(V.TOPUP_KEY)
+        top = doc.get(V.TOPUP_KEY)
         if not top:
             raise SystemExit("--topup refused: no stored top-up decision; run --b18a until its queue is empty first")
         if not top.get("runs"):

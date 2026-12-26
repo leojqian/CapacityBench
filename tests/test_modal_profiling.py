@@ -2077,6 +2077,142 @@ def test_b18a_cli_dry_run(tmp_path, monkeypatch, capsys):
         run_plan.main(["--topup", "--budget-usd", "15", "--dry-run"])
 
 
+# ------------------------------------------------------------------ Task 1 review minors + session lock (L-3)
+def test_b18a_cli_dry_run_reports_a_stored_stop(tmp_path, monkeypatch, capsys):
+    from modal_profiling import run_plan
+
+    _cli_dirs(monkeypatch, tmp_path)
+    monkeypatch.setattr(runner, "run_plan", lambda *a, **kw: pytest.fail("a stopped B1.8a must run nothing"))
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", _b18a_rec("T4", 0))
+    runner.record_b18a_stop(path, {"reason": "budget", "gpu": "L4", "container_index": 0})
+    assert run_plan.main(["--b18a", "--budget-usd", "15", "--dry-run"]) != 0
+    out = capsys.readouterr().out
+    assert "budget" in out and "'T4': 0" in out and "no B1.8a item can run" in out
+    assert "items left" not in out
+
+
+def test_b18a_cli_dry_run_counts_replacements_pending_analysis(tmp_path, monkeypatch, capsys):
+    """The dry run analyses a copy first, as the live session does at its start, so a container whose stored records
+    analysis excludes adds its replacement; the measured file is left untouched."""
+    from modal_profiling import run_plan
+
+    _cli_dirs(monkeypatch, tmp_path)
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    wrong = [{**e, "host": {"fp_before": {"name": "NVIDIA A100-SXM4-80GB"}}} for e in _pending_rec("T4", 0)]
+    runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", wrong)  # wrong_gpu once analysed
+    for ci in range(1, 13):
+        runner.merge_measurement(path, S.PRIMARY_MODEL, "T4", "validation", _b18a_rec("T4", ci))
+    before = path.read_bytes()
+    assert run_plan.main(["--b18a", "--budget-usd", "15", "--dry-run"]) == 0
+    plan = P.b18a_plan()
+    n = len(plan.items) - 13 + 1  # every other GPU's planned items, plus T4's replacement (index 13)
+    est = sum(i.cost_usd() for i in plan.items if i.gpu != "T4") + P.b18a_item("T4", 13).cost_usd()
+    out = capsys.readouterr().out
+    assert f"{n} items left" in out and f"${est:.2f}" in out
+    assert path.read_bytes() == before
+
+
+@pytest.mark.usefixtures("b18a_ready")
+@pytest.mark.parametrize("cap", ["session", "total"])
+def test_b18a_shortfall_names_the_binding_cap_and_never_raises(tmp_path, monkeypatch, cap):
+    """The in-order session end names the cap that binds; with nothing left at all (remaining 0) it is the same break,
+    not BudgetExceeded."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    ledger = tmp_path / "spend_ledger.json"
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2})))
+    ran, logs = [], []
+    if cap == "session":  # the first item spends the whole session: remaining 0 at the second
+        fake = _costing(_b18a_fake(tmp_path, ran), "15.00")
+    else:  # other spend has reached the $110 total cap: remaining 0 at the first
+        runner.ledger_add("other", S.TOTAL_CAP_USD, ledger)
+        fake = _b18a_fake(tmp_path, ran)
+    runner.run_plan(plan, 15.0, run=fake, log=logs.append, out_dir=tmp_path)
+    assert ran == ([("T4", 0)] if cap == "session" else [])
+    end = [m for m in logs if m.startswith("END")]
+    assert len(end) == 1
+    if cap == "session":
+        assert "run again for the next session" in end[0]
+    else:
+        assert "the project total cap binds; no further B1.8a session can run" in end[0]
+    head = next(m for m in logs if m.startswith("plan 'b18a'"))
+    assert "2 items left" in head and "B1.8a spend $0.00" in head and "headroom $60.00" in head
+    assert "estimated" not in head
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_replacement_hits_the_cap_stop_and_the_ledger_keeps_the_spend(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    ledger = tmp_path / "spend_ledger.json"
+    runner.ledger_add("b18a", 59.0, ledger)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 1})))
+    ran = []
+    fake = _costing(_b18a_fake(tmp_path, ran, schedule={("T4", 0)}), "0.50")  # T4 0 excluded: replacement T4 1
+    assert 59.0 + P.b18a_item("T4", 0).cost_usd() <= 60.0 < 59.5 + P.b18a_item("T4", 1).cost_usd()
+    with pytest.raises(P.BudgetExceeded, match="cap"):
+        _run_plan(plan, 15.0, fake, tmp_path)
+    assert ran == [("T4", 0)]
+    stop = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())[V.STOP_KEY]
+    assert (stop["reason"], stop["container_index"]) == ("budget", 1)
+    assert runner.ledger_session_total("b18a", ledger) == pytest.approx(59.5)  # the session's spend is booked
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_topup_item_hits_the_cap_stop(tmp_path, monkeypatch):
+    import numpy as np
+
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    pk = {"T4": 4, "L4": 4}
+    z = np.array([-1.5, -0.5, 0.5, 1.5]) / np.std([-1.5, -0.5, 0.5, 1.5], ddof=1)
+    path = runner.measurement_path(S.PRIMARY_MODEL, tmp_path)
+    for gpu, xs in (("T4", 0.075 * z), ("L4", 0.05 + 0.035 * z)):
+        for ci, x in enumerate(xs):
+            runner.merge_measurement(path, S.PRIMARY_MODEL, gpu, "validation",
+                                     [{**r, "paired": {"log_ratio": float(x), "se": 0.02, "excluded": False}}
+                                      for r in _b18a_rec(gpu, ci)])
+    top = V.topup_plan(json.loads(path.read_text()), str(_power_json(tmp_path, pk)), None, 0.0)
+    assert top["runs"]
+    runner.record_b18a_topup(path, top)
+    plan = P.b18a_topup_plan(top)
+    first = plan.items[0]
+    ledger = tmp_path / "spend_ledger.json"
+    runner.ledger_add("b18a", 60.0 - first.cost_usd() / 2, ledger)
+    ran = []
+    with pytest.raises(P.BudgetExceeded, match="cap"):
+        _run_plan(plan, 15.0, _b18a_fake(tmp_path, ran), tmp_path)
+    assert ran == []
+    stop = json.loads(path.read_text())[V.STOP_KEY]
+    assert (stop["reason"], stop["gpu"], stop["container_index"]) == ("budget", first.gpu, first.container_index)
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_b18a_session_lock_refuses_a_concurrent_session(tmp_path, monkeypatch):
+    """Ruling L-3: a B1.8a session holds an exclusive lock next to the measured file, through its teardown; a second
+    concurrent session refuses before any spend or ledger write."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 1})))
+    held = runner._b18a_session_lock(tmp_path)
+    lock = runner.measurement_path(S.PRIMARY_MODEL, tmp_path).with_suffix(".session.lock")
+    assert lock.exists() and lock.name != runner.measurement_path(S.PRIMARY_MODEL, tmp_path).with_suffix(".lock").name
+    calls = []
+    with pytest.raises(RuntimeError, match="another B1.8a session"):
+        _run_plan(plan, 15.0, _fake(calls=calls), tmp_path)
+    assert calls == [] and not (tmp_path / "spend_ledger.json").exists()
+    held.close()
+    seen = []
+
+    def run(argv, env=None, **kw):  # the lock is still held during the teardown
+        if argv[0] == "bash":
+            with pytest.raises(RuntimeError, match="another B1.8a session"):
+                runner._b18a_session_lock(tmp_path)
+            seen.append("teardown")
+        return _b18a_fake(tmp_path, [])(argv, env=env, **kw)
+
+    _run_plan(plan, 15.0, run, tmp_path)
+    assert seen == ["teardown"]
+    runner._b18a_session_lock(tmp_path).close()  # released after the session
+
+
 # ------------------------------------------------------------------ Task 7: pooled non-blocking overhead, echo probe
 def _stored_gpus():
     return json.loads((ROOT / "data" / "measured" / f"{S.PRIMARY_MODEL}.json").read_text())["gpus"]

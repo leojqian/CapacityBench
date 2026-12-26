@@ -529,6 +529,34 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
     if S.B18A_READY and any(it.kind == "validate" and not it.b18a for it in plan.items):
         raise RuntimeError("legacy (non-B1.8a) validate items are refused once specs.B18A_READY is True: only the "
                            "registered B1.8a protocol may spend on validation")
+    if not plan.planned_k:
+        return _run_session(plan, budget_usd, run, teardown, log, out_dir, ledger, profiles_path, resume, seed_from)
+    lock = _b18a_session_lock(out_dir)  # Ruling L-3: one B1.8a session at a time, held through the teardown
+    try:
+        return _run_session(plan, budget_usd, run, teardown, log, out_dir, ledger, profiles_path, resume, seed_from)
+    finally:
+        lock.close()
+
+
+def _b18a_session_lock(out_dir: Path | str):
+    """Ruling L-3: take the exclusive, non-blocking B1.8a session lock (<measured>.session.lock, apart from the
+    per-write .lock that merge_measurement and record_b18a_stop take) and return its open file; closing it releases
+    the lock. A second concurrent session refuses here, before any spend or ledger write. Only sessions on the same
+    measured dir are covered (a worktree with its own data/measured is not)."""
+    p = measurement_path(S.PRIMARY_MODEL, out_dir).with_suffix(".session.lock")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    f = open(p, "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.close()
+        raise RuntimeError(f"another B1.8a session holds {p.name}: wait for it to finish; nothing was run or booked")
+    return f
+
+
+def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, ledger, profiles_path, resume,
+                 seed_from) -> float:
+    """run_plan's body, after the readiness checks (and, for B1.8a, under the session lock)."""
     ledger = Path(ledger) if ledger else Path(out_dir) / "spend_ledger.json"
     if seed_from:
         seed_out_dir(out_dir, seed_from)
@@ -542,15 +570,19 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
         plan, session_prior = resume_plan(plan, out_dir, ledger)
         log(f"resume: {len(plan.items)} items left, session '{plan.name}' already spent ${session_prior:.4f}")
     guard = P.BudgetGuard(budget_usd, prior_total_usd=ledger_total(ledger) - session_prior, session_spent_usd=session_prior)
-    if not plan.planned_k:  # B1.8a: no whole-plan estimate; each item must fit the $60 cap and what the session has left
+    b18a_prior = b18a_spent_usd(ledger) if plan.planned_k else 0.0  # read once: the session lock bars other writers
+    if plan.planned_k:  # B1.8a: no whole-plan estimate; each item must fit the $60 cap and what the session has left
+        log(f"plan '{plan.name}': {len(plan.items)} items left, estimate ${plan.cost_usd():.2f}; session cap "
+            f"${budget_usd:.2f}; B1.8a spend ${b18a_prior:.2f}, headroom ${S.B18A_BUDGET_USD - b18a_prior:.2f} of "
+            f"${S.B18A_BUDGET_USD:.0f}; prior total ${guard.prior_total_usd:.2f}")
+    else:
         guard.check_estimate(plan)
-    log(f"plan '{plan.name}': estimated ${plan.cost_usd():.2f} of ${budget_usd:.2f}; prior total ${guard.prior_total_usd:.2f}")
+        log(f"plan '{plan.name}': estimated ${plan.cost_usd():.2f} of ${budget_usd:.2f}; prior total ${guard.prior_total_usd:.2f}")
     queue, tried, failures = list(plan.items), set(), []
-    if plan.planned_k:  # B1.8a: analyse what a crashed session left, run its stop checks, then add its replacements
+    if plan.planned_k:  # B1.8a: analyse what a crashed session left and run its stop checks, then add its replacements
         mpath = measurement_path(S.PRIMARY_MODEL, out_dir)
-        analyse_b18a(mpath)
         if mpath.exists():  # a crash before post_checks: the stops apply before anything is bought
-            b18a_stop_checks(mpath)
+            b18a_stop_checks(mpath)  # analyse_b18a first
         _refuse_after_b18a_stop(out_dir)
     try:
         while True:
@@ -559,14 +591,13 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
             if not queue:
                 if plan.planned_k:  # every container is in: the PITs with the leave-one-container-out drift law
                     analyse_b18a_pit(measurement_path(S.PRIMARY_MODEL, out_dir))
-                    _decide_b18a_topup(out_dir, b18a_spent_usd(ledger, guard.spent_usd - guard.session_spent_at_start),
-                                       log)
+                    _decide_b18a_topup(out_dir, b18a_prior + guard.spent_usd - guard.session_spent_at_start, log)
                 break
             it = queue.pop(0)
             if it.b18a:
                 _refuse_after_b18a_stop(out_dir)
                 tried.add((it.gpu, it.container_index))
-                spent = b18a_spent_usd(ledger, guard.spent_usd - guard.session_spent_at_start)
+                spent = b18a_prior + guard.spent_usd - guard.session_spent_at_start
                 if not b18a_budget_ok(it, spent):  # the $60 cap, before the session check: a budget stop
                     record_b18a_stop(measurement_path(it.model, out_dir),
                                      {"reason": "budget", "gpu": it.gpu, "container_index": it.container_index,
@@ -574,6 +605,15 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
                     raise P.BudgetExceeded(f"B1.8a {it.gpu} container {it.container_index}: ${spent:.2f} spent + "
                                            f"${it.cost_usd():.2f} would pass the ${S.B18A_BUDGET_USD:.0f} B1.8a cap; "
                                            "recorded as a budget stop")
+                need = b18a_min_budget_usd(it)  # the wall limit must cover the timeout
+                if need > guard.remaining_usd():  # run order: the session ends here, the next starts with this item
+                    total_left = S.TOTAL_CAP_USD - guard.prior_total_usd - guard.spent_usd
+                    why = ("the project total cap binds; no further B1.8a session can run" if total_left < need
+                           else "run again for the next session")
+                    log(f"END of session at validate {it.gpu} container {it.container_index}: needs ${need:.2f} > "
+                        f"${guard.remaining_usd():.2f} left (session ${guard.budget_usd - guard.spent_usd:.2f}, "
+                        f"total cap ${total_left:.2f}); {why}")
+                    break
             if guard.remaining_usd() <= 0:
                 raise P.BudgetExceeded("budget exhausted")
             # hard cap: fixed-cost steps that do not fit in what is left are skipped (and recorded), not launched
@@ -581,9 +621,6 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
             if it.kind in ("o3", "cold", "validate") and need > guard.remaining_usd():
                 msg = (f"insufficient budget: {'needs' if it.b18a else 'estimate'} ${need:.2f} > "
                        f"${guard.remaining_usd():.2f} left in the session")
-                if it.b18a:  # run order: the session ends here, and the next session starts with this item
-                    log(f"END of session at validate {it.gpu} container {it.container_index}: {msg}; run again")
-                    break
                 log(f"SKIP {it.kind} {it.gpu}: {msg}")
                 record_skip(out_dir, it, msg)
                 continue
