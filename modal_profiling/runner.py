@@ -300,8 +300,9 @@ def item_wall_limit_s(it: P.Item, budget: float) -> float:
 
 def b18a_min_budget_usd(it: P.Item) -> float:
     """Smallest item budget whose wall limit still covers the B1.8a child: the probe (under the queue allowance), the
-    CPU driver's own start, and the driver's Modal timeout, so Modal's timeout always fires before the wall limit."""
-    return (S.B18A_DRIVER_START_S + S.B18A_DRIVER_TIMEOUT_S) * _wall_rate(it)
+    CPU driver's own start, and the driver's Modal timeout, plus a fixed margin (specs.B18A_WALL_MARGIN_S), so Modal's
+    timeout always fires before the wall limit. It decides only whether an item launches, never what it is billed."""
+    return (S.B18A_DRIVER_START_S + S.B18A_DRIVER_TIMEOUT_S + S.B18A_WALL_MARGIN_S) * _wall_rate(it)
 
 
 def record_b18a_exclusion(it: P.Item, reason: str, detail: str, out_dir: Path | str) -> None:
@@ -461,6 +462,9 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
     if not S.B18A_READY and any(it.kind == "validate" for it in plan.items):
         raise RuntimeError("validate items are blocked: the B1.8a execution prerequisites (preregistration B1.8a "
                            "addendum, 2026-12-25) are not implemented; specs.B18A_READY is False")
+    if S.B18A_READY and any(it.kind == "validate" and not it.b18a for it in plan.items):
+        raise RuntimeError("legacy (non-B1.8a) validate items are refused once specs.B18A_READY is True: only the "
+                           "registered B1.8a protocol may spend on validation")
     ledger = Path(ledger) if ledger else Path(out_dir) / "spend_ledger.json"
     if seed_from:
         seed_out_dir(out_dir, seed_from)

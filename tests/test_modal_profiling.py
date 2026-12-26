@@ -157,6 +157,12 @@ def b18a_ready(monkeypatch):
     monkeypatch.setattr(S, "B18A_READY", True)
 
 
+def _without_validate(plan):
+    """The plan without its legacy validate items, which run_plan never runs (blocked while B18A_READY is False,
+    refused once it is True): the runner mechanics tests below run on the rest."""
+    return P.Plan(plan.name, [i for i in plan.items if i.kind != "validate"], plan.planned_k)
+
+
 def test_b18a_guard_blocks_validate_items_before_any_spend(tmp_path):
     assert S.B18A_READY is False  # the committed value: no B1.8a run may start until the addendum's items land
     calls = []
@@ -179,11 +185,10 @@ def test_b18a_guard_in_the_manual_validate_entrypoint():
     assert val.index("if not specs.B18A_READY") < val.index("_plan()")  # refused before the budget guard or any container
 
 
-@pytest.mark.usefixtures("b18a_ready")
 def test_run_plan_charges_reported_cost_aborts_and_tears_down(tmp_path):
     calls = []
     with pytest.raises(P.BudgetExceeded):  # items report 2.90 each against a 6.0 budget: the third pushes it over
-        _run_plan(P.pilot_plan(), 6.0, _fake("2.90", calls=calls), tmp_path)
+        _run_plan(_without_validate(P.pilot_plan()), 6.0, _fake("2.90", calls=calls), tmp_path)
     assert any(c[0] == "bash" and c[1].endswith("scripts/modal_teardown.sh") for c in calls)
     assert calls[-1][:3] == ["modal", "app", "list"]
     assert runner.ledger_total(tmp_path / "spend_ledger.json") > 5.8  # recorded even on abort
@@ -207,19 +212,17 @@ def test_item_budgets_shrink_with_what_the_session_has_spent(tmp_path):
     assert all(b <= 4.0 for b in seen) and seen[1] <= 4.0 - 1.5 + 1e-9  # second item sees only what is left
 
 
-@pytest.mark.usefixtures("b18a_ready")
 def test_run_plan_refuses_over_estimate_before_running_anything(tmp_path):
     calls = []
     with pytest.raises(P.BudgetExceeded):
-        _run_plan(P.pilot_plan(), 0.5, lambda *a, **k: calls.append(a), tmp_path)
+        _run_plan(_without_validate(P.pilot_plan()), 0.5, lambda *a, **k: calls.append(a), tmp_path)
     assert calls == []
 
 
-@pytest.mark.usefixtures("b18a_ready")
 def test_run_plan_stops_on_total_cap_from_ledger(tmp_path):
     runner.ledger_add("earlier", S.TOTAL_CAP_USD - 1.0, tmp_path / "spend_ledger.json")
     with pytest.raises(P.BudgetExceeded):
-        _run_plan(P.pilot_plan(), 6.0, lambda *a, **k: _Done(), tmp_path)
+        _run_plan(_without_validate(P.pilot_plan()), 6.0, lambda *a, **k: _Done(), tmp_path)
 
 
 def test_manual_runs_write_the_ledger(tmp_path, monkeypatch):
@@ -275,13 +278,13 @@ def test_validate_builds_profiles_in_process_before_running(tmp_path):
             seen["profiles_arg"] = argv[argv.index("--profiles") + 1]
         return _fake()(argv, **kw)
 
-    _run_plan(P.Plan("v", [P.Item("validate", "T4", S.PRIMARY_MODEL)]), 1.0, run, tmp_path)
+    _run_plan(P.Plan("v", [P.b18a_item("T4", 0)]), 3.0, run, tmp_path)  # legacy items never run (final review)
     assert seen["existed"] and seen["profiles_arg"] == str(prof)
     out = json.loads(prof.read_text())
     assert out["rerank-std"]["gpus"]["T4"]["latency_ms"]["1"] > 0
     # no measured data for the GPU: not fatal; the reason is recorded and nothing is spent on that step
     calls = []
-    _run_plan(P.Plan("v", [P.Item("validate", "L4", S.PRIMARY_MODEL)]), 1.0, _fake(calls=calls), tmp_path)
+    _run_plan(P.Plan("v", [P.b18a_item("L4", 0)]), 3.0, _fake(calls=calls), tmp_path)
     assert not any(c[:2] == ["modal", "run"] for c in calls)
     skipped = json.loads((tmp_path / "skipped_steps.json").read_text())
     assert skipped[-1]["gpu"] == "L4" and "cannot validate" in skipped[-1]["reason"]
@@ -768,7 +771,7 @@ def test_failed_validate_build_does_not_stop_the_next_gpu(tmp_path):
     oh = {"o1_median_ms": 90.0, "o1_iqr_ms": 5.0, "o3": {"verdict": "unsaturated", "blocking_ms": None}}
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(_meas(oh)))
     calls = []
-    plan = P.Plan("p", [P.Item("validate", "T4", S.PRIMARY_MODEL), P.Item("cold", "A100-40GB", S.PRIMARY_MODEL, 3)])
+    plan = P.Plan("p", [P.b18a_item("T4", 0), P.Item("cold", "A100-40GB", S.PRIMARY_MODEL, 3)])
     _run_plan(plan, 3.0, _fake(calls=calls), tmp_path)
     runs = [c[2].split("::")[1] for c in calls if c[:2] == ["modal", "run"]]
     assert runs == ["cold"]
@@ -878,22 +881,17 @@ def test_s1_driver_failure_books_the_steps_estimate():
     assert "plan.VALIDATE_BILLED_S" in val_src and "plan.DRIVER_S[\"validate\"]" in val_src
 
 
-@pytest.mark.usefixtures("b18a_ready")
-def test_s2_validate_runtime_failure_is_not_fatal(tmp_path):
-    oh = {"o1_median_ms": 90.0, "o1_iqr_ms": 5.0, "o3": {"verdict": "blocks", "blocking_ms": 90.0}}
-    (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(_meas(oh)))
-    calls = []
-
-    def run(argv, **kw):
-        if argv[:2] == ["modal", "run"] and "::validate" in argv[2]:
-            calls.append(argv)
-            return _Done("", 1, "Traceback: boom")
-        return _fake()(argv, **kw)
-
+def test_s2_legacy_validate_items_never_run(tmp_path, monkeypatch):
+    """The legacy runtime-failure skip (S2) is unreachable from run_plan since the final review: a legacy validate item
+    is blocked while B18A_READY is False and refused once it is True, before any child runs. A B1.8a runtime failure
+    is classified by its evidence instead (test_b18a_failure_is_classified_by_its_evidence)."""
     plan = P.Plan("p", [P.Item("validate", "T4", S.PRIMARY_MODEL), P.Item("cold", "A100-40GB", S.PRIMARY_MODEL, 3)])
-    _run_plan(plan, 3.0, run, tmp_path)  # does not raise; the cold step after it still runs
-    assert len(calls) == 1
-    assert "failed at runtime" in json.loads((tmp_path / "skipped_steps.json").read_text())[0]["reason"]
+    for ready in (False, True):
+        monkeypatch.setattr(S, "B18A_READY", ready)
+        calls = []
+        with pytest.raises(RuntimeError, match="B1.8a"):
+            _run_plan(plan, 3.0, _fake(calls=calls), tmp_path)
+        assert calls == []
 
 
 # ------------------------------------------------------------------ round 4: in-Modal O1 and resume
@@ -946,7 +944,6 @@ def test_item_done_rules(tmp_path):
     assert not runner.item_done(P.Item("sweep", "L4", S.PRIMARY_MODEL, 1), tmp_path)
 
 
-@pytest.mark.usefixtures("b18a_ready")
 def test_resume_skips_done_items_and_shares_the_session_cap(tmp_path):
     ledger = tmp_path / "spend_ledger.json"
     runner.ledger_add("pilot", 1.6244, ledger)
@@ -964,20 +961,19 @@ def test_resume_skips_done_items_and_shares_the_session_cap(tmp_path):
             budgets.append(float(argv[argv.index("--budget-usd") + 1]))
         return _fake("0.50")(argv, **kw)
 
-    spent = _run_plan(plan, 6.0, run, tmp_path, resume=True)
-    assert len(budgets) <= 5 and all(b <= 6.0 - 1.6244 + 1e-9 for b in budgets)
+    spent = _run_plan(_without_validate(plan), 6.0, run, tmp_path, resume=True)
+    assert len(budgets) <= 3 and all(b <= 6.0 - 1.6244 + 1e-9 for b in budgets)
     assert spent == pytest.approx(1.6244 + 0.50 * len(budgets), abs=0.05)
     # the ledger gained only the new spend, under the same session name; the session total stays under the cap
     assert runner.ledger_session_total("pilot", ledger) == pytest.approx(spent, abs=0.05)
     assert runner.ledger_total(ledger) == pytest.approx(spent, abs=0.05)
 
 
-@pytest.mark.usefixtures("b18a_ready")
 def test_resume_over_session_cap_aborts(tmp_path):
     ledger = tmp_path / "spend_ledger.json"
     runner.ledger_add("pilot", 5.9, ledger)
     with pytest.raises(P.BudgetExceeded):  # only $0.10 left of the $6 session
-        _run_plan(P.pilot_plan(), 6.0, lambda *a, **k: _Done(), tmp_path, resume=True)
+        _run_plan(_without_validate(P.pilot_plan()), 6.0, lambda *a, **k: _Done(), tmp_path, resume=True)
 
 
 def test_resume_cli_dry_run_prints_remaining_estimate(capsys, monkeypatch, tmp_path):
@@ -1195,7 +1191,6 @@ def test_g5_gap_classes_use_two_cpus_like_the_gpu_classes():
     assert 0.03 < P.gap_cost_usd() < 0.17
 
 
-@pytest.mark.usefixtures("b18a_ready")
 def test_g2_region_exp_has_its_own_out_dir_and_profiles_and_shares_the_ledger(tmp_path, capsys, monkeypatch):
     from modal_profiling import run_plan
 
@@ -1212,7 +1207,7 @@ def test_g2_region_exp_has_its_own_out_dir_and_profiles_and_shares_the_ledger(tm
     assert sorted(p.name for p in exp.glob("*.json")) == ["bge-reranker-v2-m3.json", "embed_small.json"]  # no ledger copy
     # a run there writes only under exp and books into the shared ledger
     run = _fake("0.05")
-    spent = runner.run_plan(P.region_exp_plan(), 1.0, run=run, log=lambda *_: None, out_dir=exp, ledger=base / "spend_ledger.json",
+    spent = runner.run_plan(_without_validate(P.region_exp_plan()), 1.0, run=run, log=lambda *_: None, out_dir=exp, ledger=base / "spend_ledger.json",
                             profiles_path=exp / "profiles_measured.json", seed_from=base)
     assert spent > 0
     assert {p.name: p.read_bytes() for p in (*base.glob("*.json"), prof) if p.name != "spend_ledger.json"} == \
@@ -1304,15 +1299,15 @@ def test_h3_run_plan_passes_the_wall_limit_and_books_the_budget_when_it_fires(tm
             raise subprocess.TimeoutExpired(argv, kw["timeout"], output=b"queued...", stderr=b"waiting to be scheduled")
         return _Done("td") if argv[0] == "bash" else _Done("[]")
 
-    plan = P.validate_only_plan("T4")
+    plan = P.Plan("b18a", [P.b18a_item("T4", 0)], {"T4": 1})  # legacy validate items never run (final review)
     (tmp_path / f"{S.PRIMARY_MODEL}.json").write_text(json.dumps(_meas({"o1_median_ms": 90.0, "o1_iqr_ms": 5.0, "o3": {
         "verdict": "blocks", "blocking_ms": 90.0}})))
     with pytest.raises(subprocess.TimeoutExpired):
-        runner.run_plan(plan, 0.5, run=run, log=lambda *_: None, out_dir=tmp_path, ledger=tmp_path / "led.json")
-    budget = runner.item_budget(plan.items[0], 0.5, 0.5)
+        runner.run_plan(plan, 3.0, run=run, log=lambda *_: None, out_dir=tmp_path, ledger=tmp_path / "led.json")
+    budget = runner.item_budget(plan.items[0], 3.0, 3.0)
     assert seen["timeout"] == pytest.approx(runner.item_wall_limit_s(plan.items[0], budget), rel=1e-3)
     assert runner.ledger_session_total(plan.name, tmp_path / "led.json") == pytest.approx(budget, abs=1e-3)  # worst case booked
-    logs = list((tmp_path / "logs").glob("validate-only-T4-validate-T4-*.log"))
+    logs = list((tmp_path / "logs").glob("b18a-validate-T4-*.log"))
     assert len(logs) == 1 and "waiting to be scheduled" in logs[0].read_text() and "TimeoutExpired" in logs[0].read_text()
 
 
@@ -1868,3 +1863,29 @@ def test_b18a_record_stored_before_a_failure_is_analysed_and_replaced(tmp_path, 
     assert ran == [0, 1]
     doc = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())
     assert all("paired" in e for e in doc["gpus"]["T4"]["validation"])
+
+
+# ------------------------------------------------------------------ final review fix wave: legacy refusal, wall margin
+@pytest.mark.usefixtures("b18a_ready")
+def test_legacy_validate_items_are_refused_once_b18a_is_ready(tmp_path):
+    """Final review (ruling): once B18A_READY is True, run_plan refuses legacy (non-B1.8a) validate items, before any
+    spend; B1.8a items and other kinds still run."""
+    calls = []
+    plan = P.Plan("v", [P.Item("o3", "T4", S.PRIMARY_MODEL), P.Item("validate", "T4", S.PRIMARY_MODEL, pin="us-west")])
+    with pytest.raises(RuntimeError, match="legacy"):
+        _run_plan(plan, 6.0, _fake(calls=calls), tmp_path)
+    assert calls == [] and not (tmp_path / "spend_ledger.json").exists()
+
+
+def test_b18a_min_budget_keeps_a_wall_margin():
+    """Final review (ruling): the smallest B1.8a item budget leaves a fixed 120 s margin past the probe, the driver's
+    start and its timeout; billed-cost estimates do not change."""
+    assert S.B18A_WALL_MARGIN_S == 120
+    child = S.SCHEDULE_TIMEOUT_S + S.B18A_DRIVER_START_S + S.B18A_DRIVER_TIMEOUT_S
+    for it in P.b18a_plan().items:
+        lo = runner.b18a_min_budget_usd(it)
+        assert lo == pytest.approx((S.B18A_DRIVER_START_S + S.B18A_DRIVER_TIMEOUT_S + 120) * runner._wall_rate(it))
+        assert runner.item_wall_limit_s(it, lo) == pytest.approx(child + 120)
+        assert runner.item_wall_limit_s(it, runner.item_budget(it, S.SESSION_CAP_USD)) > child + 120
+        assert it.cost_usd() == pytest.approx(P.b18a_billed_s() * (P.price_per_s(it.gpu, it.region_mult)
+                                                                     + P.driver_price_per_s() * it.region_mult))
