@@ -187,7 +187,8 @@ python -m modal_profiling.run_plan --probe wait --budget-usd 0.1 --dry-run
 Every command below costs nothing while `specs.B18A_READY` is False: the dry runs only read files, and a real run
 refuses before any Modal call. Flipping `B18A_READY` to True is the owner's step, in a reviewed commit that names the
 commits closing each prerequisite (preregistration item 7). Running the planned design then needs the owner's
-go-ahead at $37.40.
+go-ahead at $37.40. That go-ahead also covers the planned stage's replacements, each at its booked price-sheet cost
+(1700 billed seconds), within the $60 cap (owner decision, 2026-12-26). Sessions do not pause before a replacement.
 
 - **Every validation run goes through `run_plan --b18a`.** The manual
   `modal run modal_profiling/profile_modal.py::validate --container-index N` entrypoint is for debugging only. A manual
@@ -198,7 +199,8 @@ go-ahead at $37.40.
 - **After each session, run `bash scripts/modal_teardown.sh && modal app list`.** `run_plan` also does this itself
   and checks `modal app list --json`. Only one B1.8a session may run at a time on a measured dir (a session lock next
   to the measured file).
-- **Each top-up needs its own owner go-ahead,** at the cost the stored decision shows.
+- **Each top-up needs its own owner go-ahead,** at the cost the stored decision shows. That go-ahead covers the
+  top-up's replacements, within the $60 cap.
 
 ```bash
 # 0. dry run ($0): the items left (replacements included), their estimate, the B1.8a spend so far and the headroom

@@ -188,5 +188,5 @@ Also binding: the validation-run prerequisites research report (docs/research/20
 ## Owner steps after this plan (not tasks)
 
 1. **Readiness switch.** Review, then set `B18A_READY = True` in a reviewed commit that names the commits closing each prerequisite (prereg item 7).
-2. **Go-ahead for the planned design,** $37.40 at the price sheet. Replacements count within the $60 cap.
-3. **Any top-up** gets its own go-ahead, at the cost the stored decision shows.
+2. **Go-ahead for the planned design,** $37.40 at the price sheet. It covers the planned stage's replacements, each at its booked price-sheet cost (1700 billed s), within the $60 cap (owner decision, 2026-12-26); sessions don't pause before a replacement. A top-up needs its own go-ahead at its stored cost (point 3), and that go-ahead covers the top-up's replacements.
+3. **Any top-up** gets its own go-ahead, at the cost the stored decision shows. It covers that top-up's replacements, within the $60 cap.
