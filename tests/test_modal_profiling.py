@@ -1534,7 +1534,7 @@ def test_b18a_topup_items_follow_the_replacement_and_region_rules(tmp_path, monk
         runner.merge_measurement(path, S.PRIMARY_MODEL, "L4", "validation",
                                  rec("L4", ci, x, "eu-west" if ci == 1 else "us-west"))
     doc = json.loads(path.read_text())
-    top = V.topup_plan(doc, str(_power_json(tmp_path, pk)))
+    top = V.topup_plan(doc, str(_power_json(tmp_path, pk)), None, 0.0)
     assert top["runs"] and top["extra_k"]["T4"] == 8 and top["gpus"]["L4"]["start_index"] == 5
     doc[V.TOPUP_KEY] = top
     path.write_text(json.dumps(doc))

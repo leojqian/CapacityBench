@@ -817,23 +817,27 @@ def _paired_boot(sims: np.ndarray, meas_lat: np.ndarray, tw: np.ndarray, warmup_
 
 def end_to_end_check(entry: dict, profile_table: dict[int, float], blocking_ms: float, gap_model,
                      n_sim: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_S, block_s: float = BOOT_BLOCK_S,
-                     n_boot: int = BOOT_N, seed: int = BOOT_SEED, fifo: dict | None = None) -> dict:
+                     n_boot: int = BOOT_N, seed: int = BOOT_SEED, fifo: dict | None = None,
+                     handler_model=None) -> dict:
     """B1.8a end-to-end check for one run (reported, never decides): paired_log_ratio's r with the graded profile in
     place of the host's in-run calibration, so nothing in it is fitted on the scored run.
 
     profile_table: the graded rerank-std latency_ms table (blocking overhead folded in); blocking_ms: that overhead.
-    gap_model (capacitybench.schema.GapModel, or None): with it, a batch of b takes (profile_table(b) - blocking_ms)
-    + g_i (preregistration B1.4-B1.5: with a gap model latency_ms holds handler time), where replication i takes g_i,
-    the gap of container i in the grader's gap table for this run's arrival seed (sim.gap_table), and the simulated
-    p95 is the mean over n_sim replications; without one, the table as it is (one deterministic replication). There is
-    no per-batch jitter (the grader has none). The non-blocking remainder is o1_driver_ms - blocking_ms, the driver's
+    gap_model / handler_model: the graded profile's own (generate_v2.profile_models; None when it has none), applied
+    as the grader applies them (sim._simulate_run, preregistration B1.4-B1.5): a batch of b takes h(b) * m_i + g_i,
+    where h is profile_table - blocking_ms with a gap model (latency_ms then holds handler time) and profile_table
+    itself without one, and replication i takes container i's entries of the grader's tables for this run's arrival
+    seed (sim.gap_table, sim.handler_table; an absent model gives g = 0, m = 1). The simulated p95 is the mean over
+    n_sim replications; with neither model, the folded table as it is (one deterministic replication). There is no
+    per-batch jitter (the grader has none). The non-blocking remainder is o1_driver_ms - blocking_ms, the driver's
     own split. The run's arrival trace is replayed after warm-up and the SE comes from the paired block bootstrap
     (_paired_boot), as in paired_log_ratio. A B1.8a record is read on its fitted clock line (clock_line; `fifo` if
     already computed) and gives no value when that rule excludes it; a legacy record is excluded past FIFO_TOL_MS."""
     arr, dur, src = run_trace(entry)
     _check_window(dur, warmup_s)
     base = {"check": "end_to_end", "decides": False, "trace": src, "warmup_s": warmup_s, "window_s": dur - warmup_s,
-            "blocking_ms": float(blocking_ms), "gap_model": None if gap_model is None else gap_model.model_dump()}
+            "blocking_ms": float(blocking_ms), "gap_model": None if gap_model is None else gap_model.model_dump(),
+            "handler_model": None if handler_model is None else handler_model.model_dump()}
     line = None
     if entry.get("protocol") == S.B18A_PROTOCOL:
         line = fifo if fifo is not None else clock_line(entry, arr)
@@ -842,13 +846,15 @@ def end_to_end_check(entry: dict, profile_table: dict[int, float], blocking_ms: 
     elif fifo_slack_ms(arr, entry["batches"]) < -FIFO_TOL_MS:
         return {**base, "excluded": True, "reason": "fifo", "detail": "FIFO reconstruction infeasible"}
     prof = {int(b): float(v) for b, v in profile_table.items()}
-    if gap_model is None:
+    if gap_model is None and handler_model is None:
         tables = [prof]
     else:
-        from capacitybench.sim import gap_table  # local import: this module also runs inside the Modal image
+        from capacitybench.sim import gap_table, handler_table  # local import: this module also runs in the Modal image
 
-        tables = [{b: v - blocking_ms + float(g) for b, v in prof.items()}
-                  for g in gap_table(gap_model, int(entry["seed"]))[:n_sim]]
+        h = {b: v - blocking_ms for b, v in prof.items()} if gap_model is not None else prof
+        gs = gap_table(gap_model, int(entry["seed"]))[:n_sim] if gap_model is not None else np.zeros(n_sim)
+        ms = handler_table(handler_model, int(entry["seed"]))[:n_sim] if handler_model is not None else np.ones(n_sim)
+        tables = [{b: v * float(m) + float(g) for b, v in h.items()} for g, m in zip(gs, ms)]
     nonblock = max(0.0, entry["overheads"]["o1_driver_ms"] - blocking_ms)
     t, lat, _ = measured_requests(entry, arr, line)
     keep = t >= warmup_s
@@ -938,7 +944,7 @@ def equivalence_over_runs(ratios: list[dict], alpha: float = TOST_ALPHA) -> dict
 B18A_TARGET = 0.80 ** (1 / 10)  # per-condition TOST power at true r = 0 (family m10)
 STOP_KEY = "b18a_stop"  # doc-level session stop record: runner.post_checks writes it at the error stop or the abort
 TOPUP_KEY = "b18a_topup"  # doc-level top-up decision record: topup_plan's result, stored when the decision is made
-TOPUP_MIN, TOPUP_K_MAX, TOPUP_MULT = 2, 20, 3  # B1.8a top-up: at least +2; underpowered past k 20 or 3 x planned k
+TOPUP_MIN, TOPUP_K_MAX, TOPUP_MULT = 2, 20, 3  # top-up: +2 at least, total k <= 3 x planned; underpowered past k 20
 POWER_JSON, POWER_VARIANT = "data/v2/validation_power.json", "L10_potvinB"
 
 
@@ -1101,10 +1107,10 @@ def condition_verdicts(doc: dict, planned_k: dict[str, int] | None = None) -> di
     ("stopped_short"), and those at it awaiting a top-up FAIL ("stopped_awaiting_topup").
     The stored top-up decision (doc[TOPUP_KEY], topup_plan's result; `topup` per condition: its GPU's status) sets
     topped_up. "refused" (the cap) or "underpowered": topped_up now, so a condition that did not pass is FAIL
-    ("underpowered"). "topup": a condition that was PASS or NONEQUIV at the first look (its containers before the
-    top-up's start_index) keeps that state; the others are judged on all their containers at the planned plus top-up
-    k (the usable k they have once the top-up containers and their one-time replacements have all run), PENDING
-    below it and topped_up at it."""
+    ("topup_refused" or "underpowered"). "topup": a condition that was PASS or NONEQUIV at the first look (its
+    containers before the top-up's start_index) keeps that state; the others are judged on all their containers at
+    the planned plus top-up k (the usable k they have once the top-up containers and their one-time replacements have
+    all run), PENDING below it and topped_up at it."""
     pk = planned_containers() if planned_k is None else planned_k
     stopped = bool(doc.get(STOP_KEY))
     top = (doc.get(TOPUP_KEY) or {}).get("gpus", {})
@@ -1167,7 +1173,7 @@ def condition_verdicts(doc: dict, planned_k: dict[str, int] | None = None) -> di
             tu = status in ("refused", "underpowered")
             st = condition_state(vals, look_k(gpu, vals), tu, stopped, final.get(gpu, False))
             if tu and st["state_reason"] == "equivalence not demonstrated":
-                st["state_reason"] = "underpowered"
+                st["state_reason"] = "topup_refused" if status == "refused" else "underpowered"
         st.update(registered_k=pk[gpu], replacements_exhausted=bool(exhausted.get(gpu)), topup=status)
         if exhausted.get(gpu) and st["k"] < EQ_MIN_RUNS:
             st.update(state="NOT_TESTABLE", state_reason=f"{st['k']} usable container(s) after replacement; the "
@@ -1190,7 +1196,7 @@ def _topup_state(rec: dict, vals: list[dict], keys: list, look_k, gpu: str, stop
     return condition_state(vals, lk, k >= lk, stopped, False)
 
 
-def topup_plan(doc: dict, power_json=None, budget_usd: float | None = None, spent_usd: float = 0.0) -> dict:
+def topup_plan(doc: dict, power_json, budget_usd: float | None, spent_usd: float) -> dict:
     """The B1.8a one-stage top-up (internal-pilot re-estimate, Potvin Method B), decided once every planned condition
     has had its first look (condition_verdicts: none PENDING short of its planned k). Per GPU (planned k from
     `power_json`, variant L10_potvinB; None reads the registered file), "status":
@@ -1198,12 +1204,13 @@ def topup_plan(doc: dict, power_json=None, budget_usd: float | None = None, spen
     - "none": no condition awaits a top-up (PASS, NONEQUIV or a final first look);
     - else the between-host SD is re-estimated as the larger over its loads of between_sd_hat, and required_k is the
       smallest k above the usable k at which every load meets B18A_TARGET (_potvin_power: tost_power at alpha 0.0294,
-      as analysis/validation_power.py and two_stage_sim.py); "underpowered" when no k <= TOPUP_K_MAX (20) does or it
-      exceeds TOPUP_MULT x planned k (no top-up, no cost); otherwise "topup" with extra_k = max(TOPUP_MIN, required_k
-      - usable k) containers from start_index (one past the GPU's last container_index, replacements included).
+      as analysis/validation_power.py and two_stage_sim.py); "underpowered" when no k <= TOPUP_K_MAX (20) does (no
+      top-up, no cost); otherwise "topup" to the total k min(max(required_k, usable k + TOPUP_MIN), TOPUP_MULT x
+      planned k), as two_stage_sim.py (the plan's cap min(budget, 3 x planned k)): extra_k = that total - usable k
+      containers from start_index (one past the GPU's last container_index, replacements included).
     All or none: the top-ups run (`runs`) only if their total cost (plan.b18a_item cost, the B1.8a billing formula)
-    is at most budget_usd (None: specs.B18A_BUDGET_USD) minus spent_usd (the billed B1.8a spend so far, from the
-    ledger); otherwise none runs and those GPUs are "refused" (their conditions reported "underpowered"). `extra_k`:
+    is at most budget_usd (None: specs.B18A_BUDGET_USD) minus spent_usd (required: the billed B1.8a spend so far, from
+    the ledger); otherwise none runs and those GPUs are "refused" (their conditions "topup_refused"). `extra_k`:
     {gpu: k or "underpowered"} for every GPU that needed one. A session stop means no top-up. The decision is made once:
     a doc that already stores one (TOPUP_KEY) is refused. plan.b18a_topup_plan turns the result into run items; runs
     only after the owner's go-ahead at cost_usd."""
@@ -1241,10 +1248,8 @@ def topup_plan(doc: dict, power_json=None, budget_usd: float | None = None, spen
             r.update(between_sd_hat=b, required_k=req)
             if req is None:
                 r.update(status="underpowered", reason=f"required k > {TOPUP_K_MAX} (the registered grid)")
-            elif req > TOPUP_MULT * pk[g]:
-                r.update(status="underpowered", reason=f"required k {req} > {TOPUP_MULT} x planned k {pk[g]}")
             else:
-                n = max(TOPUP_MIN, req - r["k"])
+                n = min(max(req, r["k"] + TOPUP_MIN), TOPUP_MULT * pk[g]) - r["k"]
                 r.update(status="topup", extra_k=n,
                          cost_usd=sum(P.b18a_item(g, r["start_index"] + j).cost_usd() for j in range(n)))
             out["extra_k"][g] = r["extra_k"] if r["status"] == "topup" else "underpowered"
@@ -1691,14 +1696,15 @@ def b18a_analysis(doc: dict, power_json=None, profiles=None, registered: dict | 
     its per-condition summary (equivalence_over_runs at alpha 0.0294 over the containers in run order), and the
     top-up: the stored decision (TOPUP_KEY, "stored": True), else topup_plan at budget_usd and spent_usd (not decided
     without spent_usd). The end-to-end check reads the graded rerank-std profile in `profiles` (None:
-    PROFILES_JSON): each GPU's latency_ms and overhead_blocking_ms, and the profile's gap_model if it has one, else the
-    graded defaults (GapModel(), B1.4). Reporting only: the PIT statistics, T and the end-to-end check never change
-    a TOST verdict, condition state, GPU verdict or the abort."""
+    PROFILES_JSON): each GPU's latency_ms and overhead_blocking_ms, with the gap_model and handler_model the grader's
+    own loader returns for it (generate_v2.profile_models; none means the folded table, as the grader). Reporting
+    only: the PIT statistics, T and the end-to-end check never change a TOST verdict, condition state, GPU verdict
+    or the abort."""
     import copy
     import json
     from pathlib import Path
 
-    from capacitybench.schema import GapModel  # local import: this module also runs inside the Modal image
+    from capacitybench.generate_v2 import profile_models  # local import: this module also runs in the Modal image
 
     d = copy.deepcopy(doc)
     root = Path(__file__).resolve().parent.parent
@@ -1713,8 +1719,9 @@ def b18a_analysis(doc: dict, power_json=None, profiles=None, registered: dict | 
             lines[key] = {ld: clock_line(e) for ld, e in pr.items()}
         except Exception:  # its end-to-end values below record the error; no drift from this container
             lines[key] = None
-    prof = json.loads((Path(profiles) if profiles else root / PROFILES_JSON).read_text())["rerank-std"]
-    gm = GapModel(**prof["gap_model"]) if prof.get("gap_model") else GapModel()
+    ppath = Path(profiles) if profiles else root / PROFILES_JSON
+    prof = json.loads(ppath.read_text())["rerank-std"]
+    models = profile_models("rerank-std", ppath)
     e2e, by_cond = {}, {}
     for (gpu, ci, host), pr in sorted(pairs.items(), key=lambda kv: (kv[0][0], kv[0][1])):
         for ld, e in sorted(pr.items()):
@@ -1722,8 +1729,9 @@ def b18a_analysis(doc: dict, power_json=None, profiles=None, registered: dict | 
             try:
                 g = prof["gpus"][gpu]
                 r = end_to_end_check(e, {int(b): float(v) for b, v in g["latency_ms"].items()},
-                                     float(g["overhead_blocking_ms"]), gm, n_sim, n_boot=n_boot,
-                                     fifo=(lines[(gpu, ci, host)] or {}).get(ld))
+                                     float(g["overhead_blocking_ms"]), models.get("gap_model"), n_sim,
+                                     n_boot=n_boot, fifo=(lines[(gpu, ci, host)] or {}).get(ld),
+                                     handler_model=models.get("handler_model"))
             except Exception as ex:  # reported, never decides: an error is stored
                 r = {"check": "end_to_end", "decides": False, "excluded": True, "reason": "error", "detail": repr(ex)}
             e2e[name] = r

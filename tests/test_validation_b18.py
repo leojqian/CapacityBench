@@ -1534,6 +1534,16 @@ def test_end_to_end_uses_profile_not_inrun(monkeypatch):
     want = np.mean([V.p95(np.asarray(V.simulate(arr, {b: v - 30.0 + x for b, v in prof.items()}, S.VALIDATION_BATCH,
                                                  S.VALIDATION_WAIT_MS))[keep]) for x in gap_table(gm, e["seed"])[:3]])
     assert g["n_sim"] == 3 and g["sim_p95_ms"] == pytest.approx(want) and g["gap_model"] == gm.model_dump()
+    # with a handler model too: h(b) * m_i + g_i, m_i container i's multiplier (sim.handler_table), as the grader
+    from capacitybench.schema import HandlerModel
+    from capacitybench.sim import handler_table
+
+    hm = HandlerModel(sigma_log=0.1)
+    gh = V.end_to_end_check(e, prof, 30.0, gm, n_sim=3, n_boot=50, handler_model=hm)
+    want = np.mean([V.p95(np.asarray(V.simulate(arr, {b: (v - 30.0) * m + x for b, v in prof.items()},
+                                                 S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS))[keep])
+                    for x, m in zip(gap_table(gm, e["seed"])[:3], handler_table(hm, e["seed"])[:3])])
+    assert gh["sim_p95_ms"] == pytest.approx(want) and gh["handler_model"] == hm.model_dump()
 
 
 def test_end_to_end_reads_b18a_records_on_the_clock_line(monkeypatch):
@@ -1570,7 +1580,8 @@ def _rows(xs, i0=0, loads=S.VALIDATION_LOADS):
 
 
 # At k = 4 with within-run SE 0.02 (mean 0 unless shifted): AWAIT is not PASS and too noisy for the first look to be
-# final (required k 12 = 3 x 4); NEAR needs k 5 (+1, raised to the +2 minimum); MID needs 17 > 3 x 4; WIDE 28 > 20.
+# final (required k 12 = 3 x 4); NEAR needs k 5 (+1, raised to the +2 minimum); MID needs 17, capped at 3 x 4 = 12;
+# WIDE needs 28 > 20 (underpowered).
 def _await(k=4):
     return 0.075 * _z(k)
 
@@ -1596,21 +1607,25 @@ def test_topup_min_two(tmp_path):
 
 
 def test_topup_drops_k_gt_20(tmp_path):
-    """Required k > 20 (the grid), or more than 3 x planned k: "underpowered", no top-up and no top-up cost."""
+    """Required k > 20 (the grid): "underpowered", no top-up and no top-up cost. A required k above 3 x planned k
+    (but <= 20) is topped up to 3 x planned k, as analysis/two_stage_sim.py and the plan's cap (controller ruling
+    P6-1)."""
     from analysis import validation_power as vp
 
     pk = {"T4": 4, "L4": 4, "A10": 4}
     doc = _b18a_doc({"T4": _rows(0.12 * _z(4)), "L4": _rows(0.09 * _z(4)), "A10": _rows(_await())})
     top = V.topup_plan(doc, _pj(tmp_path, pk), S.B18A_BUDGET_USD, 0.0)
     g = top["gpus"]
-    assert top["extra_k"] == {"T4": "underpowered", "L4": "underpowered", "A10": 8}
-    assert g["T4"]["status"] == g["L4"]["status"] == "underpowered" and g["A10"]["status"] == "topup"
-    assert g["T4"]["required_k"] is None and "20" in g["T4"]["reason"]
-    assert g["L4"]["required_k"] == 17 and "3 x planned" in g["L4"]["reason"]
-    assert g["T4"]["cost_usd"] == g["L4"]["cost_usd"] == 0.0 and top["runs"]
-    assert top["cost_usd"] == pytest.approx(8 * vp.container_seconds(10) * vp.usd_per_container_s("A10"))
+    assert top["extra_k"] == {"T4": "underpowered", "L4": 8, "A10": 8}
+    assert g["T4"]["status"] == "underpowered" and g["L4"]["status"] == g["A10"]["status"] == "topup"
+    assert g["T4"]["required_k"] is None and "20" in g["T4"]["reason"] and g["T4"]["cost_usd"] == 0.0
+    assert g["L4"]["required_k"] == 17 and g["L4"]["extra_k"] == 8  # total 12 = 3 x planned, not 17
+    assert g["A10"]["required_k"] == 12 and top["runs"]
+    assert top["cost_usd"] == pytest.approx(8 * vp.container_seconds(10) * (vp.usd_per_container_s("L4")
+                                                                          + vp.usd_per_container_s("A10")))
     items = P.b18a_topup_plan(top).items
-    assert [(i.gpu, i.container_index) for i in items] == [("A10", j) for j in range(4, 12)]
+    assert sorted((i.gpu, i.container_index) for i in items) == sorted((h, j) for h in ("L4", "A10")
+                                                                        for j in range(4, 12))
     w = g["A10"]["within_se_rms"]  # the required k is the smallest meeting the target on both loads (Task 1's power)
     for k, ok in ((11, False), (12, True)):
         assert all(V._potvin_power(w[str(ld)], g["A10"]["between_sd_hat"], k) >= V.B18A_TARGET
@@ -1623,7 +1638,7 @@ def test_topup_all_or_none(tmp_path):
     pk = {"T4": 4, "L4": 4}
     pj = _pj(tmp_path, pk)
     doc = _b18a_doc({"T4": _rows(_await()), "L4": _rows(_near())})
-    full = V.topup_plan(doc, pj, spent_usd=0.0)
+    full = V.topup_plan(doc, pj, None, 0.0)
     assert full["budget_usd"] == S.B18A_BUDGET_USD and full["runs"] and full["extra_k"] == {"T4": 8, "L4": 2}
     cost, l4 = full["cost_usd"], full["gpus"]["L4"]["cost_usd"]
     assert len(P.b18a_topup_plan(full).items) == 10
@@ -1638,31 +1653,32 @@ def test_topup_waits_for_the_first_look_and_skips_not_testable(tmp_path):
     pk = {"T4": 4, "L4": 4}
     pj = _pj(tmp_path, pk)
     short = _b18a_doc({"T4": _rows(_await()), "L4": _rows(_await()[:3])})  # L4 short of its planned k
-    top = V.topup_plan(short, pj)
+    top = V.topup_plan(short, pj, None, 0.0)
     assert not top["decided"] and not top["runs"] and P.b18a_topup_plan(top).items == []
     assert "L4 load=0.5" in top["reason"]
     # L4: two region exclusions, both replacements excluded too: 2 usable containers, NOT_TESTABLE, no top-up
     l4 = _rows(_await()[:2]) + [(i, ld, 0.0, "eu-west") for i in range(2, 6) for ld in S.VALIDATION_LOADS]
     doc = _b18a_doc({"T4": _rows(_await()), "L4": l4})
     assert {c["state"] for c in V.condition_verdicts(doc, pk).values() if c["gpu"] == "L4"} == {"NOT_TESTABLE"}
-    top = V.topup_plan(doc, pj)
+    top = V.topup_plan(doc, pj, None, 0.0)
     assert top["gpus"]["L4"]["status"] == "not_testable" and top["gpus"]["L4"]["cost_usd"] == 0.0
     assert top["extra_k"] == {"T4": 8} and top["cost_usd"] == top["gpus"]["T4"]["cost_usd"]
     stopped = {**doc, V.STOP_KEY: {"reason": "analysis_errors"}}
-    assert not V.topup_plan(stopped, pj)["decided"]
+    assert not V.topup_plan(stopped, pj, None, 0.0)["decided"]
     with pytest.raises(ValueError, match="one stage"):
-        V.topup_plan({**doc, V.TOPUP_KEY: top}, pj)
+        V.topup_plan({**doc, V.TOPUP_KEY: top}, pj, None, 0.0)
 
 
 def test_condition_verdicts_wire_topped_up(tmp_path):
     """The stored top-up record decides topped_up: a condition awaiting a planned top-up is PENDING until its planned
     plus top-up k (never FAIL before), then PASS or FAIL; a condition that passed at the first look stays PASS; a top-up
-    refused by the cap, or an underpowered GPU, ends its conditions that did not pass as FAIL ("underpowered")."""
+    refused by the cap ends its conditions that did not pass as FAIL ("topup_refused"), an underpowered GPU's as FAIL
+    ("underpowered"). A capped top-up (required 17 at planned 4: total 12) is decided at 12."""
     pk = {"T4": 4, "L4": 4}
     pj = _pj(tmp_path, pk)
     rows = _rows(0.01 * _z(4), loads=(0.5,)) + _rows(_await(), loads=(0.8,))
     doc = _b18a_doc({"T4": rows, "L4": _rows(_near())})
-    top = V.topup_plan(doc, pj)
+    top = V.topup_plan(doc, pj, None, 0.0)
     assert top["extra_k"] == {"T4": 8, "L4": 2}
     doc[V.TOPUP_KEY] = top
     cv = V.condition_verdicts(doc, pk)
@@ -1690,20 +1706,29 @@ def test_condition_verdicts_wire_topped_up(tmp_path):
     ex[V.TOPUP_KEY] = top
     c = V.condition_verdicts(ex, pk)["T4 load=0.8"]
     assert c["k"] == 11 and c["n_excluded"] == 2 and c["state"] == "PASS"
-    # refused by the cap: decided now; what did not pass is "underpowered"
+    # refused by the cap: decided now; what did not pass is "topup_refused"
     doc2 = _b18a_doc({"T4": rows, "L4": _rows(_near())})
     doc2[V.TOPUP_KEY] = V.topup_plan(doc2, pj, S.B18A_BUDGET_USD, S.B18A_BUDGET_USD)
     cv = V.condition_verdicts(doc2, pk)
     assert cv["T4 load=0.5"]["state"] == "PASS"
     for key in ("T4 load=0.8", "L4 load=0.5", "L4 load=0.8"):
-        assert cv[key]["state"] == "FAIL" and cv[key]["state_reason"] == "underpowered" and cv[key]["topped_up"]
+        assert cv[key]["state"] == "FAIL" and cv[key]["state_reason"] == "topup_refused" and cv[key]["topped_up"]
         assert cv[key]["topup"] == "refused"
     doc3 = _b18a_doc({"T4": _rows(0.12 * _z(4)), "L4": _rows(0.01 * _z(4))})
-    doc3[V.TOPUP_KEY] = V.topup_plan(doc3, pj)
+    doc3[V.TOPUP_KEY] = V.topup_plan(doc3, pj, None, 0.0)
     cv = V.condition_verdicts(doc3, pk)
     assert {(c["state"], c["state_reason"], c["topup"]) for c in cv.values() if c["gpu"] == "T4"} == \
         {("FAIL", "underpowered", "underpowered")}
     assert {c["state"] for c in cv.values() if c["gpu"] == "L4"} == {"PASS"}
+    # capped: MID needs 17 at planned 4; the top-up runs to 12 and the condition is decided there, not at 17
+    mid = _b18a_doc({"T4": _rows(0.09 * _z(4)), "L4": _rows(0.01 * _z(4))})
+    mid[V.TOPUP_KEY] = V.topup_plan(mid, pj, None, 0.0)
+    assert mid[V.TOPUP_KEY]["gpus"]["T4"]["extra_k"] == 8
+    mid["gpus"]["T4"]["validation"] += [_b18a_entry(i, ld, 0.0) for i in range(4, 11) for ld in S.VALIDATION_LOADS]
+    assert V.condition_verdicts(mid, pk)["T4 load=0.5"]["state"] == "PENDING"  # 11 of 12
+    mid["gpus"]["T4"]["validation"] += [_b18a_entry(11, ld, 0.0) for ld in S.VALIDATION_LOADS]
+    c = V.condition_verdicts(mid, pk)["T4 load=0.5"]
+    assert c["k"] == 12 and c["planned_k"] == 12 and c["topped_up"] and c["state"] in ("PASS", "FAIL")
 
 
 def test_stop_fails_a_condition_awaiting_topup(tmp_path):
@@ -1719,7 +1744,7 @@ def test_stop_fails_a_condition_awaiting_topup(tmp_path):
     assert {c["state"] for c in cv.values() if c["gpu"] == "L4"} == {"PASS"}
     # a top-up planned and not run when the session stops: short of its planned plus top-up k
     planned = _b18a_doc({"T4": _rows(_await()), "L4": _rows(0.01 * _z(4))})
-    planned[V.TOPUP_KEY] = V.topup_plan(planned, _pj(tmp_path, pk))
+    planned[V.TOPUP_KEY] = V.topup_plan(planned, _pj(tmp_path, pk), None, 0.0)
     planned[V.STOP_KEY] = {"reason": "analysis_errors"}
     assert {c["state_reason"] for c in V.condition_verdicts(planned, pk).values() if c["gpu"] == "T4"} == \
         {"stopped_short"}
@@ -1746,6 +1771,8 @@ def test_b18a_analysis_from_the_stored_file(tmp_path, monkeypatch, capsys):
     PITs, the gatekept dispersion test at its subset's df, the report-only diagnostics, the phase drift, the end-to-end
     check per record and the top-up. It works on a copy and changes no TOST verdict, state or GPU verdict."""
     import copy
+
+    from capacitybench.schema import GapModel
 
     pairs = [_pair(slow=s, seeds=(7 + i, 30 + i)) for i, s in enumerate((1.0, 1.02, 1.05))]
     recs = [{**_rec_on(x, ci, ld, f"h{ci}"), "paired": {"log_ratio": 0.001 * ci, "se": 0.02, "excluded": False},
@@ -1775,6 +1802,16 @@ def test_b18a_analysis_from_the_stored_file(tmp_path, monkeypatch, capsys):
     summ = r["end_to_end_summary"]["T4 load=0.5"]
     assert summ["k"] == 3 and summ["decides"] is False and summ["alpha"] == S.B18A_ALPHA
     assert r["topup"]["decided"] and r["topup"]["gpus"]["T4"]["status"] == "none" and r["topup"]["spent_usd"] == 5.0
+    assert all(x["gap_model"] == {**GapModel().model_dump(), "median_ms": 30.0, "lo_ms": 20.0, "cap_ms": 45.0}
+               and x["handler_model"] is None for x in r["end_to_end"].values())  # the grader's loader's objects
+    # a graded profile without models (as profiles_measured.json): no gap model, the folded table, one replication,
+    # never a default GapModel()
+    bare = tmp_path / "bare.json"
+    bare.write_text(json.dumps({"rerank-std": {"gpus": {"T4": {"latency_ms": V.host_table(FAST, 30.0),
+                                                                "overhead_blocking_ms": 30.0}}}}))
+    nb = V.b18a_analysis(doc, pj, str(bare), reg, spent_usd=5.0, n_sim=2, n_boot=20)["end_to_end"]
+    assert all(x["gap_model"] is None and x["handler_model"] is None and x["n_sim"] == 1 for x in nb.values())
+    assert abs(nb["T4:0:h0 load=0.5"]["log_ratio"]) < 0.01  # container 0 at load 0.5 ran on that table
     assert not V.b18a_analysis(doc, pj, str(prof), reg, n_sim=2, n_boot=20)["topup"]["decided"]
     stored = {**doc, V.TOPUP_KEY: r["topup"]}  # a stored decision is reported as stored, never re-estimated
     assert V.b18a_analysis(stored, pj, str(prof), reg, n_sim=2, n_boot=20)["topup"] == \
