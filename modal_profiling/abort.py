@@ -39,7 +39,9 @@ def check_spread(containers: list[dict], gpu: str) -> None:
 
 def check_validation(noneq_gpus: list[str]) -> None:
     """B1.8a session abort (non-binding): conditions on 2 or more GPUs are NONEQUIV (90% interval wholly outside the
-    margin). PENDING, PASS and FAIL never abort here; the abort only stops spending and never changes a verdict."""
+    margin). PENDING, PASS and FAIL never abort here. The abort stops spending, and runner.post_checks then records a
+    session stop (validate.STOP_KEY): conditions short of their planned k become FAIL ("stopped_short") and one awaiting
+    a top-up FAIL ("stopped_awaiting_topup"), not PENDING (preregistration B1.8a addendum 2, items 1 and 8)."""
     if len(noneq_gpus) >= S.VALIDATION_FAIL_GPUS:
         raise AbortRule(f"B1.8a: conditions on {sorted(noneq_gpus)} are NONEQUIV (90% interval wholly outside "
                         f"[0.90, 1.10]); the simulator is not equivalent there, stop spending")

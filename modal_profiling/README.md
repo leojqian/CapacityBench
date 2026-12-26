@@ -9,7 +9,7 @@ below spends money; the owner approves that separately.
 | File | Role |
 |---|---|
 | `specs.py` | Models (pinned HF revisions), GPUs, list prices, protocol constants. Also mounted into the container. |
-| `plan.py` | Plan, cost estimator, `BudgetGuard` (session $15 / total $50), O3 verdict. No Modal import. |
+| `plan.py` | Plan, cost estimator, `BudgetGuard` (session $15 / total $110), O3 verdict. No Modal import. |
 | `abort.py` | The mechanical abort rules (O1 range, container spread, validation, A100 scheduling, teardown). |
 | `validate.py` | Tier-1 validation: Poisson arrivals, one-container batching simulation, B1.8 checks (TOST, PIT), the paired log-ratio test over k runs, probe statistics. Pure numpy. |
 | `profile_modal.py` | Modal app: `Sweeper` (latency sweep), `Cold`, `Overlap` (O1/O2/O3), `Fixed` (validation target); entrypoints `sweep`, `cold`, `o3`, `validate`. One process per (GPU, model) via `CB_GPU` / `CB_MODEL`. |
@@ -31,7 +31,7 @@ modal token set ...                                        # owner's workspace; 
 
 Always dry-run first. `--budget-usd` is mandatory and capped at 15 (the session rule). Every spending path writes to
 `data/measured/spend_ledger.json` under a file lock (the driver once per session, a hand-run entrypoint itself), and the
-$50 total is checked against it. Each item's budget is cut to what the session has left.
+$110 total is checked against it. Each item's budget is cut to what the session has left.
 
 ```bash
 python -m modal_profiling.run_plan --pilot --budget-usd 6 --dry-run     # prints estimate + exact modal commands
@@ -41,13 +41,13 @@ python -m modal_profiling.run_plan --budget-usd 15 --dry-run            # lists 
 #    validation. O3 runs first for each GPU. Estimate $5.15; run it with --budget-usd 6 (a cap, not the estimate)
 python -m modal_profiling.run_plan --pilot --budget-usd 6
 
-# 2. full run: estimate $36.55, packed into 3 sessions of <= $15 (the $50 total leaves little room for retries)
+# 2. full run: estimate $36.55, packed into 3 sessions of <= $15 (the project total is $110)
 python -m modal_profiling.run_plan --budget-usd 15 --session 1          # T4, L4, A10, start of L40S ($11.95)
 python -m modal_profiling.run_plan --budget-usd 15 --session 2          # rest of L40S, start of A100-40GB ($11.74)
 python -m modal_profiling.run_plan --budget-usd 15 --session 3          # rest of A100-40GB ($12.67)
 
 # optional extras (off by default)
-python -m modal_profiling.run_plan --budget-usd 15 --h100 --session 4   # adds H100, about +$14.2 (over the $50 total with the full plan)
+python -m modal_profiling.run_plan --budget-usd 15 --h100 --session 4   # adds H100, about +$14.2 (counts toward the $110 total)
 python -m modal_profiling.run_plan --budget-usd 15 --pinned-control     # one us-east control (T4 sweep + O1/O3, 1.75x), about +$1.0
 ```
 
@@ -91,7 +91,7 @@ Qwen3-Reranker, and `embed-bge-m3` (one 512-token passage per call). `data/profi
 
 ## Abort rules (enforced in code)
 
-$15 per session and $50 in total (ledger); stop if O1 median is outside 50-150 ms or its IQR exceeds 30 ms; if the spread across containers (B=16, k=20) exceeds 25%; if validation misses on 2 or more GPUs; if A100-40GB cannot be scheduled (the container does not report `started` within 15 min, twice; the entrypoint prints `CB_SCHEDULE_TIMEOUT=1`, and any other failure is reported with its real output; record the A100-80GB substitution); if teardown fails: the script fails, or our own `modal app list --json` still shows a running `capacitybench*` app.
+$15 per session and $110 in total (ledger; the B1.8a validation's own $60 cap, planned runs, replacements and any top-up, bounds the top-up decision in `validate.topup_plan`); stop if O1 median is outside 50-150 ms or its IQR exceeds 30 ms; if the spread across containers (B=16, k=20) exceeds 25%; if validation misses on 2 or more GPUs; if A100-40GB cannot be scheduled (the container does not report `started` within 15 min, twice; the entrypoint prints `CB_SCHEDULE_TIMEOUT=1`, and any other failure is reported with its real output; record the A100-80GB substitution); if teardown fails: the script fails, or our own `modal app list --json` still shows a running `capacitybench*` app.
 
 ## Cost estimate (Modal list prices; GPU-seconds x price, includes cpu/memory)
 

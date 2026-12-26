@@ -174,6 +174,8 @@ The overhead work lives in `modal_profiling/build_profiles.py` and `capacitybenc
 
 ### Task 5: PIT redesign and its synthetic null
 
+> **Superseded in part (2026-12-25):** the PIT as built and registered is B1.8a addendum 2, item 3 (`docs/v2/preregistration.md` section 3.2; research round 10b). The p95 TOST is the sole pass/fail criterion, the gatekept dispersion test T is the registered secondary, AD and KS are report-only, and start-up timings get an additive or affine fit by leave-one-size-out error, not one factor. The AD-primary decision and the load-0.5-only fallback below are not registered.
+
 **Files:**
 - Modify: `modal_profiling/validate.py` (`pit_value`, `pooled_pit`, `paired_log_ratio`'s jitter, a new `anderson_darling_uniform`)
 - Create: `analysis/pit_null.py`, `data/v2/pit_null.json`

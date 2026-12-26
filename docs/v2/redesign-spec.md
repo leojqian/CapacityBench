@@ -69,6 +69,10 @@ unprompted in oneshot. V2 is positive by construction for any pair where A is mo
   Amended 2026-12-25: for runs after the 120 s validation failure, the validation rules are those of Amendment B1.8a
   and its addendum of the same date (`docs/v2/preregistration.md` section 3.2; round 9,
   `docs/research/2026-12-25-validation-run-length/`). No B1.8a run may start until the addendum's prerequisites land.
+  Amended 2026-12-25 (later): B1.8a addendum 2 (same section; rounds 10 and 10b,
+  `docs/research/2026-12-25-validation-run-prerequisites/` and `docs/research/2026-12-25-pit-nuisance-variance/`)
+  registers the sized rules: the Potvin-B interim states and top-up, the skew-fitted FIFO rule, and the PIT redesign
+  in which the p95 TOST is the sole pass/fail criterion. Caps: $60 for validation, $110 project-wide.
 
 ## Generator changes (doc section "Generator redesign")
 - max_containers: draw each peak as a multiple (≈3–12×) of one container's throughput on the task's GPUs, so 4 is too
