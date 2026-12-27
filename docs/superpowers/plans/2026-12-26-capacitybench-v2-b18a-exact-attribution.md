@@ -49,8 +49,8 @@ records through the same `line` object, so a duplicate never reaches the FIFO si
 2. **Container change: exclusion `container_change`.** A phase served by more than one container is excluded with
    its sibling phase: a restart resets the batch ids, and two hosts' clocks cannot share one line. This is a
    measurement fault, independent of the outcome.
-3. **Duplicates: kept and reported.** `duplicates = sum_k (n_k - cited_k)` over the stored batches is exact, given
-   the `prev` chain. The record also gets `unseen_batches`, the missing ids, and the GPU-ms the duplicates used. No
+3. **Duplicates: kept and reported.** `duplicates = sum_k (n_k - cited_k)` over the stored batches is a lower bound:
+   a batch of only duplicates at the phase's start or end is cited by no `prev` in the phase and is not stored (final review). The record also gets `unseen_batches`, the missing ids, and the GPU-ms the duplicates used. No
    exclusion. The runner's `count_mismatch` pre-pass keeps only its row check (`len(requests) == n`) for exact records.
 4. **Arrival mapping: the send-side envelope.** Per batch k, `hi_k = min (S_k - t_send)` over the rows citing it.
    This is the container-clock time minus the client send time, an upper bound on offset plus the forward delay.
@@ -132,7 +132,7 @@ failure). The design reports duplicates and needs no mechanism. No change to the
   - an exact record with duplicates and reordering runs through `apply_b18`, `busy_gaps_ms` and `new_uswest_gaps`
     without raising;
   - each attribution failure raises;
-  - duplicates and unseen batches are counted exactly;
+  - duplicates (a lower bound) and interior unseen batches are counted;
   - on a synthetic run with a known offset, skew and asymmetric delays, the envelope recovers the arrival mapping
     and classifies busy pairs as the truth does;
   - an injected clock step gives `clock`, and a clean run gives none;

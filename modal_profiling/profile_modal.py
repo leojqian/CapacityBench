@@ -581,23 +581,12 @@ def _validation_body(spec: dict) -> dict:
         measured = V.p95(lat)
         sim_host = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
         sim_median = V.p95(V.simulate(arr, median_table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
-        # addendum 3: every batch a reply cites, plus each one's predecessor (`prev`) from this phase's first batch on,
-        # keyed by container too (a restarted container reuses ids; the analysis then excludes container_change)
-        batches = {(r["container_id"], r["batch_id"]): [round(r["start"], 4), round(r["end"], 4), r["n"], r["batch_id"]]
-                   for r in load_rs}
-        lo_id = {}
-        for c, b in batches:
-            lo_id[c] = min(lo_id.get(c, b), b)
-        for r in load_rs:
-            k = (r["container_id"], r["batch_id"] - 1)
-            if r.get("prev") is not None and k[1] >= lo_id[k[0]] and k not in batches:
-                batches[k] = [round(r["prev"][0], 4), round(r["prev"][1], 4), r["prev"][2], k[1]]
         out.append({"load": load, "rate_rps": load * cap, "n": len(arr), "seed": seed, "duration_s": dur,
                     **V.compare(sim_host, measured),  # ok / rel_error: against this host's own table
                     "median_table": V.compare(sim_median, measured),  # host variance: the same load against the median table
                     "host_table_ms": {str(k): round(v, 3) for k, v in table.items()},
                     "host_vs_median_ratio": {str(k): round(table[k] / median_table[k], 4) for k in table if k in median_table},
-                    "batches": sorted(batches.values()), "requests": sorted(reqs), "attribution": "exact",
+                    "batches": V.batches_from_replies(load_rs), "requests": sorted(reqs), "attribution": "exact",
                     "container_ids": sorted({r["container_id"] for r in load_rs}), "reply_mismatch": mismatch[0]})
     where = {"fixed": where_of([first] + fx_rs), "o1noop": where_of(o1_rs)}
     where["region_mismatch"] = where["fixed"]["regions"] != where["o1noop"]["regions"]  # flagged, not hidden

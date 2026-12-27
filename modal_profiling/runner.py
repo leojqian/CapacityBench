@@ -404,7 +404,9 @@ def analyse_b18a(path: Path | str, require_exact: bool = False) -> int:
     analysis-error stop does not count it. Exact records (addendum 3, validate.is_exact) are reconciled by their rows
     only (duplicate executions make the batches hold more than n, and are kept); a phase of one served by more than
     one container (`container_ids`) is excluded with reason container_change, with its sibling phase.
-    require_exact (the runner's primary file): a pending record without exact attribution raises. Returns the number
+    A run whose probe and phases were served by more than one container (`where.fixed.container_ids`) is excluded
+    with reason container_change too. require_exact (the runner's primary file): a pending record, or any B1.8a
+    record with batches, without exact attribution raises. Returns the number
     of records analysed or excluded."""
     from modal_profiling import validate as V
 
@@ -418,14 +420,20 @@ def analyse_b18a(path: Path | str, require_exact: bool = False) -> int:
         for gpu, g in doc.get("gpus", {}).items():  # count_mismatch, wrong_gpu: decided before r, like every cause
             pending = [e for e in g.get("validation", [])
                        if e.get("protocol") == S.B18A_PROTOCOL and not e.get("excluded") and "paired" not in e]
-            if require_exact and any(not V.is_exact(e) for e in pending):
-                raise RuntimeError(f"{gpu}: a pending B1.8a record in {path.name} lacks exact attribution "
+            stored = [e for e in g.get("validation", []) if e.get("protocol") == S.B18A_PROTOCOL and "batches" in e]
+            if require_exact and any(not V.is_exact(e) for e in pending + stored):
+                raise RuntimeError(f"{gpu}: a B1.8a record in {path.name} lacks exact attribution "
                                    "(addendum 3): pilot records belong in the pilot file")
             moved = set()  # (container_index, host) of a phase served by two containers (exact records)
             for e in pending:
+                run_ids = ((e.get("where") or {}).get("fixed") or {}).get("container_ids") or []
                 if V.is_exact(e) and len(e.get("container_ids") or []) > 1:
                     e.update(excluded=True, reason="container_change",
                              detail=f"served by containers {e['container_ids']}: batch ids and clocks do not continue")
+                    moved.add((e.get("container_index"), _b18a_host(e)))
+                elif V.is_exact(e) and len(run_ids) > 1:  # probe and phases on different containers: the GPU check,
+                    e.update(excluded=True, reason="container_change",  # cal_ms and start-up table describe another
+                             detail=f"the run (probe and both phases) was served by containers {run_ids}")
                     moved.add((e.get("container_index"), _b18a_host(e)))
             for e in pending:
                 if not e.get("excluded") and (e.get("container_index"), _b18a_host(e)) in moved:

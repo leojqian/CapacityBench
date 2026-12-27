@@ -421,6 +421,22 @@ def is_exact(entry: dict) -> bool:
     return entry.get("attribution") == EXACT
 
 
+def batches_from_replies(replies: list[dict]) -> list[list]:
+    """One phase's batches from its replies (addendum 3): every batch a reply cites, plus each cited batch's
+    predecessor (`prev`) from the phase's lowest cited id on, keyed by container (a restarted container reuses ids).
+    A batch neither cited nor the predecessor of a cited one stays unseen. Rows [start, end, n, batch_id], sorted."""
+    batches = {(r["container_id"], r["batch_id"]): [round(r["start"], 4), round(r["end"], 4), r["n"], r["batch_id"]]
+               for r in replies}
+    lo_id = {}
+    for c, b in batches:
+        lo_id[c] = min(lo_id.get(c, b), b)
+    for r in replies:
+        k = (r["container_id"], r["batch_id"] - 1)
+        if r.get("prev") is not None and k[1] >= lo_id[k[0]] and k not in batches:
+            batches[k] = [round(r["prev"][0], 4), round(r["prev"][1], 4), r["prev"][2], k[1]]
+    return sorted(batches.values())
+
+
 def envelope_line(t_s, h_ms, delta_max_ppm: float = 100.0) -> tuple[float, float]:
     """(theta0_ms, delta_ppm) of the line theta0 + delta t under every (t_i, h_i) that minimises sum(h_i - line(t_i)),
     |delta| <= delta_max_ppm: the linear-programming skew estimator of Moon, Skelly & Towsley (1999). The optimum is
@@ -1939,6 +1955,8 @@ def new_uswest_gaps(doc: dict) -> dict:
             out[f"o3 {gpu} {','.join(cids)}"] = float(o3["blocking_ms"])
         for e in g.get("validation", []):
             cid = ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or [])
+            if e.get("excluded") or (e.get("paired") or {}).get("excluded"):
+                continue  # an excluded phase (clock, container_change, ...) gives no gap
             if e.get("pinned_region") == "us-west" and e.get("batches") and cid and cid not in PREREG_GAP_CONTAINERS:
                 arr, _, _ = run_trace(e)
                 gaps = busy_gaps_ms(arr, e["batches"], clock_line(e, arr))

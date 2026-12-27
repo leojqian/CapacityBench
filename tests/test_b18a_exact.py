@@ -183,9 +183,58 @@ def test_the_driver_records_exact_attribution():
     src = (Path(__file__).resolve().parent.parent / "modal_profiling" / "profile_modal.py").read_text()
     body = src[src.index("def _validation_body"):src.index("def _plan()")]
     for k in ('"attribution": "exact"', '"container_ids"', '"reply_mismatch"', "rid0 + i", 'r["batch_id"], round(t1 - t0, 6)',
-              'r["prev"]', "t0 = time.perf_counter()", "ex.map(fire, enumerate(arr))"):
+              "V.batches_from_replies(load_rs)", "t0 = time.perf_counter()", "ex.map(fire, enumerate(arr))"):
         assert k in body, k
     assert "time.time() - t0" not in body[body.index("def fire"):body.index("ex.map(fire")]
     fixed = src[src.index("class Fixed:"):src.index("def o2_o3_driver")]
     assert "self.seq, self.prev = self.seq + 1, [t0, t1, len(xs)]" in fixed and '"prev": prev' in fixed
     assert "perf_counter_ns" not in fixed
+
+
+def _reply(c, bid, prev, n=4):
+    return {"container_id": c, "batch_id": bid, "start": bid + 0.1, "end": bid + 0.2, "n": n,
+            "prev": None if prev is None else [bid - 0.9, bid - 0.8, n]}
+
+
+def test_batch_assembly_recovers_uncited_batches_and_keeps_containers_apart():
+    """Batch 3 is cited by nobody but recovered from 4's `prev`; 6 and 7 are uncited in a row, so 7 is recovered and
+    6 stays unseen; 1 (before the phase's first cited batch, e.g. a probe's) is dropped; container B's ids repeat
+    A's and are kept apart."""
+    a = [_reply("A", b, True) for b in (2, 4, 5, 8)]
+    assert [b[3] for b in V.batches_from_replies(a)] == [2, 3, 4, 5, 7, 8]
+    assert V.batches_from_replies(a)[4] == [7.1, 7.2, 4, 7]  # from batch 8's `prev`
+    both = V.batches_from_replies(a + [_reply("B", 2, True), _reply("B", 3, True)])
+    assert sorted(b[3] for b in both) == [2, 2, 3, 3, 4, 5, 7, 8]  # B's 2 and 3 kept beside A's; B's 1 dropped
+
+
+def test_a_run_served_by_two_containers_is_excluded(tmp_path):
+    rec, _ = _exact_run(dur=120.0)
+    e = {**rec, "container_index": 0, "load": 0.5, "where": {"fixed": {"container_ids": ["ta-1", "ta-2"]}},
+         "host": {**rec["host"], "fp_before": {"name": "Tesla T4"}}}
+    p = tmp_path / "m.json"
+    p.write_text(json.dumps({"gpus": {"T4": {"validation": [e, {**e, "load": 0.8}]}}}))
+    runner.analyse_b18a(p)
+    v = json.loads(p.read_text())["gpus"]["T4"]["validation"]
+    assert [x.get("reason") for x in v] == ["container_change", "container_change"] and "paired" not in v[0]
+
+
+def test_the_guard_refuses_an_analysed_record_without_exact_attribution(tmp_path):
+    rec, _ = _exact_run(dur=120.0)
+    old = {k: v for k, v in rec.items() if k != "attribution"}
+    p = tmp_path / "m.json"
+    p.write_text(json.dumps({"gpus": {"T4": {"validation": [{**old, "container_index": 0, "paired": {"r": 1.0}}]}}}))
+    with pytest.raises(RuntimeError, match="exact"):
+        runner.analyse_b18a(p, require_exact=True)
+    stub = {"protocol": S.B18A_PROTOCOL, "container_index": 1, "excluded": True, "reason": "wrong_gpu"}
+    p.write_text(json.dumps({"gpus": {"T4": {"validation": [stub]}}}))
+    runner.analyse_b18a(p, require_exact=True)  # exclusion stubs carry no batches and pass
+
+
+def test_new_uswest_gaps_skips_excluded_phases():
+    rec, _ = _exact_run(dur=120.0)
+    e = {**rec, "pinned_region": "us-west", "where": {"fixed": {"container_ids": ["ta-new"]}}}
+    assert any(k.startswith("validation T4") for k in V.new_uswest_gaps({"gpus": {"T4": {"validation": [e]}}}))
+    two = dict(e, excluded=True, reason="container_change",
+               batches=e["batches"] + [[b[0] + 1000, b[1] + 1000, b[2], b[3]] for b in e["batches"][:3]])
+    clk = dict(e, paired={"excluded": True, "reason": "clock"})
+    assert V.new_uswest_gaps({"gpus": {"T4": {"validation": [two, clk]}}}) == {}
