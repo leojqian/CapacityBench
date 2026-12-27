@@ -189,6 +189,12 @@ each prerequisite; preregistration item 7). The dry runs only read files and cos
 go-ahead at $37.40. That go-ahead also covers the planned stage's replacements, each at its booked price-sheet cost
 (1700 billed seconds), within the $60 cap (owner decision, 2026-12-26). Sessions do not pause before a replacement.
 
+**Restart (B1.8a addendum 3, 2026-12-26).** The first 13 containers are a pilot. Their records live in
+`data/measured/b18a_pilot.json`, outside every verdict, and their $11.66 still counts against the $60 cap. The restart
+runs the planned count again with exact attribution (each row names its batch) and new seeds (round tag `r2`). It
+needs the owner's go-ahead at $37.40. The runner refuses a pending B1.8a record without exact attribution in the
+measured file.
+
 - **Every validation run goes through `run_plan --b18a`.** The manual
   `modal run modal_profiling/profile_modal.py::validate --container-index N` entrypoint is for debugging only. A manual
   run whose probe finds the wrong GPU records no exclusion, so `run_plan` would retry that index instead of replacing it.
