@@ -159,6 +159,9 @@ def _fifo(arrivals_s, batches, line: dict | None = None):
     """
     b = np.asarray(batches, dtype=float)
     sizes = b[:, 2].astype(int)
+    if line is not None and line.get("exact"):  # addendum 3: membership is measured (exact_line); no FIFO assignment
+        off = (line["theta0_ms"] + line["delta_ppm"] * _PPM_S_TO_MS * (b[:, 0] - b[0, 0])) / 1000
+        return b, sizes, None, off
     if sizes.sum() != len(arrivals_s):
         raise ValueError(f"batch sizes cover {sizes.sum()} requests, the run sent {len(arrivals_s)}")
     arr = np.asarray(arrivals_s, dtype=float)
@@ -171,8 +174,12 @@ def _fifo(arrivals_s, batches, line: dict | None = None):
 
 
 def _busy(arrivals_s, batches, line: dict | None = None):
-    """Pairs (k, k+1) where batch k+1's first request was already queued when batch k's handler ended."""
+    """Pairs (k, k+1) where batch k+1's first request was already queued when batch k's handler ended. Exact records
+    (addendum 3): its earliest cited send, mapped by the send-side envelope, and only for consecutive batch ids."""
     b, sizes, first, off = _fifo(arrivals_s, batches, line)
+    if first is None:
+        busy = (line["_first_send_s"][1:] + off[1:] < b[:-1, 1]) & line["_consecutive"]
+        return b, sizes, busy
     arr = np.asarray(arrivals_s, dtype=float)
     busy = arr[first[1:]] + np.broadcast_to(off, len(b))[1:] < b[:-1, 1]
     return b, sizes, busy
@@ -397,10 +404,113 @@ def clock_line(entry: dict, arrivals_s=None) -> dict | None:
     the single tightest offset (B1.8 as registered)."""
     if entry.get("protocol") != S.B18A_PROTOCOL:
         return None
+    if is_exact(entry):  # addendum 3: measured attribution, the send-side envelope and the clock check
+        return exact_line(entry)
     if S.B18A_FIFO_TAU_MS is None or S.B18A_FIFO_PMAX is None:
         raise RuntimeError("the B1.8a FIFO rule needs data/v2/fifo_rule_sizing.json (specs.B18A_FIFO_TAU_MS)")
     arr = run_trace(entry)[0] if arrivals_s is None else arrivals_s
     return fifo_consistency(arr, entry["batches"], tau_ms=S.B18A_FIFO_TAU_MS, p_max=S.B18A_FIFO_PMAX)
+
+
+# ---------------------------------------- B1.8a addendum 3: exact attribution (each row names the batch that served it)
+EXACT = "exact"
+LATENESS_FLAG_P99_MS = 10.0  # review flag only; the project's own choice (no published threshold)
+
+
+def is_exact(entry: dict) -> bool:
+    return entry.get("attribution") == EXACT
+
+
+def envelope_line(t_s, h_ms, delta_max_ppm: float = 100.0) -> tuple[float, float]:
+    """(theta0_ms, delta_ppm) of the line theta0 + delta t under every (t_i, h_i) that minimises sum(h_i - line(t_i)),
+    |delta| <= delta_max_ppm: the linear-programming skew estimator of Moon, Skelly & Towsley (1999). The optimum is
+    the lower convex hull's edge over mean(t) (its slope clamped to the bound), theta0 then the largest feasible."""
+    t, h = np.asarray(t_s, dtype=float), np.asarray(h_ms, dtype=float)
+    hull = []
+    for i in np.lexsort((h, t)):  # by t, the lowest h first at a tie
+        x, y = float(t[i]), float(h[i])
+        if hull and hull[-1][0] == x:
+            continue
+        while len(hull) >= 2 and ((hull[-1][0] - hull[-2][0]) * (y - hull[-2][1])
+                                  - (hull[-1][1] - hull[-2][1]) * (x - hull[-2][0])) <= 0:
+            hull.pop()
+        hull.append((x, y))
+    delta = 0.0
+    if len(hull) >= 2:
+        j = min(max(int(np.searchsorted([p[0] for p in hull], float(t.mean()), side="right")) - 1, 0), len(hull) - 2)
+        slope = (hull[j + 1][1] - hull[j][1]) / (hull[j + 1][0] - hull[j][0])  # ms per s
+        delta = float(np.clip(slope / _PPM_S_TO_MS, -delta_max_ppm, delta_max_ppm))
+    return float(np.min(h - delta * _PPM_S_TO_MS * t)), delta
+
+
+def exact_line(entry: dict, tau_ms: float = FIFO_TOL_MS, delta_max_ppm: float = 100.0) -> dict:
+    """B1.8a addendum 3. Rows [t_sched s, latency ms, batch_id, t_send s, request id]; batches [start, end, n,
+    batch_id] on the container clock, ids strictly increasing with start.
+
+    Attribution check (raises ValueError, an analysis error): no reply mismatch, every row names a stored batch, no
+    batch cited by more rows than its n, ids increasing with start. Duplicates = sum(n - cited), exact; missing ids
+    are unseen batches. Arrival mapping: per batch hi = min(start - t_send) over its rows (ms), an upper bound on the
+    offset plus the forward delay; envelope_line under the hi of the cited batches gives theta0 + delta t, and a
+    request reaches the container at t_send + that line (the same reference as the FIFO offset). Clock check: lo =
+    max(end - (t_send + latency)) is a valid lower bound on the offset, so lo above the line by more than tau_ms is
+    a clock fault: excluded, reason "clock". Reported only: reorder share (requests whose batch started after a
+    later-sent request's), lateness quantiles (t_send - t_sched), max_window_residual_ms (the largest per-60 s
+    minimum of hi - line). Keys starting with "_" are arrays for the analysis, not for storage (line_summary)."""
+    if entry.get("reply_mismatch"):
+        raise ValueError(f"{entry['reply_mismatch']} replies carry another request's id: attribution is unreliable")
+    b = np.asarray(entry["batches"], dtype=float)
+    ids = b[:, 3].astype(int)
+    if np.any(np.diff(ids) <= 0) or np.any(np.diff(b[:, 0]) <= 0):
+        raise ValueError("batch ids must increase strictly with start time (one container, one sequence)")
+    r = _requests(entry)
+    pos = {int(x): k for k, x in enumerate(ids)}
+    k_of = np.array([pos.get(int(x), -1) for x in r[:, 2]])
+    if np.any(k_of < 0):
+        raise ValueError(f"{int(np.sum(k_of < 0))} rows name no stored batch")
+    cited = np.bincount(k_of, minlength=len(b))
+    if np.any(cited > b[:, 2]):
+        raise ValueError(f"{int(np.sum(cited > b[:, 2]))} batches are cited by more rows than they served")
+    t_send, recv = r[:, 3], r[:, 3] + r[:, 1] / 1000
+    hi, lo, first = np.full(len(b), np.inf), np.full(len(b), -np.inf), np.full(len(b), np.inf)
+    np.minimum.at(hi, k_of, (b[k_of, 0] - t_send) * 1000)
+    np.maximum.at(lo, k_of, (b[k_of, 1] - recv) * 1000)
+    np.minimum.at(first, k_of, t_send)
+    c = cited > 0
+    t = b[:, 0] - b[0, 0]
+    ref = float(np.median(hi[c]))  # centred ms values: the hull stays exact on any container clock origin
+    theta0, delta = envelope_line(t[c], hi[c] - ref, delta_max_ppm)
+    theta0 += ref
+    line = theta0 + delta * _PPM_S_TO_MS * t
+    v = (lo - line)[c]
+    m = int(np.sum(v > tau_ms))
+    resid = (hi - line)[c]
+    win = np.floor(t[c] / FIFO_WINDOW_S).astype(int)
+    window_resid = max(float(np.min(resid[win == w])) for w in np.unique(win))
+    order = np.argsort(t_send, kind="stable")
+    s = b[k_of[order], 0]
+    later_min = np.minimum.accumulate(s[::-1])[::-1]
+    overtaken = s[:-1] > later_min[1:]
+    late = (r[:, 3] - r[:, 0]) * 1000
+    dup = b[:, 2] - cited
+    flags = [name for name, on in (("skew_gt_50ppm", abs(delta) > FIFO_SKEW_FLAG_PPM),
+                                   ("lateness_p99", float(np.percentile(late, 99)) > LATENESS_FLAG_P99_MS)) if on]
+    out = {"exact": True, "theta0_ms": theta0, "delta_ppm": delta, "n_batches": int(len(b)), "n_violating": m,
+           "max_violation_ms": float(v.max()), "tau_ms": tau_ms, "delta_max_ppm": delta_max_ppm,
+           "max_window_residual_ms": window_resid, "duplicates": int(dup.sum()),
+           "duplicate_gpu_ms": float(np.sum(dup / b[:, 2] * (b[:, 1] - b[:, 0])) * 1000),
+           "unseen_batches": int(ids[-1] - ids[0] + 1 - len(ids)), "reorder_share": float(np.mean(overtaken)),
+           "lateness_ms": {q: float(np.percentile(late, p)) for q, p in (("p50", 50), ("p99", 99))}
+           | {"max": float(late.max())}, "review_flags": flags, "excluded": m > 0,
+           "_first_send_s": first, "_consecutive": np.diff(ids) == 1}
+    if m:
+        out.update(reason="clock", detail=f"clock fault: {m} of {len(b)} batches end after their replies arrived by "
+                                          f"more than {tau_ms:g} ms on the send-side line (worst {v.max():.1f} ms)")
+    return out
+
+
+def line_summary(line: dict | None) -> dict | None:
+    """A clock line without its analysis arrays (the "_" keys), as stored in a record."""
+    return None if line is None else {k: v for k, v in line.items() if not k.startswith("_")}
 
 
 def _inrun(entry: dict, warmup_s: float, line: dict | None = None):
@@ -749,14 +859,16 @@ def paired_log_ratio(entry: dict, n_sim: int = PIT_MIN_DRAWS, warmup_s: float = 
 
     arr, dur, src = run_trace(entry)
     _check_window(dur, warmup_s)
-    slack = fifo_slack_ms(arr, entry["batches"])
+    slack = None if is_exact(entry) else fifo_slack_ms(arr, entry["batches"])  # exact: no FIFO assignment exists
     base = {"trace": src, "calibration": "inrun", "warmup_s": warmup_s, "window_s": dur - warmup_s,
             "fifo_slack_ms": slack}
     line, b18a = None, entry.get("protocol") == S.B18A_PROTOCOL
     if b18a:  # B1.8a: the skew-fitted share rule; the slack is a diagnostic only
         base["seed_base"] = pit_seed_base(entry, seed_base)
         fifo = line = fifo if fifo is not None else clock_line(entry, arr)
-        base["fifo"] = fifo
+        base["fifo"] = line_summary(fifo)
+        if fifo["excluded"] and fifo.get("exact"):  # addendum 3: the clock check (reason "clock")
+            return {**base, "excluded": True, "reason": fifo["reason"], "detail": fifo["detail"]}
         if fifo["excluded"]:  # reason: a registered cause (specs.B18A_REASONS); the free text goes in `detail`
             return {**base, "excluded": True, "reason": "fifo",
                     "detail": f"FIFO: {fifo['n_violating']} of {fifo['n_batches']} batches miss the skew-fitted offset "
@@ -843,7 +955,8 @@ def end_to_end_check(entry: dict, profile_table: dict[int, float], blocking_ms: 
     if entry.get("protocol") == S.B18A_PROTOCOL:
         line = fifo if fifo is not None else clock_line(entry, arr)
         if line["excluded"]:
-            return {**base, "excluded": True, "reason": "fifo", "detail": "the B1.8a FIFO rule excludes the run"}
+            return {**base, "excluded": True, "reason": line.get("reason", "fifo"),
+                    "detail": line.get("detail", "the B1.8a FIFO rule excludes the run")}
     elif fifo_slack_ms(arr, entry["batches"]) < -FIFO_TOL_MS:
         return {**base, "excluded": True, "reason": "fifo", "detail": "FIFO reconstruction infeasible"}
     prof = {int(b): float(v) for b, v in profile_table.items()}
@@ -1300,13 +1413,14 @@ def gpu_verdicts(doc: dict, conditions: dict | None = None) -> dict[str, bool | 
 
 
 def b18a_seeds(gpu: str, load: float, run_index: int) -> tuple[int, str]:
-    """(arrival seed, PIT seed base) of one B1.8a load phase (addendum items 8(b) and 9): the arrival seed is
-    derive_seed(f"validate:{gpu}:{load}", "run", run_index); PIT draw i (and jitter replication i of the paired
-    ratio) uses derive_seed(base, "stability", i) with base f"validate:{gpu}:{load}:{run_index}". The legacy runs
+    """(arrival seed, PIT seed base) of one B1.8a load phase (addendum items 8(b) and 9; round tag "r2" from addendum
+    3, the restart): the arrival seed is derive_seed(f"validate:r2:{gpu}:{load}", "run", run_index); PIT draw i (and
+    jitter replication i of the paired ratio) uses derive_seed(base, "stability", i) with base
+    f"validate:r2:{gpu}:{load}:{run_index}". The pilot's records store their own (untagged) seeds. The legacy runs
     used base "validate", shared by every run."""
     from capacitybench.schema import derive_seed
 
-    return derive_seed(f"validate:{gpu}:{load}", "run", run_index), f"validate:{gpu}:{load}:{run_index}"
+    return derive_seed(f"validate:r2:{gpu}:{load}", "run", run_index), f"validate:r2:{gpu}:{load}:{run_index}"
 
 
 def next_run(prior_entries: list[dict], gpu: str | None = None, container_index: int | None = None):

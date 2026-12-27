@@ -237,7 +237,7 @@ def b18a_stop_checks(path: Path | str) -> None:
     runs them after every B1.8a item, and run_plan at the start of a B1.8a session, so records stored by a session
     that crashed before its post_checks are checked before anything is bought."""
     path = Path(path)
-    analyse_b18a(path)
+    analyse_b18a(path, require_exact=True)  # addendum 3: pilot records live in the pilot file
     _b18a_verdict_checks(path, json.loads(path.read_text()))
 
 
@@ -311,14 +311,20 @@ def record_b18a_topup(path: Path | str, decision: dict) -> None:
 B18A_SESSIONS = ("b18a", "b18a-topup")  # the ledger session names of B1.8a spend (plan.b18a_plan, b18a_topup_plan)
 
 
+B18A_PILOT_FILE = "b18a_pilot.json"  # addendum 3: the pilot's records, moved unchanged out of the primary file
+
+
 def b18a_stored_usd(measured: Path | str) -> float:
     """Booked cost (plan.b18a_item(...).cost_usd()) of every B1.8a container with stored phase records in the primary
-    measured file, each container once. Exclusion stubs (record_b18a_exclusion: no phase data, no "where") count 0."""
-    p = Path(measured)
-    doc = json.loads(p.read_text()) if p.exists() else {}
-    seen = {(gpu, e["container_index"]) for gpu, g in doc.get("gpus", {}).items() for e in g.get("validation", [])
-            if e.get("protocol") == S.B18A_PROTOCOL and isinstance(e.get("container_index"), int) and "where" in e}
-    return sum(P.b18a_item(gpu, ci).cost_usd() for gpu, ci in sorted(seen))
+    measured file and in the pilot file next to it (B18A_PILOT_FILE, addendum 3), each container of each file once.
+    Exclusion stubs (record_b18a_exclusion: no phase data, no "where") count 0."""
+    total = 0.0
+    for p in (Path(measured), Path(measured).parent / B18A_PILOT_FILE):
+        doc = json.loads(p.read_text()) if p.exists() else {}
+        seen = {(gpu, e["container_index"]) for gpu, g in doc.get("gpus", {}).items() for e in g.get("validation", [])
+                if e.get("protocol") == S.B18A_PROTOCOL and isinstance(e.get("container_index"), int) and "where" in e}
+        total += sum(P.b18a_item(gpu, ci).cost_usd() for gpu, ci in sorted(seen))
+    return total
 
 
 def b18a_spent_usd(ledger: Path | str, session_spent: float = 0.0, measured: Path | str | None = None) -> float:
@@ -384,7 +390,7 @@ def _b18a_host(e: dict) -> str:
     return ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or [])
 
 
-def analyse_b18a(path: Path | str) -> int:
+def analyse_b18a(path: Path | str, require_exact: bool = False) -> int:
     """Run the B1.8 analysis (validate.apply_b18) on every B1.8a record still pending it, under the file lock, after
     the child has exited: the entrypoint stores B1.8a runs unanalysed so the GPU container is not kept up (and billed,
     scaledown_window 300 s) while the paired bootstrap runs. Each record is analysed with the other load phase of its
@@ -395,8 +401,11 @@ def analyse_b18a(path: Path | str) -> int:
     record whose batch sizes do not sum to the requests the client sent (`n`; and `requests`, when stored, holds n rows) is excluded
     with reason count_mismatch (deviation 2026-12-26), together with its container's other unanalysed load phase (same
     container_index and host); a stored analysis error on such a record is kept as `superseded_b18_error`, so the
-    analysis-error stop does not count it. Returns the number of records analysed or
-    excluded."""
+    analysis-error stop does not count it. Exact records (addendum 3, validate.is_exact) are reconciled by their rows
+    only (duplicate executions make the batches hold more than n, and are kept); a phase of one served by more than
+    one container (`container_ids`) is excluded with reason container_change, with its sibling phase.
+    require_exact (the runner's primary file): a pending record without exact attribution raises. Returns the number
+    of records analysed or excluded."""
     from modal_profiling import validate as V
 
     path = Path(path)
@@ -409,13 +418,28 @@ def analyse_b18a(path: Path | str) -> int:
         for gpu, g in doc.get("gpus", {}).items():  # count_mismatch, wrong_gpu: decided before r, like every cause
             pending = [e for e in g.get("validation", [])
                        if e.get("protocol") == S.B18A_PROTOCOL and not e.get("excluded") and "paired" not in e]
+            if require_exact and any(not V.is_exact(e) for e in pending):
+                raise RuntimeError(f"{gpu}: a pending B1.8a record in {path.name} lacks exact attribution "
+                                   "(addendum 3): pilot records belong in the pilot file")
+            moved = set()  # (container_index, host) of a phase served by two containers (exact records)
+            for e in pending:
+                if V.is_exact(e) and len(e.get("container_ids") or []) > 1:
+                    e.update(excluded=True, reason="container_change",
+                             detail=f"served by containers {e['container_ids']}: batch ids and clocks do not continue")
+                    moved.add((e.get("container_index"), _b18a_host(e)))
+            for e in pending:
+                if not e.get("excluded") and (e.get("container_index"), _b18a_host(e)) in moved:
+                    e.update(excluded=True, reason="container_change",
+                             detail="the other load phase of this container was served by more than one container")
             bad = set()  # (container_index, host) of a phase whose counts do not reconcile: the whole container goes
             for e in pending:
                 sent = e.get("n")
-                if sent is None or "batches" not in e:
+                if sent is None or "batches" not in e or e.get("excluded"):
                     continue
                 served = sum(int(b[2]) for b in e["batches"])
                 rows = len(e["requests"]) if "requests" in e else sent  # records without rows: batches only
+                if V.is_exact(e):
+                    served = sent  # duplicates are kept and reported (validate.exact_line), never a mismatch
                 if served != sent or rows != sent:
                     e.update(excluded=True, reason="count_mismatch",
                              detail=f"the container's batches hold {served} requests and the client stored "
@@ -426,7 +450,7 @@ def analyse_b18a(path: Path | str) -> int:
                     e.update(excluded=True, reason="count_mismatch",
                              detail="the other load phase of this container does not reconcile its request counts")
             for e in pending:
-                if e.get("reason") == "count_mismatch":
+                if e.get("reason") in ("count_mismatch", "container_change"):
                     if "b18_error" in e:
                         e["superseded_b18_error"] = e.pop("b18_error")
                     n += 1

@@ -789,7 +789,8 @@ def test_b18a_constants():
 
     assert S.B18A_ALPHA == 0.0294 == vp.POTVIN_B_ALPHA and S.B18A_REGION == "us-west" and S.B18A_PROTOCOL == "B1.8a"
     assert S.B18A_REASONS == ("did_not_start", "wrong_gpu", "loadgen_error", "incomplete_trace", "fifo", "region",
-                              "schedule_timeout", "count_mismatch")  # count_mismatch: deviation 2026-12-26
+                              "schedule_timeout", "count_mismatch", "clock", "container_change")
+    # count_mismatch: deviation 2026-12-26; clock and container_change: addendum 3 (exact attribution)
     pj = json.loads((ROOT / "data" / "v2" / "validation_power.json").read_text())["variants"]["L10_potvinB"]
     assert pj["alpha"] == S.B18A_ALPHA and V.planned_containers() == pj["summary"]["m10"]["k"]
     assert V.planned_containers() == {"T4": 13, "L4": 6, "A10": 5, "L40S": 4, "A100-40GB": 4}
@@ -981,8 +982,9 @@ def test_seeds_distinct_by_gpu_and_load():
         for ld in S.VALIDATION_LOADS:
             for j in range(25):
                 arrival, base = V.b18a_seeds(g, ld, j)
-                assert arrival == derive_seed(f"validate:{g}:{ld}", "run", j)  # addendum item 9
-                assert base == f"validate:{g}:{ld}:{j}"  # addendum item 8(b): draw i is derive_seed(base, "stability", i)
+                assert arrival == derive_seed(f"validate:r2:{g}:{ld}", "run", j)  # addendum item 9, round tag: addendum 3
+                assert base == f"validate:r2:{g}:{ld}:{j}"  # addendum item 8(b): draw i is derive_seed(base, "stability", i)
+                assert arrival != derive_seed(f"validate:{g}:{ld}", "run", j)  # never a pilot seed
                 seeds[(g, ld, j)] = arrival
     assert len(set(seeds.values())) == len(seeds)  # no two (gpu, load, run_index) share an arrival seed
     assert not set(seeds.values()) & ({derive_seed("validate", "run", j) for j in range(25)} | {7})  # nor a legacy seed

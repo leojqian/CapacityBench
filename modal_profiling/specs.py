@@ -172,9 +172,10 @@ B18A_PROTOCOL, B18A_ALPHA, B18A_REGION = "B1.8a", 0.0294, "us-west"
 # The B1.8a validation budget cap (planned runs, replacements and any top-up): $60, owner decision 2026-12-25 (was $40).
 B18A_BUDGET_USD = 60.0
 # The only causes for excluding a run, each decided before its log ratio r is computed.
-# count_mismatch: added 2026-12-26 during the run (preregistration Deviations row of that date).
+# count_mismatch: added 2026-12-26 during the run (preregistration Deviations row of that date). clock and
+# container_change: B1.8a addendum 3 (exact attribution, the restart), measurement faults of exact records.
 B18A_REASONS = ("did_not_start", "wrong_gpu", "loadgen_error", "incomplete_trace", "fifo", "region", "schedule_timeout",
-                "count_mismatch")
+                "count_mismatch", "clock", "container_change")
 B18A_FIFO_SIZING = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "data", "v2",
                                 "fifo_rule_sizing.json")
 

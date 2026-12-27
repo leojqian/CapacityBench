@@ -404,6 +404,7 @@ class Fixed:
         self.fp_before = fingerprint()
         self.cal = calibrate(self.sc, self.tokens, self.k)
         self.fp_after = fingerprint()
+        self.seq, self.prev = 0, None  # B1.8a addendum 3: batch ids in sequence; each reply carries the previous batch
 
     @modal.batched(max_batch_size=specs.VALIDATION_BATCH, wait_ms=specs.VALIDATION_WAIT_MS)
     def score(self, xs: list[int]) -> list[dict]:
@@ -411,8 +412,12 @@ class Fixed:
         t0 = time.perf_counter()
         self.sc.handler(qs, ps, self.tokens)
         t1 = time.perf_counter()
-        bid = time.perf_counter_ns()  # per-batch timestamps (inside the container), same shape as O3Score
-        return [{"x": x, "n": len(xs), "batch_id": bid, "start": t0, "end": t1, "cal_ms": self.cal, "t_enter": self.t_enter,
+        # Addendum 3: a per-container sequence id (no concurrent inputs: one batch at a time), and the previous batch's
+        # [start, end, n], so a batch no reply cites (all its members duplicates) is still recorded
+        bid, prev = self.seq, self.prev
+        self.seq, self.prev = self.seq + 1, [t0, t1, len(xs)]
+        return [{"x": x, "n": len(xs), "batch_id": bid, "prev": prev, "start": t0, "end": t1, "cal_ms": self.cal,
+                 "t_enter": self.t_enter,
                  "fp_before": self.fp_before, "fp_after": self.fp_after, **self.sc.meta(), **container_meta()} for x in xs]
 
 
@@ -529,7 +534,7 @@ def _validation_body(spec: dict) -> dict:
     fx = Fixed()
     # The entrypoint already called it once (to learn its region), so the container is warm; a cold one would hit the
     # same schedule limit here. The reply carries the model identity and the host's own timings.
-    first = first_call(fx.score.remote, 0)
+    first = first_call(fx.score.remote, -1)  # probe id -1: never a phase request id (addendum 3)
     # Per-host validation: this container timed the table keys on its own GPU, so the simulation uses THIS host's table
     # (its handler time per B plus the blocking overhead). The median table is reported next to it, as host variance.
     table = V.host_table(first["cal_ms"], spec["blocking_ms"])
@@ -549,34 +554,51 @@ def _validation_body(spec: dict) -> dict:
     for li, load in enumerate(specs.VALIDATION_LOADS):
         seed = spec["seeds"][li] if "seeds" in spec else spec["seed"]
         arr = V.poisson_arrivals(load * cap, dur, seed)
-        lat, lock, load_rs, reqs = [], th.Lock(), [], []
+        lat, lock, load_rs, reqs, mismatch = [], th.Lock(), [], [], [0]
+        rid0 = (li + 1) * 1_000_000  # addendum 3: request id = phase x 1e6 + arrival rank (probes send -1)
 
-        def fire(t_sched):
-            wait = t_sched - (time.time() - t0)
+        def fire(job):
+            i, t_sched = job
+            wait = t_sched - (time.perf_counter() - t0)  # one client clock: schedule, send and latency (addendum 3)
             if wait > 0:
                 time.sleep(wait)
             t1 = time.perf_counter()
-            r = fx.score.remote(0)
+            r = fx.score.remote(rid0 + i)
+            t2 = time.perf_counter()
             with lock:
-                lat.append((time.perf_counter() - t1) * 1000)
+                lat.append((t2 - t1) * 1000)
                 load_rs.append(r)
-                reqs.append([round(t_sched, 6), round(lat[-1], 3)])  # B1.8 block bootstrap: per request, by arrival
+                mismatch[0] += r.get("x") != rid0 + i
+                # [t_sched s, latency ms, serving batch id, actual send s, request id]: B1.8 block bootstrap by
+                # arrival; addendum 3 exact attribution and the send-side clock envelope
+                reqs.append([round(t_sched, 6), round(lat[-1], 3), r["batch_id"], round(t1 - t0, 6), rid0 + i])
 
-        t0 = time.time()
+        t0 = time.perf_counter()
         with ThreadPoolExecutor(max_workers=512) as ex:
-            list(ex.map(fire, arr))
+            list(ex.map(fire, enumerate(arr)))
         fx_rs += load_rs
         print(f"{specs.B18A_PHASE_MARKER}{load}", flush=True)  # evidence for the runner if the run fails later
         measured = V.p95(lat)
         sim_host = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
         sim_median = V.p95(V.simulate(arr, median_table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
-        batches = {r["batch_id"]: [round(r["start"], 4), round(r["end"], 4), r["n"]] for r in load_rs}
+        # addendum 3: every batch a reply cites, plus each one's predecessor (`prev`) from this phase's first batch on,
+        # keyed by container too (a restarted container reuses ids; the analysis then excludes container_change)
+        batches = {(r["container_id"], r["batch_id"]): [round(r["start"], 4), round(r["end"], 4), r["n"], r["batch_id"]]
+                   for r in load_rs}
+        lo_id = {}
+        for c, b in batches:
+            lo_id[c] = min(lo_id.get(c, b), b)
+        for r in load_rs:
+            k = (r["container_id"], r["batch_id"] - 1)
+            if r.get("prev") is not None and k[1] >= lo_id[k[0]] and k not in batches:
+                batches[k] = [round(r["prev"][0], 4), round(r["prev"][1], 4), r["prev"][2], k[1]]
         out.append({"load": load, "rate_rps": load * cap, "n": len(arr), "seed": seed, "duration_s": dur,
                     **V.compare(sim_host, measured),  # ok / rel_error: against this host's own table
                     "median_table": V.compare(sim_median, measured),  # host variance: the same load against the median table
                     "host_table_ms": {str(k): round(v, 3) for k, v in table.items()},
                     "host_vs_median_ratio": {str(k): round(table[k] / median_table[k], 4) for k in table if k in median_table},
-                    "batches": sorted(batches.values()), "requests": sorted(reqs)})
+                    "batches": sorted(batches.values()), "requests": sorted(reqs), "attribution": "exact",
+                    "container_ids": sorted({r["container_id"] for r in load_rs}), "reply_mismatch": mismatch[0]})
     where = {"fixed": where_of([first] + fx_rs), "o1noop": where_of(o1_rs)}
     where["region_mismatch"] = where["fixed"]["regions"] != where["o1noop"]["regions"]  # flagged, not hidden
     return {"results": out, "where": where, "client": {"where": "modal cpu function", **container_meta()},
@@ -1106,7 +1128,7 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
         # the CPU driver in that same region. The container stays warm (scaledown 300 s) and the driver reuses it.
         fx = Fixed()
         try:
-            probe = first_call(fx.score.remote, 0)
+            probe = first_call(fx.score.remote, -1)  # probe id -1: never a phase request id (addendum 3)
         except ScheduleTimeout as e:
             _schedule_failed(e)
             raise  # nothing ran: nothing booked
@@ -1165,7 +1187,7 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
             except Exception as e:  # never lose a paid record: no paired result, so it never enters the family verdict
                 rec["ok_point"], rec["ok"], rec["b18_error"] = rec.get("ok_point", rec["ok"]), None, repr(e)
         runner.merge_measurement(runner.measurement_path(MODEL_KEY, out_dir), MODEL_KEY, GPU, "validation", recs)
-        print([{k: r[k] for k in ("load", "rel_error", "ok_point", "ok")} | {"mechanism": r.get("mechanism"),
+        print([{k: r.get(k) for k in ("load", "rel_error", "ok_point", "ok")} | {"mechanism": r.get("mechanism"),
                                                                             "pit": (r.get("pit") or {}).get("pit")}
                for r in recs])
     finally:

@@ -1341,7 +1341,7 @@ def test_h5_validate_only_plan_dry_run_and_region_bound_drivers(capsys):
     assert 'probe.get("region")' in val and "validation_driver_east" in val and "validation_driver_west" in val
     for k in ('"gpu_region"', '"driver_region"', '"gpu_driver_mismatch"', '"regions": d["region"]'):
         assert k in val
-    assert "first_call(fx.score.remote, 0)" in val.replace("probe = ", "")
+    assert "first_call(fx.score.remote, -1)" in val.replace("probe = ", "")  # probe id -1 (addendum 3)
 
 
 def test_gap_driver_region_override_writes_own_file(monkeypatch, capsys):
@@ -1394,7 +1394,8 @@ def _power_json(tmp_path, k):
 def _b18a_rec(gpu, ci, region="us-west"):
     """Both load phases of one B1.8a container, as the entrypoint writes them, already analysed (paired r = 0)."""
     return [{"protocol": "B1.8a", "load": ld, "ok": None, "container_index": ci, "run_index": ci,
-             "duration_s": S.B18A_PHASE_S, "pinned_region": "us-west",
+             "duration_s": S.B18A_PHASE_S, "pinned_region": "us-west", "attribution": "exact",
+             "container_ids": [f"{gpu}-{ci}"],
              "where": {"fixed": {"container_ids": [f"{gpu}-{ci}"], "regions": [region]}},
              "paired": {"log_ratio": 0.0, "se": 0.02, "excluded": False}} for ld in S.VALIDATION_LOADS]
 

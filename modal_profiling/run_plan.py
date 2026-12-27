@@ -110,7 +110,7 @@ def _b18a_left(plan: P.Plan) -> list[P.Item]:
     with tempfile.TemporaryDirectory() as d:
         if src.exists():
             shutil.copy2(src, runner.measurement_path(S.PRIMARY_MODEL, d))
-            runner.analyse_b18a(runner.measurement_path(S.PRIMARY_MODEL, d))
+            runner.analyse_b18a(runner.measurement_path(S.PRIMARY_MODEL, d), require_exact=True)
         left = [it for it in plan.items if not runner.item_done(it, d)]
         return runner.b18a_queue(left, plan.planned_k, d, set())
 
