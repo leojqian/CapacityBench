@@ -63,7 +63,9 @@ REARM3_STREAM_S = S.REARM3_ROUNDS * (S.REARM_PAUSE_S + S.REARM_LEAD_S + 2 * S.RE
                                      + max(S.REARM3_WAITS_MS) / 1000 + 0.5)  # + ~0.5 s of calls per round
 PROBE_CLASS_S["rearmprobe3"] = (REARM3_N, BOOT_S / 2 + REARM3_STREAM_S + S.REARM3_SCALEDOWN_S)
 PROBE_DRIVER_S["rearmprobe3"] = BOOT_S + REARM3_STREAM_S  # its boot, then the containers' boots and streams in parallel
-CPU_KINDS = ("gap", "probe_inputplane", "waitprobe", "rearmprobe", "rearmprobe3")  # no GPU, no model
+PROBE_CLASS_S["rearmprobe4"] = PROBE_CLASS_S["rearmprobe3"]
+PROBE_DRIVER_S["rearmprobe4"] = BOOT_S + -(-REARM3_N // S.REARM4_PARALLEL) * (BOOT_S / 2 + REARM3_STREAM_S)  # waves
+CPU_KINDS = ("gap", "probe_inputplane", "waitprobe", "rearmprobe", "rearmprobe3", "rearmprobe4")  # no GPU, no model
 # Echo probe (Task 7, GPU, pinned to S.PROBE_REGION): per container a boot, the warm-up and timed calls, the scaledown
 # window; the CPU driver runs the containers of one GPU in turn.
 ECHO_CONTAINER_S = BOOT_S + (S.ECHO_WARMUP + S.ECHO_CALLS) * S.ECHO_CALL_S + S.ECHO_SCALEDOWN_S

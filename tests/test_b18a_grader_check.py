@@ -90,3 +90,20 @@ def test_rearm3_summary_shifts_by_the_in_run_wait_10_value_when_transport_fails(
     s = V.rearm3_summary(rounds)
     assert s["transport_ok"] is False and len(s["errors"]) == 1  # probe wait-10 Delta 30, outside [42, 71]
     assert s["grader_delta_ms"] == pytest.approx({"0": 52.2, "10": 62.2, "20": 72.2, "50": 102.2, "100": 152.2})
+
+
+def test_rearm4_summary_reads_send_times_and_refuses_an_unrepresentative_full_gap():
+    def mk(g_full):
+        out = []
+        for w in (0, 10, 20, 50, 100):
+            for j in range(3):
+                for k in range(6):
+                    for kind, g in (("full", g_full), ("partial", g_full + 40 + 0.5 * w)):
+                        r = _round3(16, w, f"c{w}-{j}", kind, g, k)
+                        r["sent"] = r.pop("accepted")
+                        out.append(r)
+        return out
+    ok = V.rearm3_summary(mk(100.0), t_field="sent", full_transport=(80.0, 130.0))
+    assert ok["full_transport_ok"] is True and ok["grader_delta_ms"]["10"] == pytest.approx(45.0)
+    slow = V.rearm3_summary(mk(500.0), t_field="sent", full_transport=(80.0, 130.0))
+    assert slow["full_transport_ok"] is False and slow["grader_delta_ms"] is None  # design 3's failure, now caught

@@ -816,7 +816,7 @@ def test_n1_load_generators_run_in_a_modal_cpu_function():
                 if isinstance(d, ast.Call) and _is_deco(d, "function"):
                     funcs[n.name] = {k.arg for k in d.keywords}
     assert set(funcs) == {"o2_o3_driver", "validation_driver", "validation_driver_east", "validation_driver_west", "gap_driver",
-                          "inputplane_driver", "inputplane_sink", "wait_driver", "rearm_driver", "rearm3_driver", "echo_driver"}
+                          "inputplane_driver", "inputplane_sink", "wait_driver", "rearm_driver", "rearm3_driver", "rearm4_driver", "echo_driver"}
     for kws in funcs.values():
         assert {"timeout", "min_containers", "cpu", "memory"} <= kws and "gpu" not in kws
     assert "O3Score()" in SRC[SRC.index("def o2_o3_driver"):SRC.index("def _validation_body")]  # same-app Cls reference

@@ -920,7 +920,8 @@ def _rearm3_stream(job):
     then REARM_PAUSE_S idle. Size 1 has only full rounds. An error ends this stream only, keeping its rounds so far."""
     from concurrent.futures import ThreadPoolExecutor
 
-    b, w, idx = job
+    b, w, idx = job[:3]
+    via = job[3] if len(job) > 3 else "spawn"  # design 4 passes "remote"
     body, t_out, rounds = "x" * specs.PAYLOAD_BYTES["std"], specs.REARM3_GET_TIMEOUT_S, []
     try:
         inst = REARM3_CLASSES[(b, w)].with_options(env={"CB_REARM3_CONTAINER": str(idx)})()
@@ -930,16 +931,28 @@ def _rearm3_stream(job):
             fc = inst.f.spawn(body)
             return fc, time.time()
 
-        with ThreadPoolExecutor(max_workers=b) as ex:
+        def call(_):
+            t = time.time()
+            return inst.f.remote(body), t
+
+        with ThreadPoolExecutor(max_workers=b + 1) as ex:
             for rep in range(specs.REARM3_ROUNDS):
                 kind = "full" if b // 2 == 0 or (rep + idx) % 2 == 0 else "partial"
                 q = b if kind == "full" else b // 2
-                lead = inst.f.spawn(body)
-                time.sleep(specs.REARM_LEAD_S)
-                rest = list(ex.map(spawn, range(q)))
-                replies = [lead.get(timeout=t_out)] + [fc.get(timeout=t_out) for fc, _ in rest]
+                if via == "remote":  # design 4: the benchmark's path; the send time is recorded, not acceptance
+                    lead = ex.submit(inst.f.remote, body)
+                    time.sleep(specs.REARM_LEAD_S)
+                    rest = [ex.submit(call, i) for i in range(q)]
+                    got = [f.result(timeout=t_out) for f in rest]
+                    replies, times = [lead.result(timeout=t_out)] + [r for r, _ in got], [t for _, t in got]
+                else:
+                    lead = inst.f.spawn(body)
+                    time.sleep(specs.REARM_LEAD_S)
+                    rest = list(ex.map(spawn, range(q)))
+                    replies = [lead.get(timeout=t_out)] + [fc.get(timeout=t_out) for fc, _ in rest]
+                    times = [t for _, t in rest]
                 rounds.append({"rep": rep, "batch": b, "wait_ms": w, "index": idx, "kind": kind, "queued": q,
-                               "accepted": [t for _, t in rest], "replies": replies})
+                               ("sent" if via == "remote" else "accepted"): times, "replies": replies})
                 time.sleep(specs.REARM_PAUSE_S)
     except Exception as e:  # noqa: BLE001  the other streams carry on
         rounds.append({"error": repr(e), "batch": b, "wait_ms": w, "index": idx})
@@ -956,6 +969,20 @@ def rearm3_driver(spec: dict) -> dict:
     jobs = [(specs.REARM3_BATCH, w, i) for w in specs.REARM3_WAITS_MS for i in range(specs.REARM3_CONTAINERS)]
     jobs += [(b, w, i) for b, w in specs.REARM3_SIZE_CTRL for i in range(specs.REARM3_SIZE_CONTAINERS)]
     with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+        rounds = [r for rs in ex.map(_rearm3_stream, jobs) for r in rs]
+    return {"rounds": rounds, "client": container_meta(), "driver_s": time.time() - t_all}
+
+
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=1800, min_containers=0,
+              secrets=SECRETS, region=specs.PROBE_REGION)
+def rearm4_driver(spec: dict) -> dict:
+    """Design 4: design 3's streams through .remote, REARM4_PARALLEL at a time, each wave mixing the classes."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    t_all = time.time()
+    jobs = [(b, w, i, "remote") for i in range(specs.REARM3_CONTAINERS) for (b, w) in REARM3_CLASSES
+            if i < (specs.REARM3_CONTAINERS if b == specs.REARM3_BATCH else specs.REARM3_SIZE_CONTAINERS)]
+    with ThreadPoolExecutor(max_workers=specs.REARM4_PARALLEL) as ex:
         rounds = [r for rs in ex.map(_rearm3_stream, jobs) for r in rs]
     return {"rounds": rounds, "client": container_meta(), "driver_s": time.time() - t_all}
 
@@ -1441,6 +1468,20 @@ def rearmprobe3(budget_usd: float, out_dir: str = "data/measured"):
            **V.rearm3_summary(d["rounds"]), "client": d["client"]}
     _write(out_dir, specs.REARM3_FILE, doc)
     print({k: doc[k] for k in ("n_counted", "delta_by_wait", "fit", "full_gap_by_batch", "transport_ok", "grader_delta_ms")})
+
+
+@app.local_entrypoint()
+def rearmprobe4(budget_usd: float, out_dir: str = "data/measured"):
+    """Design 4: design 3 through .remote, REARM4_PARALLEL containers at a time. Writes REARM4_FILE."""
+    import validate as V
+
+    d = _probe_run("rearmprobe4", rearm4_driver, {}, budget_usd, out_dir)
+    doc = {"date": time.strftime("%Y-%m-%d"), "region": specs.PROBE_REGION, "rounds": d["rounds"],
+           **V.rearm3_summary(d["rounds"], t_field="sent", full_transport=specs.REARM4_FULL_TRANSPORT_MS),
+           "client": d["client"]}
+    _write(out_dir, specs.REARM4_FILE, doc)
+    print({k: doc[k] for k in ("n_counted", "delta_by_wait", "fit", "full_gap_by_batch", "transport_ok",
+                               "full_transport_ok", "grader_delta_ms", "errors")})
 
 
 @app.local_entrypoint()

@@ -2049,14 +2049,17 @@ def rearm_probe_summary(rounds: list[dict], queued: int = S.REARM_QUEUED, thresh
 
 def rearm3_summary(rounds: list[dict], margin_s: float = S.REARM3_ACCEPT_MARGIN_S,
                    min_rounds: int = S.REARM3_MIN_ROUNDS, min_containers: int = S.REARM3_MIN_CONTAINERS,
-                   transport: tuple = S.REARM3_TRANSPORT_MS) -> dict:
+                   transport: tuple = S.REARM3_TRANSPORT_MS, t_field: str = "accepted",
+                   full_transport: tuple | None = None) -> dict:
     """Design 3. A round counts if it ran as two batches on one container, sizes 1 then its queued count, and every
     queued call was accepted at least margin_s before the lead batch ended (wall clocks). Its gap is the in-container
     time (ms) from the lead batch's end to the queued batch's start. Per container: the median full and partial gap,
     and Delta = partial - full when each kind has at least min_rounds counted rounds. At max_batch_size REARM3_BATCH:
     per wait level the median Delta over containers, the OLS fit Delta = d0 + s * W over containers, the transport
     check (the wait-10 median inside `transport`), and grader_delta_ms, the per-level medians the grader is to use (None
-    unless every level has at least min_containers Deltas)."""
+    unless every level has at least min_containers Deltas). t_field: the per-call client times the premise check
+    reads ("accepted" in design 3, "sent" in design 4). full_transport (design 4): the range the full-queued gap at
+    REARM3_BATCH, pooled over waits, must lie in; outside it, grader_delta_ms is None (not representative)."""
     per: dict = {}
     n_rounds: dict = {}
     errors = [r for r in rounds if "error" in r]
@@ -2065,7 +2068,7 @@ def rearm3_summary(rounds: list[dict], margin_s: float = S.REARM3_ACCEPT_MARGIN_
         n_rounds[key] = n_rounds.get(key, 0) + 1
         bs = sorted({(x["container_id"], x["batch_id"]): x for x in r["replies"]}.values(), key=lambda b: b["start"])
         if not ([b["n"] for b in bs] == [1, r["queued"]] and bs[0]["container_id"] == bs[1]["container_id"]
-                and max(r["accepted"]) <= bs[0]["wend"] - margin_s):
+                and max(r[t_field]) <= bs[0]["wend"] - margin_s):
             continue
         c = per.setdefault((r["batch"], r["wait_ms"], bs[0]["container_id"]), {"full": [], "partial": []})
         c[r["kind"]].append((bs[1]["start"] - bs[0]["end"]) * 1000)
@@ -2105,8 +2108,10 @@ def rearm3_summary(rounds: list[dict], margin_s: float = S.REARM3_ACCEPT_MARGIN_
     m10 = by_w["10"]["median"] if by_w["10"]["n"] >= min_containers else None
     usable = all(by_w[str(w)]["n"] >= min_containers for w in S.REARM3_WAITS_MS)
     transport_ok = (transport[0] <= m10 <= transport[1]) if m10 is not None else None
+    fm = full_by_b[f"{main_b}_all_waits"]["median"]
+    full_ok = None if full_transport is None or fm is None else bool(full_transport[0] <= fm <= full_transport[1])
     grader = None
-    if usable:  # registered: outside the transport range, shift every level by (in-run - probe) at wait 10
+    if usable and full_ok is not False:  # registered: outside the transport range, shift every level by (in-run - probe) at wait 10
         shift = 0.0 if transport_ok else S.REARM3_INRUN_D10_MS - m10
         grader = {k: v["median"] + shift for k, v in by_w.items()}
     return {"n_rounds": n_rounds, "n_counted": {f"{b}/{w}": sum(len(c["full"]) + len(c["partial"])
@@ -2114,6 +2119,7 @@ def rearm3_summary(rounds: list[dict], margin_s: float = S.REARM3_ACCEPT_MARGIN_
                                                 for b, w in sorted({(bb, ww) for bb, ww, _ in per})},
             "containers": containers, "delta_by_wait": by_w, "fit": fit, "full_gap_by_batch": full_by_b,
             "transport_ms": list(transport), "transport_ok": transport_ok, "grader_delta_ms": grader,
+            "full_transport_ms": list(full_transport) if full_transport else None, "full_transport_ok": full_ok,
             "errors": errors}
 
 

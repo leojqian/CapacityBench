@@ -168,6 +168,11 @@ REARM3_ACCEPT_MARGIN_S, REARM3_SCALEDOWN_S = 0.1, 10
 REARM3_TRANSPORT_MS = (42.0, 71.0)  # the in-run B1.8a per-container contrasts at wait 10 (both checks of 2026-12-28)
 REARM3_INRUN_D10_MS = 62.2  # the review's in-run wait-10 median (both batch sizes controlled): the transport fallback
 REARM3_GET_TIMEOUT_S = 120
+# Design 4 (owner go-ahead 2026-12-28, up to $0.40): design 3's classes and rounds, but every call through .remote (the
+# benchmark's path; design 3's .spawn path was slower and noisier), at most REARM4_PARALLEL containers at a time. The
+# premise check uses each queued call's client send time (a lower bound on its arrival) in place of acceptance. Extra
+# transport check: the full-queued gap at max_batch_size 16 must lie in REARM4_FULL_TRANSPORT_MS (in-run 88-104 ms).
+REARM4_PARALLEL, REARM4_FULL_TRANSPORT_MS, REARM4_FILE = 7, (80.0, 130.0), "rearm_probe_design4.json"
 REARM3_FILE = "rearm_probe_design3.json"
 # Echo probe (validation prerequisites Task 7; GPU, owner go-ahead needed before any run): a no-op handler on each GPU
 # with the production request body (PAYLOAD_BYTES["std"]), timestamped at client send, handler entry, handler exit and
