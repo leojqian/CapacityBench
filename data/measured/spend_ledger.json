@@ -1,5 +1,5 @@
 {
- "total_usd": 96.1411,
+ "total_usd": 96.2567,
  "sessions": [
   {
    "session": "pilot",
@@ -329,6 +329,11 @@
   {
    "session": "manual-rearmprobe3-T4-bge-reranker-v2-m3",
    "usd": 0.2315,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "manual-rearmprobe4-T4-bge-reranker-v2-m3",
+   "usd": 0.1156,
    "date": "2026-12-28"
   }
  ]
