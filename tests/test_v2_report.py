@@ -1161,3 +1161,15 @@ def test_registered_families_ignore_secondary_models():
     assert {(r["model"], r["mode"]) for r in rows} == {("m/secondary", "oneshot"), ("m/secondary", "loadtest")}
     assert all(r["n_tasks"] == 47 for r in rows)
     assert v2.split_family(base + extra, []) == (base + extra, [])  # no REGISTERED list: everything is family
+
+
+def test_v2_cluster_map_refuses_a_slot_past_the_two_v2b_replicates(tmp_path):
+    """Review finding 3: v2b has 48 cells x 2 replicates, slots 400..495. Slot 496 is from another design and is
+    refused, not re-clustered into cell 0 (load_slots got the v1 default of 4 replicates)."""
+    ids = _committed_ids()
+    log = _v2b_log_for(ids, tmp_path / "log.jsonl")
+    with log.open("a") as f:
+        f.write(json.dumps(dict(task_id="stale-x", slot_index=496, attempt=0, accepted=True)) + "\n")
+    with pytest.raises(SystemExit) as e:
+        v2.v2_cluster_map(log, {t: None for t in ids}, ROOT / "data/v2/tasks.jsonl")
+    assert "outside [400, 496)" in str(e.value.code)

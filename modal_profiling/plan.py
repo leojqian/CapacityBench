@@ -54,7 +54,10 @@ PROBE_CLASS_S = {"probe_inputplane": (1, BOOT_S / 2 + S.INPUTPLANE_S + 10),
                  "waitprobe": (len(S.WAITPROBE_WAITS_MS), BOOT_S / 2 + WAIT_BLOCKS_S + S.WAITPROBE_SCALEDOWN_S)}
 PROBE_DRIVER_S = {"probe_inputplane": BOOT_S + S.INPUTPLANE_S + 10,
                   "waitprobe": BOOT_S / 2 + WAIT_BLOCKS_S + len(S.WAITPROBE_WAITS_MS) * BOOT_S / 2}
-CPU_KINDS = ("gap", "probe_inputplane", "waitprobe")  # no GPU, no model
+REARM_ROUNDS_S = len(S.WAITPROBE_WAITS_MS) * S.REARM_ROUNDS * (S.REARM_PAUSE_S + 2)  # + ~2 s per round of calls
+PROBE_CLASS_S["rearmprobe"] = (len(S.WAITPROBE_WAITS_MS), BOOT_S / 2 + REARM_ROUNDS_S + S.WAITPROBE_SCALEDOWN_S)
+PROBE_DRIVER_S["rearmprobe"] = BOOT_S / 2 + REARM_ROUNDS_S + len(S.WAITPROBE_WAITS_MS) * BOOT_S / 2
+CPU_KINDS = ("gap", "probe_inputplane", "waitprobe", "rearmprobe")  # no GPU, no model
 # Echo probe (Task 7, GPU, pinned to S.PROBE_REGION): per container a boot, the warm-up and timed calls, the scaledown
 # window; the CPU driver runs the containers of one GPU in turn.
 ECHO_CONTAINER_S = BOOT_S + (S.ECHO_WARMUP + S.ECHO_CALLS) * S.ECHO_CALL_S + S.ECHO_SCALEDOWN_S

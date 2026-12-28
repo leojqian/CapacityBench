@@ -811,6 +811,26 @@ def wait_driver(spec: dict) -> dict:
     return {"blocks": blocks, "client": container_meta(), "driver_s": time.time() - t_all}
 
 
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=900, min_containers=0,
+              secrets=SECRETS, region=specs.PROBE_REGION)
+def rearm_driver(spec: dict) -> dict:
+    """REARM_ROUNDS rounds of (wait 10, wait 100): O3_BATCH + REARM_EXTRA calls at once, then REARM_PAUSE_S idle.
+    Every reply (its batch's size, id and in-container start and end), per round."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    t_all, body, rounds = time.time(), "x" * specs.PAYLOAD_BYTES["std"], []
+    insts = {w: WAIT_CLASSES[w]() for w in specs.WAITPROBE_WAITS_MS}
+    n = specs.O3_BATCH + specs.REARM_EXTRA
+    with ThreadPoolExecutor(max_workers=n) as ex:
+        for w, inst in insts.items():
+            first_call(inst.f.remote, body)  # container start, outside the rounds
+        for rep in range(specs.REARM_ROUNDS):
+            for w, inst in insts.items():
+                rounds.append({"rep": rep, "wait_ms": w, "replies": list(ex.map(lambda _: inst.f.remote(body), range(n)))})
+                time.sleep(specs.REARM_PAUSE_S)
+    return {"rounds": rounds, "client": container_meta(), "driver_s": time.time() - t_all}
+
+
 # ---------------------------------------------------------------------------------------------- echo probe (GPU)
 # Task 7 (owner go-ahead needed before any run): the Clipper method. A no-op handler on this process's GPU, the
 # production request body, timestamps at client send, handler entry, handler exit and client receive. Each container
@@ -1087,7 +1107,7 @@ def validate(budget_usd: float, out_dir: str = "data/measured", profiles: str = 
             raise RuntimeError(f"{GPU} is not a B1.8a GPU {plan.B18A_GPU_ORDER}; nothing was run or booked")
         runner._refuse_after_b18a_stop(out_dir)
         item, b18a_spent = plan.b18a_item(GPU, container_index), runner.b18a_spent_usd(ledger, measured=mpath)
-        if guard.prior_total_usd + item.cost_usd() > specs.TOTAL_CAP_USD:  # M4: the $110 project total cap
+        if guard.prior_total_usd + item.cost_usd() > specs.TOTAL_CAP_USD:  # M4: the project total cap
             raise RuntimeError(f"B1.8a {GPU} container {container_index}: ${guard.prior_total_usd:.2f} total spend + "
                                f"${item.cost_usd():.2f} would pass the ${specs.TOTAL_CAP_USD:.0f} total cap; "
                                "nothing was run or booked")
@@ -1267,6 +1287,18 @@ def waitprobe(budget_usd: float, out_dir: str = "data/measured"):
            "blocks": d["blocks"], **V.wait_probe_summary(d["blocks"]), "client": d["client"]}
     _write(out_dir, specs.WAITPROBE_FILE, doc)
     print({k: doc[k] for k in ("median_gap_ms", "block_range_ms", "diff_10_minus_100_ms", "confounded_with_container")})
+
+
+@app.local_entrypoint()
+def rearmprobe(budget_usd: float, out_dir: str = "data/measured"):
+    """Does Modal re-arm wait_ms for a batch that queued while the container was busy? Writes REARM_FILE."""
+    import validate as V
+
+    d = _probe_run("rearmprobe", rearm_driver, {}, budget_usd, out_dir)
+    doc = {"date": time.strftime("%Y-%m-%d"), "region": specs.PROBE_REGION, "rounds": d["rounds"],
+           **V.rearm_probe_summary(d["rounds"]), "client": d["client"]}
+    _write(out_dir, specs.REARM_FILE, doc)
+    print({k: doc[k] for k in ("median_gap_ms", "n_pairs", "diff_100_minus_10_ms", "rearm")})
 
 
 @app.local_entrypoint()

@@ -91,7 +91,7 @@ def load_test_v2() -> Tool:
         """
         out = await _load_test(config_json)
         spec = _spec(store().get("task_id"), store().get("tasks_path"))
-        return with_overhead(out, served_overhead_ms(spec.profile))  # refuses a profile not in data/v2/profiles.json
+        return with_overhead(out, served_overhead_ms(spec))  # the task's own overhead, else data/v2/profiles.json
 
     return execute
 

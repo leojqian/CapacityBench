@@ -116,7 +116,7 @@ def test_guard_session_and_total_caps():
 
 
 def test_caps_owner_decision_2026_12_25():
-    assert S.SESSION_CAP_USD == 15.0 and S.TOTAL_CAP_USD == 110.0 and S.B18A_BUDGET_USD == 60.0
+    assert S.SESSION_CAP_USD == 15.0 and S.TOTAL_CAP_USD == 150.0 and S.B18A_BUDGET_USD == 60.0
 
 
 def test_guard_aborts_on_running_spend():
@@ -577,7 +577,7 @@ def test_modal_code_follows_protocol_settings():
     assert "cpu=CPU, memory=MEMORY" in src and (S.CPU_CORES, S.MEMORY_MIB) == (2, 8192)
     # sweep/cold/O-classes take the region only via **REGION_KW / **OH_REGION_KW; the probes hard-code their own
     assert "region" not in {k.arg for n, d in _modal_decorator_calls(src)
-                            if not n.lower().startswith(("gap", "inputplane", "wait", "echo"))
+                            if not n.lower().startswith(("gap", "inputplane", "wait", "rearm", "echo"))
                             and not n.endswith(("_east", "_west"))
                             for k in d.keywords}
     assert 'os.environ.get("CB_REGION")' in src and src.count("**REGION_KW") >= 2 and src.count("**OH_REGION_KW") >= 2
@@ -816,7 +816,7 @@ def test_n1_load_generators_run_in_a_modal_cpu_function():
                 if isinstance(d, ast.Call) and _is_deco(d, "function"):
                     funcs[n.name] = {k.arg for k in d.keywords}
     assert set(funcs) == {"o2_o3_driver", "validation_driver", "validation_driver_east", "validation_driver_west", "gap_driver",
-                          "inputplane_driver", "inputplane_sink", "wait_driver", "echo_driver"}
+                          "inputplane_driver", "inputplane_sink", "wait_driver", "rearm_driver", "echo_driver"}
     for kws in funcs.values():
         assert {"timeout", "min_containers", "cpu", "memory"} <= kws and "gpu" not in kws
     assert "O3Score()" in SRC[SRC.index("def o2_o3_driver"):SRC.index("def _validation_body")]  # same-app Cls reference

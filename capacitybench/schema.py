@@ -232,6 +232,9 @@ class TaskSpec(BaseModel):
     gap_model: GapModel | None = None
     handler_model: HandlerModel | None = None
     gap_sha256: dict[int, str] = {}  # seed -> sha256 of the gap table bytes then the handler table bytes (sim)
+    # v2: the non-blocking overhead (ms) the p95 target was made with; the prompt and load_test add it. Unset (None),
+    # they read data/v2/profiles.json. Dropped when unset, so old task files stay byte-identical.
+    nonblocking_overhead_ms: float | None = None
 
     @model_serializer(mode="wrap")
     def _drop_unset_optionals(self, handler):
@@ -239,6 +242,8 @@ class TaskSpec(BaseModel):
         for key in ("gap_model", "handler_model", "gap_sha256"):
             if not d.get(key):
                 d.pop(key, None)
+        if d.get("nonblocking_overhead_ms") is None:  # 0.0 is a value: kept
+            d.pop("nonblocking_overhead_ms", None)
         return d
 
 

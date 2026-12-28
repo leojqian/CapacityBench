@@ -115,8 +115,9 @@ O2_ROUNDS = 200
 NOOP_CALLS, NOOP_WARMUP = 500, 50
 
 # Abort rules (design report): $15 per session and a total cap, plus mechanical stops. The total cap was $50 and is
-# $110 by the owner's decision of 2026-12-25 (it covers the spend so far, the B1.8a validation budget and probes).
-SESSION_CAP_USD, TOTAL_CAP_USD = 15.0, 110.0
+# $110 by the owner's decision of 2026-12-25 (it covers the spend so far, the B1.8a validation budget and probes),
+# and $150 by the owner's go-ahead of 2026-12-28 (the profile-rebuild confirmatory run; prereg Deviations table).
+SESSION_CAP_USD, TOTAL_CAP_USD = 15.0, 150.0
 O1_RANGE_MS, O1_MAX_IQR_MS = (50.0, 150.0), 30.0
 O1_RANGE_PINNED_MS = (5.0, 300.0)  # in-Modal client with the overhead classes pinned to one region
 SWEEP_OVERRUN_RESERVE_S = 2 * 300  # GPU seconds held back from each sweep budget for deadline overrun
@@ -146,6 +147,11 @@ INPUTPLANE_FILE = "inputplane_probe.json"
 WAITPROBE_WAITS_MS, WAITPROBE_BLOCKS, WAITPROBE_BLOCK_S, WAITPROBE_SKIP_S = (10, 100), 3, 20, 2.0
 WAITPROBE_SCALEDOWN_S = 60  # longer than one block of the other level, so each level keeps its container
 WAITPROBE_FILE = "wait_probe.json"
+# Re-arm probe (PR #6 review, 2026-12-28): each round fires O3_BATCH + REARM_EXTRA calls at once into the wait-10 or the
+# wait-100 class (alternating), so REARM_EXTRA wait while the first batch runs. Re-arm (the grader's rule) is read when
+# the median gap before a partial batch is longer at wait 100 than at wait 10 by more than REARM_THRESHOLD_MS.
+REARM_ROUNDS, REARM_EXTRA, REARM_PAUSE_S, REARM_THRESHOLD_MS = 20, 4, 1.0, 45.0
+REARM_FILE = "rearm_probe.json"
 # Echo probe (validation prerequisites Task 7; GPU, owner go-ahead needed before any run): a no-op handler on each GPU
 # with the production request body (PAYLOAD_BYTES["std"]), timestamped at client send, handler entry, handler exit and
 # client receive, over ECHO_CONTAINERS fresh containers per GPU. Per-GPU overheads are kept only if the per-GPU

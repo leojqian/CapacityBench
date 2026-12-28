@@ -48,17 +48,23 @@ def interp(table_ms: dict[int, float], b: int) -> float:
 
 
 def simulate(arrivals_s: list[float], table_ms: dict[int, float], max_batch: int, wait_ms: float,
-             nonblocking_ms: float = 0.0, jitter_ms=None) -> list[float]:
+             nonblocking_ms: float = 0.0, jitter_ms=None, rearm: bool = False) -> list[float]:
     """One container, FIFO batches: start when max_batch are queued or wait_ms after the oldest arrival.
 
     table_ms already holds the blocking overhead; the non-blocking part is added to every request's latency.
     jitter_ms (optional): one extra service time per batch, in batch order (B1.8 PIT draws).
+    rearm=True: the grader's rule (capacitybench/sim.py) for a batch whose oldest request arrived while the container
+    was busy: it opens when the container frees, starts at once if max_batch are queued, and otherwise waits wait_ms
+    from that moment (or until full). rearm=False (B1.8a as registered): such a batch starts when the container frees.
     Returns per-request latency in ms.
     """
     lat, i, free_at, n, nb = [], 0, 0.0, len(arrivals_s), 0
     while i < n:
         t_full = arrivals_s[i + max_batch - 1] if i + max_batch - 1 < n else float("inf")
-        start = max(free_at, min(t_full, arrivals_s[i] + wait_ms / 1000))
+        if rearm and free_at > arrivals_s[i]:
+            start = free_at if t_full <= free_at else min(t_full, free_at + wait_ms / 1000)
+        else:
+            start = max(free_at, min(t_full, arrivals_s[i] + wait_ms / 1000))
         j = max(i + 1, min(bisect.bisect_right(arrivals_s, start, lo=i), i + max_batch))
         end = start + (interp(table_ms, j - i) + (jitter_ms[nb] if jitter_ms is not None else 0.0)) / 1000
         nb += 1
@@ -855,8 +861,9 @@ OC_RATIOS, EQ_MIN_RUNS = (0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15), 3
 
 def paired_log_ratio(entry: dict, n_sim: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_S, block_s: float = BOOT_BLOCK_S,
                      n_boot: int = BOOT_N, seed: int = BOOT_SEED, fifo: dict | None = None,
-                     seed_base: str | None = None) -> dict:
+                     seed_base: str | None = None, rearm: bool = False) -> dict:
     """One run's paired, trace-driven log(sim p95 / measured p95) over the requests arriving after warm-up.
+    rearm: simulate()'s batching rule (False as registered; True, the grader's, for the report-only grader check).
 
     The simulator replays the run's own arrival trace (`trace`: "requests", or "reconstructed" for records without
     them) with the host's in-run table and gap; its n_sim replications differ only in the per-batch jitter draw
@@ -909,7 +916,8 @@ def paired_log_ratio(entry: dict, n_sim: int = PIT_MIN_DRAWS, warmup_s: float = 
         else:
             jit = np.random.default_rng(np.random.SeedSequence(derive_seed("validate", "stability", i), spawn_key=(1,))
                                         ).choice(resid, size=len(arr))
-        sims[i] = np.asarray(simulate(arr, table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, nonblock, jitter_ms=jit))[keep]
+        sims[i] = np.asarray(simulate(arr, table, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, nonblock, jitter_ms=jit,
+                                      rearm=rearm))[keep]
     sim_p95, meas_p95 = float(np.mean(p95(sims, axis=1))), p95(meas_lat)
     bt = _paired_boot(sims, meas_lat, tw, warmup_s, block_s, n_boot, seed)
     lr = math.log(sim_p95 / meas_p95)
@@ -2015,6 +2023,28 @@ def wait_probe_summary(blocks: list[dict]) -> dict:
             "block_range_ms": {str(w): float(max(v) - min(v)) for w, v in lv.items()},
             "diff_10_minus_100_ms": med[10] - med[100] if 10 in med and 100 in med else None,
             "confounded_with_container": len(set(cids.values())) > 1}
+
+
+def rearm_probe_summary(rounds: list[dict], full_n: int = S.O3_BATCH,
+                        threshold_ms: float = S.REARM_THRESHOLD_MS) -> dict:
+    """Per wait level, the median in-container gap (ms) from a batch's end to the start of the next batch on the same
+    container in the same round, over pairs whose second batch is partial (fewer than full_n); every call of a round is
+    sent at once, so that batch's requests queued while the first ran. rearm: the wait-100 median exceeds the wait-10
+    median by more than threshold_ms (the grader's rule); False: it does not (validate.simulate's); None: a level
+    has no such pair."""
+    gaps: dict = {}
+    for r in rounds:
+        bs = sorted({(x["container_id"], x["batch_id"]): x for x in r["replies"]}.values(),
+                    key=lambda b: (b["container_id"], b["start"]))
+        for b1, b2 in zip(bs, bs[1:]):
+            if b1["container_id"] == b2["container_id"] and b2["n"] < full_n:
+                gaps.setdefault(r["wait_ms"], []).append((b2["start"] - b1["end"]) * 1000)
+    med = {w: float(np.median(v)) for w, v in gaps.items()}
+    diff = med[100] - med[10] if 10 in med and 100 in med else None
+    return {"median_gap_ms": {str(w): v for w, v in sorted(med.items())},
+            "n_pairs": {str(w): len(v) for w, v in sorted(gaps.items())},
+            "diff_100_minus_10_ms": diff, "threshold_ms": threshold_ms,
+            "rearm": None if diff is None else bool(diff > threshold_ms)}
 
 
 def main(argv=None) -> int:

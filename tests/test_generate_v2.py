@@ -995,3 +995,10 @@ def test_default_profile_prompts_byte_for_byte():
     task = it2.capacitybench(mode="loadtest", tasks_path=str(g2.REPO / "data" / "v2" / "tasks.jsonl"), epochs=1)
     first = next(iter(gen.read_jsonl(g2.REPO / "data" / "v2" / "tasks.jsonl")))
     assert task.dataset[0].input == v2.render(first, "loadtest", 8, 0)
+
+
+def test_sampled_task_stores_the_overhead_its_target_was_made_with(fakes):
+    """Review finding 4: the override (12.5 ms here) travels with the task, so the prompt adds the same overhead."""
+    t = g2.sample_task_v2(np.random.default_rng(47), "steady", "rerank-std", 1.0,
+                          task_id="dev9-steady-rerank-std-t1.0-k0-a0", gpus=_stub_gpus(), settings=STD)
+    assert t.nonblocking_overhead_ms == 12.5

@@ -115,7 +115,8 @@ def main(argv=None) -> int:
 
     try:
         ids = subset_ids(a.slots)
-        sl = S.load_slots(a.slots, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS)  # the v2b cell map (section 6.2)
+        sl = S.load_slots(a.slots, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS,  # the v2b cell map (section 6.2)
+                          replicates=g2.REPLICATES)
     except ValueError as e:  # a log from another design, or not exactly 24 subset tasks
         raise SystemExit(f"refusing --slots: {e}")
     clusters = {t: S.cluster_of(t, sl) for t in ids}

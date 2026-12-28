@@ -122,3 +122,11 @@ def test_tau_is_over_registered_models_only():
     diffs, taus = vc.variant_rows(base, {1: var}, tasks, clusters, registered={"m/a", "m/b"})
     assert taus[0]["n_models"] == 2 and taus[0]["kendall_tau_a"] == pytest.approx(1.0)
     assert {r["model"] for r in diffs} == {"m/a", "m/b", "m/sec"}
+
+
+def test_main_refuses_a_slot_past_the_two_v2b_replicates(tmp_path):
+    """Review finding 3: slot 496 is outside v2b's 48 cells x 2 replicates and is refused."""
+    log = _v2b_log(tmp_path / "log.jsonl", accepted=[*range(400, 496), 496])
+    with pytest.raises(SystemExit) as e:
+        vc.main([str(tmp_path), "--variant-logs", f"1={tmp_path}", "--slots", str(log), "--out", str(tmp_path / "o")])
+    assert "outside [400, 496)" in str(e.value.code)

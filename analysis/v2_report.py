@@ -1774,7 +1774,7 @@ def v2_cluster_map(slots_path, tasks, tasks_path) -> tuple[dict[str, int], dict[
     from capacitybench import slots as S
 
     try:
-        sl = S.load_slots(slots_path, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS)
+        sl = S.load_slots(slots_path, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS, replicates=g2.REPLICATES)
     except ValueError as e:
         raise SystemExit(f"refusing --slots: {e}")
     clusters = {t: S.cluster_of(t, sl) for t in tasks}

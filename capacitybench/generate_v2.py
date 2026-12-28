@@ -610,7 +610,7 @@ def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightn
     if params.warm_start and scenario == "burst":  # arm B: no cold restart after every gap in the target
         ref_cfg = ref_cfg.model_copy(update={"scaledown_window_s": WARM_REFERENCE_SCALEDOWN_S})
     (ref,) = gen._evaluate(provisional, ref_cfg, [seeds["dev_seed"]])
-    p95 = p95_target(tightness, ref.p95_ms)
+    p95, over = p95_target(tightness, ref.p95_ms), None
     if st.get("p95_targets_ms") and math.isfinite(p95):
         # The calibrated target, made end-to-end, snapped UP to the profile's menu, then back to simulated time.
         over = float(st.get("nonblocking_overhead_ms",  # override: tests and the overhead sensitivity analyses
@@ -619,4 +619,4 @@ def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightn
         if p95 <= 0:
             raise ValueError(f"{profile}: non-blocking overhead {over} ms >= the p95 target")
     targets = Targets(p95_ms=p95, idle_budget_usd=round(idle_mult * ref.idle_usd, 5))
-    return provisional.model_copy(update={"targets": targets})
+    return provisional.model_copy(update={"targets": targets, "nonblocking_overhead_ms": over})
