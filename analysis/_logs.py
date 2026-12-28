@@ -89,7 +89,7 @@ def samples_from_logs(logs) -> list[dict]:
             rec = report.sample_to_record(lg.eval.model, mode, s)
             retried = [report._error_cause(e) for e in (getattr(s, "error_retries", None) or [])]
             model_err = next((c for c in retried if c in MODEL_ERRORS), None)
-            if model_err and not rec.get("errored"):  # a model error stands even if a retry then scored
+            if model_err:  # a model error stands, whatever the retry returned (a score or another error)
                 rec.update(score=0.0, passed=False, valid=False, efficiency=0.0, mean_cost_usd=None, errored=True,
                            error=model_err, overclaim=None, predicted_pass=None,
                            **{f"viol_{k}": 0 for k in report.VIOLS})
