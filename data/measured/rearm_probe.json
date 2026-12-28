@@ -1,0 +1,3506 @@
+{
+ "date": "2026-12-28",
+ "region": "us-west",
+ "rounds": [
+  {
+   "rep": 0,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 8928557599,
+     "start": 7.928271462,
+     "end": 8.928555908,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 10089715219,
+     "start": 9.088878107,
+     "end": 10.089713499,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 10089715219,
+     "start": 9.088878107,
+     "end": 10.089713499,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 10089715219,
+     "start": 9.088878107,
+     "end": 10.089713499,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 10089715219,
+     "start": 9.088878107,
+     "end": 10.089713499,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 10089715219,
+     "start": 9.088878107,
+     "end": 10.089713499,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 10089715219,
+     "start": 9.088878107,
+     "end": 10.089713499,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 10089715219,
+     "start": 9.088878107,
+     "end": 10.089713499,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 10089715219,
+     "start": 9.088878107,
+     "end": 10.089713499,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 0,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 7701767025,
+     "start": 6.700705925,
+     "end": 7.701764455,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 8937036777,
+     "start": 7.936945722,
+     "end": 8.937034557,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 8937036777,
+     "start": 7.936945722,
+     "end": 8.937034557,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 8937036777,
+     "start": 7.936945722,
+     "end": 8.937034557,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 8937036777,
+     "start": 7.936945722,
+     "end": 8.937034557,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 8937036777,
+     "start": 7.936945722,
+     "end": 8.937034557,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 8937036777,
+     "start": 7.936945722,
+     "end": 8.937034557,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 8937036777,
+     "start": 7.936945722,
+     "end": 8.937034557,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 8937036777,
+     "start": 7.936945722,
+     "end": 8.937034557,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 1,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 16006320491,
+     "start": 15.005829351,
+     "end": 16.006319071,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 17166510461,
+     "start": 16.165935437,
+     "end": 17.166507961,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 17166510461,
+     "start": 16.165935437,
+     "end": 17.166507961,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 17166510461,
+     "start": 16.165935437,
+     "end": 17.166507961,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 17166510461,
+     "start": 16.165935437,
+     "end": 17.166507961,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 17166510461,
+     "start": 16.165935437,
+     "end": 17.166507961,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 17166510461,
+     "start": 16.165935437,
+     "end": 17.166507961,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 17166510461,
+     "start": 16.165935437,
+     "end": 17.166507961,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 17166510461,
+     "start": 16.165935437,
+     "end": 17.166507961,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 1,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 14772230400,
+     "start": 13.771747605,
+     "end": 14.77222782,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 15999100350,
+     "start": 14.998310267,
+     "end": 15.99909869,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 15999100350,
+     "start": 14.998310267,
+     "end": 15.99909869,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 15999100350,
+     "start": 14.998310267,
+     "end": 15.99909869,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 15999100350,
+     "start": 14.998310267,
+     "end": 15.99909869,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 15999100350,
+     "start": 14.998310267,
+     "end": 15.99909869,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 15999100350,
+     "start": 14.998310267,
+     "end": 15.99909869,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 15999100350,
+     "start": 14.998310267,
+     "end": 15.99909869,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 15999100350,
+     "start": 14.998310267,
+     "end": 15.99909869,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 2,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 23008240252,
+     "start": 22.007841253,
+     "end": 23.008237892,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 24167592733,
+     "start": 23.166926271,
+     "end": 24.167591383,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 24167592733,
+     "start": 23.166926271,
+     "end": 24.167591383,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 24167592733,
+     "start": 23.166926271,
+     "end": 24.167591383,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 24167592733,
+     "start": 23.166926271,
+     "end": 24.167591383,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 24167592733,
+     "start": 23.166926271,
+     "end": 24.167591383,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 24167592733,
+     "start": 23.166926271,
+     "end": 24.167591383,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 24167592733,
+     "start": 23.166926271,
+     "end": 24.167591383,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 24167592733,
+     "start": 23.166926271,
+     "end": 24.167591383,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 2,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 21771890001,
+     "start": 20.771783778,
+     "end": 21.771885821,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 23000248820,
+     "start": 21.999233455,
+     "end": 23.0002445,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 23000248820,
+     "start": 21.999233455,
+     "end": 23.0002445,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 23000248820,
+     "start": 21.999233455,
+     "end": 23.0002445,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 23000248820,
+     "start": 21.999233455,
+     "end": 23.0002445,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 23000248820,
+     "start": 21.999233455,
+     "end": 23.0002445,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 23000248820,
+     "start": 21.999233455,
+     "end": 23.0002445,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 23000248820,
+     "start": 21.999233455,
+     "end": 23.0002445,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 23000248820,
+     "start": 21.999233455,
+     "end": 23.0002445,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 3,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 30064671985,
+     "start": 29.064037734,
+     "end": 30.064670855,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 31221800295,
+     "start": 30.220861184,
+     "end": 31.221799865,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 31221800295,
+     "start": 30.220861184,
+     "end": 31.221799865,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 31221800295,
+     "start": 30.220861184,
+     "end": 31.221799865,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 31221800295,
+     "start": 30.220861184,
+     "end": 31.221799865,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 31221800295,
+     "start": 30.220861184,
+     "end": 31.221799865,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 31221800295,
+     "start": 30.220861184,
+     "end": 31.221799865,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 31221800295,
+     "start": 30.220861184,
+     "end": 31.221799865,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 31221800295,
+     "start": 30.220861184,
+     "end": 31.221799865,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 3,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 28827805328,
+     "start": 27.827643378,
+     "end": 28.827803478,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 30054260065,
+     "start": 29.053196713,
+     "end": 30.054258034,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 30054260065,
+     "start": 29.053196713,
+     "end": 30.054258034,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 30054260065,
+     "start": 29.053196713,
+     "end": 30.054258034,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 30054260065,
+     "start": 29.053196713,
+     "end": 30.054258034,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 30054260065,
+     "start": 29.053196713,
+     "end": 30.054258034,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 30054260065,
+     "start": 29.053196713,
+     "end": 30.054258034,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 30054260065,
+     "start": 29.053196713,
+     "end": 30.054258034,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 30054260065,
+     "start": 29.053196713,
+     "end": 30.054258034,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 4,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 37067670213,
+     "start": 36.066984585,
+     "end": 37.067668463,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 38223525601,
+     "start": 37.223085822,
+     "end": 38.223523171,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 38223525601,
+     "start": 37.223085822,
+     "end": 38.223523171,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 38223525601,
+     "start": 37.223085822,
+     "end": 38.223523171,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 38223525601,
+     "start": 37.223085822,
+     "end": 38.223523171,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 38223525601,
+     "start": 37.223085822,
+     "end": 38.223523171,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 38223525601,
+     "start": 37.223085822,
+     "end": 38.223523171,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 38223525601,
+     "start": 37.223085822,
+     "end": 38.223523171,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 38223525601,
+     "start": 37.223085822,
+     "end": 38.223523171,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 4,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 35832910087,
+     "start": 34.83274758,
+     "end": 35.832905827,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 37058972782,
+     "start": 36.058267622,
+     "end": 37.058970672,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 37058972782,
+     "start": 36.058267622,
+     "end": 37.058970672,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 37058972782,
+     "start": 36.058267622,
+     "end": 37.058970672,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 37058972782,
+     "start": 36.058267622,
+     "end": 37.058970672,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 37058972782,
+     "start": 36.058267622,
+     "end": 37.058970672,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 37058972782,
+     "start": 36.058267622,
+     "end": 37.058970672,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 37058972782,
+     "start": 36.058267622,
+     "end": 37.058970672,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 37058972782,
+     "start": 36.058267622,
+     "end": 37.058970672,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 5,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 44069651777,
+     "start": 43.068897196,
+     "end": 44.069649417,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 45231798244,
+     "start": 44.231500945,
+     "end": 45.231796144,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 45231798244,
+     "start": 44.231500945,
+     "end": 45.231796144,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 45231798244,
+     "start": 44.231500945,
+     "end": 45.231796144,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 45231798244,
+     "start": 44.231500945,
+     "end": 45.231796144,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 45231798244,
+     "start": 44.231500945,
+     "end": 45.231796144,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 45231798244,
+     "start": 44.231500945,
+     "end": 45.231796144,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 45231798244,
+     "start": 44.231500945,
+     "end": 45.231796144,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 45231798244,
+     "start": 44.231500945,
+     "end": 45.231796144,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 5,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 42837050281,
+     "start": 41.836316172,
+     "end": 42.83704793,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 44068076520,
+     "start": 43.067356709,
+     "end": 44.06807452,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 44068076520,
+     "start": 43.067356709,
+     "end": 44.06807452,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 44068076520,
+     "start": 43.067356709,
+     "end": 44.06807452,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 44068076520,
+     "start": 43.067356709,
+     "end": 44.06807452,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 44068076520,
+     "start": 43.067356709,
+     "end": 44.06807452,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 44068076520,
+     "start": 43.067356709,
+     "end": 44.06807452,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 44068076520,
+     "start": 43.067356709,
+     "end": 44.06807452,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 44068076520,
+     "start": 43.067356709,
+     "end": 44.06807452,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 6,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 51077111359,
+     "start": 50.076905698,
+     "end": 51.07710917,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 52234731528,
+     "start": 51.234281546,
+     "end": 52.234729078,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 52234731528,
+     "start": 51.234281546,
+     "end": 52.234729078,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 52234731528,
+     "start": 51.234281546,
+     "end": 52.234729078,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 52234731528,
+     "start": 51.234281546,
+     "end": 52.234729078,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 52234731528,
+     "start": 51.234281546,
+     "end": 52.234729078,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 52234731528,
+     "start": 51.234281546,
+     "end": 52.234729078,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 52234731528,
+     "start": 51.234281546,
+     "end": 52.234729078,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 52234731528,
+     "start": 51.234281546,
+     "end": 52.234729078,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 6,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 49841875884,
+     "start": 48.841515774,
+     "end": 49.841873624,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 51067634376,
+     "start": 50.067448023,
+     "end": 51.067632736,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 51067634376,
+     "start": 50.067448023,
+     "end": 51.067632736,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 51067634376,
+     "start": 50.067448023,
+     "end": 51.067632736,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 51067634376,
+     "start": 50.067448023,
+     "end": 51.067632736,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 51067634376,
+     "start": 50.067448023,
+     "end": 51.067632736,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 51067634376,
+     "start": 50.067448023,
+     "end": 51.067632736,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 51067634376,
+     "start": 50.067448023,
+     "end": 51.067632736,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 51067634376,
+     "start": 50.067448023,
+     "end": 51.067632736,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 7,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 58079628560,
+     "start": 57.078946349,
+     "end": 58.07962578,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 59237583948,
+     "start": 58.236842619,
+     "end": 59.237581998,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 59237583948,
+     "start": 58.236842619,
+     "end": 59.237581998,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 59237583948,
+     "start": 58.236842619,
+     "end": 59.237581998,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 59237583948,
+     "start": 58.236842619,
+     "end": 59.237581998,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 59237583948,
+     "start": 58.236842619,
+     "end": 59.237581998,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 59237583948,
+     "start": 58.236842619,
+     "end": 59.237581998,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 59237583948,
+     "start": 58.236842619,
+     "end": 59.237581998,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 59237583948,
+     "start": 58.236842619,
+     "end": 59.237581998,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 7,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 56842873949,
+     "start": 55.842273496,
+     "end": 56.842871718,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 58069120199,
+     "start": 57.068016637,
+     "end": 58.069117368,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 58069120199,
+     "start": 57.068016637,
+     "end": 58.069117368,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 58069120199,
+     "start": 57.068016637,
+     "end": 58.069117368,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 58069120199,
+     "start": 57.068016637,
+     "end": 58.069117368,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 58069120199,
+     "start": 57.068016637,
+     "end": 58.069117368,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 58069120199,
+     "start": 57.068016637,
+     "end": 58.069117368,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 58069120199,
+     "start": 57.068016637,
+     "end": 58.069117368,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 58069120199,
+     "start": 57.068016637,
+     "end": 58.069117368,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 8,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 65083602574,
+     "start": 64.08322121,
+     "end": 65.083601164,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 66242591602,
+     "start": 65.241782723,
+     "end": 66.242589852,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 66242591602,
+     "start": 65.241782723,
+     "end": 66.242589852,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 66242591602,
+     "start": 65.241782723,
+     "end": 66.242589852,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 66242591602,
+     "start": 65.241782723,
+     "end": 66.242589852,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 66242591602,
+     "start": 65.241782723,
+     "end": 66.242589852,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 66242591602,
+     "start": 65.241782723,
+     "end": 66.242589852,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 66242591602,
+     "start": 65.241782723,
+     "end": 66.242589852,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 66242591602,
+     "start": 65.241782723,
+     "end": 66.242589852,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 8,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 63849624109,
+     "start": 62.849228741,
+     "end": 63.849622078,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 65075713382,
+     "start": 64.074652685,
+     "end": 65.075711392,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 65075713382,
+     "start": 64.074652685,
+     "end": 65.075711392,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 65075713382,
+     "start": 64.074652685,
+     "end": 65.075711392,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 65075713382,
+     "start": 64.074652685,
+     "end": 65.075711392,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 65075713382,
+     "start": 64.074652685,
+     "end": 65.075711392,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 65075713382,
+     "start": 64.074652685,
+     "end": 65.075711392,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 65075713382,
+     "start": 64.074652685,
+     "end": 65.075711392,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 65075713382,
+     "start": 64.074652685,
+     "end": 65.075711392,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 9,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 72089747152,
+     "start": 71.089238741,
+     "end": 72.089745803,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 73246776218,
+     "start": 72.245810849,
+     "end": 73.246774358,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 73246776218,
+     "start": 72.245810849,
+     "end": 73.246774358,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 73246776218,
+     "start": 72.245810849,
+     "end": 73.246774358,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 73246776218,
+     "start": 72.245810849,
+     "end": 73.246774358,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 73246776218,
+     "start": 72.245810849,
+     "end": 73.246774358,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 73246776218,
+     "start": 72.245810849,
+     "end": 73.246774358,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 73246776218,
+     "start": 72.245810849,
+     "end": 73.246774358,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 73246776218,
+     "start": 72.245810849,
+     "end": 73.246774358,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 9,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 70850883497,
+     "start": 69.850313869,
+     "end": 70.850880657,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 72120216350,
+     "start": 71.119157311,
+     "end": 72.12021399,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 72120216350,
+     "start": 71.119157311,
+     "end": 72.12021399,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 72120216350,
+     "start": 71.119157311,
+     "end": 72.12021399,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 72120216350,
+     "start": 71.119157311,
+     "end": 72.12021399,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 72120216350,
+     "start": 71.119157311,
+     "end": 72.12021399,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 72120216350,
+     "start": 71.119157311,
+     "end": 72.12021399,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 72120216350,
+     "start": 71.119157311,
+     "end": 72.12021399,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 72120216350,
+     "start": 71.119157311,
+     "end": 72.12021399,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 10,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 79137663295,
+     "start": 78.136830351,
+     "end": 79.137661725,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 80298653513,
+     "start": 79.298134493,
+     "end": 80.298652083,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 80298653513,
+     "start": 79.298134493,
+     "end": 80.298652083,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 80298653513,
+     "start": 79.298134493,
+     "end": 80.298652083,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 80298653513,
+     "start": 79.298134493,
+     "end": 80.298652083,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 80298653513,
+     "start": 79.298134493,
+     "end": 80.298652083,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 80298653513,
+     "start": 79.298134493,
+     "end": 80.298652083,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 80298653513,
+     "start": 79.298134493,
+     "end": 80.298652083,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 80298653513,
+     "start": 79.298134493,
+     "end": 80.298652083,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 10,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 78043767591,
+     "start": 77.042669276,
+     "end": 78.04376508,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 79291597443,
+     "start": 78.290986607,
+     "end": 79.291595643,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 79291597443,
+     "start": 78.290986607,
+     "end": 79.291595643,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 79291597443,
+     "start": 78.290986607,
+     "end": 79.291595643,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 79291597443,
+     "start": 78.290986607,
+     "end": 79.291595643,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 79291597443,
+     "start": 78.290986607,
+     "end": 79.291595643,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 79291597443,
+     "start": 78.290986607,
+     "end": 79.291595643,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 79291597443,
+     "start": 78.290986607,
+     "end": 79.291595643,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 79291597443,
+     "start": 78.290986607,
+     "end": 79.291595643,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 11,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 86313663695,
+     "start": 85.312695451,
+     "end": 86.313662264,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 87472236755,
+     "start": 86.471868734,
+     "end": 87.472235205,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 87472236755,
+     "start": 86.471868734,
+     "end": 87.472235205,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 87472236755,
+     "start": 86.471868734,
+     "end": 87.472235205,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 87472236755,
+     "start": 86.471868734,
+     "end": 87.472235205,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 87472236755,
+     "start": 86.471868734,
+     "end": 87.472235205,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 87472236755,
+     "start": 86.471868734,
+     "end": 87.472235205,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 87472236755,
+     "start": 86.471868734,
+     "end": 87.472235205,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 87472236755,
+     "start": 86.471868734,
+     "end": 87.472235205,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 11,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 85153267833,
+     "start": 84.152322469,
+     "end": 85.153264043,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 86410289605,
+     "start": 85.409741313,
+     "end": 86.410284554,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 86410289605,
+     "start": 85.409741313,
+     "end": 86.410284554,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 86410289605,
+     "start": 85.409741313,
+     "end": 86.410284554,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 86410289605,
+     "start": 85.409741313,
+     "end": 86.410284554,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 86410289605,
+     "start": 85.409741313,
+     "end": 86.410284554,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 86410289605,
+     "start": 85.409741313,
+     "end": 86.410284554,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 86410289605,
+     "start": 85.409741313,
+     "end": 86.410284554,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 86410289605,
+     "start": 85.409741313,
+     "end": 86.410284554,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 12,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 93483998595,
+     "start": 92.483890878,
+     "end": 93.483997145,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 94641216234,
+     "start": 93.640207571,
+     "end": 94.641215014,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 94641216234,
+     "start": 93.640207571,
+     "end": 94.641215014,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 94641216234,
+     "start": 93.640207571,
+     "end": 94.641215014,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 94641216234,
+     "start": 93.640207571,
+     "end": 94.641215014,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 94641216234,
+     "start": 93.640207571,
+     "end": 94.641215014,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 94641216234,
+     "start": 93.640207571,
+     "end": 94.641215014,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 94641216234,
+     "start": 93.640207571,
+     "end": 94.641215014,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 94641216234,
+     "start": 93.640207571,
+     "end": 94.641215014,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 12,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 92247609890,
+     "start": 91.24722886,
+     "end": 92.24760765,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 93471045225,
+     "start": 92.47002068,
+     "end": 93.471042545,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 93471045225,
+     "start": 92.47002068,
+     "end": 93.471042545,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 93471045225,
+     "start": 92.47002068,
+     "end": 93.471042545,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 93471045225,
+     "start": 92.47002068,
+     "end": 93.471042545,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 93471045225,
+     "start": 92.47002068,
+     "end": 93.471042545,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 93471045225,
+     "start": 92.47002068,
+     "end": 93.471042545,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 93471045225,
+     "start": 92.47002068,
+     "end": 93.471042545,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 93471045225,
+     "start": 92.47002068,
+     "end": 93.471042545,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 13,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 100482272183,
+     "start": 99.481318612,
+     "end": 100.482270563,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 101638695588,
+     "start": 100.637946731,
+     "end": 101.638694098,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 101638695588,
+     "start": 100.637946731,
+     "end": 101.638694098,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 101638695588,
+     "start": 100.637946731,
+     "end": 101.638694098,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 101638695588,
+     "start": 100.637946731,
+     "end": 101.638694098,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 101638695588,
+     "start": 100.637946731,
+     "end": 101.638694098,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 101638695588,
+     "start": 100.637946731,
+     "end": 101.638694098,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 101638695588,
+     "start": 100.637946731,
+     "end": 101.638694098,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 101638695588,
+     "start": 100.637946731,
+     "end": 101.638694098,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 13,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 99242982104,
+     "start": 98.242216893,
+     "end": 99.242977975,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 100468181388,
+     "start": 99.467952814,
+     "end": 100.468175328,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 100468181388,
+     "start": 99.467952814,
+     "end": 100.468175328,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 100468181388,
+     "start": 99.467952814,
+     "end": 100.468175328,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 100468181388,
+     "start": 99.467952814,
+     "end": 100.468175328,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 100468181388,
+     "start": 99.467952814,
+     "end": 100.468175328,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 100468181388,
+     "start": 99.467952814,
+     "end": 100.468175328,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 100468181388,
+     "start": 99.467952814,
+     "end": 100.468175328,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 100468181388,
+     "start": 99.467952814,
+     "end": 100.468175328,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 14,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 107484823187,
+     "start": 106.484637466,
+     "end": 107.484821447,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 108641826125,
+     "start": 107.641494705,
+     "end": 108.641824445,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 108641826125,
+     "start": 107.641494705,
+     "end": 108.641824445,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 108641826125,
+     "start": 107.641494705,
+     "end": 108.641824445,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 108641826125,
+     "start": 107.641494705,
+     "end": 108.641824445,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 108641826125,
+     "start": 107.641494705,
+     "end": 108.641824445,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 108641826125,
+     "start": 107.641494705,
+     "end": 108.641824445,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 108641826125,
+     "start": 107.641494705,
+     "end": 108.641824445,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 108641826125,
+     "start": 107.641494705,
+     "end": 108.641824445,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 14,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 106251779540,
+     "start": 105.251583194,
+     "end": 106.25177786,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 107479356894,
+     "start": 106.479233627,
+     "end": 107.479353744,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 107479356894,
+     "start": 106.479233627,
+     "end": 107.479353744,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 107479356894,
+     "start": 106.479233627,
+     "end": 107.479353744,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 107479356894,
+     "start": 106.479233627,
+     "end": 107.479353744,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 107479356894,
+     "start": 106.479233627,
+     "end": 107.479353744,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 107479356894,
+     "start": 106.479233627,
+     "end": 107.479353744,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 107479356894,
+     "start": 106.479233627,
+     "end": 107.479353744,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 107479356894,
+     "start": 106.479233627,
+     "end": 107.479353744,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 15,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 114493654503,
+     "start": 113.492569806,
+     "end": 114.493652683,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 115657109489,
+     "start": 114.656252541,
+     "end": 115.657107849,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 115657109489,
+     "start": 114.656252541,
+     "end": 115.657107849,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 115657109489,
+     "start": 114.656252541,
+     "end": 115.657107849,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 115657109489,
+     "start": 114.656252541,
+     "end": 115.657107849,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 115657109489,
+     "start": 114.656252541,
+     "end": 115.657107849,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 115657109489,
+     "start": 114.656252541,
+     "end": 115.657107849,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 115657109489,
+     "start": 114.656252541,
+     "end": 115.657107849,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 115657109489,
+     "start": 114.656252541,
+     "end": 115.657107849,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 15,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 113265923067,
+     "start": 112.265522225,
+     "end": 113.265919917,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 114494089421,
+     "start": 113.493013625,
+     "end": 114.494087581,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 114494089421,
+     "start": 113.493013625,
+     "end": 114.494087581,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 114494089421,
+     "start": 113.493013625,
+     "end": 114.494087581,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 114494089421,
+     "start": 113.493013625,
+     "end": 114.494087581,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 114494089421,
+     "start": 113.493013625,
+     "end": 114.494087581,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 114494089421,
+     "start": 113.493013625,
+     "end": 114.494087581,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 114494089421,
+     "start": 113.493013625,
+     "end": 114.494087581,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 114494089421,
+     "start": 113.493013625,
+     "end": 114.494087581,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 16,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 121511070921,
+     "start": 120.510995356,
+     "end": 121.511069581,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 122674145825,
+     "start": 121.673208899,
+     "end": 122.674144165,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 122674145825,
+     "start": 121.673208899,
+     "end": 122.674144165,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 122674145825,
+     "start": 121.673208899,
+     "end": 122.674144165,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 122674145825,
+     "start": 121.673208899,
+     "end": 122.674144165,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 122674145825,
+     "start": 121.673208899,
+     "end": 122.674144165,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 122674145825,
+     "start": 121.673208899,
+     "end": 122.674144165,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 122674145825,
+     "start": 121.673208899,
+     "end": 122.674144165,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 122674145825,
+     "start": 121.673208899,
+     "end": 122.674144165,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 16,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 120283913156,
+     "start": 119.282971407,
+     "end": 120.283911296,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 121511496969,
+     "start": 120.510349573,
+     "end": 121.511494579,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 121511496969,
+     "start": 120.510349573,
+     "end": 121.511494579,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 121511496969,
+     "start": 120.510349573,
+     "end": 121.511494579,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 121511496969,
+     "start": 120.510349573,
+     "end": 121.511494579,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 121511496969,
+     "start": 120.510349573,
+     "end": 121.511494579,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 121511496969,
+     "start": 120.510349573,
+     "end": 121.511494579,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 121511496969,
+     "start": 120.510349573,
+     "end": 121.511494579,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 121511496969,
+     "start": 120.510349573,
+     "end": 121.511494579,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 17,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 128597042030,
+     "start": 127.596365786,
+     "end": 128.59704079,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 129761287695,
+     "start": 128.760255598,
+     "end": 129.761286365,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 129761287695,
+     "start": 128.760255598,
+     "end": 129.761286365,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 129761287695,
+     "start": 128.760255598,
+     "end": 129.761286365,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 129761287695,
+     "start": 128.760255598,
+     "end": 129.761286365,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 129761287695,
+     "start": 128.760255598,
+     "end": 129.761286365,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 129761287695,
+     "start": 128.760255598,
+     "end": 129.761286365,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 129761287695,
+     "start": 128.760255598,
+     "end": 129.761286365,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 129761287695,
+     "start": 128.760255598,
+     "end": 129.761286365,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 17,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 127395001591,
+     "start": 126.394590068,
+     "end": 127.39499918,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 128640243798,
+     "start": 127.640059519,
+     "end": 128.640239748,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 128640243798,
+     "start": 127.640059519,
+     "end": 128.640239748,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 128640243798,
+     "start": 127.640059519,
+     "end": 128.640239748,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 128640243798,
+     "start": 127.640059519,
+     "end": 128.640239748,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 128640243798,
+     "start": 127.640059519,
+     "end": 128.640239748,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 128640243798,
+     "start": 127.640059519,
+     "end": 128.640239748,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 128640243798,
+     "start": 127.640059519,
+     "end": 128.640239748,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 128640243798,
+     "start": 127.640059519,
+     "end": 128.640239748,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 18,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 135665649401,
+     "start": 134.664731707,
+     "end": 135.665647681,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 136829791068,
+     "start": 135.8292831,
+     "end": 136.829789459,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 136829791068,
+     "start": 135.8292831,
+     "end": 136.829789459,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 136829791068,
+     "start": 135.8292831,
+     "end": 136.829789459,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 136829791068,
+     "start": 135.8292831,
+     "end": 136.829789459,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 136829791068,
+     "start": 135.8292831,
+     "end": 136.829789459,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 136829791068,
+     "start": 135.8292831,
+     "end": 136.829789459,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 136829791068,
+     "start": 135.8292831,
+     "end": 136.829789459,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 136829791068,
+     "start": 135.8292831,
+     "end": 136.829789459,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 18,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 134461906725,
+     "start": 133.460772448,
+     "end": 134.461903956,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 135715243592,
+     "start": 134.715064493,
+     "end": 135.715241122,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 135715243592,
+     "start": 134.715064493,
+     "end": 135.715241122,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 135715243592,
+     "start": 134.715064493,
+     "end": 135.715241122,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 135715243592,
+     "start": 134.715064493,
+     "end": 135.715241122,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 135715243592,
+     "start": 134.715064493,
+     "end": 135.715241122,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 135715243592,
+     "start": 134.715064493,
+     "end": 135.715241122,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 135715243592,
+     "start": 134.715064493,
+     "end": 135.715241122,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 135715243592,
+     "start": 134.715064493,
+     "end": 135.715241122,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 19,
+   "wait_ms": 10,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 142743510559,
+     "start": 141.742733687,
+     "end": 142.743509359,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 143906770812,
+     "start": 142.906027885,
+     "end": 143.906769272,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 143906770812,
+     "start": 142.906027885,
+     "end": 143.906769272,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 143906770812,
+     "start": 142.906027885,
+     "end": 143.906769272,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 143906770812,
+     "start": 142.906027885,
+     "end": 143.906769272,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 143906770812,
+     "start": 142.906027885,
+     "end": 143.906769272,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 143906770812,
+     "start": 142.906027885,
+     "end": 143.906769272,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 143906770812,
+     "start": 142.906027885,
+     "end": 143.906769272,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 143906770812,
+     "start": 142.906027885,
+     "end": 143.906769272,
+     "container_id": "ta-01MAZAB74H2K1X9XE7A5FJ9EFR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  },
+  {
+   "rep": 19,
+   "wait_ms": 100,
+   "replies": [
+    {
+     "n": 1,
+     "batch_id": 141663625608,
+     "start": 140.662476759,
+     "end": 141.663622338,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 142890069176,
+     "start": 141.889726176,
+     "end": 142.890066806,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 142890069176,
+     "start": 141.889726176,
+     "end": 142.890066806,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 142890069176,
+     "start": 141.889726176,
+     "end": 142.890066806,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 142890069176,
+     "start": 141.889726176,
+     "end": 142.890066806,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 142890069176,
+     "start": 141.889726176,
+     "end": 142.890066806,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 142890069176,
+     "start": 141.889726176,
+     "end": 142.890066806,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 142890069176,
+     "start": 141.889726176,
+     "end": 142.890066806,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    },
+    {
+     "n": 8,
+     "batch_id": 142890069176,
+     "start": 141.889726176,
+     "end": 142.890066806,
+     "container_id": "ta-01MAZABAGZVBG5HF4HNEVPZJPR",
+     "region": "us-west",
+     "cloud": "CLOUD_PROVIDER_GCP"
+    }
+   ]
+  }
+ ],
+ "median_gap_ms": {
+  "10": 158.44742449999848,
+  "100": 226.76599249999896
+ },
+ "n_counted": {
+  "10": 20,
+  "100": 20
+ },
+ "n_rounds": {
+  "10": 20,
+  "100": 20
+ },
+ "diff_100_minus_10_ms": 68.31856800000048,
+ "threshold_ms": 45.0,
+ "rearm": true,
+ "client": {
+  "container_id": "ta-01MAZAB468B1GJFM7XH172901R",
+  "region": "us-west",
+  "cloud": "CLOUD_PROVIDER_AWS"
+ }
+}
