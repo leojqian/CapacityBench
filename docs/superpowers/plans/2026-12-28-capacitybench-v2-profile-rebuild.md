@@ -1,6 +1,8 @@
 # Graded profile rebuild (rerank-std): design
 
-**Status.** Draft for independent review, 2026-12-28. Nothing here has been computed on the rebuilt tables. The dated addendum (preregistration B1.8a addendum 4) is written from this design after review, and it freezes the build script by hash *before* any end-to-end ratio of the rebuilt tables is computed on any container.
+**Status.** Reviewed 2026-12-28: not ready, not executed. The review (full-batch vs partial-batch gaps in the stored runs) contradicts D2's reading, and D5(c) is underpowered at k 4-6 (T4, L4 and A10 need about 10-12). A revised design follows the revised batching probe; see the preregistration Deviations row of this date. The draft below is kept as reviewed.
+
+Previously: draft for independent review, 2026-12-28. Nothing here has been computed on the rebuilt tables. The dated addendum (preregistration B1.8a addendum 4) is written from this design after review, and it freezes the build script by hash *before* any end-to-end ratio of the rebuilt tables is computed on any container.
 
 **Spec.** The research round [`docs/research/2026-12-28-graded-profile-rebuild/`](../../research/2026-12-28-graded-profile-rebuild/) (report and notes), and the preregistration Deviations rows of 2026-12-28 (B1.8a outcome, report-only results, grader check, re-arm probe designs 1 and 2).
 
