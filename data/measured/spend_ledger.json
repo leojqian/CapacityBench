@@ -1,5 +1,5 @@
 {
- "total_usd": 58.168,
+ "total_usd": 95.8609,
  "sessions": [
   {
    "session": "pilot",
@@ -120,6 +120,201 @@
    "session": "b18a",
    "usd": 0.8338,
    "date": "2026-12-26"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.7322,
+   "date": "2026-12-26"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.8378,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 1.7689,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 1.9042,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 1.0149,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.6915,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.8387,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 1.921,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 2.8914,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 1.0168,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.731,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.8406,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 1.7686,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 2.1219,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.0,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 1.0139,
+   "date": "2026-12-27"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.6938,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.8393,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 1.9671,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 1.9086,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 1.0187,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.6884,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.8392,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.0921,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 1.0132,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 1.0059,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.8347,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.6917,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.6907,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.6917,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 1.1564,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.6944,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.9089,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "b18a",
+   "usd": 0.837,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "manual-echo-T4-bge-reranker-v2-m3",
+   "usd": 0.0413,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "manual-echo-L4-bge-reranker-v2-m3",
+   "usd": 0.049,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "manual-echo-A10-bge-reranker-v2-m3",
+   "usd": 0.0678,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "manual-echo-L40S-bge-reranker-v2-m3",
+   "usd": 0.7518,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "manual-echo-A100-40GB-bge-reranker-v2-m3",
+   "usd": 0.1178,
+   "date": "2026-12-28"
   }
  ]
 }
