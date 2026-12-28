@@ -812,11 +812,12 @@ def wait_driver(spec: dict) -> dict:
 
 
 def _rearm_batch(xs):
-    t0 = time.perf_counter()
+    t0, w0 = time.perf_counter(), time.time()
     time.sleep(specs.REARM_HANDLER_MS / 1000)  # long enough for the queued calls to arrive while it runs
-    t1 = time.perf_counter()
+    t1, w1 = time.perf_counter(), time.time()
     bid = time.perf_counter_ns()
-    return [{"n": len(xs), "batch_id": bid, "start": t0, "end": t1, **container_meta()} for _ in xs]
+    return [{"n": len(xs), "batch_id": bid, "start": t0, "end": t1, "wstart": w0, "wend": w1, **container_meta()}
+            for _ in xs]
 
 
 @app.cls(timeout=900, scaledown_window=specs.WAITPROBE_SCALEDOWN_S, **_PROBE)
@@ -855,6 +856,107 @@ def rearm_driver(spec: dict) -> dict:
                 rest = [ex.submit(inst.f.remote, body) for _ in range(specs.REARM_QUEUED)]
                 rounds.append({"rep": rep, "wait_ms": w, "replies": [f.result() for f in (lead, *rest)]})
                 time.sleep(specs.REARM_PAUSE_S)
+    return {"rounds": rounds, "client": container_meta(), "driver_s": time.time() - t_all}
+
+
+# Re-arm probe, design 3: one class per (max_batch_size, wait_ms), since Modal fixes both per batched method; each
+# container index is its own with_options variant, so it gets a fresh container.
+@app.cls(timeout=900, scaledown_window=specs.REARM3_SCALEDOWN_S, **_PROBE)
+class Rearm3B16W0:
+    @modal.batched(max_batch_size=16, wait_ms=0)
+    def f(self, xs: list[str]) -> list[dict]:
+        return _rearm_batch(xs)
+
+
+@app.cls(timeout=900, scaledown_window=specs.REARM3_SCALEDOWN_S, **_PROBE)
+class Rearm3B16W10:
+    @modal.batched(max_batch_size=16, wait_ms=10)
+    def f(self, xs: list[str]) -> list[dict]:
+        return _rearm_batch(xs)
+
+
+@app.cls(timeout=900, scaledown_window=specs.REARM3_SCALEDOWN_S, **_PROBE)
+class Rearm3B16W20:
+    @modal.batched(max_batch_size=16, wait_ms=20)
+    def f(self, xs: list[str]) -> list[dict]:
+        return _rearm_batch(xs)
+
+
+@app.cls(timeout=900, scaledown_window=specs.REARM3_SCALEDOWN_S, **_PROBE)
+class Rearm3B16W50:
+    @modal.batched(max_batch_size=16, wait_ms=50)
+    def f(self, xs: list[str]) -> list[dict]:
+        return _rearm_batch(xs)
+
+
+@app.cls(timeout=900, scaledown_window=specs.REARM3_SCALEDOWN_S, **_PROBE)
+class Rearm3B16W100:
+    @modal.batched(max_batch_size=16, wait_ms=100)
+    def f(self, xs: list[str]) -> list[dict]:
+        return _rearm_batch(xs)
+
+
+@app.cls(timeout=900, scaledown_window=specs.REARM3_SCALEDOWN_S, **_PROBE)
+class Rearm3B4W20:
+    @modal.batched(max_batch_size=4, wait_ms=20)
+    def f(self, xs: list[str]) -> list[dict]:
+        return _rearm_batch(xs)
+
+
+@app.cls(timeout=900, scaledown_window=specs.REARM3_SCALEDOWN_S, **_PROBE)
+class Rearm3B1W20:
+    @modal.batched(max_batch_size=1, wait_ms=20)
+    def f(self, xs: list[str]) -> list[dict]:
+        return _rearm_batch(xs)
+
+
+REARM3_CLASSES = {(16, 0): Rearm3B16W0, (16, 10): Rearm3B16W10, (16, 20): Rearm3B16W20, (16, 50): Rearm3B16W50, (16, 100): Rearm3B16W100, (4, 20): Rearm3B4W20, (1, 20): Rearm3B1W20}
+assert set(REARM3_CLASSES) == {(specs.REARM3_BATCH, w) for w in specs.REARM3_WAITS_MS} | set(specs.REARM3_SIZE_CTRL)
+
+
+def _rearm3_stream(job):
+    """One fresh container: REARM3_ROUNDS rounds alternating full-queued and partial-queued (by container index), each
+    a lone spawned lead call, REARM_LEAD_S later the queued calls spawned at once (their acceptance time recorded),
+    then REARM_PAUSE_S idle. Size 1 has only full rounds. An error ends this stream only, keeping its rounds so far."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    b, w, idx = job
+    body, t_out, rounds = "x" * specs.PAYLOAD_BYTES["std"], specs.REARM3_GET_TIMEOUT_S, []
+    try:
+        inst = REARM3_CLASSES[(b, w)].with_options(env={"CB_REARM3_CONTAINER": str(idx)})()
+        first_call(inst.f.remote, body)  # container start, outside the rounds
+
+        def spawn(_):
+            fc = inst.f.spawn(body)
+            return fc, time.time()
+
+        with ThreadPoolExecutor(max_workers=b) as ex:
+            for rep in range(specs.REARM3_ROUNDS):
+                kind = "full" if b // 2 == 0 or (rep + idx) % 2 == 0 else "partial"
+                q = b if kind == "full" else b // 2
+                lead = inst.f.spawn(body)
+                time.sleep(specs.REARM_LEAD_S)
+                rest = list(ex.map(spawn, range(q)))
+                replies = [lead.get(timeout=t_out)] + [fc.get(timeout=t_out) for fc, _ in rest]
+                rounds.append({"rep": rep, "batch": b, "wait_ms": w, "index": idx, "kind": kind, "queued": q,
+                               "accepted": [t for _, t in rest], "replies": replies})
+                time.sleep(specs.REARM_PAUSE_S)
+    except Exception as e:  # noqa: BLE001  the other streams carry on
+        rounds.append({"error": repr(e), "batch": b, "wait_ms": w, "index": idx})
+    return rounds
+
+
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=900, min_containers=0,
+              secrets=SECRETS, region=specs.PROBE_REGION)
+def rearm3_driver(spec: dict) -> dict:
+    """Every (max_batch_size, wait_ms, container index) stream in parallel; every round's replies."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    t_all = time.time()
+    jobs = [(specs.REARM3_BATCH, w, i) for w in specs.REARM3_WAITS_MS for i in range(specs.REARM3_CONTAINERS)]
+    jobs += [(b, w, i) for b, w in specs.REARM3_SIZE_CTRL for i in range(specs.REARM3_SIZE_CONTAINERS)]
+    with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+        rounds = [r for rs in ex.map(_rearm3_stream, jobs) for r in rs]
     return {"rounds": rounds, "client": container_meta(), "driver_s": time.time() - t_all}
 
 
@@ -1326,6 +1428,19 @@ def rearmprobe(budget_usd: float, out_dir: str = "data/measured"):
            **V.rearm_probe_summary(d["rounds"]), "client": d["client"]}
     _write(out_dir, specs.REARM_FILE, doc)
     print({k: doc[k] for k in ("median_gap_ms", "n_counted", "diff_100_minus_10_ms", "rearm")})
+
+
+@app.local_entrypoint()
+def rearmprobe3(budget_usd: float, out_dir: str = "data/measured"):
+    """Design 3: Delta(W), the extra start delay of a partial queued batch over a full one, per container, at every
+    grid wait_ms and 10; plus the full-queued gap at max_batch_size 1, 4 and 16. Writes REARM3_FILE."""
+    import validate as V
+
+    d = _probe_run("rearmprobe3", rearm3_driver, {}, budget_usd, out_dir)
+    doc = {"date": time.strftime("%Y-%m-%d"), "region": specs.PROBE_REGION, "rounds": d["rounds"],
+           **V.rearm3_summary(d["rounds"]), "client": d["client"]}
+    _write(out_dir, specs.REARM3_FILE, doc)
+    print({k: doc[k] for k in ("n_counted", "delta_by_wait", "fit", "full_gap_by_batch", "transport_ok", "grader_delta_ms")})
 
 
 @app.local_entrypoint()

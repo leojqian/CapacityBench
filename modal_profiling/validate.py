@@ -2047,6 +2047,76 @@ def rearm_probe_summary(rounds: list[dict], queued: int = S.REARM_QUEUED, thresh
             "rearm": bool(diff > threshold_ms) if ok and diff is not None else None}
 
 
+def rearm3_summary(rounds: list[dict], margin_s: float = S.REARM3_ACCEPT_MARGIN_S,
+                   min_rounds: int = S.REARM3_MIN_ROUNDS, min_containers: int = S.REARM3_MIN_CONTAINERS,
+                   transport: tuple = S.REARM3_TRANSPORT_MS) -> dict:
+    """Design 3. A round counts if it ran as two batches on one container, sizes 1 then its queued count, and every
+    queued call was accepted at least margin_s before the lead batch ended (wall clocks). Its gap is the in-container
+    time (ms) from the lead batch's end to the queued batch's start. Per container: the median full and partial gap,
+    and Delta = partial - full when each kind has at least min_rounds counted rounds. At max_batch_size REARM3_BATCH:
+    per wait level the median Delta over containers, the OLS fit Delta = d0 + s * W over containers, the transport
+    check (the wait-10 median inside `transport`), and grader_delta_ms, the per-level medians the grader is to use (None
+    unless every level has at least min_containers Deltas)."""
+    per: dict = {}
+    n_rounds: dict = {}
+    errors = [r for r in rounds if "error" in r]
+    for r in (r for r in rounds if "error" not in r):
+        key = f"{r['batch']}/{r['wait_ms']}"
+        n_rounds[key] = n_rounds.get(key, 0) + 1
+        bs = sorted({(x["container_id"], x["batch_id"]): x for x in r["replies"]}.values(), key=lambda b: b["start"])
+        if not ([b["n"] for b in bs] == [1, r["queued"]] and bs[0]["container_id"] == bs[1]["container_id"]
+                and max(r["accepted"]) <= bs[0]["wend"] - margin_s):
+            continue
+        c = per.setdefault((r["batch"], r["wait_ms"], bs[0]["container_id"]), {"full": [], "partial": []})
+        c[r["kind"]].append((bs[1]["start"] - bs[0]["end"]) * 1000)
+    containers = []
+    for (b, w, cid), c in sorted(per.items(), key=lambda kv: (kv[0][0], kv[0][1], str(kv[0][2]))):
+        full = float(np.median(c["full"])) if c["full"] else None
+        part = float(np.median(c["partial"])) if c["partial"] else None
+        ok = len(c["full"]) >= min_rounds and len(c["partial"]) >= min_rounds
+        containers.append({"batch": b, "wait_ms": w, "container_id": cid, "n_full": len(c["full"]),
+                           "n_partial": len(c["partial"]), "full_ms": full, "partial_ms": part,
+                           "delta_ms": part - full if ok else None})
+    main_b = S.REARM3_BATCH
+    d = [(x["wait_ms"], x["delta_ms"]) for x in containers if x["batch"] == main_b and x["delta_ms"] is not None]
+    by_w = {}
+    for w in S.REARM3_WAITS_MS:
+        v = [y for ww, y in d if ww == w]
+        by_w[str(w)] = ({"median": float(np.median(v)), "min": min(v), "max": max(v), "n": len(v)} if v
+                        else {"median": None, "min": None, "max": None, "n": 0})
+    fit = None
+    if len({w for w, _ in d}) >= 2:
+        X = np.column_stack([np.ones(len(d)), [w for w, _ in d]])
+        y = np.array([v for _, v in d])
+        beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+        res = y - X @ beta
+        dof = len(y) - 2
+        s2 = float(res @ res / dof) if dof > 0 else float("nan")
+        se = np.sqrt(np.diag(s2 * np.linalg.inv(X.T @ X))) if dof > 0 else [float("nan")] * 2
+        fit = {"d0_ms": float(beta[0]), "slope": float(beta[1]), "se_d0_ms": float(se[0]), "se_slope": float(se[1]),
+               "resid_sd_ms": float(np.sqrt(s2)), "n": len(y)}
+    full_by_b = {}  # every size at the size control's wait (like for like), and the main size pooled over waits
+    ctrl_w = {w for _, w in S.REARM3_SIZE_CTRL}
+    groups = {str(b): (b, ctrl_w) for b in sorted({x["batch"] for x in containers})}
+    groups[f"{main_b}_all_waits"] = (main_b, set(S.REARM3_WAITS_MS))
+    for k, (b, ws) in groups.items():
+        v = [x["full_ms"] for x in containers if x["batch"] == b and x["wait_ms"] in ws and x["n_full"] >= min_rounds]
+        full_by_b[k] = {"median": float(np.median(v)) if v else None, "n": len(v)}
+    m10 = by_w["10"]["median"] if by_w["10"]["n"] >= min_containers else None
+    usable = all(by_w[str(w)]["n"] >= min_containers for w in S.REARM3_WAITS_MS)
+    transport_ok = (transport[0] <= m10 <= transport[1]) if m10 is not None else None
+    grader = None
+    if usable:  # registered: outside the transport range, shift every level by (in-run - probe) at wait 10
+        shift = 0.0 if transport_ok else S.REARM3_INRUN_D10_MS - m10
+        grader = {k: v["median"] + shift for k, v in by_w.items()}
+    return {"n_rounds": n_rounds, "n_counted": {f"{b}/{w}": sum(len(c["full"]) + len(c["partial"])
+                                                                for (bb, ww, _), c in per.items() if (bb, ww) == (b, w))
+                                                for b, w in sorted({(bb, ww) for bb, ww, _ in per})},
+            "containers": containers, "delta_by_wait": by_w, "fit": fit, "full_gap_by_batch": full_by_b,
+            "transport_ms": list(transport), "transport_ok": transport_ok, "grader_delta_ms": grader,
+            "errors": errors}
+
+
 def main(argv=None) -> int:
     """Offline B1.8 report: python -m modal_profiling.validate --b18 data/measured/bge-reranker-v2-m3.json
     B1.8a, from the stored file alone: python -m modal_profiling.validate --b18a MEASURED_JSON --spent-usd X"""

@@ -632,8 +632,8 @@ def test_c1_batched_classes_have_one_batched_method_and_no_other_methods():
         checked += 1
         others = [f.name for f in fns if f not in batched and not any(_is_deco(d, "enter") for d in f.decorator_list)]
         assert len(batched) == 1 and not others, f"{cls.name}: batched={len(batched)} others={others}"
-    assert checked == 13  # O1Noop, O2Noop, O3Score, Fixed + 4 CPU-only gap probe classes + 2 wait_ms probe classes
-    #                       + EchoNoop (Task 7) + 2 re-arm probe classes
+    assert checked == 20  # O1Noop, O2Noop, O3Score, Fixed + 4 CPU-only gap probe classes + 2 wait_ms probe classes
+    #                       + EchoNoop (Task 7) + 2 re-arm probe classes + 7 re-arm design-3 classes
 
 
 def test_c2_text_is_about_tokens_plus_16_not_4096_words():
@@ -816,7 +816,7 @@ def test_n1_load_generators_run_in_a_modal_cpu_function():
                 if isinstance(d, ast.Call) and _is_deco(d, "function"):
                     funcs[n.name] = {k.arg for k in d.keywords}
     assert set(funcs) == {"o2_o3_driver", "validation_driver", "validation_driver_east", "validation_driver_west", "gap_driver",
-                          "inputplane_driver", "inputplane_sink", "wait_driver", "rearm_driver", "echo_driver"}
+                          "inputplane_driver", "inputplane_sink", "wait_driver", "rearm_driver", "rearm3_driver", "echo_driver"}
     for kws in funcs.values():
         assert {"timeout", "min_containers", "cpu", "memory"} <= kws and "gpu" not in kws
     assert "O3Score()" in SRC[SRC.index("def o2_o3_driver"):SRC.index("def _validation_body")]  # same-app Cls reference

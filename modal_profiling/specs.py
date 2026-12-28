@@ -156,6 +156,19 @@ REARM_ROUNDS, REARM_QUEUED, REARM_LEAD_S, REARM_HANDLER_MS = 20, 8, 0.4, 1000
 REARM_PAUSE_S, REARM_THRESHOLD_MS, REARM_MIN_ROUNDS = 1.0, 45.0, 10
 REARM_FILE = "rearm_probe.json"
 REARM_FIRST_FILE = "rearm_probe_design1.json"  # the first design (36 calls at once): its premise failed
+# Re-arm probe, design 3 (rebuild design review 2026-12-28; owner go-ahead up to $0.45). Per container, rounds alternate
+# full-queued (a lone lead call, then max_batch_size more, so the second batch is full when the container frees) and
+# partial-queued (half that many). Delta = a container's median partial gap - its median full gap, which removes the
+# container's own gap. A round counts only if it ran as two batches on one container, sizes 1 then the queued count,
+# and every queued call was accepted (spawn returned) at least REARM3_ACCEPT_MARGIN_S before the lead batch ended.
+REARM3_WAITS_MS, REARM3_BATCH, REARM3_CONTAINERS = (0, 10, 20, 50, 100), 16, 4  # containers per wait level
+REARM3_SIZE_CTRL, REARM3_SIZE_CONTAINERS = ((1, 20), (4, 20)), 3  # (max_batch_size, wait_ms): small-b gap control
+REARM3_ROUNDS, REARM3_MIN_ROUNDS, REARM3_MIN_CONTAINERS = 16, 5, 3  # rounds per container; counted rounds per kind
+REARM3_ACCEPT_MARGIN_S, REARM3_SCALEDOWN_S = 0.1, 10
+REARM3_TRANSPORT_MS = (42.0, 71.0)  # the in-run B1.8a per-container contrasts at wait 10 (both checks of 2026-12-28)
+REARM3_INRUN_D10_MS = 62.2  # the review's in-run wait-10 median (both batch sizes controlled): the transport fallback
+REARM3_GET_TIMEOUT_S = 120
+REARM3_FILE = "rearm_probe_design3.json"
 # Echo probe (validation prerequisites Task 7; GPU, owner go-ahead needed before any run): a no-op handler on each GPU
 # with the production request body (PAYLOAD_BYTES["std"]), timestamped at client send, handler entry, handler exit and
 # client receive, over ECHO_CONTAINERS fresh containers per GPU. Per-GPU overheads are kept only if the per-GPU
