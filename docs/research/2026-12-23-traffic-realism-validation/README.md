@@ -12,6 +12,7 @@ Three literature strands and one empirical comparison, on 2026-12-23. One note p
 - [`trace_derived_construction.md`](notes/trace_derived_construction.md): building tasks from public traces, and the licensing and secrecy of derived traces.
 - [`service_parameters.md`](notes/service_parameters.md): whether prices, latency, cold start and scale-down match Modal and comparable services.
 - [`empirical_comparison.md`](notes/empirical_comparison.md): per-window statistics of every dev-seed task against 5,286 real 600-s windows (Azure Functions 2021, Azure LLM 2023 and 2024, BurstGPT, Mooncake), with the exact commands. The scripts are in [`scripts/`](scripts/).
+  - Its generator-worktree HEAD `78219d8` is the pre-publication id of commit `37c4d05` (history rewritten 2026-12-28 to drop local paths). The notes file keeps the old id because its sha256 is pinned (`tests/test_realism.py`).
 
 ## Key findings
 
