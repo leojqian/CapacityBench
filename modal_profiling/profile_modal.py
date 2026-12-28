@@ -811,22 +811,49 @@ def wait_driver(spec: dict) -> dict:
     return {"blocks": blocks, "client": container_meta(), "driver_s": time.time() - t_all}
 
 
+def _rearm_batch(xs):
+    t0 = time.perf_counter()
+    time.sleep(specs.REARM_HANDLER_MS / 1000)  # long enough for the queued calls to arrive while it runs
+    t1 = time.perf_counter()
+    bid = time.perf_counter_ns()
+    return [{"n": len(xs), "batch_id": bid, "start": t0, "end": t1, **container_meta()} for _ in xs]
+
+
+@app.cls(timeout=900, scaledown_window=specs.WAITPROBE_SCALEDOWN_S, **_PROBE)
+class Rearm10:
+    @modal.batched(max_batch_size=specs.O3_BATCH, wait_ms=10)
+    def f(self, xs: list[str]) -> list[dict]:
+        return _rearm_batch(xs)
+
+
+@app.cls(timeout=900, scaledown_window=specs.WAITPROBE_SCALEDOWN_S, **_PROBE)
+class Rearm100:
+    @modal.batched(max_batch_size=specs.O3_BATCH, wait_ms=100)
+    def f(self, xs: list[str]) -> list[dict]:
+        return _rearm_batch(xs)
+
+
+REARM_CLASSES = {10: Rearm10, 100: Rearm100}
+
+
 @app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=900, min_containers=0,
               secrets=SECRETS, region=specs.PROBE_REGION)
 def rearm_driver(spec: dict) -> dict:
-    """REARM_ROUNDS rounds of (wait 10, wait 100): O3_BATCH + REARM_EXTRA calls at once, then REARM_PAUSE_S idle.
-    Every reply (its batch's size, id and in-container start and end), per round."""
+    """REARM_ROUNDS rounds of (wait 10, wait 100): one call, REARM_LEAD_S later REARM_QUEUED more, then REARM_PAUSE_S
+    idle. Every reply (its batch's size, id and in-container start and end), per round."""
     from concurrent.futures import ThreadPoolExecutor
 
     t_all, body, rounds = time.time(), "x" * specs.PAYLOAD_BYTES["std"], []
-    insts = {w: WAIT_CLASSES[w]() for w in specs.WAITPROBE_WAITS_MS}
-    n = specs.O3_BATCH + specs.REARM_EXTRA
-    with ThreadPoolExecutor(max_workers=n) as ex:
+    insts = {w: REARM_CLASSES[w]() for w in specs.WAITPROBE_WAITS_MS}
+    with ThreadPoolExecutor(max_workers=specs.REARM_QUEUED + 1) as ex:
         for w, inst in insts.items():
             first_call(inst.f.remote, body)  # container start, outside the rounds
         for rep in range(specs.REARM_ROUNDS):
             for w, inst in insts.items():
-                rounds.append({"rep": rep, "wait_ms": w, "replies": list(ex.map(lambda _: inst.f.remote(body), range(n)))})
+                lead = ex.submit(inst.f.remote, body)
+                time.sleep(specs.REARM_LEAD_S)
+                rest = [ex.submit(inst.f.remote, body) for _ in range(specs.REARM_QUEUED)]
+                rounds.append({"rep": rep, "wait_ms": w, "replies": [f.result() for f in (lead, *rest)]})
                 time.sleep(specs.REARM_PAUSE_S)
     return {"rounds": rounds, "client": container_meta(), "driver_s": time.time() - t_all}
 
@@ -1298,7 +1325,7 @@ def rearmprobe(budget_usd: float, out_dir: str = "data/measured"):
     doc = {"date": time.strftime("%Y-%m-%d"), "region": specs.PROBE_REGION, "rounds": d["rounds"],
            **V.rearm_probe_summary(d["rounds"]), "client": d["client"]}
     _write(out_dir, specs.REARM_FILE, doc)
-    print({k: doc[k] for k in ("median_gap_ms", "n_pairs", "diff_100_minus_10_ms", "rearm")})
+    print({k: doc[k] for k in ("median_gap_ms", "n_counted", "diff_100_minus_10_ms", "rearm")})
 
 
 @app.local_entrypoint()

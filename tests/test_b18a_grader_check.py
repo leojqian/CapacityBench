@@ -29,18 +29,20 @@ def test_rearm_matches_the_grader_on_one_container(tiny_task):
         assert not np.allclose(old, g, rtol=0, atol=1e-6), (load, wait)  # the two rules differ on this trace
 
 
-def _round(wait, gap2_ms, rep=0):
-    """36 replies: a full batch [0, 0.15] s, then 4 in a batch starting gap2_ms after it ends."""
-    b1 = {"n": 32, "batch_id": 1, "start": 0.0, "end": 0.15, "container_id": f"c{wait}"}
-    s2 = 0.15 + gap2_ms / 1000
-    b2 = {"n": 4, "batch_id": 2, "start": s2, "end": s2 + 0.15, "container_id": f"c{wait}"}
-    return {"rep": rep, "wait_ms": wait, "replies": [b1] * 32 + [b2] * 4}
+def _round(wait, gap2_ms, rep=0, sizes=(1, 8)):
+    """A lone first batch [0, 1] s, then the queued batch starting gap2_ms after it ends (same container)."""
+    b1 = {"n": sizes[0], "batch_id": 1, "start": 0.0, "end": 1.0, "container_id": f"c{wait}"}
+    s2 = 1.0 + gap2_ms / 1000
+    b2 = {"n": sizes[1], "batch_id": 2, "start": s2, "end": s2 + 1.0, "container_id": f"c{wait}"}
+    return {"rep": rep, "wait_ms": wait, "replies": [b1] * sizes[0] + [b2] * sizes[1]}
 
 
-def test_rearm_probe_summary_reads_the_partial_batch_gap():
-    no = [_round(10, 2.0), _round(100, 3.0), _round(10, 2.5, 1), _round(100, 2.0, 1)]
-    s = V.rearm_probe_summary(no)
-    assert s["n_pairs"] == {"10": 2, "100": 2} and s["rearm"] is False and abs(s["diff_100_minus_10_ms"]) < 1
-    yes = [_round(10, 12.0), _round(100, 102.0)]
-    assert V.rearm_probe_summary(yes)["rearm"] is True
-    assert V.rearm_probe_summary([_round(10, 2.0)])["rearm"] is None
+def test_rearm_probe_summary_reads_the_queued_batch_gap_and_checks_the_premise():
+    no = [_round(w, g, k) for k in range(10) for w, g in ((10, 130.0 + k), (100, 132.0 + k))]
+    s = V.rearm_probe_summary(no, min_rounds=10)
+    assert s["n_counted"] == {"10": 10, "100": 10} and s["rearm"] is False and abs(s["diff_100_minus_10_ms"]) < 3
+    yes = [_round(w, g, k) for k in range(10) for w, g in ((10, 138.0), (100, 228.0))]
+    assert V.rearm_probe_summary(yes, min_rounds=10)["rearm"] is True
+    bad = [_round(w, g, k, sizes=(2, 7)) for k in range(10) for w, g in ((10, 130.0), (100, 300.0))]  # premise fails
+    s = V.rearm_probe_summary(bad, min_rounds=10)
+    assert s["n_counted"] == {"10": 0, "100": 0} and s["rearm"] is None

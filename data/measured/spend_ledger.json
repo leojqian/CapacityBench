@@ -1,5 +1,5 @@
 {
- "total_usd": 95.8609,
+ "total_usd": 95.8786,
  "sessions": [
   {
    "session": "pilot",
@@ -314,6 +314,11 @@
   {
    "session": "manual-echo-A100-40GB-bge-reranker-v2-m3",
    "usd": 0.1178,
+   "date": "2026-12-28"
+  },
+  {
+   "session": "manual-rearmprobe-T4-bge-reranker-v2-m3",
+   "usd": 0.0177,
    "date": "2026-12-28"
   }
  ]

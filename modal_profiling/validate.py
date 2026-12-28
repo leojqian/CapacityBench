@@ -2025,26 +2025,26 @@ def wait_probe_summary(blocks: list[dict]) -> dict:
             "confounded_with_container": len(set(cids.values())) > 1}
 
 
-def rearm_probe_summary(rounds: list[dict], full_n: int = S.O3_BATCH,
-                        threshold_ms: float = S.REARM_THRESHOLD_MS) -> dict:
-    """Per wait level, the median in-container gap (ms) from a batch's end to the start of the next batch on the same
-    container in the same round, over pairs whose second batch is partial (fewer than full_n); every call of a round is
-    sent at once, so that batch's requests queued while the first ran. rearm: the wait-100 median exceeds the wait-10
-    median by more than threshold_ms (the grader's rule); False: it does not (validate.simulate's); None: a level
-    has no such pair."""
+def rearm_probe_summary(rounds: list[dict], queued: int = S.REARM_QUEUED, threshold_ms: float = S.REARM_THRESHOLD_MS,
+                        min_rounds: int = S.REARM_MIN_ROUNDS) -> dict:
+    """Per wait level, the median in-container gap (ms) from the end of a round's lone first batch to the start of its
+    queued batch. A round counts only if it ran as exactly two batches on one container, sizes 1 then `queued` (the
+    premise: the queued calls arrived while the first batch ran). rearm: the wait-100 median exceeds the wait-10 median
+    by more than threshold_ms (the grader's rule); False: it does not (validate.simulate's); None: a level has fewer
+    than min_rounds counted rounds."""
     gaps: dict = {}
     for r in rounds:
-        bs = sorted({(x["container_id"], x["batch_id"]): x for x in r["replies"]}.values(),
-                    key=lambda b: (b["container_id"], b["start"]))
-        for b1, b2 in zip(bs, bs[1:]):
-            if b1["container_id"] == b2["container_id"] and b2["n"] < full_n:
-                gaps.setdefault(r["wait_ms"], []).append((b2["start"] - b1["end"]) * 1000)
+        bs = sorted({(x["container_id"], x["batch_id"]): x for x in r["replies"]}.values(), key=lambda b: b["start"])
+        if [b["n"] for b in bs] == [1, queued] and bs[0]["container_id"] == bs[1]["container_id"]:
+            gaps.setdefault(r["wait_ms"], []).append((bs[1]["start"] - bs[0]["end"]) * 1000)
+    n = {w: sum(x["wait_ms"] == w for x in rounds) for w in sorted({x["wait_ms"] for x in rounds})}
     med = {w: float(np.median(v)) for w, v in gaps.items()}
+    ok = all(len(gaps.get(w, [])) >= min_rounds for w in (10, 100))
     diff = med[100] - med[10] if 10 in med and 100 in med else None
     return {"median_gap_ms": {str(w): v for w, v in sorted(med.items())},
-            "n_pairs": {str(w): len(v) for w, v in sorted(gaps.items())},
+            "n_counted": {str(w): len(gaps.get(w, [])) for w in n}, "n_rounds": {str(w): k for w, k in n.items()},
             "diff_100_minus_10_ms": diff, "threshold_ms": threshold_ms,
-            "rearm": None if diff is None else bool(diff > threshold_ms)}
+            "rearm": bool(diff > threshold_ms) if ok and diff is not None else None}
 
 
 def main(argv=None) -> int:

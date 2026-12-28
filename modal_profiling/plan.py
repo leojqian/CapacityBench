@@ -54,7 +54,8 @@ PROBE_CLASS_S = {"probe_inputplane": (1, BOOT_S / 2 + S.INPUTPLANE_S + 10),
                  "waitprobe": (len(S.WAITPROBE_WAITS_MS), BOOT_S / 2 + WAIT_BLOCKS_S + S.WAITPROBE_SCALEDOWN_S)}
 PROBE_DRIVER_S = {"probe_inputplane": BOOT_S + S.INPUTPLANE_S + 10,
                   "waitprobe": BOOT_S / 2 + WAIT_BLOCKS_S + len(S.WAITPROBE_WAITS_MS) * BOOT_S / 2}
-REARM_ROUNDS_S = len(S.WAITPROBE_WAITS_MS) * S.REARM_ROUNDS * (S.REARM_PAUSE_S + 2)  # + ~2 s per round of calls
+REARM_ROUNDS_S = len(S.WAITPROBE_WAITS_MS) * S.REARM_ROUNDS * (S.REARM_PAUSE_S + S.REARM_LEAD_S
+                                                               + 2 * S.REARM_HANDLER_MS / 1000 + 1)  # + ~1 s of calls
 PROBE_CLASS_S["rearmprobe"] = (len(S.WAITPROBE_WAITS_MS), BOOT_S / 2 + REARM_ROUNDS_S + S.WAITPROBE_SCALEDOWN_S)
 PROBE_DRIVER_S["rearmprobe"] = BOOT_S / 2 + REARM_ROUNDS_S + len(S.WAITPROBE_WAITS_MS) * BOOT_S / 2
 CPU_KINDS = ("gap", "probe_inputplane", "waitprobe", "rearmprobe")  # no GPU, no model

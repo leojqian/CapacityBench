@@ -147,11 +147,15 @@ INPUTPLANE_FILE = "inputplane_probe.json"
 WAITPROBE_WAITS_MS, WAITPROBE_BLOCKS, WAITPROBE_BLOCK_S, WAITPROBE_SKIP_S = (10, 100), 3, 20, 2.0
 WAITPROBE_SCALEDOWN_S = 60  # longer than one block of the other level, so each level keeps its container
 WAITPROBE_FILE = "wait_probe.json"
-# Re-arm probe (PR #6 review, 2026-12-28): each round fires O3_BATCH + REARM_EXTRA calls at once into the wait-10 or the
-# wait-100 class (alternating), so REARM_EXTRA wait while the first batch runs. Re-arm (the grader's rule) is read when
-# the median gap before a partial batch is longer at wait 100 than at wait 10 by more than REARM_THRESHOLD_MS.
-REARM_ROUNDS, REARM_EXTRA, REARM_PAUSE_S, REARM_THRESHOLD_MS = 20, 4, 1.0, 45.0
+# Re-arm probe (PR #6 review, 2026-12-28), second design: per round, one call opens a batch alone (sent
+# REARM_LEAD_S before the rest), whose REARM_HANDLER_MS handler keeps the container busy while REARM_QUEUED more calls
+# arrive and queue; wait-10 and wait-100 classes alternate. A round counts only if it ran as exactly those two batches on
+# one container (the premise). Re-arm (the grader's rule) is read when the median gap before the queued batch is longer
+# at wait 100 than at wait 10 by more than REARM_THRESHOLD_MS, with at least REARM_MIN_ROUNDS counted rounds per level.
+REARM_ROUNDS, REARM_QUEUED, REARM_LEAD_S, REARM_HANDLER_MS = 20, 8, 0.4, 1000
+REARM_PAUSE_S, REARM_THRESHOLD_MS, REARM_MIN_ROUNDS = 1.0, 45.0, 10
 REARM_FILE = "rearm_probe.json"
+REARM_FIRST_FILE = "rearm_probe_design1.json"  # the first design (36 calls at once): its premise failed
 # Echo probe (validation prerequisites Task 7; GPU, owner go-ahead needed before any run): a no-op handler on each GPU
 # with the production request body (PAYLOAD_BYTES["std"]), timestamped at client send, handler entry, handler exit and
 # client receive, over ECHO_CONTAINERS fresh containers per GPU. Per-GPU overheads are kept only if the per-GPU

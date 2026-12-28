@@ -632,8 +632,8 @@ def test_c1_batched_classes_have_one_batched_method_and_no_other_methods():
         checked += 1
         others = [f.name for f in fns if f not in batched and not any(_is_deco(d, "enter") for d in f.decorator_list)]
         assert len(batched) == 1 and not others, f"{cls.name}: batched={len(batched)} others={others}"
-    assert checked == 11  # O1Noop, O2Noop, O3Score, Fixed + 4 CPU-only gap probe classes + 2 wait_ms probe classes
-    #                       + EchoNoop (Task 7)
+    assert checked == 13  # O1Noop, O2Noop, O3Score, Fixed + 4 CPU-only gap probe classes + 2 wait_ms probe classes
+    #                       + EchoNoop (Task 7) + 2 re-arm probe classes
 
 
 def test_c2_text_is_about_tokens_plus_16_not_4096_words():
