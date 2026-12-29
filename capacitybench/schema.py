@@ -36,7 +36,7 @@ class GpuOption(BaseModel):
     price_per_s: float
     cold_start_ms: int
     max_batch: int
-    latency_ms: dict[int, float]  # keys 1,2,4,8,16,32,64 (<= max_batch); batch latency in ms
+    latency_ms: dict[int, float]  # batch latency in ms by batch size (<= max_batch); v1: 1,2,4,...,64; v2 rebuild: every b <= 16, and 32
 
 
 class SubsecondSpec(BaseModel):
