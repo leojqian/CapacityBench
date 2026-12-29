@@ -969,7 +969,9 @@ def _paired_boot(sims: np.ndarray, meas_lat: np.ndarray, tw: np.ndarray, warmup_
 def end_to_end_check(entry: dict, profile_table: dict[int, float], blocking_ms: float, gap_model,
                      n_sim: int = PIT_MIN_DRAWS, warmup_s: float = WARMUP_S, block_s: float = BOOT_BLOCK_S,
                      n_boot: int = BOOT_N, seed: int = BOOT_SEED, fifo: dict | None = None,
-                     handler_model=None) -> dict:
+                     handler_model=None, accounting: str = "b18a", max_batch: int = S.VALIDATION_BATCH,
+                     wait_ms: float = S.VALIDATION_WAIT_MS, rearm_ms: float | None = None,
+                     nonblocking_ms: float | None = None) -> dict:
     """B1.8a end-to-end check for one run (reported, never decides): paired_log_ratio's r with the graded profile in
     place of the host's in-run calibration, so nothing in it is fitted on the scored run.
 
@@ -983,7 +985,17 @@ def end_to_end_check(entry: dict, profile_table: dict[int, float], blocking_ms: 
     per-batch jitter (the grader has none). The non-blocking remainder is o1_driver_ms - blocking_ms, the driver's
     own split. The run's arrival trace is replayed after warm-up and the SE comes from the paired block bootstrap
     (_paired_boot), as in paired_log_ratio. A B1.8a record is read on its fitted clock line (clock_line; `fifo` if
-    already computed) and gives no value when that rule excludes it; a legacy record is excluded past FIFO_TOL_MS."""
+    already computed) and gives no value when that rule excludes it; a legacy record is excluded past FIFO_TOL_MS.
+
+    accounting="v2b" (rebuilt profile, revision 3.1): profile_table holds h'(b) as it is (no blocking_ms subtraction);
+    every replication's gap is the constant gap_model.median_ms and the non-blocking tail is `nonblocking_ms` (required);
+    batching is simulate_many(rearm=True, rearm_ms) at the given max_batch and wait_ms. The simulation is then
+    deterministic, so there is one replication (n_sim 1); handler_model is not used."""
+    if accounting not in ("b18a", "v2b"):
+        raise ValueError(f"accounting must be 'b18a' or 'v2b', got {accounting!r}")
+    v2b = accounting == "v2b"
+    if v2b and (nonblocking_ms is None or gap_model is None):
+        raise ValueError("v2b accounting needs nonblocking_ms and a gap_model (the profile's)")
     arr, dur, src = run_trace(entry)
     _check_window(dur, warmup_s)
     base = {"check": "end_to_end", "decides": False, "trace": src, "warmup_s": warmup_s, "window_s": dur - warmup_s,
@@ -998,7 +1010,9 @@ def end_to_end_check(entry: dict, profile_table: dict[int, float], blocking_ms: 
     elif fifo_slack_ms(arr, entry["batches"]) < -FIFO_TOL_MS:
         return {**base, "excluded": True, "reason": "fifo", "detail": "FIFO reconstruction infeasible"}
     prof = {int(b): float(v) for b, v in profile_table.items()}
-    if gap_model is None and handler_model is None:
+    if v2b:
+        tables = [{b: v + float(gap_model.median_ms) for b, v in prof.items()}]
+    elif gap_model is None and handler_model is None:
         tables = [prof]
     else:
         from capacitybench.sim import gap_table, handler_table  # local import: this module also runs in the Modal image
@@ -1007,18 +1021,21 @@ def end_to_end_check(entry: dict, profile_table: dict[int, float], blocking_ms: 
         gs = gap_table(gap_model, int(entry["seed"]))[:n_sim] if gap_model is not None else np.zeros(n_sim)
         ms = handler_table(handler_model, int(entry["seed"]))[:n_sim] if handler_model is not None else np.ones(n_sim)
         tables = [{b: v * float(m) + float(g) for b, v in h.items()} for g, m in zip(gs, ms)]
-    nonblock = max(0.0, entry["overheads"]["o1_driver_ms"] - blocking_ms)
+    nonblock = float(nonblocking_ms) if v2b else max(0.0, entry["overheads"]["o1_driver_ms"] - blocking_ms)
     t, lat, _ = measured_requests(entry, arr, line)
     keep = t >= warmup_s
     meas_lat, tw = lat[keep], t[keep]
-    sims = np.vstack(simulate_many([arr] * len(tables), tables, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS,
-                                   nonblock))[:, keep]
+    batching = {"rearm": True, "rearm_ms": rearm_ms} if v2b else {}
+    sims = np.vstack(simulate_many([arr] * len(tables), tables, max_batch, wait_ms, nonblock, **batching))[:, keep]
     sim_p95, meas_p95 = float(np.mean(p95(sims, axis=1))), p95(meas_lat)
     bt = _paired_boot(sims, meas_lat, tw, warmup_s, block_s, n_boot, seed)
     lr = math.log(sim_p95 / meas_p95)
-    return {**base, "excluded": False, "log_ratio": lr, "ratio": math.exp(lr), **bt, "sim_p95_ms": sim_p95,
-            "measured_p95_ms": meas_p95, "nonblocking_ms": nonblock, "n_requests": int(keep.sum()),
-            "n_sim": len(tables), "block_s": block_s, "n_boot": n_boot}
+    res = {**base, "excluded": False, "log_ratio": lr, "ratio": math.exp(lr), **bt, "sim_p95_ms": sim_p95,
+           "measured_p95_ms": meas_p95, "nonblocking_ms": nonblock, "n_requests": int(keep.sum()),
+           "n_sim": len(tables), "block_s": block_s, "n_boot": n_boot}
+    if v2b:
+        res.update(accounting="v2b", max_batch=max_batch, wait_ms=wait_ms, rearm_ms=rearm_ms)
+    return res
 
 
 def _betacf(a: float, b: float, x: float) -> float:
@@ -1068,7 +1085,8 @@ def equivalence_over_runs(ratios: list[dict], alpha: float = TOST_ALPHA) -> dict
     """TOST on the mean log ratio over k runs: a t interval on k - 1 df from the between-run variance, at confidence
     1 - 2 alpha, against [log 0.90, log 1.10]. Runs flagged `excluded` are left out and listed. k < 3: "not_testable".
     oc: P(pass) at true ratios 0.85 ... 1.15, by normal approximation of the mean at the observed SE, with the test's
-    own critical value."""
+    own critical value. outcome3: "pass" as the verdict; "fail" when the whole interval lies outside the margin;
+    "inconclusive" when it straddles a margin edge; "not_testable" below EQ_MIN_RUNS. The verdict keeps pass/fail."""
     used = [r for r in ratios if not r.get("excluded")]
     x = np.array([r["log_ratio"] for r in used], dtype=float)
     k, (lo_m, hi_m) = len(x), EQ_MARGIN_LOG
@@ -1077,9 +1095,9 @@ def equivalence_over_runs(ratios: list[dict], alpha: float = TOST_ALPHA) -> dict
            "alpha": alpha, "confidence": 1 - 2 * alpha, "margin_log": [lo_m, hi_m],
            "mean_log_ratio": float(x.mean()) if k else None, "between_run_sd": float(x.std(ddof=1)) if k >= 2 else None}
     if k < EQ_MIN_RUNS:
-        return {**out, "verdict": "not_testable", "reason": f"{k} usable run(s); the across-run interval needs at least "
-                                                             f"{EQ_MIN_RUNS}", "df": None, "se": None, "interval": None,
-                "oc": None}
+        return {**out, "verdict": "not_testable", "outcome3": "not_testable",
+                "reason": f"{k} usable run(s); the across-run interval needs at least {EQ_MIN_RUNS}",
+                "df": None, "se": None, "interval": None, "oc": None}
     se, c = out["between_run_sd"] / math.sqrt(k), t_ppf(1 - alpha, k - 1)
     ci = [out["mean_log_ratio"] - c * se, out["mean_log_ratio"] + c * se]
 
@@ -1088,7 +1106,9 @@ def equivalence_over_runs(ratios: list[dict], alpha: float = TOST_ALPHA) -> dict
             return float(lo_m < mu < hi_m)
         return max(0.0, _norm_cdf((hi_m - c * se - mu) / se) - _norm_cdf((lo_m + c * se - mu) / se))
 
-    return {**out, "verdict": "pass" if lo_m < ci[0] and ci[1] < hi_m else "fail", "df": k - 1, "se": se, "t_crit": c,
+    inside = lo_m < ci[0] and ci[1] < hi_m
+    outcome3 = "pass" if inside else "fail" if ci[1] <= lo_m or ci[0] >= hi_m else "inconclusive"
+    return {**out, "verdict": "pass" if inside else "fail", "outcome3": outcome3, "df": k - 1, "se": se, "t_crit": c,
             "interval": ci, "oc": {f"{r:.2f}": p_pass(math.log(r)) for r in OC_RATIOS}}
 
 
