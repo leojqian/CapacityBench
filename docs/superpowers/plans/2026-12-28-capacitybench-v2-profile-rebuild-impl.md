@@ -31,7 +31,7 @@
 - **Commits.**
   - Environment: `GIT_AUTHOR_EMAIL=113803000+leojqian@users.noreply.github.com GIT_COMMITTER_EMAIL=113803000+leojqian@users.noreply.github.com`.
   - Message trailer, on its own last line: `Claude-Session: https://claude.ai/code/session_015aWRaByQgLxcxCoHX1EFFc`.
-- **Tests.** `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD /Users/leoqian/projects/cb-v2/.venv/bin/python -m pytest -q -o addopts="" -p no:cacheprovider <files>`. `-n` is not available. The full suite takes about 6 minutes.
+- **Tests.** `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD .venv/bin/python -m pytest -q -o addopts="" -p no:cacheprovider <files>`. `-n` is not available. The full suite takes about 6 minutes.
 - **No end-to-end ratio r on the real B1.8a file in Tasks 1–6.** The real file may be read for input-level statistics only. Tier code is tested on synthetic entries. Running the build and the tiers on the real file is the controller's job, after Addendum 4.
 
 ## Review focus
@@ -134,7 +134,7 @@
 
 **Interfaces.**
 - **Consumes:** `validate._b18a_pairs`, `is_exact`, `clock_line`, `run_trace`, `_fifo`, `_requests`, `_inrun` and `WARMUP_S` (existing).
-  - The scratch script the third reviewer used to extract per-batch rows is a reference for the row extraction, not a dependency. Its full path is `/private/tmp/claude-501/s/415068704331/scratchpad/rev3/rows3.py`.
+  - The scratch script the third reviewer used to extract per-batch rows is a reference for the row extraction, not a dependency. It is not in the repo.
 - **Produces:**
   - `batch_rows(doc, select=None) -> list[dict]`: one row per post-warm-up back-to-back batch of the usable B1.8a phases.
     - Row keys: `gpu, container, host, load, session, b, gap_ms, handler_ms, first_ms, last_ms, start_minus_first_ms, kind`, where `kind` ∈ {"full_queued", "partial_queued", "idle", "other"}, per the spec's Definitions.

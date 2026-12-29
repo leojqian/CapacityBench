@@ -153,7 +153,7 @@ def _loso(doc, phases, rearm_ms, wait_ms, sweep) -> dict:
 
 def tiers(doc: dict, rearm_ms: float = V2_REARM_MS, wait_ms: float = 10.0, sweep: dict | None = None) -> dict:
     """Tiers (a) and (b) on a B1.8a measurement file (module docstring). rearm_ms and wait_ms are the rebuild's R and W
-    (rearm_ms is also the replay's); sweep: {gpu: {16: h, 32: h}}, the pre-rebuild sweep handler passed to every
+    (rearm_ms is also the replay's); sweep: {gpu: {b: h}}, the full pre-rebuild sweep handler table passed to every
     rebuild (default: inrun_rebuild.sweep_handler of data/v2/profiles_measured.json, read once)."""
     if sweep is None:
         sweep = IR.sweep_handler(json.loads(PROFILES_PATH.read_text()))

@@ -212,10 +212,11 @@ def estimate(rows: list[dict], phases: list[dict], rearm_ms: float = V2_REARM_MS
             raise ValueError(f"{gpu}: no partial-queued batch")
         g16 = float(np.median(list(gc16.values())))
         ht = handler_table(gr, key_floor)
-        miss = [b for b in ((1,) if extrapolate_top else (1, B_MAX)) if b not in ht["h"]]
+        need = (1,) if extrapolate_top else (1, B_MAX)
+        miss = [b for b in need if b not in ht["h"]]
         if miss:
             raise ValueError(f"{gpu}: missing key {miss} (fewer than {key_floor} containers with >= {MIN_BATCHES} "
-                             f"busy batches): the table needs 1 and {B_MAX}")
+                             f"busy batches): the table needs {' and '.join(map(str, need))}")
         top, extra = max(ht["h"]), []
         if extrapolate_top and top < B_MAX:
             if gpu not in sweep:
