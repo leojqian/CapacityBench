@@ -6,6 +6,7 @@ import statistics
 from dataclasses import dataclass, field
 
 from modal_profiling import specs as S
+from modal_profiling import tierc
 
 BOOT_S = 60.0  # container boot + weight load, billed
 COLD_SAMPLE_BILLED_S = 25.0  # ~15-20 s start-up + ~5 s call + scaledown_window
@@ -33,6 +34,13 @@ def b18a_billed_s(phase_s: float = S.B18A_PHASE_S) -> float:
     formula: fixed_up_s + BOOT_S (Fixed's boot before @enter) + BOOT_S (O1Noop's boot) + 20 (O1Noop's calls).
     analysis.validation_power.container_seconds(L) is this at phase_s = 60 + 60 L."""
     return b18a_fixed_up_s(phase_s) + BOOT_S + BOOT_S + O1_CALLS_S
+
+
+def tierc_b4_billed_s() -> float:
+    """Billed seconds of one tier (c) B = 4 container (and, conservatively, of its CPU driver): the entrypoint's booking
+    of Fixed from its @modal.enter to the driver's end (calibration, the CPU driver's boot, one phase and its drain)
+    plus Fixed's boot, with no O1 and no O1Noop."""
+    return S.CAL_BILLED_S + BOOT_S / 2 + S.B18A_PHASE_S + S.B18A_DRAIN_S + BOOT_S
 
 
 def driver_price_per_s() -> float:
@@ -156,10 +164,16 @@ class Item:
     driver_mult: float = 0.0  # 0 = the driver is priced like the GPU classes; else its (worst-case) regional multiplier
     container_index: int | None = None  # B1.8a: the container this item runs (planned 0..k-1, replacements k + j)
     protocol: str = ""  # "B1.8a" stamps the item's records; "" = a legacy validate item (120 s phases)
+    first_load: float | None = None  # tier (c): the load phase run first (counterbalanced by container index)
 
     @property
     def b18a(self) -> bool:
         return self.kind == "validate" and self.protocol == S.B18A_PROTOCOL
+
+    @property
+    def registered(self) -> bool:
+        """A registered-design item: B1.8a or tier (c)."""
+        return self.b18a or self.kind == "tierc"
 
     @property
     def region_mult(self) -> float:
@@ -181,11 +195,15 @@ class Item:
             return O3_BILLED_S
         if self.kind == "validate":
             return b18a_billed_s() if self.b18a else VALIDATE_BILLED_S
+        if self.kind == "tierc":
+            return tierc_b4_billed_s() if self.protocol == S.TIERC_B4_PROTOCOL else b18a_billed_s()
         raise ValueError(self.kind)
 
     def driver_seconds(self) -> float:
         if self.kind == "echo":
             return ECHO_DRIVER_S
+        if self.kind == "tierc":
+            return self.seconds()
         return b18a_billed_s() if self.b18a else DRIVER_S.get(self.kind, 0.0)
 
     def cost_usd(self) -> float:
@@ -356,6 +374,60 @@ def b18a_topup_replacements(doc: dict) -> list[Item]:
                if isinstance(ci, int) and s <= ci < s + n and c["status"] in ("excluded", "error")]
         out += [b18a_item(gpu, s + n + j) for j in range(len(bad))]
     return out
+
+
+# Tier (c) (ruling R13): the same run order as B1.8a. B = 4 items run after every pair item, replacements included.
+TIERC_GPU_ORDER = B18A_GPU_ORDER
+
+
+def tierc_item(gpu: str, container_index: int, first_load: float | None = None) -> Item:
+    return Item("tierc", gpu, S.PRIMARY_MODEL, pin=S.B18A_REGION, container_index=container_index,
+                protocol=S.TIERC_PROTOCOL,
+                first_load=tierc.first_load(container_index) if first_load is None else first_load)
+
+
+def tierc_b4_item(gpu: str, container_index: int) -> Item:
+    if gpu not in S.TIERC_B4_GPUS or not 0 <= container_index < S.TIERC_B4_K:
+        raise ValueError(f"no B = 4 item for {gpu} container {container_index} "
+                         f"(GPUs {S.TIERC_B4_GPUS}, indices 0..{S.TIERC_B4_K - 1})")
+    return Item("tierc", gpu, S.PRIMARY_MODEL, pin=S.B18A_REGION, container_index=container_index,
+                protocol=S.TIERC_B4_PROTOCOL, first_load=S.TIERC_B4_LOAD)
+
+
+def tierc_key(it: Item) -> tuple[int, int, int]:
+    """Run-order key: every B = 4 item after every pair item, then (container_index, GPU position)."""
+    return it.protocol == S.TIERC_B4_PROTOCOL, it.container_index, TIERC_GPU_ORDER.index(it.gpu)
+
+
+def tierc_id(it: Item) -> tuple[str, str, int]:
+    """Identity of a tier (c) item: pair and B = 4 items share (gpu, index) on L40S and A100-40GB."""
+    return it.protocol, it.gpu, it.container_index
+
+
+def tierc_plan() -> Plan:
+    items = [tierc_item(g, j) for g, n in S.TIERC_K.items() for j in range(n)]
+    items += [tierc_b4_item(g, j) for g in S.TIERC_B4_GPUS for j in range(S.TIERC_B4_K)]
+    return Plan("tierc", sorted(items, key=tierc_key), dict(S.TIERC_K))
+
+
+def tierc_replacements(doc: dict, planned_k: dict[str, int]) -> list[Item]:
+    """The B1.8a replacement rule for the pair containers: one per planned container that ended excluded or with an
+    analysis error, index planned k + j (j counting that GPU's such containers in stored order), carrying the
+    replaced container's first_load (ruling R9). Replacements, B = 4 items and pending containers are not decided."""
+    out = []
+    for gpu, pk in planned_k.items():
+        bad = [ci for ci, c in tierc.containers(doc, gpu).items()
+               if isinstance(ci, int) and ci < pk and c["status"] in ("excluded", "error")]
+        out += [tierc_item(gpu, pk + j, tierc.first_load(ci)) for j, ci in enumerate(bad)]
+    return out
+
+
+def registered_family(plan: Plan) -> str | None:
+    """"B1.8a" for a plan of B1.8a items, the tier (c) protocol for tier (c) items (B = 4 included), else None."""
+    fams = {S.B18A_PROTOCOL if it.b18a else S.TIERC_PROTOCOL if it.kind == "tierc" else None for it in plan.items}
+    if len(fams) > 1:
+        raise ValueError(f"plan {plan.name!r} mixes item families {sorted(map(str, fams))}")
+    return fams.pop() if fams else None
 
 
 def probe_plan(kind: str) -> Plan:
