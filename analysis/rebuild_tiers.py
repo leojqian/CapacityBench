@@ -10,10 +10,13 @@ which the B1.8a driver ran by construction) and judges each condition (GPU, load
   - loco: one fold per container (gpu, container_index), which it predicts at both loads; the fold's key floor is
     min(3, k - 1), k the GPU's containers in the full data.
   - cross_load: one fit on the load-0.5 phases predicts every load-0.8 phase (key floor 3: no container is held out).
-    A container with no load-0.5 size of at least 5 partial-queued batches falls back to all its phases, and is listed.
+    Keys above the largest load-0.5 key reaching the floor take the sweep ratio (rebuild extrapolate_top, ruling R5).
+    A container with no load-0.5 size of at least 5 partial-queued batches falls back to all its phases, is listed,
+    and its load-0.8 run (then partly in-sample) is tagged `fallback` and excluded ("fallback_in_sample").
   - loso: one fold per (GPU, session), leaving out every phase of that session; a GPU whose containers span fewer than
     2 distinct stored sessions is "not_testable" (the record's own `session` field; the B1.8a file stores none).
-  - go_no_go: some LOCO or cross-load mean log r lies outside [log 0.95, log 1.05] (the owner decides; point estimates).
+  - go_no_go: True if some LOCO or cross-load mean log r lies outside [log 0.95, log 1.05] (the owner decides; point
+    estimates); else None if some LOCO or cross-load condition has no estimate (go_no_go_missing); else False.
 A fold whose rebuild raises gives its phases excluded with reason "fold_error". Only the held-out GPU's predictions are
 read from a fold. The module decides nothing.
 
@@ -52,15 +55,16 @@ def cond(gpu: str, load) -> str:
     return f"{gpu} load={load}"  # validate.condition_verdicts' key
 
 
-def _fit(doc, rearm_ms, wait_ms, select, key_floor, sweep) -> tuple[dict, GapModel]:
-    """A rebuild and its gap model (the GapModel check rejects, e.g., an undefined scale from one container)."""
-    built = IR.rebuild(doc, rearm_ms, wait_ms, select=select, key_floor=key_floor, sweep=sweep)
+def _fit(doc, rearm_ms, wait_ms, select, key_floor, sweep, extrapolate_top=False) -> tuple[dict, GapModel]:
+    """A rebuild and its gap model (validated as the graded artifact's)."""
+    built = IR.rebuild(doc, rearm_ms, wait_ms, select=select, key_floor=key_floor, sweep=sweep,
+                       extrapolate_top=extrapolate_top)
     return built, GapModel(**built["gap_model"])
 
 
-def _fold(doc, rearm_ms, wait_ms, select, key_floor, sweep) -> tuple[tuple | None, str | None]:
+def _fold(doc, rearm_ms, wait_ms, select, key_floor, sweep, extrapolate_top=False) -> tuple[tuple | None, str | None]:
     try:
-        return _fit(doc, rearm_ms, wait_ms, select, key_floor, sweep), None
+        return _fit(doc, rearm_ms, wait_ms, select, key_floor, sweep, extrapolate_top), None
     except ValueError as exc:  # a fold that cannot be fitted is reported, not fatal (pydantic's error is a ValueError)
         return None, str(exc)
 
@@ -111,10 +115,20 @@ def _cross_load(doc, phases, rearm_ms, wait_ms, sweep) -> dict:
             cnt[r["b"]] = cnt.get(r["b"], 0) + 1
     fallback = sorted({p[:2] for p in phases} - {c for c, v in n.items() if max(v.values()) >= IR.MIN_BATCHES})
     fit, err = _fold(doc, rearm_ms, wait_ms, lambda g, c, ld, s: ld == FIT_LOAD or (g, c) in fallback, KEY_FLOOR,
-                     sweep)
-    runs = [_predict(p, fit, rearm_ms, err) for p in phases if p[3] == PREDICT_LOAD]
+                     sweep, extrapolate_top=True)
+    runs = []
+    for p in phases:
+        if p[3] == PREDICT_LOAD:
+            r = _predict(p, fit, rearm_ms, err)
+            if p[:2] in fallback:  # its load-0.8 phase is in the fit: reported, kept out of the condition mean
+                r.update(fallback=True, excluded=True, reason=r["reason"] if r["excluded"] else "fallback_in_sample",
+                         detail=r.get("detail") or "cross-load fallback: this phase is in the fit that predicts it")
+            runs.append(r)
+    extrap = None if fit is None else {g: {"top_key": v["top_key"], "extrapolated_keys": v["extrapolated_keys"]}
+                                       for g, v in sorted(fit[0]["gpus"].items())}
     return {"fit_load": FIT_LOAD, "predict_load": PREDICT_LOAD, "key_floor": KEY_FLOOR, "error": err,
-            "fallback_containers": [list(c) for c in fallback], "conditions": _conditions(runs)}
+            "extrapolation": extrap, "fallback_containers": [list(c) for c in fallback],
+            "conditions": _conditions(runs)}
 
 
 def _loso(doc, phases, rearm_ms, wait_ms, sweep) -> dict:
@@ -162,7 +176,8 @@ def tiers(doc: dict, rearm_ms: float = V2_REARM_MS, wait_ms: float = 10.0, sweep
                        "rearm_ms": rearm_ms},
             "containers_per_gpu": dict(sorted(k.items())), "key_floor": KEY_FLOOR,
             "a": {"conditions": a, "stop_a": bool(stop), "stop_a_conditions": stop, "stop_a_margin_log": list(STOP_A_LOG)},
-            "b": {"loco": loco, "cross_load": cross, "loso": loso, "go_no_go": bool(go["loco"] or go["cross_load"]),
+            "b": {"loco": loco, "cross_load": cross, "loso": loso,
+                  "go_no_go": True if go["loco"] or go["cross_load"] else None if missing else False,
                   "go_no_go_conditions": go, "go_no_go_missing": missing, "go_no_go_margin_log": list(GO_NO_GO_LOG)}}
 
 

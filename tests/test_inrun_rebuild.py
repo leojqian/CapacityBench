@@ -311,6 +311,49 @@ def test_h_prime_is_the_fold_and_32_follows_the_sweep(built):
         assert est["latency_ms"][32] == pytest.approx(h32)
 
 
+SWEEP_FULL = {"T4": {1: 30.0, 8: 140.0, 12: 200.0, 16: 250.0, 32: 500.0},
+              "L4": {1: 20.0, 8: 95.0, 16: 170.0, 32: 330.0}}  # L4 has no key 12: s(12) interpolates
+
+
+def test_extrapolate_top_above_the_largest_key_by_the_sweep_ratio(doc):
+    rows, phases = IR.collect(doc, select=lambda g, c, ld, s: ld == 0.5)
+    k_top = 12
+    cut = [r for r in rows if r["b"] <= k_top]  # load 0.5 with no batch above 12
+    with pytest.raises(ValueError, match="missing key"):
+        IR.estimate(cut, phases, sweep=SWEEP_FULL)
+    out = IR.estimate(cut, phases, sweep=SWEEP_FULL, extrapolate_top=True)
+    for gpu, sw in SWEEP_FULL.items():
+        est = out["gpus"][gpu]
+        assert est["top_key"] == k_top and est["extrapolated_keys"] == list(range(13, 17))
+        s12 = 200.0 if gpu == "T4" else 95.0 + (170.0 - 95.0) * 4 / 8
+        assert IR.sweep_interp(sw, 12) == pytest.approx(s12)
+        h16 = est["h_ms"][12] * sw[16] / s12  # the ratio rule, by hand
+        assert est["h_ms"][16] == pytest.approx(h16)
+        assert est["h_ms"][14] == pytest.approx(est["h_ms"][12] * IR.sweep_interp(sw, 14) / s12)
+        assert est["latency_ms"][16] == pytest.approx(h16 + est["offset"] + 15 * est["gamma"])
+        h32 = est["h_ms"][12] * sw[32] / s12
+        assert est["latency_ms"][32] == pytest.approx(h32 + est["offset"] + 31 * est["gamma"])
+        assert sorted(est["latency_ms"]) == list(range(1, 17)) + [32]
+    # with every key present the flag changes nothing
+    full = IR.estimate(rows, phases, sweep=SWEEP_FULL)
+    assert IR.estimate(rows, phases, sweep=SWEEP_FULL, extrapolate_top=True) == full
+    assert all(full["gpus"][g]["top_key"] == 16 and full["gpus"][g]["extrapolated_keys"] == [] for g in SWEEP_FULL)
+
+
+def test_sweep_interp_is_interp_latency():
+    tab = SWEEP_FULL["L4"]
+    opt = GpuOption(name="L4", price_per_s=1.0, cold_start_ms=1, max_batch=32, latency_ms=tab)
+    for b in (1, 5, 8, 12, 16, 20, 32):
+        assert IR.sweep_interp(tab, b) == pytest.approx(interp_latency(opt, b))
+    with pytest.raises(ValueError):
+        IR.sweep_interp(tab, 33)
+
+
+def test_one_container_has_no_gap_scale(doc):
+    with pytest.raises(ValueError, match="gap scale"):
+        IR.rebuild(doc, sweep=SWEEP_H, key_floor=1, select=lambda g, c, ld, s: (g, c) == ("T4", 0))
+
+
 def test_h_prime_positive_or_raise():
     neg = synthetic_b18a_doc("negative")
     with pytest.raises(ValueError, match="h′ <= 0"):
@@ -387,7 +430,8 @@ def _measured_file(tmp_path):
 
 def test_sweep_handler_reads_the_pre_rebuild_table(tmp_path):
     prof = json.loads(_profiles_file(tmp_path).read_text())
-    want = {g: {16: pytest.approx(v[16]), 32: pytest.approx(v[32])} for g, v in SWEEP_H.items()}
+    want = {g: {1: pytest.approx(200.0 - 129.5), 16: pytest.approx(v[16]), 32: pytest.approx(v[32])}
+            for g, v in SWEEP_H.items()}  # every key of the pre-rebuild table (ruling R5)
     assert IR.sweep_handler(prof) == want
 
 
@@ -406,7 +450,7 @@ def test_build_is_deterministic(tmp_path):
     assert blk["rearm_ms"] == 61.3 and blk["rule"] == IR.INRUN_RULE
     assert blk["rearm_lookup_ms"] == {"10": pytest.approx(60.0), "20": pytest.approx(61.5), "50": pytest.approx(62.0),
                                       "100": pytest.approx(60.5)}
-    assert blk["sweep_h_ms"] == {g: {"16": v[16], "32": v[32]} for g, v in SWEEP_H.items()}
+    assert blk["sweep_h_ms"] == {g: {"1": pytest.approx(70.5), "16": v[16], "32": v[32]} for g, v in SWEEP_H.items()}
     assert rs["nonblocking_overhead_ms"] == round(rs["nonblocking_overhead_ms"], 1)
     GapModel(**rs["gap_model"])
     for gpu in SWEEP_H:

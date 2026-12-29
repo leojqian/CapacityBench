@@ -30,15 +30,16 @@ def _spy(monkeypatch, log_ratio=lambda gpu, load: 0.0):
     of the rebuild call whose table it was given, and log_ratio(gpu, load) sets the ratio."""
     calls, real = [], RT.IR.rebuild
 
-    def rebuild(doc, *a, select=None, key_floor=3, sweep=None, **k):
+    def rebuild(doc, *a, select=None, key_floor=3, sweep=None, extrapolate_top=False, **k):
         assert sweep is not None  # every fold gets the sweep explicitly; none reads a file
-        out = real(doc, *a, select=select, key_floor=key_floor, sweep=sweep, **k)
-        calls.append({"select": select, "key_floor": key_floor, "tables": {id(g["latency_ms"]) for g in out["gpus"].values()}})
+        out = real(doc, *a, select=select, key_floor=key_floor, sweep=sweep, extrapolate_top=extrapolate_top, **k)
+        calls.append({"select": select, "key_floor": key_floor, "extrapolate_top": extrapolate_top,
+                      "tables": [g["latency_ms"] for g in out["gpus"].values()]})  # references, kept alive
         return out
 
     def e2e(entry, profile_table, blocking_ms, gap_model, **k):
         assert k["accounting"] == "v2b" and k["max_batch"] == 16 and k["wait_ms"] == 10
-        idx = next(i for i, c in enumerate(calls) if id(profile_table) in c["tables"])
+        idx = next(i for i, c in enumerate(calls) if any(profile_table is t for t in c["tables"]))
         return {"excluded": False, "log_ratio": log_ratio(entry["_gpu"], entry["load"]), "sim_p95_ms": float(idx),
                 "measured_p95_ms": 1.0, "n_requests": 1}
 
@@ -94,8 +95,11 @@ def test_loco_refits_without_the_held_out_container(monkeypatch):
     # cross-load: the load-0.8 phases are predicted from a fit on load 0.5 only
     for c in out["b"]["cross_load"]["conditions"].values():
         for r in c["runs"]:
-            sel = calls[int(r["sim_p95_ms"])]["select"]
+            call = calls[int(r["sim_p95_ms"])]
+            sel = call["select"]
             assert r["load"] == 0.8 and {ld for g, ci, ld, s in phases if sel(g, ci, ld, s)} == {0.5}
+            assert call["extrapolate_top"] is True  # only the cross-load fit extrapolates above its top key
+    assert [c["extrapolate_top"] for c in calls].count(True) == 1
 
 
 def test_fold_floor_min_3_k_minus_1(monkeypatch):
@@ -164,7 +168,57 @@ def test_stop_flags(monkeypatch):
     assert out["b"]["go_no_go_conditions"] == {"cross_load": [], "loco": ["T4 load=0.5"]}
     _spy(monkeypatch, lambda gpu, load: math.log(1.04))
     out = RT.tiers(doc, sweep=SWEEP_H)
-    assert out["a"]["stop_a"] is False and out["b"]["go_no_go"] is False
+    assert out["a"]["stop_a"] is False and out["b"]["go_no_go"] is False and out["b"]["go_no_go_missing"] == []
+
+
+def _failing_cross_load(monkeypatch):
+    """Make the cross-load fit raise (its select keeps only load-0.5 phases); every other fit is untouched."""
+    real = RT.IR.rebuild
+
+    def rebuild(doc, *a, select=None, **k):
+        if select is not None and not select("T4", 0, 0.8, None) and select("T4", 0, 0.5, None):
+            raise ValueError("synthetic cross-load failure")
+        return real(doc, *a, select=select, **k)
+
+    monkeypatch.setattr(RT.IR, "rebuild", rebuild)
+
+
+def test_go_no_go_is_none_when_an_estimate_is_missing(monkeypatch):
+    doc = _tagged(synthetic_b18a_doc())
+    _spy(monkeypatch)
+    _failing_cross_load(monkeypatch)
+    out = RT.tiers(doc, sweep=SWEEP_H)
+    cl = out["b"]["cross_load"]
+    assert cl["error"] == "synthetic cross-load failure" and cl["extrapolation"] is None
+    assert all(c["mean_log_ratio"] is None and c["excluded_reasons"] == ["fold_error"] * 3 for c in cl["conditions"].values())
+    assert out["b"]["go_no_go"] is None  # nothing outside, but the cross-load arm is missing
+    assert out["b"]["go_no_go_missing"] == ["cross_load: L4 load=0.8", "cross_load: T4 load=0.8"]
+
+
+def test_go_no_go_is_true_when_outside_with_a_missing_estimate(monkeypatch):
+    doc = _tagged(synthetic_b18a_doc())
+    _spy(monkeypatch, lambda gpu, load: math.log(0.9) if (gpu, load) == ("T4", 0.5) else 0.0)
+    _failing_cross_load(monkeypatch)
+    out = RT.tiers(doc, sweep=SWEEP_H)
+    assert out["b"]["go_no_go"] is True and out["b"]["go_no_go_conditions"]["loco"] == ["T4 load=0.5"]
+    assert out["b"]["go_no_go_missing"] == ["cross_load: L4 load=0.8", "cross_load: T4 load=0.8"]
+
+
+def test_cross_load_fallback_runs_are_tagged_and_excluded(monkeypatch):
+    doc = _tagged(synthetic_b18a_doc())
+    calls = _spy(monkeypatch)
+    real_rows = RT.IR.batch_rows
+    monkeypatch.setattr(RT.IR, "batch_rows", lambda d, select=None: [  # T4 container 0: no load-0.5 partial batch
+        r for r in real_rows(d, select=select) if not (r["gpu"], r["container"], r["kind"]) == ("T4", 0, "partial_queued")])
+    cl = RT.tiers(doc, sweep=SWEEP_H)["b"]["cross_load"]
+    assert cl["fallback_containers"] == [["T4", 0]]
+    t4 = cl["conditions"]["T4 load=0.8"]
+    assert t4["k"] == 2 and t4["excluded_reasons"] == ["fallback_in_sample"]
+    fb = [r for r in t4["runs"] if r.get("fallback")]
+    assert [r["container"] for r in fb] == [0] and fb[0]["excluded"] is True and "log_ratio" in fb[0]
+    sel = calls[int(fb[0]["sim_p95_ms"])]["select"]
+    assert sel("T4", 0, 0.8, None) and not sel("T4", 1, 0.8, None)  # the fallback container's load-0.8 phase is in the fit
+    assert not any(r.get("fallback") for r in cl["conditions"]["L4 load=0.8"]["runs"])
 
 
 def test_cli_writes_hashes_and_no_absolute_path(tmp_path, monkeypatch):

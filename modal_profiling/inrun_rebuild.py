@@ -14,6 +14,7 @@ rule). rebuild(doc) runs the estimators on those rows:
 """
 from __future__ import annotations
 
+import bisect
 import math
 
 import numpy as np
@@ -169,11 +170,29 @@ def _median_or_none(v) -> float | None:
     return float(np.median(v)) if len(v) else None
 
 
+def sweep_interp(table: dict[int, float], b: int) -> float:
+    """The sweep handler at batch size b by schema.interp_latency's rule: exact at a key, linear between the
+    neighbouring keys; ValueError outside the table."""
+    ks = sorted(table)
+    if b < ks[0] or b > ks[-1]:
+        raise ValueError(f"batch size {b} outside the sweep table {ks}")
+    i = bisect.bisect_left(ks, b)
+    if ks[i] == b:
+        return float(table[b])
+    lo, hi = ks[i - 1], ks[i]
+    return float(table[lo] + (table[hi] - table[lo]) * (b - lo) / (hi - lo))
+
+
 def estimate(rows: list[dict], phases: list[dict], rearm_ms: float = V2_REARM_MS, wait_ms: float = 10.0, key_floor: int = 3,
-             sweep: dict | None = None) -> dict:
-    """The D2-D3 estimators on collected rows and phases (rebuild). sweep: {gpu: {16: h, 32: h}}, the pre-rebuild
-    sweep handler table (sweep_handler). Raises ValueError, never returns a partial table, when key 1 or 16 is
-    missing, a GPU has no gamma or no g_c(16), or h' <= 0 at any key."""
+             sweep: dict | None = None, extrapolate_top: bool = False) -> dict:
+    """The D2-D3 estimators on collected rows and phases (rebuild). sweep: {gpu: {b: h}}, the pre-rebuild sweep
+    handler table (sweep_handler). Raises ValueError, never returns a partial table, when key 1 or 16 is missing, a
+    GPU has no gamma or no g_c(16), fewer than 2 containers give the gap scale, or h' <= 0 at any key.
+
+    extrapolate_top (the cross-load fold only, controller ruling R5): key 16 may be missing. With K the largest key
+    reaching the floor, every key K < b <= 16 takes h(b) = h(K) s(b) / s(K), s the sweep handler at b and K by
+    sweep_interp (its PAVA weight: K's container count); h'(32) then follows as usual (= h(K) s(32) / s(K) + ...).
+    Key 1 is still required."""
     if sweep is None:
         sweep = sweep_handler(_default_profiles())
     gpus = sorted({p["gpu"] for p in phases})
@@ -193,13 +212,20 @@ def estimate(rows: list[dict], phases: list[dict], rearm_ms: float = V2_REARM_MS
             raise ValueError(f"{gpu}: no partial-queued batch")
         g16 = float(np.median(list(gc16.values())))
         ht = handler_table(gr, key_floor)
-        miss = [b for b in (1, B_MAX) if b not in ht["h"]]
+        miss = [b for b in ((1,) if extrapolate_top else (1, B_MAX)) if b not in ht["h"]]
         if miss:
             raise ValueError(f"{gpu}: missing key {miss} (fewer than {key_floor} containers with >= {MIN_BATCHES} "
                              f"busy batches): the table needs 1 and {B_MAX}")
+        top, extra = max(ht["h"]), []
+        if extrapolate_top and top < B_MAX:
+            if gpu not in sweep:
+                raise ValueError(f"{gpu}: not in the sweep table (extrapolating above key {top} needs it)")
+            extra = list(range(top + 1, B_MAX + 1))
+            s_top = sweep_interp(sweep[gpu], top)
+            ht = {**ht, "h": {**ht["h"], **{b: ht["h"][top] * sweep_interp(sweep[gpu], b) / s_top for b in extra}}}
         o1 = float(np.median([p["o1_ms"] for p in phases if p["gpu"] == gpu]))
         est[gpu] = {"gamma": gamma, "g16": g16, "g1": g16 - 15 * gamma, "gc16": gc16, "slopes": slopes, "ht": ht,
-                    "o1": o1}
+                    "o1": o1, "top": top, "extra": extra}
     g_common = float(np.median([est[g]["g1"] for g in gpus]))
     out_gpus, checks, host_sd, lg = {}, {}, {}, []
     for gpu in gpus:
@@ -207,7 +233,8 @@ def estimate(rows: list[dict], phases: list[dict], rearm_ms: float = V2_REARM_MS
         offset = e["g1"] - g_common
         h, nck = e["ht"]["h"], e["ht"]["n_containers"]
         keys = sorted(h)
-        hp = dict(zip(keys, pav([h[b] + offset + e["gamma"] * (b - 1) for b in keys], weights=[nck[b] for b in keys])))
+        wt = [nck.get(b, nck[e["top"]]) for b in keys]  # an extrapolated key weighs as K
+        hp = dict(zip(keys, pav([h[b] + offset + e["gamma"] * (b - 1) for b in keys], weights=wt)))
         if gpu not in sweep:
             raise ValueError(f"{gpu}: not in the sweep table (h'(32) needs the sweep's h(16) and h(32))")
         sw = sweep[gpu]
@@ -243,9 +270,12 @@ def estimate(rows: list[dict], phases: list[dict], rearm_ms: float = V2_REARM_MS
                                                      for b in keys),
                          "gc16": {str(c): v for c, v in sorted(e["gc16"].items())},
                          "container_slopes": {str(c): v for c, v in sorted(e["slopes"].items())},
-                         "sweep_h_ms": {B_MAX: sw[B_MAX], 32: sw[32]}}
+                         "sweep_h_ms": {B_MAX: sw[B_MAX], 32: sw[32]}, "top_key": e["top"],
+                         "extrapolated_keys": e["extra"]}
     vals = [v for c in checks.values() for k, v in c.items() if k.startswith("check") and v is not None]
     checks["stop"] = bool(any(abs(v) > STOP_MS for v in vals))
+    if len(lg) < 2:
+        raise ValueError("the gap scale needs g_c(1) from at least 2 containers")
     scale = float(np.std(lg, ddof=1))
     nb = round(float(np.median([out_gpus[g]["o1_minus_g1"] for g in gpus])), 1)
     gap_model = {"family": "log_t", "median_ms": g_common, "scale": scale, "df": GAP_DF,
@@ -256,23 +286,24 @@ def estimate(rows: list[dict], phases: list[dict], rearm_ms: float = V2_REARM_MS
 
 
 def rebuild(doc: dict, rearm_ms: float = V2_REARM_MS, wait_ms: float = 10.0, select=None, key_floor: int = 3,
-            sweep: dict | None = None) -> dict:
+            sweep: dict | None = None, extrapolate_top: bool = False) -> dict:
     """The graded rerank-std rebuild from a B1.8a measurement file (estimate on collect). select(gpu, container,
     load, session) restricts the phases (cross-validation folds). sweep defaults to sweep_handler of
     data/v2/profiles_measured.json."""
     rows, phases = collect(doc, select)
-    return estimate(rows, phases, rearm_ms, wait_ms, key_floor, sweep)
+    return estimate(rows, phases, rearm_ms, wait_ms, key_floor, sweep, extrapolate_top)
 
 
 def sweep_handler(profiles: dict, profile: str = "rerank-std") -> dict:
-    """{gpu: {16: h, 32: h}}: the pre-rebuild sweep handler, latency_ms[b] - overhead_blocking_ms (controller ruling
-    R2). A profile already rebuilt carries its sweep values in provenance.inrun.sweep_h_ms, which are used instead, so
-    a rebuild never reads its own output as the sweep."""
+    """{gpu: {b: h}}: the pre-rebuild sweep handler, latency_ms[b] - overhead_blocking_ms at every key of the table
+    (controller rulings R2, R5). A profile already rebuilt carries its sweep values in provenance.inrun.sweep_h_ms,
+    which are used instead, so a rebuild never reads its own output as the sweep."""
     p = profiles[profile]
     stored = (p.get("provenance") or {}).get("inrun", {}).get("sweep_h_ms")
     if stored is not None:
         return {g: {int(b): float(v) for b, v in t.items()} for g, t in stored.items()}
-    return {g: {b: float(o["latency_ms"][str(b)]) - float(o["overhead_blocking_ms"]) for b in (B_MAX, 32)}
+    return {g: {int(b): float(v) - float(o["overhead_blocking_ms"])
+                for b, v in sorted(o["latency_ms"].items(), key=lambda kv: int(kv[0]))}
             for g, o in p["gpus"].items()}
 
 
