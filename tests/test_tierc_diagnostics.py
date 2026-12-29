@@ -12,6 +12,7 @@ from capacitybench.generate_v2 import V2_REARM_MS
 from capacitybench.schema import GapModel
 from modal_profiling import build_profiles as BP
 from modal_profiling import inrun_rebuild as IR
+from modal_profiling import plan as P
 from modal_profiling import specs as S
 from modal_profiling import tierc as TC
 from modal_profiling import validate as V
@@ -327,3 +328,80 @@ def test_b4_replay_error_never_blocks_the_primary(tmp_path, monkeypatch):
     rest = {k: {x: v for x, v in o.items() if x not in ("inputs", "b4_report")} for k, o in outs.items()}
     assert TA.RT.dumps(rest["with_b4"]) == TA.RT.dumps(rest["plain"])
     assert outs["with_b4"]["claims"] == outs["plain"]["claims"]
+
+
+# ------------------------------------------------------------------------------- final review Minors 2 and 7
+def _b4_stub(ci: int, reason: str = "schedule_timeout") -> dict:
+    """A B = 4 exclusion stub, as runner.record_b18a_exclusion stores one for a tier (c) item (no `ok`)."""
+    return {"protocol": S.TIERC_B4_PROTOCOL, "container_index": ci, "run_index": ci, "load": S.TIERC_B4_LOAD,
+            "duration_s": S.B18A_PHASE_S, "pinned_region": S.B18A_REGION, "excluded": True, "reason": reason,
+            "detail": "x"}
+
+
+def test_planned_b4_items_come_from_the_plan():
+    """Final review Minor 2: on the CLI's planned_k (S.TIERC_K), the B = 4 items the analysis waits for are the plan's
+    8: TIERC_B4_K per B = 4 GPU."""
+    want = {(it.gpu, it.container_index) for it in P.tierc_plan().items if it.protocol == S.TIERC_B4_PROTOCOL}
+    assert want == {(g, j) for g in S.TIERC_B4_GPUS for j in range(S.TIERC_B4_K)} and len(want) == 8
+    assert set(TA._b4_unrecorded({}, dict(S.TIERC_K))) == {f"{g} B = 4 container {j}" for g, j in want}
+    assert TA._b4_unrecorded({}, {"T4": 12}) == []  # a plan without a B = 4 GPU waits for none
+
+
+def test_analysis_waits_for_every_b4_item(tmp_path, monkeypatch, capsys):
+    """Final review Minor 2: with every pair container done, results() and the CLI still refuse (IncompleteRun; exit
+    2, nothing written) until every planned B = 4 item has a stored record of any outcome (usable, excluded or an
+    error), or a stop is stored. Here T4 stands in as the B = 4 GPU, so the synthetic pair file is exhausted."""
+    TT._set_log_ratios(monkeypatch, lambda *k: 0.0)
+    monkeypatch.setattr(S, "TIERC_B4_GPUS", ("T4",))
+    assert [(it.gpu, it.container_index) for it in P.tierc_plan().items
+            if it.protocol == S.TIERC_B4_PROTOCOL] == [("T4", j) for j in range(S.TIERC_B4_K)]
+    pair = TT._tierc_doc()
+    src = [e for e in pair["gpus"]["T4"]["validation"] if e["load"] == S.TIERC_B4_LOAD]
+    b4 = [_as_b4(src[0], "T4", 0), _as_b4(src[1], "T4", 1), _b4_stub(2)]
+    b4[1]["reply_mismatch"] = 1  # its run-time step stores an error
+    doc = copy.deepcopy(pair)
+    doc["gpus"]["T4"]["validation"] += b4  # container 3 has no record yet
+    prepared = TA.prepare(doc)
+    assert "b18_error" in next(e for e in prepared["gpus"]["T4"]["validation"]
+                               if e.get("protocol") == S.TIERC_B4_PROTOCOL and e["container_index"] == 1)
+    assert TA._b4_unrecorded(prepared, PLANNED) == ["T4 B = 4 container 3"]
+    with pytest.raises(TA.IncompleteRun, match="T4 B = 4 container 3"):
+        TA.results(prepared, TT._truth_prof(), planned_k=PLANNED)
+    (tmp_path / "missing").mkdir()
+    args, _ = TT._cli_inputs(tmp_path / "missing", monkeypatch, copy.deepcopy(doc))
+    out = tmp_path / "missing" / "res.json"
+    assert TA.main(args + ["--out", str(out)]) == 2 and not out.exists()
+    err = capsys.readouterr().err
+    assert "T4 B = 4 container 3" in err and "nothing written" in err
+    # every B = 4 item stored (container 3 excluded): it proceeds, and the claims are the pair file's alone
+    full = copy.deepcopy(doc)
+    full["gpus"]["T4"]["validation"].append(_b4_stub(3, "wrong_gpu"))
+    res = TA.results(TA.prepare(full), TT._truth_prof(), planned_k=PLANNED)
+    assert res["claims"]["gpus"] == {"T4": "established", "L4": "established"} and res["stopped"] is False
+    (tmp_path / "full").mkdir()
+    args, _ = TT._cli_inputs(tmp_path / "full", monkeypatch, full)
+    out = tmp_path / "full" / "res.json"
+    assert TA.main(args + ["--out", str(out)]) == 0
+    assert sorted(json.loads(out.read_text())["b4_report"]["gpus"]["T4"]["excluded"],
+                  key=lambda x: x["container"])[-1]["container"] == 3
+    # a stored stop: it proceeds without container 3
+    stopped = copy.deepcopy(doc)
+    stopped[V.STOP_KEY] = {"reason": "owner", "note": "x", "last_index": {"T4": 2, "L4": 2}}
+    res = TA.results(TA.prepare(stopped), TT._truth_prof(), planned_k=PLANNED)
+    assert res["stopped"] is True and res["claims"]["gpus"] == {"T4": "established", "L4": "established"}
+
+
+def test_b4_report_rows_carry_the_session_id(monkeypatch):
+    """Final review Minor 7: tier (c) records store `session_id`; the B = 4 report passes it to _phase_rows."""
+    rec = {**_hand_b4_record(), "session_id": "sess-b4"}
+    doc = TA.prepare({"gpus": {"L40S": {"validation": [rec]}}})
+    seen = []
+    real = IR._phase_rows
+
+    def spy(gpu, ci, host, load, session, e):
+        seen.append(session)
+        return real(gpu, ci, host, load, session, e)
+
+    monkeypatch.setattr(TA.IR, "_phase_rows", spy)
+    rep = TA.b4_report(doc, _prof_b4())
+    assert seen == ["sess-b4"] and sorted(rep["gpus"]["L40S"]["containers"]) == ["0"]

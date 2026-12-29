@@ -376,3 +376,19 @@ def test_preflight_timeout_refuses():
     with pytest.raises(RuntimeError, match="did not answer within 60 s.*nothing was run or booked"):
         runner.preflight_apps(run=run)
     assert seen == [60]
+
+
+def test_run_sheet_names_the_owner_stop():
+    """Final review Minor 3: the README's tier (c) run sheet names the owner stop's command (the runner's own prog and
+    flag), says when to use it, and lists `owner` among the stops."""
+    from pathlib import Path
+    root = Path(runner.__file__).resolve().parent
+    text = (root / "README.md").read_text()
+    sheet = text[text.index("### Tier (c) confirmatory run"):]
+    cmd = "python -m modal_profiling.runner --tierc-owner-stop"
+    assert cmd in sheet and "stopped_short" in sheet
+    src = (root / "runner.py").read_text()
+    assert 'prog="python -m modal_profiling.runner"' in src and '"--tierc-owner-stop"' in src
+    stops = sheet[sheet.index("- The stops, which are final"):]
+    stops = stops[:stops.index("\n- ")]
+    assert "`owner`" in stops

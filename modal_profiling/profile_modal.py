@@ -1654,7 +1654,10 @@ def tierc(budget_usd: float, out_dir: str = "data/measured/tierc", profiles: str
             probe = first_call(fx.score.remote, -1)  # probe id -1: never a phase request id (addendum 3)
         except ScheduleTimeout as e:
             _schedule_failed(e)
-            raise  # nothing ran: nothing booked
+            # a container that started late may still be in @modal.enter (boot, then the host calibration) when the
+            # limit fires, and Modal bills from container start: book that much (final review Minor 1)
+            guard.charge(GPU, plan.BOOT_S + specs.CAL_BILLED_S, mult, enforce=False)
+            raise
         try:  # before any probe or phase marker: the reply carries the model identity
             model_ok(probe)
         except ValueError:

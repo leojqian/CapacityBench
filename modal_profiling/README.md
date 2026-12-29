@@ -276,10 +276,19 @@ python -m modal_profiling.run_plan --tierc --budget-usd 15 --dry-run
 caffeinate -dimsu python -m modal_profiling.run_plan --tierc --budget-usd 15
 # after each session
 bash scripts/modal_teardown.sh && modal app list
+# only if the run is abandoned, or ended on an error that recorded no stop (see below)
+python -m modal_profiling.runner --tierc-owner-stop "NOTE saying why"
 ```
 Repeat the session until it prints `tier (c) queue empty` or a stop. Then run
-`python -m analysis.tierc_analysis data/measured/tierc/bge-reranker-v2-m3.json --out data/v2/tierc_results.json`,
-which refuses before the run is complete or stopped. Always run through `run_plan`, never `modal run ... ::tierc` by hand.
+`python -m analysis.tierc_analysis data/measured/tierc/bge-reranker-v2-m3.json --out data/v2/tierc_results.json`.
+It refuses (exit 2, nothing written) until every GPU's pair containers are exhausted and all 8 B = 4 items have a
+stored record, or a stop is stored. Always run through `run_plan`, never `modal run ... ::tierc` by hand.
+
+**The owner stop (ruling R7).** If the run is abandoned, or ends on an error that recorded no stop and will not be fixed
+and resumed (for example a model record mismatch, or "failed with no probe, region or GPU evidence"), the analysis
+keeps refusing. Record an `owner` stop with `python -m modal_profiling.runner --tierc-owner-stop "NOTE"`. The note must say why. The stop is written to
+the tier (c) measured file and is final. The command refuses if a stop is already stored. The analysis can then run, and
+it marks each GPU not exhausted at the stop `stopped_short`, so none of that GPU's conditions is established.
 
 **Session rules.**
 - At least 5 sessions at $15, round-robin in the order T4, L4, L40S, A100-40GB, A10. The 8 B = 4 items run last.
@@ -295,7 +304,8 @@ which refuses before the run is complete or stopped. Always run through `run_pla
 **What a session can print.**
 - `END of session ...` (the session cap: run again).
 - The stops, which are final: `budget` at the $77 tier (c) cap, `total_cap` at the $180 project cap, two
-  `analysis_errors`, or two `runtime_failures` in a session. There is no NONEQUIV abort and no top-up.
+  `analysis_errors`, two `runtime_failures` in a session, or `owner` (recorded by the owner stop above). There is no
+  NONEQUIV abort and no top-up.
 - Exclusions are printed. No ratio, r or p95 comparison is printed during the run, and nobody reads the measured file
   for r before the analysis CLI.
 

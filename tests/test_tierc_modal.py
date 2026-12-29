@@ -485,3 +485,31 @@ def test_tierc_failure_books_the_larger_of_plan_and_elapsed(tmp_path, monkeypatc
             round(gpu_s * gpu_rate + drv_s * drv_rate, 4), abs=1e-4)
         assert not runner.measurement_path(S.PRIMARY_MODEL, out).exists()
         sys.modules.pop("profile_modal", None)
+
+
+@pytest.mark.parametrize("gpu,variant,ci,fl", [("L40S", "pair", 0, 0.5), ("A100-40GB", "b4", 1, 0.8),
+                                               ("T4", "pair", 2, 0.5)])
+def test_tierc_probe_timeout_books_boot_and_calibration(tmp_path, monkeypatch, capsys, gpu, variant, ci, fl):
+    """Final review Minor 1: when the probe's schedule limit fires, a container that started late may still be in
+    @modal.enter (its boot and the host calibration), and Modal bills from container start. The tier (c) child books
+    BOOT_S + CAL_BILLED_S of GPU time at the item's GPU price (us-west), prints it as its cost, and runs nothing else.
+    B1.8a's validate keeps its registered behaviour (nothing booked on this path)."""
+    pm, out, made, ran = _run_pm(monkeypatch, tmp_path, gpu, variant, ci, fl)
+
+    def timeout(fn, *a, limit=None):
+        raise pm.ScheduleTimeout(f"{S.SCHEDULE_MSG}: no response from the container within 600 s")
+    monkeypatch.setattr(pm, "first_call", timeout)
+    with pytest.raises(pm.ScheduleTimeout):
+        pm.tierc(5.0, out_dir=str(out), container_index=ci, variant=variant, first_load=fl)
+    text = capsys.readouterr().out
+    exp = (P.BOOT_S + S.CAL_BILLED_S) * P.price_per_s(gpu, S.region_mult("us-west"))
+    assert exp > 0
+    assert runner.ledger_session_total(S.TIERC_SESSION, tmp_path / "led.json") == pytest.approx(exp, abs=1e-4)
+    assert f"CB_COST_USD={exp:.4f}" in text and runner.SCHEDULE_MARKER in text
+    assert ran == [] and S.B18A_PROBE_MARKER not in text
+    assert not runner.measurement_path(S.PRIMARY_MODEL, out).exists()
+    sys.modules.pop("profile_modal", None)
+    val = _fn_body(SRC, "validate")
+    i = val.index("except ScheduleTimeout as e:")
+    assert val[i:val.index("try:", i)].split() == ["except", "ScheduleTimeout", "as", "e:", "_schedule_failed(e)",
+                                                   "raise", "#", "nothing", "ran:", "nothing", "booked"]

@@ -4,8 +4,9 @@ confirmatory analysis, and the only place r is computed (the single look, ruling
 - prepare: the run-time step (runner.analyse_b18a, both tier (c) protocols) on a temporary copy, so no pending record
   is left. It computes no r.
 - results: refuses (IncompleteRun) until every GPU is exhausted (its planned containers and their one-time
-  replacements have run) or the file holds a stop. Then, on the B1.8a view (tierc.b18a_view; never a raw tier (c)
-  record, which a B1.8a reader would take down the legacy path), each usable container's two load phases are replayed
+  replacements have run) and every planned B = 4 item has a stored record of any outcome (usable, excluded or an
+  error; B = 4 items are never replaced), or the file holds a stop. Then, on the B1.8a view (tierc.b18a_view; never a
+  raw tier (c) record, which a B1.8a reader would take down the legacy path), each usable container's two load phases are replayed
   through validate.end_to_end_check (v2b accounting, B = 16, W = 20, R = V2_REARM_MS, the profile's gap and nb).
   - primary (G3): per GPU and load, the runs grouped by GPU UUID (host.fp_before.uuid; a missing one is its own unit,
     "missing:<host>", or "missing:c<container_index>" when the record has no host id; flagged), each unit the mean of its containers' log r, then the TOST over the units
@@ -44,6 +45,7 @@ import numpy as np
 from analysis import rebuild_tiers as RT
 from capacitybench.generate_v2 import V2_REARM_MS
 from capacitybench.schema import GapModel
+from modal_profiling import plan as P
 from modal_profiling import runner
 from modal_profiling import specs as S
 from modal_profiling import tierc as TC
@@ -57,7 +59,8 @@ UTIL_WINDOW_S = S.B18A_PHASE_S - V.WARMUP_S  # 600 s: the measured window of a 6
 
 
 class IncompleteRun(ValueError):
-    """The run is neither exhausted on every GPU nor stopped: the analysis refuses (ruling R7)."""
+    """The run is neither complete (every GPU exhausted, every B = 4 item recorded) nor stopped: the analysis refuses
+    (ruling R7)."""
 
 
 class RecordError(RuntimeError):
@@ -96,6 +99,22 @@ def _check_prepared(doc: dict, planned_k: dict) -> None:
             raise ValueError(f"{gpu} holds tier (c) records but has no planned k ({sorted(planned_k)})")
         if any(not e.get("excluded") and "tierc_check" not in e and "b18_error" not in e for e in mine):
             raise ValueError(f"{gpu}: a tier (c) record is pending its run-time step; run prepare(doc) first")
+
+
+def _b4_unrecorded(doc: dict, planned_k: dict) -> list[str]:
+    """The planned B = 4 items (plan.tierc_plan()'s, on the GPUs of planned_k) with no stored record, counted as
+    runner.item_done counts one: a record of its protocol, container_index and 660 s phase at its load, of any outcome
+    (usable, excluded or an error). B = 4 items are never replaced, so each planned one must be stored."""
+    out = []
+    for it in P.tierc_plan().items:
+        if it.protocol != S.TIERC_B4_PROTOCOL or it.gpu not in planned_k:
+            continue
+        loads = {e.get("load") for e in doc.get("gpus", {}).get(it.gpu, {}).get("validation", [])
+                 if e.get("protocol") == it.protocol and e.get("container_index") == it.container_index
+                 and e.get("duration_s") == S.B18A_PHASE_S}
+        if not set(runner._item_loads(it)) <= loads:
+            out.append(f"{it.gpu} B = 4 container {it.container_index}")
+    return out
 
 
 def _containers(view: dict, doc: dict, gpu: str) -> dict:
@@ -262,6 +281,10 @@ def results(doc: dict, prof: dict, calibration_doc: dict | None = None, planned_
     if not stopped and not all(exhausted.values()):
         raise IncompleteRun("the tier (c) run is neither exhausted nor stopped (ruling R7); not exhausted: "
                             + ", ".join(g for g in gpus if not exhausted[g]))
+    b4_missing = [] if stopped else _b4_unrecorded(doc, planned_k)
+    if b4_missing:  # final review Minor 2: no r is computed while a B = 4 item may still run
+        raise IncompleteRun("the tier (c) run's B = 4 items are not all recorded and no stop is stored (ruling R7); "
+                            "no record: " + ", ".join(b4_missing))
     runs, src = _runs(view, prof)
     conditions = {}
     for g in gpus:
@@ -484,7 +507,7 @@ def b4_report(doc: dict, prof: dict) -> dict:
             r = V.end_to_end_check(v, _table(prof, gpu), prof["blocking_ms"][gpu], GapModel(**prof["gap_model"]),
                                    accounting="v2b", max_batch=S.TIERC_B4_BATCH, wait_ms=S.TIERC_WAIT_MS,
                                    rearm_ms=V2_REARM_MS, nonblocking_ms=prof["nb"], fifo=line)
-            rows, _ = IR._phase_rows(gpu, ci, host, load, e.get("session"), v)
+            rows, _ = IR._phase_rows(gpu, ci, host, load, e.get("session_id"), v)
         except Exception as ex:
             out["errors"].append({"container": ci, "host": host, "stage": "replay",
                                   "error": f"{type(ex).__name__}: {ex}"})
