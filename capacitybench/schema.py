@@ -235,6 +235,9 @@ class TaskSpec(BaseModel):
     # v2: the non-blocking overhead (ms) the p95 target was made with; the prompt and load_test add it. Unset (None),
     # they read data/v2/profiles.json. Dropped when unset, so old task files stay byte-identical.
     nonblocking_overhead_ms: float | None = None
+    # v2 D1: the measured re-arm delay R (ms). A batch that opens below max_batch_size with wait_ms > 0 closes at
+    # open + wait_ms + R. Unset (None): it closes at open + wait_ms, and the key is dropped (old files byte-identical).
+    rearm_ms: float | None = None
 
     @model_serializer(mode="wrap")
     def _drop_unset_optionals(self, handler):
@@ -244,6 +247,8 @@ class TaskSpec(BaseModel):
                 d.pop(key, None)
         if d.get("nonblocking_overhead_ms") is None:  # 0.0 is a value: kept
             d.pop("nonblocking_overhead_ms", None)
+        if d.get("rearm_ms") is None:
+            d.pop("rearm_ms", None)
         return d
 
 

@@ -46,6 +46,8 @@ MODELS = {
     "gap": {"gap_model": GapModel()},
     "gap+handler": {"gap_model": GapModel(), "handler_model": HandlerModel()},
     "gap+stragglers": {"gap_model": GapModel(straggler_p=0.10)},
+    "rearm": {"rearm_ms": 61.3},
+    "gap+rearm": {"gap_model": GapModel(), "rearm_ms": 61.3},
 }
 
 

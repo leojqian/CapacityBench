@@ -195,6 +195,7 @@ def _simulate_run(
     gpu = task.gpus[config.gpu]
     B = int(config.max_batch_size)
     W = float(config.wait_ms)
+    R = 0.0 if task.rearm_ms is None else float(task.rearm_ms)  # v2 D1: a non-full batch closes at open + W + R
     mn = int(config.min_containers)
     buf = int(config.buffer_containers)
     mx = int(config.max_containers)
@@ -322,7 +323,7 @@ def _simulate_run(
             c.state = _FORMING
             c.tok += 1
             forming.append(c)
-            heapq.heappush(heap, (t + W, seq, BATCH_CLOSE, (c, c.tok)))
+            heapq.heappush(heap, (t + W + R, seq, BATCH_CLOSE, (c, c.tok)))
             seq += 1
 
     def autoscale(t: float) -> None:

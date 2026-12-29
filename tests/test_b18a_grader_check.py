@@ -10,9 +10,9 @@ from modal_profiling import validate as V
 TABLE = {1: 40.0, 2: 44.0, 4: 52.0, 8: 70.0, 16: 105.0}
 
 
-def _grader_lat(task, arrivals_s, wait_ms):
+def _grader_lat(task, arrivals_s, wait_ms, rearm_ms=None):
     gpu = GpuOption(name="HAND", price_per_s=0.0002, cold_start_ms=8000, max_batch=16, latency_ms=TABLE)
-    t = task.model_copy(update={"gpus": {"HAND": gpu}})
+    t = task.model_copy(update={"gpus": {"HAND": gpu}, "rearm_ms": rearm_ms})
     cfg = Config(gpu="HAND", max_batch_size=16, wait_ms=wait_ms, min_containers=1, buffer_containers=0,
                  max_containers=1, scaledown_window_s=60)
     run = sim._simulate_run(t, cfg, np.asarray(arrivals_s) * 1000, warmup_s=0)
@@ -28,6 +28,35 @@ def test_rearm_matches_the_grader_on_one_container(tiny_task):
         old = np.asarray(V.simulate(arr, TABLE, 16, wait))
         assert np.allclose(new, g, rtol=0, atol=1e-6), (load, wait)
         assert not np.allclose(old, g, rtol=0, atol=1e-6), (load, wait)  # the two rules differ on this trace
+
+
+@pytest.mark.parametrize("rearm_ms", [None, 61.3])
+def test_three_way_equivalence_with_rearm_ms(tiny_task, rearm_ms):
+    cap = V.capacity_rps(TABLE, 16)
+    for load in (0.5, 0.8, 0.95):
+        arr = V.poisson_arrivals(load * cap, 120.0, seed=7)
+        for wait in (0, 10, 20):
+            g = _grader_lat(tiny_task, arr, wait, rearm_ms)
+            one = np.asarray(V.simulate(arr, TABLE, 16, wait, rearm=True, rearm_ms=rearm_ms))
+            many = V.simulate_many([arr], TABLE, 16, wait, rearm=True, rearm_ms=rearm_ms)[0]
+            assert np.allclose(one, g, rtol=0, atol=1e-6), (load, wait, rearm_ms)
+            assert np.allclose(many, one, rtol=0, atol=1e-6), (load, wait, rearm_ms)
+
+
+def test_simulate_many_default_unchanged():
+    cap = V.capacity_rps(TABLE, 16)
+    for load in (0.5, 0.95):
+        arr = V.poisson_arrivals(load * cap, 120.0, seed=3)
+        for wait in (0, 10, 20):
+            assert np.array_equal(V.simulate_many([arr], TABLE, 16, wait)[0], np.asarray(V.simulate(arr, TABLE, 16, wait)))
+
+
+def test_rearm_ms_without_rearm_is_an_error():
+    arr = V.poisson_arrivals(5.0, 5.0, seed=1)
+    with pytest.raises(ValueError):
+        V.simulate(arr, TABLE, 16, 10, rearm_ms=61.3)
+    with pytest.raises(ValueError):
+        V.simulate_many([arr], TABLE, 16, 10, rearm_ms=61.3)
 
 
 def _round(wait, gap2_ms, rep=0, sizes=(1, 8)):

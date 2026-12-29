@@ -47,8 +47,16 @@ def interp(table_ms: dict[int, float], b: int) -> float:
     return float(np.interp(b, ks, [table_ms[k] for k in ks]))
 
 
+def _eff_wait(wait_ms: float, rearm: bool, rearm_ms: float | None) -> float:
+    """The batch-close wait in seconds: wait_ms, plus rearm_ms when wait_ms > 0 and rearm_ms is set."""
+    if rearm_ms is not None and not rearm:
+        raise ValueError("rearm_ms needs rearm=True")
+    return (wait_ms + rearm_ms if rearm_ms is not None and wait_ms > 0 else wait_ms) / 1000
+
+
 def simulate(arrivals_s: list[float], table_ms: dict[int, float], max_batch: int, wait_ms: float,
-             nonblocking_ms: float = 0.0, jitter_ms=None, rearm: bool = False) -> list[float]:
+             nonblocking_ms: float = 0.0, jitter_ms=None, rearm: bool = False,
+             rearm_ms: float | None = None) -> list[float]:
     """One container, FIFO batches: start when max_batch are queued or wait_ms after the oldest arrival.
 
     table_ms already holds the blocking overhead; the non-blocking part is added to every request's latency.
@@ -56,15 +64,18 @@ def simulate(arrivals_s: list[float], table_ms: dict[int, float], max_batch: int
     rearm=True: the grader's rule (capacitybench/sim.py) for a batch whose oldest request arrived while the container
     was busy: it opens when the container frees, starts at once if max_batch are queued, and otherwise waits wait_ms
     from that moment (or until full). rearm=False (B1.8a as registered): such a batch starts when the container frees.
+    rearm_ms (needs rearm=True): the measured re-arm delay R; a non-full batch closes at open + wait_ms + R (only when
+    wait_ms > 0), on the idle path and the re-armed busy path alike.
     Returns per-request latency in ms.
     """
+    w = _eff_wait(wait_ms, rearm, rearm_ms)
     lat, i, free_at, n, nb = [], 0, 0.0, len(arrivals_s), 0
     while i < n:
         t_full = arrivals_s[i + max_batch - 1] if i + max_batch - 1 < n else float("inf")
         if rearm and free_at > arrivals_s[i]:
-            start = free_at if t_full <= free_at else min(t_full, free_at + wait_ms / 1000)
+            start = free_at if t_full <= free_at else min(t_full, free_at + w)
         else:
-            start = max(free_at, min(t_full, arrivals_s[i] + wait_ms / 1000))
+            start = max(free_at, min(t_full, arrivals_s[i] + w))
         j = max(i + 1, min(bisect.bisect_right(arrivals_s, start, lo=i), i + max_batch))
         end = start + (interp(table_ms, j - i) + (jitter_ms[nb] if jitter_ms is not None else 0.0)) / 1000
         nb += 1
@@ -74,12 +85,13 @@ def simulate(arrivals_s: list[float], table_ms: dict[int, float], max_batch: int
 
 
 def simulate_many(arrivals, table_ms, max_batch: int, wait_ms: float, nonblocking_ms: float = 0.0,
-                  jitter_ms=None) -> list[np.ndarray]:
+                  jitter_ms=None, rearm: bool = False, rearm_ms: float | None = None) -> list[np.ndarray]:
     """simulate() on several arrival traces at once, stepping all of them one batch at a time: the same floating-point
     operations in the same order, so each result equals simulate()'s exactly (B1.8a PIT draws). table_ms: one table
     for every trace, or a list with one table per trace. jitter_ms: one array per trace, one value per batch in batch
     order (at least as many as that trace has batches). A trace that has run out keeps stepping on its +inf padding;
-    those steps are never read."""
+    those steps are never read. rearm and rearm_ms as in simulate()."""
+    w = _eff_wait(wait_ms, rearm, rearm_ms)
     R = len(arrivals)
     n = np.array([len(a) for a in arrivals], dtype=np.int64)
     N = int(n.max()) if R else 0
@@ -93,12 +105,14 @@ def simulate_many(arrivals, table_ms, max_batch: int, wait_ms: float, nonblockin
     tables = table_ms if isinstance(table_ms, (list, tuple)) else [table_ms] * R
     tab = np.array([[0.0] + [interp(t, b) for b in range(1, max_batch + 1)] for t in tables]).reshape(R, max_batch + 1)
     ends, sizes = np.empty((R, N)), np.empty((R, N), dtype=np.int64)
-    i, free, lane, w, step = np.zeros(R, dtype=np.int64), np.zeros(R), np.arange(max_batch), wait_ms / 1000, 0
+    i, free, lane, step = np.zeros(R, dtype=np.int64), np.zeros(R), np.arange(max_batch), 0
     flat, row0 = A.ravel(), np.arange(R, dtype=np.int64)[:, None] * (N + max_batch) + lane
     row1 = np.arange(R)
     while step < N and np.any(i < n):
         win = flat.take(row0 + i[:, None])
         start = np.maximum(free, np.minimum(win[:, -1], win[:, 0] + w))
+        if rearm:
+            start = np.where(free > win[:, 0], np.where(win[:, -1] <= free, free, np.minimum(win[:, -1], free + w)), start)
         size = np.maximum(1, (win <= start[:, None]).sum(axis=1))
         free = start + (tab[row1, size] + (J[:, step] if jitter_ms is not None else 0.0)) / 1000
         ends[:, step], sizes[:, step] = free, size
