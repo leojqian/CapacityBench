@@ -241,28 +241,6 @@ def test_validation_body_under_fakes(pm_rec, monkeypatch):
 
 
 # ------------------------------------------------------------------ the entrypoint
-def _stub_task_4a(monkeypatch):
-    """Task 4a's runner functions, stubbed to the plan's signatures until they land (AGENTS.md section 4, step 4)."""
-    if hasattr(runner, "tierc_spent_usd"):
-        return
-    monkeypatch.setattr(runner, "tierc_spent_usd", lambda ledger, session_spent=0.0, measured=None:
-                        runner.ledger_session_total(S.TIERC_SESSION, ledger) + session_spent, raising=False)
-    monkeypatch.setattr(runner, "tierc_budget_ok", lambda it, spent: spent + it.cost_usd() <= S.TIERC_BUDGET_USD,
-                        raising=False)
-    orig = runner.item_done
-
-    def item_done(it, out_dir=runner.MEASURED_DIR):
-        if it.kind != "tierc":
-            return orig(it, out_dir)
-        path = runner.measurement_path(it.model, out_dir)
-        g = json.loads(path.read_text()).get("gpus", {}).get(it.gpu, {}) if path.exists() else {}
-        loads = {v.get("load") for v in g.get("validation", []) if v.get("protocol") == it.protocol
-                 and v.get("container_index") == it.container_index and v.get("duration_s") == S.B18A_PHASE_S}
-        need = (S.TIERC_B4_LOAD,) if it.protocol == S.TIERC_B4_PROTOCOL else S.VALIDATION_LOADS
-        return set(need) <= loads
-    monkeypatch.setattr(runner, "item_done", item_done)
-
-
 def _tierc_pm(monkeypatch, gpu, ready=True, env=None):
     pm, _ = _import_pm(monkeypatch, gpu=gpu, env=env)
     monkeypatch.setattr(pm.specs, "TIERC_READY", ready)
@@ -275,7 +253,6 @@ def _tierc_pm(monkeypatch, gpu, ready=True, env=None):
     monkeypatch.setattr(pm, "FIXED_CLASSES", {k: boom for k in ("B16W10", "B16W20", "B4W20")})
     for d in ("validation_driver", "validation_driver_east", "validation_driver_west", "tierc_b4_driver"):
         monkeypatch.setattr(pm, d, types.SimpleNamespace(remote=boom))
-    _stub_task_4a(monkeypatch)
     return pm, calls
 
 
@@ -343,7 +320,6 @@ def _run_pm(monkeypatch, tmp_path, gpu, variant, ci, first_load, name=None, driv
     pm, _ = _import_pm(monkeypatch, gpu=gpu, env={"CB_SESSION_ID": "sess-1", "CB_LEDGER": str(tmp_path / "led.json")})
     monkeypatch.setattr(pm.specs, "TIERC_READY", True)
     monkeypatch.setattr(S, "TIERC_READY", True)
-    _stub_task_4a(monkeypatch)
     monkeypatch.setattr(pm, "first_call", lambda fn, *a, limit=None: fn(*a))
     made, ran = [], []
     fakes = {k: _fake_fixed(made, k) for k in ("B16W10", "B16W20", "B4W20")}

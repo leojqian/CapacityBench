@@ -19,6 +19,8 @@ MEASURED_DIR = ROOT / "data" / "measured"
 COST_RE = re.compile(r"CB_COST_USD=([0-9.]+)")
 LEDGER_PATH = MEASURED_DIR / "spend_ledger.json"
 PINNED_DIR = MEASURED_DIR / "pinned"
+TIERC_DIR = MEASURED_DIR / S.TIERC_DIR  # tier (c): its own measured file, never the B1.8a one
+TIERC_PROFILES = ROOT / S.TIERC_PROFILES  # the rebuilt profile (registered sha256); tier (c) never builds profiles
 
 
 def ledger_total(path: Path | str | None = None) -> float:
@@ -70,10 +72,10 @@ def item_done(it: P.Item, out_dir: Path | str = MEASURED_DIR) -> bool:
         return len(g.get("containers", [])) >= it.count  # an aborted container is kept and counts as done
     if it.kind == "cold":
         return len(g.get("cold_starts", [])) >= it.count
-    if it.b18a:  # the container it names has both 660 s load phases recorded (a stored exclusion record counts)
-        loads = {v.get("load") for v in g.get("validation", []) if v.get("protocol") == it.protocol
+    if it.b18a or it.kind == "tierc":  # the container it names has its own protocol's 660 s load phases recorded
+        loads = {v.get("load") for v in g.get("validation", []) if v.get("protocol") == it.protocol  # (a stored
                  and v.get("container_index") == it.container_index and v.get("duration_s") == S.B18A_PHASE_S}
-        return set(S.VALIDATION_LOADS) <= loads
+        return set(_item_loads(it)) <= loads  # exclusion record counts)
     if it.kind == "validate":
         val = [v for v in g.get("validation", []) if not it.pin or v.get("pinned_region") == it.pin]
         return len(val) >= len(S.VALIDATION_LOADS)
@@ -147,11 +149,22 @@ def gap_file() -> str:
 S_SKIP_NAME = "skipped_steps.json"
 
 
+def _item_loads(it: P.Item) -> tuple:
+    """The load phases a B1.8a or tier (c) item records: one for a tier (c) B = 4 item, both otherwise."""
+    return (S.TIERC_B4_LOAD,) if it.protocol == S.TIERC_B4_PROTOCOL else S.VALIDATION_LOADS
+
+
 def item_command(it: P.Item, budget: float, profiles_path: Path | str = PROFILES_PATH,
                  base_dir: Path | str = MEASURED_DIR, ledger: Path | str | None = None) -> dict:
     out_dir = str(Path(base_dir) / "pinned" if it.region else base_dir)
     env = {"CB_DRIVER": "1"} if it.kind in P.CPU_KINDS else {"CB_GPU": it.gpu, "CB_MODEL": it.model, "CB_DRIVER": "1", **({"CB_REGION": it.region} if it.region else {}),
            **({"CB_OVERHEAD_REGION": it.pin} if it.pin else {})}
+    if it.kind == "tierc":  # the shared ledger (the total cap and the tierc session read it), never out_dir's
+        ledger = Path(ledger) if ledger else LEDGER_PATH
+        if ledger.resolve() == (Path(out_dir) / "spend_ledger.json").resolve():
+            raise ValueError(f"tier (c) books to the shared ledger, not {ledger}")
+        if os.environ.get("CB_SESSION_ID"):
+            env["CB_SESSION_ID"] = os.environ["CB_SESSION_ID"]
     if ledger:  # shared ledger when the run writes to its own out dir (region experiment)
         env["CB_LEDGER"] = str(ledger)
     argv = ["modal", "run", f"modal_profiling/profile_modal.py::{it.kind}", "--budget-usd", str(round(budget, 4)),
@@ -164,12 +177,17 @@ def item_command(it: P.Item, budget: float, profiles_path: Path | str = PROFILES
         argv += ["--profiles", str(profiles_path)]
     if it.b18a:
         argv += ["--container-index", str(it.container_index)]
+    if it.kind == "tierc":  # always the rebuilt profile (the entrypoint checks its sha256)
+        argv += ["--profiles", str(TIERC_PROFILES), "--container-index", str(it.container_index),
+                 "--variant", "b4" if it.protocol == S.TIERC_B4_PROTOCOL else "pair", "--first-load", str(it.first_load)]
     return {"item": it, "env": env, "argv": argv}
 
 
 def item_budget(it: P.Item, session_budget: float, remaining: float | None = None) -> float:
-    """1.5 x the item's estimate, never more than the session budget or what the session has left."""
-    b = min(session_budget, 1.5 * it.cost_usd() + 0.05)
+    """1.5 x the item's estimate, never more than the session budget or what the session has left. A tier (c) item
+    gets at least tierc_min_budget_usd, so its wall limit covers its child (ruling R18)."""
+    b = 1.5 * it.cost_usd() + 0.05
+    b = min(session_budget, max(b, tierc_min_budget_usd(it)) if it.kind == "tierc" else b)
     if remaining is None:
         return b
     if it.kind == "sweep":  # hold back deadline overrun (2 x 300 s of GPU time) so the session cap stays hard
@@ -263,13 +281,14 @@ def _b18a_verdict_checks(path: Path, doc: dict) -> None:
         raise
 
 
-def record_b18a_stop(path: Path | str, stop: dict) -> None:
+def record_b18a_stop(path: Path | str, stop: dict, protocol: str = S.B18A_PROTOCOL) -> None:
     """Write the B1.8a stop record (validate.STOP_KEY) into the measured file, under its lock: the analysis-error
     stop, the 2-GPU NONEQUIV abort, the runtime-failure stop, and the $60 budget stop of the launch command (reason
     "budget") all use it. It stores `last_index`, each GPU's last B1.8a container_index at the
     stop: condition_verdicts judges a stopped doc only on the containers up to it, so a container recorded later never
     counts. From then on every condition short of its planned k is FAIL ("stopped_short"), one awaiting a top-up FAIL
-    ("stopped_awaiting_topup"), and run_plan refuses every B1.8a item. The first stop stands: a later call keeps it."""
+    ("stopped_awaiting_topup"), and run_plan refuses every B1.8a item. The first stop stands: a later call keeps it.
+    `protocol`: whose records `last_index` is taken over (tier (c): the pair records only, never B = 4)."""
     from modal_profiling import validate as V
 
     path = Path(path)
@@ -282,7 +301,7 @@ def record_b18a_stop(path: Path | str, stop: dict) -> None:
         last = {}
         for gpu, g in doc.get("gpus", {}).items():
             idx = [e["container_index"] for e in g.get("validation", [])
-                   if e.get("protocol") == S.B18A_PROTOCOL and isinstance(e.get("container_index"), int)]
+                   if e.get("protocol") == protocol and isinstance(e.get("container_index"), int)]
             if idx:
                 last[gpu] = max(idx)
         doc[V.STOP_KEY] = {**stop, "last_index": last}
@@ -342,6 +361,30 @@ def b18a_budget_ok(it: P.Item, spent_usd: float) -> bool:
     return spent_usd + it.cost_usd() <= S.B18A_BUDGET_USD
 
 
+def tierc_stored_usd(measured: Path | str) -> float:
+    """Booked cost (plan.tierc_item / tierc_b4_item(...).cost_usd()) of every tier (c) container, pair and B = 4,
+    with stored phase records ("where") in the tier (c) measured file, each plan.tierc_id once. Exclusion stubs count 0."""
+    p = Path(measured)
+    doc = json.loads(p.read_text()) if p.exists() else {}
+    seen = {(e["protocol"], gpu, e["container_index"]) for gpu, g in doc.get("gpus", {}).items()
+            for e in g.get("validation", []) if e.get("protocol") in (S.TIERC_PROTOCOL, S.TIERC_B4_PROTOCOL)
+            and isinstance(e.get("container_index"), int) and "where" in e}
+    return sum((P.tierc_b4_item(gpu, ci) if proto == S.TIERC_B4_PROTOCOL else P.tierc_item(gpu, ci)).cost_usd()
+               for proto, gpu, ci in sorted(seen))
+
+
+def tierc_spent_usd(ledger: Path | str, session_spent: float = 0.0, measured: Path | str | None = None) -> float:
+    """Billed tier (c) spend, as b18a_spent_usd: the larger of the ledger's "tierc" session total and the booked cost
+    of the stored tier (c) containers (`measured` defaults to TIERC_DIR's file), plus `session_spent`."""
+    m = measured if measured is not None else measurement_path(S.PRIMARY_MODEL, TIERC_DIR)
+    return max(ledger_session_total(S.TIERC_SESSION, ledger), tierc_stored_usd(m)) + float(session_spent)
+
+
+def tierc_budget_ok(it: P.Item, spent_usd: float) -> bool:
+    """Does the item's booked cost keep billed tier (c) spend within the $77 cap (B = 4 items count; ruling R12)?"""
+    return spent_usd + it.cost_usd() <= S.TIERC_BUDGET_USD
+
+
 def _refuse_after_b18a_stop(out_dir: Path | str) -> None:
     """No B1.8a item runs once the measured file holds a stop record (validate.STOP_KEY): the stop is final."""
     from modal_profiling import validate as V
@@ -357,7 +400,7 @@ def _wall_rate(it: P.Item) -> float:
     rate = 0.0
     if it.kind not in P.CPU_KINDS:
         rate += P.price_per_s(it.gpu, it.region_mult)
-    if it.kind in ("o3", "validate") + P.CPU_KINDS:
+    if it.kind in ("o3", "validate", "tierc") + P.CPU_KINDS:
         rate += P.driver_price_per_s() * (S.REGION_MULT_PINNED if (it.pin or it.region or it.kind in P.CPU_KINDS) else 1.0)
     return rate
 
@@ -375,6 +418,12 @@ def b18a_min_budget_usd(it: P.Item) -> float:
     return (S.B18A_DRIVER_START_S + S.B18A_DRIVER_TIMEOUT_S + S.B18A_WALL_MARGIN_S) * _wall_rate(it)
 
 
+def tierc_min_budget_usd(it: P.Item) -> float:
+    """b18a_min_budget_usd for a tier (c) item: the B = 4 item's driver has its own, shorter Modal timeout."""
+    t = S.TIERC_B4_DRIVER_TIMEOUT_S if it.protocol == S.TIERC_B4_PROTOCOL else S.B18A_DRIVER_TIMEOUT_S
+    return (S.B18A_DRIVER_START_S + t + S.B18A_WALL_MARGIN_S) * _wall_rate(it)
+
+
 def record_b18a_exclusion(it: P.Item, reason: str, detail: str, out_dir: Path | str) -> None:
     """A B1.8a container that recorded no load phase (schedule timeout, crash): one excluded record per load, so the
     container counts as run (item_done) and excluded with a registered cause, and its replacement is scheduled."""
@@ -382,7 +431,7 @@ def record_b18a_exclusion(it: P.Item, reason: str, detail: str, out_dir: Path | 
         raise ValueError(f"{reason!r} is not a registered exclusion cause {S.B18A_REASONS}")
     recs = [{"protocol": it.protocol, "container_index": it.container_index, "run_index": it.container_index,
              "load": ld, "duration_s": S.B18A_PHASE_S, "pinned_region": it.pin or None, "ok": None, "excluded": True,
-             "reason": reason, "detail": detail, "date": time.strftime("%Y-%m-%d")} for ld in S.VALIDATION_LOADS]
+             "reason": reason, "detail": detail, "date": time.strftime("%Y-%m-%d")} for ld in _item_loads(it)]
     merge_measurement(measurement_path(it.model, out_dir), it.model, it.gpu, "validation", recs)
 
 
@@ -390,7 +439,7 @@ def _b18a_host(e: dict) -> str:
     return ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or [])
 
 
-def analyse_b18a(path: Path | str, require_exact: bool = False) -> int:
+def analyse_b18a(path: Path | str, require_exact: bool = False, protocol: str = S.B18A_PROTOCOL) -> int:
     """Run the B1.8 analysis (validate.apply_b18) on every B1.8a record still pending it, under the file lock, after
     the child has exited: the entrypoint stores B1.8a runs unanalysed so the GPU container is not kept up (and billed,
     scaledown_window 300 s) while the paired bootstrap runs. Each record is analysed with the other load phase of its
@@ -407,9 +456,18 @@ def analyse_b18a(path: Path | str, require_exact: bool = False) -> int:
     A run whose probe and phases were served by more than one container (`where.fixed.container_ids`) is excluded
     with reason container_change too. require_exact (the runner's primary file): a pending record, or any B1.8a
     record with batches, without exact attribution raises. Returns the number
-    of records analysed or excluded."""
+    of records analysed or excluded.
+
+    protocol S.TIERC_PROTOCOL or S.TIERC_B4_PROTOCOL: the same exclusions on that protocol's records, then a GPU
+    region other than us-west (reason region), and no r: a record is pending until it has a `tierc_check`, and its
+    step is tierc.check_record (exact attribution and the clock check); an error is stored as `b18_error` alone.
+    validate.apply_b18 is never called on a tier (c) record (ruling R6)."""
     from modal_profiling import validate as V
 
+    if protocol not in (S.B18A_PROTOCOL, S.TIERC_PROTOCOL, S.TIERC_B4_PROTOCOL):
+        raise ValueError(f"{protocol!r} is not B1.8a or a tier (c) protocol")
+    is_tc = protocol != S.B18A_PROTOCOL
+    done = "tierc_check" if is_tc else "paired"
     path = Path(path)
     if not path.exists():
         return 0
@@ -419,11 +477,11 @@ def analyse_b18a(path: Path | str, require_exact: bool = False) -> int:
         doc = json.loads(path.read_text())
         for gpu, g in doc.get("gpus", {}).items():  # count_mismatch, wrong_gpu: decided before r, like every cause
             pending = [e for e in g.get("validation", [])
-                       if e.get("protocol") == S.B18A_PROTOCOL and not e.get("excluded") and "paired" not in e]
-            stored = [e for e in g.get("validation", []) if e.get("protocol") == S.B18A_PROTOCOL and "batches" in e]
+                       if e.get("protocol") == protocol and not e.get("excluded") and done not in e]
+            stored = [e for e in g.get("validation", []) if e.get("protocol") == protocol and "batches" in e]
             if require_exact and any(not V.is_exact(e) for e in pending + stored):
-                raise RuntimeError(f"{gpu}: a B1.8a record in {path.name} lacks exact attribution "
-                                   "(addendum 3): pilot records belong in the pilot file")
+                raise RuntimeError(f"{gpu}: a {protocol} record in {path.name} lacks exact attribution "
+                                   "(addendum 3)" + ("" if is_tc else ": pilot records belong in the pilot file"))
             moved = set()  # (container_index, host) of a phase served by two containers (exact records)
             for e in pending:
                 run_ids = ((e.get("where") or {}).get("fixed") or {}).get("container_ids") or []
@@ -471,19 +529,32 @@ def analyse_b18a(path: Path | str, require_exact: bool = False) -> int:
                 elif not V.gpu_name_matches(gpu, name):
                     e.update(excluded=True, reason="wrong_gpu", detail=f"nvidia-smi name {name!r}, planned {gpu}")
                     n += 1
+            for e in pending if is_tc else ():  # B1.8a reads the region in validate.b18a_containers; tier (c)
+                if not e.get("excluded") and "b18_error" not in e and V._run_region(e) != S.B18A_REGION:  # stores it
+                    e.update(excluded=True, reason="region", detail=f"recorded GPU region {V._run_region(e)}")
+                    n += 1
         for g in doc.get("gpus", {}).values():
             # a load phase is keyed by container_index and host (a resumed container reruns on a new host, its stale
             # partial phase staying stored); two records of one key are never resolved silently
             phases = {}
             for e in g.get("validation", []):
-                if e.get("protocol") == S.B18A_PROTOCOL and not e.get("excluded") and e.get("container_index") is not None:
+                if e.get("protocol") == protocol and not e.get("excluded") and e.get("container_index") is not None:
                     key = (e["container_index"], _b18a_host(e), e.get("load"))
                     if key in phases:
-                        raise ValueError(f"two B1.8a records of container {key[0]} load {key[2]} on host "
+                        raise ValueError(f"two {protocol} records of container {key[0]} load {key[2]} on host "
                                          f"{key[1] or '(none)'} in {path}")
                     phases[key] = e
             for e in g.get("validation", []):
-                if (e.get("protocol") != S.B18A_PROTOCOL or e.get("excluded") or "paired" in e or "b18_error" in e):
+                if (e.get("protocol") != protocol or e.get("excluded") or done in e or "b18_error" in e):
+                    continue
+                if is_tc:  # the run-time step only: attribution and the clock check, never r
+                    from modal_profiling import tierc as TC
+
+                    try:
+                        TC.check_record(e)
+                    except Exception as ex:  # never lose a paid record; counted by check_analysis_errors
+                        e["b18_error"] = repr(ex)
+                    n += 1
                     continue
                 other = next((phases.get((e.get("container_index"), _b18a_host(e), ld)) for ld in S.VALIDATION_LOADS
                               if ld != e.get("load") and e.get("container_index") is not None), None)
@@ -497,6 +568,55 @@ def analyse_b18a(path: Path | str, require_exact: bool = False) -> int:
             tmp.write_text(json.dumps(doc, indent=1))
             os.replace(tmp, path)
     return n
+
+
+def tierc_stop_checks(path: Path | str) -> None:
+    """The tier (c) stop checks on its measured file: the run-time step for both protocols (analyse_b18a, exact
+    attribution required), a count per GPU of usable, excluded, error and pending containers (never r), then the
+    analysis-error stop over the pair records only, recorded as a stop before A.AbortRule is raised. There is no
+    NONEQUIV abort and no top-up (ruling R6), and B = 4 errors never stop the run."""
+    path = Path(path)
+    if not path.exists():
+        return
+    from modal_profiling import tierc as TC
+    from modal_profiling import validate as V
+
+    for proto in (S.TIERC_PROTOCOL, S.TIERC_B4_PROTOCOL):
+        analyse_b18a(path, True, proto)
+    doc = json.loads(path.read_text())
+    counts = {}
+    for proto in (S.TIERC_PROTOCOL, S.TIERC_B4_PROTOCOL):
+        view = TC.b18a_view(doc, proto)
+        counts[proto] = {}
+        for gpu in view.get("gpus", {}):
+            st = [c["status"] for c in V.b18a_containers(view, gpu).values()]
+            if st:
+                counts[proto][gpu] = {k: st.count(k) for k in ("usable", "excluded", "error", "pending")}
+    print(json.dumps(counts))
+    session = [{**e, "gpu": gpu} for gpu, x in doc.get("gpus", {}).items() for e in x.get("validation", [])
+               if e.get("protocol") == S.TIERC_PROTOCOL]
+    try:
+        A.check_analysis_errors(session)
+    except A.AbortRule:
+        record_b18a_stop(path, {"reason": "analysis_errors", "containers": A.analysis_error_containers(session)},
+                         protocol=S.TIERC_PROTOCOL)
+        raise
+
+
+def record_tierc_owner_stop(path: Path | str, note: str) -> None:
+    """Ruling R7: the owner ends a tier (c) run that no recorded stop ended (abandoned, or an unrecorded error), so the
+    analysis can run; the unfinished GPUs are then stopped_short. Refuses if a stop is already stored."""
+    from modal_profiling import validate as V
+
+    if not note.strip():
+        raise ValueError("an owner stop needs a note saying why")
+    path = Path(path)
+    stop = json.loads(path.read_text()).get(V.STOP_KEY) if path.exists() else None
+    if stop:
+        raise RuntimeError(f"tier (c) is already stopped (reason {stop.get('reason')}); the first stop stands")
+    record_b18a_stop(path, {"reason": "owner", "note": note}, protocol=S.TIERC_PROTOCOL)
+    if (json.loads(path.read_text())[V.STOP_KEY] or {}).get("note") != note:  # another stop won the race
+        raise RuntimeError("another stop was recorded first; the first stop stands")
 
 
 def analyse_b18a_pit(path: Path | str) -> int:
@@ -534,6 +654,32 @@ def b18a_queue(queue: list[P.Item], planned_k: dict, out_dir: Path | str, tried:
             if _topup_ready(doc, i.gpu, out_dir) and (i.gpu, i.container_index) not in have
             and not item_done(i, out_dir)]
     return sorted(queue + new, key=P.b18a_key)
+
+
+def tierc_queue(queue: list[P.Item], planned_k: dict, out_dir: Path | str, tried: set) -> list[P.Item]:
+    """b18a_queue for tier (c): the remaining items plus every pair replacement (plan.tierc_replacements) that has not
+    run or been tried in this session, keyed by plan.tierc_id (a pair and a B = 4 item share gpu and index), in run
+    order (plan.tierc_key). A GPU's replacements are held back until all its planned pair items are done."""
+    path = measurement_path(S.PRIMARY_MODEL, out_dir)
+    doc = json.loads(path.read_text()) if path.exists() else {}
+    have = {P.tierc_id(i) for i in queue} | tried
+    ready = {g: all(item_done(P.tierc_item(g, j), out_dir) for j in range(n)) for g, n in planned_k.items()}
+    new = [i for i in P.tierc_replacements(doc, planned_k)
+           if ready[i.gpu] and P.tierc_id(i) not in have and not item_done(i, out_dir)]
+    return sorted(queue + new, key=P.tierc_key)
+
+
+def preflight_apps(run=subprocess.run) -> None:
+    """Ruling R17: refuse to start a tier (c) session while any capacitybench app is live (its teardown would kill
+    that app). run_plan.tierc_main calls it before the session lock and _run_session, so a refusal books nothing."""
+    lst = run(["modal", "app", "list", "--json"], capture_output=True, text=True, cwd=ROOT)
+    try:
+        if lst.returncode != 0:
+            raise A.AbortRule(f"`modal app list --json` failed (rc={lst.returncode}): {_tail(_text(lst.stderr))}")
+        A.check_apps_stopped(lst.stdout or "")
+    except A.AbortRule as e:
+        raise RuntimeError(f"{e}: nothing was run or booked; check that no other session is running, then run "
+                           "scripts/modal_teardown.sh by hand") from e
 
 
 def _topup_ready(doc: dict, gpu: str, out_dir: Path | str) -> bool:
@@ -850,3 +996,21 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
                 finally:
                     held()
     return guard.spent_usd
+
+
+def main(argv=None) -> int:
+    """python -m modal_profiling.runner --tierc-owner-stop NOTE: record the owner's tier (c) stop (ruling R7)."""
+    import argparse
+
+    ap = argparse.ArgumentParser(prog="python -m modal_profiling.runner")
+    ap.add_argument("--tierc-owner-stop", metavar="NOTE", required=True,
+                    help="record a tier (c) stop with reason owner and this note; refused if a stop exists")
+    a = ap.parse_args(argv)
+    path = measurement_path(S.PRIMARY_MODEL, TIERC_DIR)
+    record_tierc_owner_stop(path, a.tierc_owner_stop)
+    print(f"tier (c) stopped: reason owner, recorded in {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
