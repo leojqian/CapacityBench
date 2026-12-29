@@ -28,19 +28,22 @@ LOADS = S.VALIDATION_LOADS
 
 # ----------------------------------------------------------------------------------------------------- helpers
 @functools.lru_cache(maxsize=None)
-def _base(w_ms: float) -> str:
+def _base(w_ms: float, heavy: bool = False) -> str:
     """The synthetic file at W = w_ms without the heavy gap tail on T4 container 2 (a deliberate departure from the
-    model, for Task 4's estimators; tier (a)'s precedent, tests/test_rebuild_tiers.py _tail_free_doc)."""
+    model, for Task 4's estimators; tier (a)'s precedent, tests/test_rebuild_tiers.py _tail_free_doc); with it if
+    `heavy` (the negative control)."""
+    if heavy:
+        return TI._build("base", w_ms)[0]
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(TI, "HEAVY", None)
         return TI._build.__wrapped__("base", w_ms)[0]
 
 
-def _tierc_doc(w_ms: float = 20.0, uuids: dict | None = None) -> dict:
+def _tierc_doc(w_ms: float = 20.0, uuids: dict | None = None, heavy: bool = False) -> dict:
     """The synthetic file relabelled "tierc": each record gets its tierc_check (tierc.check_record), a host with
     fp_before.uuid (default distinct per container; `uuids` maps (gpu, container_index) to another), cal_ms, the
     stamped B = 16 and W = 20, and its load_order (ruling R9)."""
-    doc = json.loads(_base(w_ms))
+    doc = json.loads(_base(w_ms, heavy))
     for gpu, g in doc["gpus"].items():
         h = TI.true_h(gpu)
         for e in g["validation"]:
@@ -79,6 +82,14 @@ def _write(path: Path, obj) -> str:
     raw = json.dumps(obj).encode()
     path.write_bytes(raw)
     return hashlib.sha256(raw).hexdigest()
+
+
+def _stamp(doc: dict, sha: str) -> dict:
+    """Every record stamped with the profiles_sha256 it ran with, as profile_modal stamps it."""
+    for g in doc["gpus"].values():
+        for e in g["validation"]:
+            e["profiles_sha256"] = sha
+    return doc
 
 
 def _truth_prof(scale: float = 1.0) -> dict:
@@ -261,8 +272,9 @@ def test_refuses_an_incomplete_run(tmp_path, monkeypatch):
     with pytest.raises(TA.IncompleteRun, match="T4"):
         TA.results(doc, _truth_prof(), planned_k={"T4": 5, "L4": 3})
     m, prof, cal = tmp_path / "m.json", tmp_path / "profiles.json", tmp_path / "cal.json"
-    _write(m, doc)
-    monkeypatch.setattr(S, "TIERC_PROFILES_SHA256", _write(prof, _truth_profiles()))
+    sha = _write(prof, _truth_profiles())
+    _write(m, _stamp(doc, sha))
+    monkeypatch.setattr(S, "TIERC_PROFILES_SHA256", sha)
     monkeypatch.setattr(S, "TIERC_CALIBRATION_SHA256", _write(cal, json.loads(_base(10.0))))
     out = tmp_path / "res.json"
     assert TA.main([str(m), "--out", str(out), "--profiles", str(prof), "--calibration", str(cal)]) == 2  # T4 12
@@ -300,8 +312,8 @@ def test_cli_is_deterministic_and_checks_hashes(tmp_path, monkeypatch):
     _set_log_ratios(monkeypatch, _per({(g, ld): [0.01, -0.01, 0.0] for g in PLANNED for ld in LOADS}))
     monkeypatch.setattr(S, "TIERC_K", dict(PLANNED))
     m, prof, cal = tmp_path / "m.json", tmp_path / "profiles.json", tmp_path / "cal.json"
-    _write(m, _tierc_doc())
     prof_sha, cal_sha = _write(prof, _truth_profiles()), _write(cal, json.loads(_base(10.0)))
+    _write(m, _stamp(_tierc_doc(), prof_sha))
     with monkeypatch.context() as mp:
         mp.setattr(S, "TIERC_PROFILES_SHA256", prof_sha)
         mp.setattr(S, "TIERC_CALIBRATION_SHA256", cal_sha)
@@ -319,6 +331,8 @@ def test_cli_is_deterministic_and_checks_hashes(tmp_path, monkeypatch):
         assert res["inputs"]["replay"] == {"accounting": "v2b", "max_batch": 16, "wait_ms": 20,
                                            "rearm_ms": V2_REARM_MS, "nonblocking_ms": TI.NB_TRUE}
         assert res["claims"]["gpus"] == {"T4": "established", "L4": "established"}
+        assert res["diagnostics"]["decides"] is False and res["b4_report"]["decides"] is False
+        assert sorted(res["diagnostics"]["gpus"]) == ["L4", "T4"]
         assert str(tmp_path) not in outs[0].decode()
         # a calibration file other than the registered one
         bad = tmp_path / "bad.json"
@@ -331,3 +345,111 @@ def test_cli_is_deterministic_and_checks_hashes(tmp_path, monkeypatch):
     assert S.TIERC_PROFILES_SHA256 == "ff8806a4183d02bfe5d595181d98afe64d0c4002dab64e8ada19c18aed76feaf"
     assert TA.main([str(m), "--out", str(o), "--profiles", str(prof), "--calibration", str(cal)]) == 2
     assert not o.exists()
+
+
+# ------------------------------------------------------------------- Task 5a review Minors (folded in by Task 5b)
+def _cli_inputs(tmp_path, monkeypatch, doc, stamp=True):
+    """Measured, profiles and calibration files in tmp_path, the registered sha256 constants patched to them."""
+    m, prof, cal = tmp_path / "m.json", tmp_path / "profiles.json", tmp_path / "cal.json"
+    prof_sha = _write(prof, _truth_profiles())
+    _write(m, _stamp(doc, prof_sha) if stamp else doc)
+    monkeypatch.setattr(S, "TIERC_K", dict(PLANNED))
+    monkeypatch.setattr(S, "TIERC_PROFILES_SHA256", prof_sha)
+    monkeypatch.setattr(S, "TIERC_CALIBRATION_SHA256", _write(cal, json.loads(_base(10.0))))
+    return [str(m), "--profiles", str(prof), "--calibration", str(cal)], prof_sha
+
+
+def test_cli_refuses_an_unreplayable_record(tmp_path, monkeypatch, capsys):
+    """M1: an error other than IncompleteRun (here a replay error) is a refusal naming the record: exit 2, nothing
+    written; the record is not excluded."""
+    def boom(gpu, ci, load):
+        if (gpu, ci, load) == ("L4", 1, 0.8):
+            raise IndexError("no request after the warm-up")
+        return 0.0
+
+    _set_log_ratios(monkeypatch, boom)
+    args, _ = _cli_inputs(tmp_path, monkeypatch, _tierc_doc())
+    out = tmp_path / "res.json"
+    assert TA.main(args + ["--out", str(out)]) == 2
+    assert not out.exists()
+    err = capsys.readouterr().err
+    assert "L4 container 1 load 0.8" in err and "no request after the warm-up" in err and "nothing written" in err
+
+
+def test_run_time_exclusions_are_listed(monkeypatch):
+    """M2: per condition, the containers excluded at run time with their reasons (disclosure only)."""
+    _set_log_ratios(monkeypatch, lambda *k: 0.0)
+    doc = _tierc_doc()
+    for g in doc["gpus"].values():
+        for e in g["validation"]:
+            del e["tierc_check"]  # pending: prepare applies the run-time exclusions
+            if (e["host"]["fp_before"]["name"], e["container_index"]) == ("Tesla T4", 1):
+                e["host"]["fp_before"]["name"] = "NVIDIA A10G"
+            if e["container_ids"] == ["ta-L4-2"]:
+                e["where"]["fixed"]["regions"] = ["us-east"]
+    doc[V.STOP_KEY] = {"reason": "owner", "note": "x", "last_index": {"T4": 2, "L4": 2}}
+    res = TA.results(TA.prepare(doc), _truth_prof(), planned_k=PLANNED)
+    for ld in LOADS:
+        t4, l4 = res["conditions"][f"T4 load={ld}"], res["conditions"][f"L4 load={ld}"]
+        assert [(x["container"], x["host"], x["reason"]) for x in t4["excluded"]] == [(1, "ta-T4-1", "wrong_gpu")]
+        assert "A10G" in t4["excluded"][0]["detail"]
+        assert [(x["container"], x["reason"]) for x in l4["excluded"]] == [(2, "region")]
+        assert t4["k_containers"] == 2 and l4["k_containers"] == 2
+    assert res["claims"]["gpus"] == {"T4": "not_established", "L4": "not_established"}  # k = 2: not_testable
+    clean = TA.results(TA.prepare(_tierc_doc()), _truth_prof(), planned_k=PLANNED)
+    assert all(c["excluded"] == [] for c in clean["conditions"].values())
+
+
+def test_hostless_missing_uuid_containers_stay_apart(monkeypatch):
+    """M3: a container with no UUID and no host id is its own unit, missing:c<container_index>."""
+    _set_log_ratios(monkeypatch, lambda *k: 0.0)
+    doc = _tierc_doc()
+    for e in doc["gpus"]["L4"]["validation"]:
+        if e["container_index"] in (1, 2):
+            del e["host"]
+            del e["where"]["fixed"]["container_ids"]
+    res = TA.results(doc, _truth_prof(), planned_k=PLANNED)
+    for ld in LOADS:
+        c = res["conditions"][f"L4 load={ld}"]
+        assert c["k_uuid"] == 3 and c["uuid_missing"] == ["missing:c1", "missing:c2"]
+        assert c["uuid_sizes"] == {"GPU-L4-0": 1, "missing:c1": 1, "missing:c2": 1}
+
+
+def test_cli_refuses_a_record_run_with_another_profile(tmp_path, monkeypatch, capsys):
+    """M4: every usable record's stamped profiles_sha256 must be the profile file's; a mismatch or a missing stamp is
+    a refusal (exit 2, nothing written)."""
+    _set_log_ratios(monkeypatch, lambda *k: 0.0)
+    doc = _tierc_doc()
+    args, sha = _cli_inputs(tmp_path, monkeypatch, doc)
+    doc = _stamp(doc, sha)
+    doc["gpus"]["T4"]["validation"][2]["profiles_sha256"] = "0" * 64
+    _write(Path(args[0]), doc)
+    out = tmp_path / "res.json"
+    assert TA.main(args + ["--out", str(out)]) == 2 and not out.exists()
+    e = doc["gpus"]["T4"]["validation"][2]
+    err = capsys.readouterr().err
+    assert f"T4 container {e['container_index']} load {e['load']}" in err and "0" * 64 in err and sha in err
+    del e["profiles_sha256"]
+    _write(Path(args[0]), doc)
+    assert TA.main(args + ["--out", str(out)]) == 2 and not out.exists()
+    assert "None" in capsys.readouterr().err
+
+
+def test_heavy_gap_tail_is_a_negative_control():
+    """M5: with the heavy gap tail on T4 container 2 (synthetic_b18a_doc's default), the v2b replay (constant gap)
+    is faster than measured there: that container's unit log r is clearly negative at both loads, and the other
+    containers, whose data are unchanged, give exactly their tail-free values. (Observed by the Task 5a reviewer and
+    again here: -0.225 at load 0.5 and -0.188 at 0.8, against -0.072 and -0.080 tail-free. The others reach |log r|
+    0.09 tail-free through the host effects, so a +-0.05 band around 0 could not hold.)"""
+    prof = _truth_prof()
+    on = TA.results(TA.prepare(_tierc_doc(heavy=True)), prof, planned_k=PLANNED)["conditions"]
+    off = TA.results(TA.prepare(_tierc_doc()), prof, planned_k=PLANNED)["conditions"]
+    for ld in LOADS:
+        for gpu in PLANNED:
+            u_on = {u["unit"]: u["log_ratio"] for u in on[f"{gpu} load={ld}"]["units"]}
+            u_off = {u["unit"]: u["log_ratio"] for u in off[f"{gpu} load={ld}"]["units"]}
+            for unit, x in u_on.items():
+                if unit == "GPU-T4-2":
+                    assert x < -0.1 and x < u_off[unit] - 0.05, (ld, x, u_off[unit])
+                else:
+                    assert x == u_off[unit], (ld, unit)

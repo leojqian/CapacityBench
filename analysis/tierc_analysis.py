@@ -14,6 +14,15 @@ confirmatory analysis, and the only place r is computed (the single look, ruling
   - claims (G2): a condition is established iff its primary passes and its GPU is not stopped_short (ruling R8: under a
     stop, a GPU not exhausted on the containers up to the stop); a GPU iff both its loads are.
   - sensitivity_rescale (report-only, ruling R15): for each not-established GPU, the h' rescale that would centre it.
+  - per condition, `excluded`: the containers excluded at run time, with their reasons (disclosure only).
+- diagnostics (G4, report-only): checks 1, 2 and 2b at W = 20 per GPU (the sweep passed explicitly, ruling R25), the
+  start-up h(16) drift against the calibration run, the full-batch share, the fill-start delay, the re-arm extra on
+  the busy and idle paths, and the tier (c) GPUs also seen in the calibration run. A failure is stored, never raised.
+- b4_report (report-only, ruling R24): the B = 4, W = 20 phase, selected directly; per container the full-batch
+  share, the fill-start delay, the measured p95 and r; per GPU the TOST over the containers (k = 4: descriptive).
+- The CLI writes prepare -> results -> diagnostics -> b4_report as one file. It refuses (exit 2, nothing written) a
+  registered input with another sha256, an incomplete run, a usable record stamped with another profiles_sha256, and
+  any error raised on the way (naming the record when known).
 
     python -m analysis.tierc_analysis MEASURED_JSON --out data/v2/tierc_results.json \
         [--profiles data/v2/profiles_rebuilt.json] [--calibration data/measured/bge-reranker-v2-m3.json]
@@ -21,6 +30,7 @@ confirmatory analysis, and the only place r is computed (the single look, ruling
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import sys
@@ -36,6 +46,7 @@ from modal_profiling import runner
 from modal_profiling import specs as S
 from modal_profiling import tierc as TC
 from modal_profiling import validate as V
+from modal_profiling import inrun_rebuild as IR  # after tierc: the frozen build_profiles import cycle
 
 RULE = "tierc-r3"
 RESCALE_STEP = (0.98, 1.02)  # ruling R15: the central difference on h' (gap and nb fixed)
@@ -45,6 +56,24 @@ UTIL_WINDOW_S = S.B18A_PHASE_S - V.WARMUP_S  # 600 s: the measured window of a 6
 
 class IncompleteRun(ValueError):
     """The run is neither exhausted on every GPU nor stopped: the analysis refuses (ruling R7)."""
+
+
+class RecordError(RuntimeError):
+    """An error raised while one record was read, naming it (gpu, container, load); the CLI refuses on it."""
+
+    def __init__(self, gpu, ci, load, ex: BaseException):
+        super().__init__(f"{gpu} container {ci} load {load}: {type(ex).__name__}: {ex}")
+        self.record = {"gpu": gpu, "container": ci, "load": load}
+
+
+@contextlib.contextmanager
+def _record(gpu, ci, load):
+    try:
+        yield
+    except RecordError:
+        raise
+    except Exception as ex:  # never an exclusion: the CLI refuses and writes nothing (Task 5a review M1)
+        raise RecordError(gpu, ci, load, ex) from ex
 
 
 def prepare(doc: dict) -> dict:
@@ -104,17 +133,27 @@ def _runs(view: dict, prof: dict) -> tuple[list[dict], dict]:
                 if e.get(k) != want:  # the container ran another batching than the one replayed (Review focus 5)
                     raise ValueError(f"{gpu} container {ci} load {load}: stamped {k} {e.get(k)!r}, the replay is "
                                      f"{want}")
-            line = V.clock_line(e)
             uuid = TC.uuid_of(e)
-            r = _replay(e, prof, gpu, line)
+            with _record(gpu, ci, load):
+                line = V.clock_line(e)
+                r = _replay(e, prof, gpu, line)
+            unit = uuid if uuid is not None else f"missing:{host}" if host else f"missing:c{ci}"  # review M3
             run = {"gpu": gpu, "container": ci, "host": host, "load": load, **r, "uuid": uuid,
-                   "uuid_missing": uuid is None, "unit": uuid if uuid is not None else f"missing:{host}",
+                   "uuid_missing": uuid is None, "unit": unit,
                    "load_order": e.get("load_order"), "max_batch": S.TIERC_BATCH, "wait_ms": S.TIERC_WAIT_MS}
             if not r.get("excluded"):
-                run["measured_utilisation"] = utilisation(e, line)
+                with _record(gpu, ci, load):
+                    run["measured_utilisation"] = utilisation(e, line)
             runs.append(run)
             src[(gpu, ci, host, load)] = (e, line)
     return runs, src
+
+
+def _run_time_exclusions(cont: dict) -> list[dict]:
+    """The containers excluded at run time (wrong_gpu, region, count_mismatch, container_change, did_not_start, clock,
+    ...: any stored cause), in stored order, with their reasons (Task 5a review M2; disclosure only)."""
+    return [{"container": k, "host": c["label"], "reason": c["reason"], "detail": c["detail"]}
+            for k, c in cont.items() if c["status"] == "excluded"]
 
 
 def _condition(rs: list[dict], stopped_short: bool, exhausted: bool, pk: int) -> dict:
@@ -172,8 +211,9 @@ def _rescale(conditions: dict, claims: dict, runs: list[dict], src: dict, prof: 
                 if (r["gpu"], r["load"]) != (gpu, ld) or r.get("excluded"):
                     continue
                 e, line = src[(r["gpu"], r["container"], r["host"], ld)]
-                s_lo, s_hi = (_replay(e, prof, gpu, line, scale=s, n_boot=RESCALE_N_BOOT)["sim_p95_ms"]
-                              for s in (lo, hi))
+                with _record(gpu, r["container"], ld):
+                    s_lo, s_hi = (_replay(e, prof, gpu, line, scale=s, n_boot=RESCALE_N_BOOT)["sim_p95_ms"]
+                                  for s in (lo, hi))
                 el.append((math.log(s_hi) - math.log(s_lo)) / math.log(hi / lo))
             eps = float(np.mean(el))
             x = {"mean_log_ratio": p["mean_log_ratio"], "elasticity": eps, "testable": p["outcome3"] != "not_testable",
@@ -195,7 +235,8 @@ def results(doc: dict, prof: dict, calibration_doc: dict | None = None, planned_
     view = TC.b18a_view(doc)
     stopped = bool(doc.get(V.STOP_KEY))
     gpus = list(planned_k)
-    exhausted = {g: V._exhausted(_containers(view, doc, g), planned_k[g]) for g in gpus}
+    cont = {g: _containers(view, doc, g) for g in gpus}
+    exhausted = {g: V._exhausted(cont[g], planned_k[g]) for g in gpus}
     if not stopped and not all(exhausted.values()):
         raise IncompleteRun("the tier (c) run is neither exhausted nor stopped (ruling R7); not exhausted: "
                             + ", ".join(g for g in gpus if not exhausted[g]))
@@ -205,13 +246,235 @@ def results(doc: dict, prof: dict, calibration_doc: dict | None = None, planned_
         for ld in S.VALIDATION_LOADS:
             rs = [r for r in runs if (r["gpu"], r["load"]) == (g, ld)]
             conditions[RT.cond(g, ld)] = {"gpu": g, "load": ld,
-                                          **_condition(rs, stopped and not exhausted[g], exhausted[g], planned_k[g])}
+                                          **_condition(rs, stopped and not exhausted[g], exhausted[g], planned_k[g]),
+                                          "excluded": _run_time_exclusions(cont[g])}
     claims = _claims(conditions, gpus)
     return {"rule": RULE, "stopped": stopped, "stop": doc.get(V.STOP_KEY), "runs": runs, "conditions": conditions,
             "claims": claims, "sensitivity_rescale": _rescale(conditions, claims, runs, src, prof),
             "inputs": {"rule": RULE, "profiles": {"sha256": prof["sha256"]},
                        "replay": {"accounting": "v2b", "max_batch": S.TIERC_BATCH, "wait_ms": S.TIERC_WAIT_MS,
                                   "rearm_ms": V2_REARM_MS, "nonblocking_ms": prof["nb"]}}}
+
+
+# --------------------------------------------------------------------------------- G4 diagnostics (report-only)
+def fill_stats(rows: list[dict], full_b: int) -> dict:
+    """Over one container's _phase_rows: the full-batch share (rows of size full_b among all) and the fill-start delay
+    of the full batches that filled after the previous handler ended (last_ms >= 0): gap_ms - last_ms, the time from
+    the last member's arrival (on the clock line) to the batch's start."""
+    delays = [r["gap_ms"] - r["last_ms"] for r in rows
+              if r["b"] == full_b and r["last_ms"] is not None and r["last_ms"] >= 0]
+    return {"full_share": sum(r["b"] == full_b for r in rows) / len(rows) if rows else None,
+            "n_rows": len(rows), "delays_ms": delays,
+            "fill_start_delay_ms": float(np.median(delays)) if delays else None, "n_fill": len(delays)}
+
+
+def rearm_extra(rows: list[dict], gamma: float, wait_ms: float = S.TIERC_WAIT_MS) -> dict:
+    """One container's re-arm extra at W = wait_ms. Busy: median over partial-queued rows of (gap + gamma (16 - b))
+    minus the median full-queued gap minus W (at least 3 full-queued and 5 partial-queued rows, else None with a
+    reason). Idle: median over idle b = 1 rows of start_minus_first_ms minus W (None with a reason if there are none)."""
+    full = [r["gap_ms"] for r in rows if r["kind"] == IR.FULL]
+    part = [r["gap_ms"] + gamma * (IR.B_MAX - r["b"]) for r in rows if r["kind"] == IR.PARTIAL]
+    idle = [r["start_minus_first_ms"] for r in rows if r["kind"] == IR.IDLE and r["b"] == 1]
+    busy_ok = len(full) >= IR.CHECK1_MIN_FULL and len(part) >= IR.MIN_BATCHES
+    return {"busy_ms": float(np.median(part) - np.median(full) - wait_ms) if busy_ok else None,
+            "busy_reason": None if busy_ok else
+            (f"{len(full)} full-queued and {len(part)} partial-queued rows; the busy path needs at least "
+             f"{IR.CHECK1_MIN_FULL} and {IR.MIN_BATCHES}"),
+            "idle_ms": float(np.median(idle) - wait_ms) if idle else None,
+            "idle_reason": None if idle else "no idle b = 1 row",
+            "n_full_queued": len(full), "n_partial_queued": len(part), "n_idle1": len(idle)}
+
+
+def _cal16(e: dict) -> float | None:
+    v = ((e.get("host") or {}).get("cal_ms") or {}).get("16")
+    return None if v is None else float(v)
+
+
+def _calibration_ref(calibration_doc: dict | None) -> dict:
+    """Per GPU, the start-up h(16) (host.cal_ms["16"]) of each of the calibration run's usable containers."""
+    ref: dict = {}
+    for (gpu, ci, _), pr in sorted((calibration_doc and V._b18a_pairs(calibration_doc) or {}).items()):
+        v = _cal16(pr[S.VALIDATION_LOADS[0]])
+        if v is not None:
+            ref.setdefault(gpu, []).append(v)
+    return ref
+
+
+def _cal_drift(c16: float | None, ref: list[float] | None) -> dict:
+    if c16 is None or not ref:
+        return {"cal16_ms": c16, "log_ratio": None, "within_range": None,
+                "reason": "no start-up h(16) on the record" if c16 is None else "no calibration reference"}
+    return {"cal16_ms": c16, "log_ratio": math.log(c16 / float(np.median(ref))),
+            "within_range": bool(min(ref) <= c16 <= max(ref))}
+
+
+def _diag_gpu(view: dict, gpu: str, pairs: dict, prof: dict, ref: dict, has_cal: bool) -> dict:
+    out: dict = {}
+    rows, phases = IR.collect(view, select=lambda g, *_: g == gpu)
+    if not phases:
+        raise ValueError(f"{gpu}: no usable tier (c) container")
+    try:  # (a) checks 1, 2 and 2b at W = 20, this GPU alone, the sweep passed explicitly (ruling R25)
+        est = IR.estimate(rows, phases, rearm_ms=V2_REARM_MS, wait_ms=S.TIERC_WAIT_MS, sweep=prof["sweep"])
+        out["checks"] = dict(est["checks"][gpu])
+    except Exception as ex:  # a missing check is reported as missing
+        out["checks"] = {"error": f"{type(ex).__name__}: {ex}"}
+    gamma = prof["gamma"].get(gpu)
+    conts = {}
+    for (g, ci, host), pr in sorted(pairs.items()):
+        if g != gpu:
+            continue
+        mine = [r for r in rows if (r["container"], r["host"]) == (ci, host)]
+        fs = fill_stats(mine, IR.B_MAX)
+        conts[str(ci)] = {
+            "host": host, "uuid": TC.uuid_of(pr[S.VALIDATION_LOADS[0]]),
+            "cal_drift": _cal_drift(_cal16(pr[S.VALIDATION_LOADS[0]]), ref.get(gpu)),  # (b)
+            "full_share": {str(ld): fill_stats([r for r in mine if r["load"] == ld], IR.B_MAX)["full_share"]
+                           for ld in S.VALIDATION_LOADS},  # (c)
+            "fill_start_delay_ms": fs["fill_start_delay_ms"], "n_fill": fs["n_fill"],  # (d)
+            "rearm_extra": rearm_extra(mine, gamma) if gamma is not None else {"error": f"no gamma for {gpu}"}}  # (e)
+    out["containers"] = conts
+    med = [c["fill_start_delay_ms"] for c in conts.values() if c["fill_start_delay_ms"] is not None]
+    out["fill_start_delay_ms"] = float(np.median(med)) if med else None  # (d) the median of the container medians
+    if not has_cal:
+        out["cal_drift"] = {"error": "no calibration file given"}
+    elif not ref.get(gpu):
+        out["cal_drift"] = {"error": f"the calibration run has no usable {gpu} container with a start-up h(16)"}
+    else:
+        lr = [c["cal_drift"]["log_ratio"] for c in conts.values() if c["cal_drift"]["log_ratio"] is not None]
+        out["cal_drift"] = {"median_log_ratio": float(np.median(lr)) if lr else None, "n_containers": len(lr),
+                            "n_calibration": len(ref[gpu]), "calibration_median_ms": float(np.median(ref[gpu])),
+                            "calibration_range_ms": [min(ref[gpu]), max(ref[gpu])]}
+    return out
+
+
+def diagnostics(doc: dict, prof: dict, calibration_doc: dict | None = None) -> dict:
+    """G4 (report-only, decides nothing): per GPU of the tier (c) pair records, on the usable containers of the B1.8a
+    view (validate._b18a_pairs; a stop's last_index applies):
+    (a) checks 1, 2 and 2b at W = 20 (inrun_rebuild.estimate on this GPU's rows and phases alone, rearm V2_REARM_MS,
+        sweep = prof["sweep"], so profiles_measured.json is never read: ruling R25);
+    (b) per container, the start-up host.cal_ms["16"] against the calibration run's usable containers of that GPU:
+        the log ratio to their median and whether it lies in their [min, max]; per GPU the median log ratio;
+    (c) per container and load, the full-batch share (b = 16 among the phase's rows);
+    (d) the fill-start delay (fill_stats) per container, and per GPU the median of the container medians;
+    (e) the re-arm extra per container (rearm_extra, gamma = prof["gamma"][gpu]);
+    (f) the tier (c) GPU UUIDs also seen in the calibration run's usable containers.
+    A GPU that fails is stored as {"error": ...}; nothing is raised."""
+    view = TC.b18a_view(doc)
+    pairs = V._b18a_pairs(view)
+    ref = _calibration_ref(calibration_doc)
+    gpus = sorted(g for g, x in doc.get("gpus", {}).items()
+                  if any(e.get("protocol") == S.TIERC_PROTOCOL for e in x.get("validation", [])))
+    out = {}
+    for gpu in gpus:
+        try:
+            out[gpu] = _diag_gpu(view, gpu, pairs, prof, ref, calibration_doc is not None)
+        except Exception as ex:
+            out[gpu] = {"error": f"{type(ex).__name__}: {ex}"}
+    if calibration_doc is None:
+        overlap = {"error": "no calibration file given"}
+    else:
+        try:
+            seen: dict = {}
+            for side, d in (("tierc", pairs), ("calibration", V._b18a_pairs(calibration_doc))):
+                for (gpu, ci, _), pr in sorted(d.items()):
+                    u = TC.uuid_of(pr[S.VALIDATION_LOADS[0]])
+                    if u is not None:
+                        seen.setdefault(u, {"tierc": [], "calibration": []})[side].append([gpu, ci])
+            overlap = [{"uuid": u, **v} for u, v in sorted(seen.items()) if v["tierc"] and v["calibration"]]
+        except Exception as ex:
+            overlap = {"error": f"{type(ex).__name__}: {ex}"}
+    return {"decides": False,
+            "note": "report-only (G4): diagnostics to attribute a miss; no drift sentinel, no day selection",
+            "wait_ms": S.TIERC_WAIT_MS, "rearm_ms": V2_REARM_MS, "gpus": out, "uuid_overlap": overlap}
+
+
+# ------------------------------------------------------------------------------- the B = 4 report (report-only)
+def _b4_records(doc: dict):
+    """Every tierc-b4 record as (gpu, view record, raw record), from tierc.b18a_view (B1.8a-shaped, in stored order)."""
+    view = TC.b18a_view(doc, S.TIERC_B4_PROTOCOL)
+    for gpu, g in sorted(doc.get("gpus", {}).items()):
+        raw = [e for e in g.get("validation", []) if e.get("protocol") == S.TIERC_B4_PROTOCOL]
+        for v, e in zip(view["gpus"][gpu]["validation"], raw):
+            yield gpu, v, e
+
+
+def _b4_selected(e: dict) -> str | None:
+    """None if a B = 4 record is selected (ruling R24), else why not."""
+    if e.get("duration_s") != S.B18A_PHASE_S:
+        return f"duration_s {e.get('duration_s')!r}, not {S.B18A_PHASE_S}"
+    if V._run_region(e) != S.B18A_REGION:
+        return f"recorded GPU region {V._run_region(e)}"
+    if "tierc_check" not in e:
+        return "pending: no tierc_check (run prepare first)"
+    return None
+
+
+def b4_report(doc: dict, prof: dict) -> dict:
+    """The B = 4, W = 20 phase (ruling R24; report-only, decides nothing), on a prepared doc. Selected directly, since
+    the B1.8a readers need both loads: protocol tierc-b4, duration_s 660, us-west, not excluded, no b18_error and a
+    tierc_check. The stop's last_index (pair containers) is not applied. Per GPU: the excluded containers with their
+    reasons, the errors with their messages and any record not selected; per usable container the full-batch share
+    (b = 4), the fill-start delay (fill_stats on inrun_rebuild._phase_rows, full = b 4), the measured p95 and r
+    (end_to_end_check, v2b, B = 4, W = 20, R = V2_REARM_MS, the profile's gap and nb); the TOST over the containers' r
+    at TIERC_ALPHA, labelled descriptive (k = 4). A record that cannot be read raises (RecordError)."""
+    gpus: dict = {g: {"containers": {}, "excluded": [], "errors": [], "not_selected": []} for g in S.TIERC_B4_GPUS}
+    for gpu, v, e in _b4_records(doc):
+        out = gpus.setdefault(gpu, {"containers": {}, "excluded": [], "errors": [], "not_selected": []})
+        ci, host = e.get("container_index"), ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids")
+                                                      or [])
+        if e.get("excluded"):
+            out["excluded"].append({"container": ci, "host": host, "reason": e.get("reason"), "detail": e.get("detail")})
+            continue
+        if "b18_error" in e:
+            out["errors"].append({"container": ci, "host": host, "error": e["b18_error"]})
+            continue
+        why = _b4_selected(e)
+        if why is not None:
+            out["not_selected"].append({"container": ci, "host": host, "why": why})
+            continue
+        load = e.get("load")
+        for k, want in (("max_batch", S.TIERC_B4_BATCH), ("wait_ms", S.TIERC_WAIT_MS)):
+            if e.get(k) != want:
+                raise ValueError(f"{gpu} container {ci} load {load}: stamped {k} {e.get(k)!r}, the B = 4 replay is "
+                                 f"{want}")
+        if str(ci) in out["containers"]:
+            raise ValueError(f"{gpu} container {ci}: two selected B = 4 records")
+        with _record(gpu, ci, load):
+            line = V.clock_line(v)
+            r = V.end_to_end_check(v, _table(prof, gpu), prof["blocking_ms"][gpu], GapModel(**prof["gap_model"]),
+                                   accounting="v2b", max_batch=S.TIERC_B4_BATCH, wait_ms=S.TIERC_WAIT_MS,
+                                   rearm_ms=V2_REARM_MS, nonblocking_ms=prof["nb"], fifo=line)
+            rows, _ = IR._phase_rows(gpu, ci, host, load, e.get("session"), v)
+        fs = fill_stats(rows, S.TIERC_B4_BATCH)
+        out["containers"][str(ci)] = {
+            "host": host, "uuid": TC.uuid_of(e), "load": load, "full_share": fs["full_share"],
+            "fill_start_delay_ms": fs["fill_start_delay_ms"], "n_fill": fs["n_fill"],
+            "excluded": bool(r.get("excluded")), "reason": r.get("reason"),
+            "log_ratio": r.get("log_ratio"), "measured_p95_ms": r.get("measured_p95_ms"),
+            "sim_p95_ms": r.get("sim_p95_ms"), "n_requests": r.get("n_requests"),
+            "max_batch": S.TIERC_B4_BATCH, "wait_ms": S.TIERC_WAIT_MS}
+    for out in gpus.values():
+        eq = V.equivalence_over_runs([{"log_ratio": c["log_ratio"], "excluded": c["excluded"], "reason": c["reason"]}
+                                      for _, c in sorted(out["containers"].items())], alpha=S.TIERC_ALPHA)
+        out["equivalence"] = {**eq, "label": "descriptive"}
+    return {"decides": False,
+            "note": "report-only (ruling R24): the B = 4, W = 20 phase; with k = 4 containers the TOST is descriptive",
+            "replay": {"accounting": "v2b", "max_batch": S.TIERC_B4_BATCH, "wait_ms": S.TIERC_WAIT_MS,
+                       "rearm_ms": V2_REARM_MS, "nonblocking_ms": prof["nb"]},
+            "gpus": dict(sorted(gpus.items()))}
+
+
+def check_profile_stamps(doc: dict, sha256: str) -> None:
+    """Task 5a review M4: every usable record (the pair records the analysis replays, the B = 4 records the report
+    selects) must carry the profiles_sha256 of the profile file in use; a mismatch or a missing stamp raises."""
+    recs = [(gpu, ci, ld, e) for (gpu, ci, _), pr in sorted(V._b18a_pairs(TC.b18a_view(doc)).items())
+            for ld, e in sorted(pr.items())]
+    recs += [(gpu, e.get("container_index"), e.get("load"), e) for gpu, _, e in _b4_records(doc)
+             if not e.get("excluded") and "b18_error" not in e and _b4_selected(e) is None]
+    for gpu, ci, ld, e in recs:
+        if e.get("profiles_sha256") != sha256:
+            raise ValueError(f"{gpu} container {ci} load {ld}: stamped profiles_sha256 {e.get('profiles_sha256')!r}, "
+                             f"the profile file used has {sha256}")
 
 
 def main(argv=None) -> int:
@@ -230,11 +493,18 @@ def main(argv=None) -> int:
             return 2
     prof = TC.profile_inputs(a.profiles, expected_sha256=S.TIERC_PROFILES_SHA256)
     cal = json.loads(Path(a.calibration).read_text())
-    doc = prepare(json.loads(Path(a.measured).read_text()))
     try:
+        doc = prepare(json.loads(Path(a.measured).read_text()))
+        check_profile_stamps(doc, prof["sha256"])
         out = results(doc, prof, cal, planned_k=dict(S.TIERC_K))
+        out["diagnostics"] = diagnostics(doc, prof, cal)
+        out["b4_report"] = b4_report(doc, prof)
     except IncompleteRun as ex:
         print(f"refused: {ex}; nothing written", file=sys.stderr)
+        return 2
+    except Exception as ex:  # Task 5a review M1: a refusal, never an exclusion; RecordError names the record
+        print(f"refused: {type(ex).__name__}: {ex}; nothing written (no registered cause covers this: it needs the "
+              "deviation process)", file=sys.stderr)
         return 2
     out["inputs"].update(measured={"name": Path(a.measured).name, "sha256": RT.sha256(a.measured)},
                          profiles={"name": Path(a.profiles).name, "sha256": prof["sha256"]},
