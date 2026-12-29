@@ -344,8 +344,9 @@ def rearm_lookup_ms(probe: dict) -> dict[str, float]:
 
 def build_inrun(measured: Path, sweep: Path, probe: Path = REARM_PROBE_PATH, rearm_ms: float = 61.3,
                 wait_ms: float = S.VALIDATION_WAIT_MS) -> dict:
-    """The profiles file at `sweep` with rerank-std's latency_ms, overhead_blocking_ms (per GPU), gap_model,
-    nonblocking_overhead_ms and provenance.inrun replaced by the in-run rebuild (inrun_rebuild.rebuild); every other
+    """The profiles file at `sweep` with rerank-std's latency_ms, overhead_blocking_ms and overhead_nonblocking_ms
+    (= o1_gpu - g_gpu(1) at 0.1 ms; the unclipped field dropped) per GPU, gap_model, nonblocking_overhead_ms and
+    provenance.inrun replaced by the in-run rebuild (inrun_rebuild.rebuild); every other
     profile and field is kept as read. Raises, building nothing, on any estimator error or a GPU the rebuild lacks."""
     from modal_profiling import inrun_rebuild as IR
 
@@ -360,6 +361,8 @@ def build_inrun(measured: Path, sweep: Path, probe: Path = REARM_PROBE_PATH, rea
         r = res["gpus"][gpu]
         g["latency_ms"] = {str(b): round(v, 3) for b, v in sorted(r["latency_ms"].items())}
         g["overhead_blocking_ms"] = r["overhead_blocking_ms"]
+        g["overhead_nonblocking_ms"] = round(r["o1_minus_g1"], 1)  # o1_gpu - g_gpu(1): the v2b accounting
+        g.pop("overhead_nonblocking_unclipped_ms", None)
     prof["gap_model"] = res["gap_model"]
     prof["nonblocking_overhead_ms"] = res["nonblocking_overhead_ms"]
     per_gpu = ("gamma", "g16", "g1", "offset", "o1", "o1_minus_g1", "h_ms", "n_containers_per_key", "h_over_b_rises",
@@ -375,6 +378,8 @@ def build_inrun(measured: Path, sweep: Path, probe: Path = REARM_PROBE_PATH, rea
         "gpus": {g: {k: ({str(b): v for b, v in r[k].items()} if isinstance(r[k], dict) else r[k]) for k in per_gpu}
                  for g, r in res["gpus"].items()},
         "checks": res["checks"], "host_sd": res["host_sd"],
+        "stale_fields": ["sensitivity"],
+        "stale_note": "sensitivity holds the sweep-era p90 and slowest-container tables; not rebuilt, not graded",
     }
     return base
 

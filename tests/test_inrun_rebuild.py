@@ -350,6 +350,7 @@ def _profiles_file(tmp_path):
     for gpu, sw in SWEEP_H.items():
         rs["gpus"][gpu] = {"name": gpu, "price_per_s": 0.0002, "cold_start_ms": 9000, "max_batch": 32,
                            "overhead_blocking_ms": 129.5, "overhead_nonblocking_ms": 1.0,
+                           "overhead_nonblocking_unclipped_ms": -1.0,
                            "latency_ms": {"1": 200.0, "16": sw[16] + 129.5, "32": sw[32] + 129.5},
                            "provenance": {"measured": True}}
     prof = {"_meta": {"built": "2026-12-26"}, "rerank-std": rs, "rerank-deep": other, "embed-bge-m3": other}
@@ -413,7 +414,8 @@ def test_other_profiles_untouched(tmp_path):
     rb, ra = before["rerank-std"], after["rerank-std"]
     for gpu in rb["gpus"]:
         for f in rb["gpus"][gpu]:
-            if f not in ("latency_ms", "overhead_blocking_ms"):
+            if f not in ("latency_ms", "overhead_blocking_ms", "overhead_nonblocking_ms",
+                         "overhead_nonblocking_unclipped_ms"):
                 assert ra["gpus"][gpu][f] == rb["gpus"][gpu][f]
     assert {k: v for k, v in ra["provenance"].items() if k != "inrun"} == rb["provenance"]
     assert ra["sensitivity"] == rb["sensitivity"]
@@ -428,3 +430,20 @@ def test_a_gpu_missing_from_the_rebuild_raises(tmp_path):
     with pytest.raises(ValueError, match="A10"):
         BP.main(["--inrun", str(m), "--sweep", str(prof), "--probe", str(probe), "--out", str(tmp_path / "o.json")])
     assert not (tmp_path / "o.json").exists()
+
+
+def test_per_gpu_nonblocking_follows_the_new_accounting_and_stale_tables_are_flagged(tmp_path):
+    prof = _profiles_file(tmp_path)
+    m, probe = _measured_file(tmp_path)
+    o = tmp_path / "out.json"
+    BP.main(["--inrun", str(m), "--sweep", str(prof), "--probe", str(probe), "--out", str(o)])
+    rs = json.loads(o.read_text())["rerank-std"]
+    est = rs["provenance"]["inrun"]["gpus"]
+    for gpu in SWEEP_H:
+        g = rs["gpus"][gpu]
+        assert g["overhead_nonblocking_ms"] == round(g["overhead_nonblocking_ms"], 1)
+        assert g["overhead_nonblocking_ms"] == pytest.approx(est[gpu]["o1"] - est[gpu]["g1"], abs=0.05)
+        assert g["overhead_nonblocking_ms"] == pytest.approx(NB_TRUE, abs=1.5)
+        assert "overhead_nonblocking_unclipped_ms" not in g
+    assert rs["provenance"]["inrun"]["stale_fields"] == ["sensitivity"]
+    assert "sweep-era" in rs["provenance"]["inrun"]["stale_note"]
