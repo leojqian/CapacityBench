@@ -236,15 +236,28 @@ def batch1_rps(gpus: dict[str, GpuOption]) -> float:
     return 1000.0 / _median_gpu(gpus).latency_ms[1]
 
 
-def peak_scale(gpus: dict[str, GpuOption], params: V2Params = PARAMS) -> float:
+V2_REARM_MS = 61.3  # R: every v2b task's TaskSpec.rearm_ms (a non-full batch closes at open + wait_ms + R)
+# (unit_rps, batch1_rps) pinned per profile for the RATE DRAWS only (peak_scale, trough_theta, the low-rate tops). A later
+# profile rebuild moves rerank-std's latency table; the pin keeps its drawn rates (up to +63% otherwise) as before.
+RATE_ANCHORS: dict[str, tuple[float, float]] = {"rerank-std": (14.78, 5.17)}
+
+
+def _anchors(profile: str | None, gpus: dict[str, GpuOption]) -> tuple[float, float]:
+    """(unit_rps, batch1_rps) for the rate draws: the pinned constants where present, else from the GPU tables."""
+    if profile in RATE_ANCHORS:
+        return RATE_ANCHORS[profile]
+    return unit_rps(gpus), batch1_rps(gpus)
+
+
+def peak_scale(gpus: dict[str, GpuOption], params: V2Params = PARAMS, profile: str | None = None) -> float:
     """min(1, cap / (peak_mult[1] x unit_rps)): where the cap binds, the whole multiple range is scaled down
     instead of clipped, so the drawn multiple still spreads the peaks (review finding: clipping hid it)."""
-    return min(1.0, params.rate_cap_rps / (params.peak_mult[1] * unit_rps(gpus)))
+    return min(1.0, params.rate_cap_rps / (params.peak_mult[1] * _anchors(profile, gpus)[0]))
 
 
-def trough_theta(gpus: dict[str, GpuOption], params: V2Params = PARAMS) -> float:
+def trough_theta(gpus: dict[str, GpuOption], params: V2Params = PARAMS, profile: str | None = None) -> float:
     """The diurnal trough level: one (scaled) container's throughput, so theta / peak = 1 / mult."""
-    return unit_rps(gpus) * peak_scale(gpus, params)
+    return _anchors(profile, gpus)[0] * peak_scale(gpus, params, profile)
 
 
 WARM_LEAD_S = (30, 55)  # arm B: the first burst starts this many s before t = 0 (> every cold start, < warm-up)
@@ -427,7 +440,8 @@ def _mean_for_peak(top: float, c: float) -> float:
 
 
 def _draw_realistic(rng: np.random.Generator, scenario: str, gpus: dict[str, GpuOption], params: V2Params,
-                    low: bool | None, settings: dict | None = None) -> tuple[TrafficSpec, str]:
+                    low: bool | None, settings: dict | None = None,
+                    profile: str | None = None) -> tuple[TrafficSpec, str]:
     """Realism rulings 1-4. Steady and diurnal draw their top rate as the high-rate path (low-rate branch near the
     batch-1 rate, else peak_mult x unit, scaled to the 90 req/s cap). At >= 10 req/s steady becomes a two-level
     modulated Poisson process (rendered as burst windows) and diurnal keeps a swing of <= +-20%. Bursts are low-rate
@@ -444,12 +458,12 @@ def _draw_realistic(rng: np.random.Generator, scenario: str, gpus: dict[str, Gpu
         is_low = (u < params.low_rate_frac) if low is None else low
         branch = "low_rate" if is_low else "high"
         if rr is not None:
-            top = (min(max(gen._log_uniform(rng, *params.low_rate_mult) * batch1_rps(gpus), rr[0]), cap) if is_low
+            top = (min(max(gen._log_uniform(rng, *params.low_rate_mult) * _anchors(profile, gpus)[1], rr[0]), cap) if is_low
                    else gen._log_uniform(rng, rr[0], cap))
         elif is_low:
-            top = min(gen._log_uniform(rng, *params.low_rate_mult) * batch1_rps(gpus), cap)
+            top = min(gen._log_uniform(rng, *params.low_rate_mult) * _anchors(profile, gpus)[1], cap)
         else:
-            top = min(gen._log_uniform(rng, *params.peak_mult) * trough_theta(gpus, params), cap)
+            top = min(gen._log_uniform(rng, *params.peak_mult) * trough_theta(gpus, params, profile), cap)
         if scenario == "steady":
             sub = _subsecond_steady(top, params)
             if sub is not None:
@@ -490,20 +504,20 @@ def slot_is_low_rate(task_id: str, params: V2Params = PARAMS) -> bool:
 
 def draw_traffic_v2(rng: np.random.Generator, scenario: str, gpus: dict[str, GpuOption],
                     params: V2Params = PARAMS, low: bool | None = None,
-                    settings: dict | None = None) -> tuple[TrafficSpec, str]:
+                    settings: dict | None = None, profile: str | None = None) -> tuple[TrafficSpec, str]:
     """(traffic, branch). branch is "low_rate" (steady and diurnal, share low_rate_frac) or "high"; burst is
     always "high". `low` (from slot_is_low_rate) fixes the branch; None draws it from rng. High rates are peak_mult x unit_rps x peak_scale (<= rate_cap_rps). Rates round to 2 decimals and
     the burst base to 3, so the rendered prompt shows the exact values. `params.realistic` -> _draw_realistic."""
     if params.realistic:
-        return _draw_realistic(rng, scenario, gpus, params, low, settings)
+        return _draw_realistic(rng, scenario, gpus, params, low, settings, profile)
     cap = params.rate_cap_rps
-    unit = trough_theta(gpus, params)  # unit_rps x peak_scale: one (scaled) container's throughput
+    unit = trough_theta(gpus, params, profile)  # unit_rps x peak_scale: one (scaled) container's throughput
     if scenario in ("steady", "diurnal", "ramp"):
         u = float(rng.uniform())  # always drawn, so the draw order does not depend on `low`
         if (u < params.low_rate_frac) if low is None else low:
             # Near one container's batch-1 rate: waiting to fill a batch can make the cheapest container count
             # meet p95 (tuning probe, round 1). Capped like the high branch.
-            top = round(min(gen._log_uniform(rng, *params.low_rate_mult) * batch1_rps(gpus), cap), 2)
+            top = round(min(gen._log_uniform(rng, *params.low_rate_mult) * _anchors(profile, gpus)[1], cap), 2)
             if scenario == "steady":
                 return _subsecond_steady(top, params) or TrafficSpec(kind="steady", horizon_s=HORIZON_S,
                                                                      base_rps=top), "low_rate"
@@ -589,11 +603,12 @@ def sample_task_v2(rng: np.random.Generator, scenario: str, profile: str, tightn
     gp = dict(gpus if gpus is not None else load_v2_profiles(profiles_path)[profile])
     st = profile_settings(profile) if settings is None else settings
     tid = task_id or gen.make_task_id(scenario, profile, tightness, 0)
-    traffic, branch = draw_traffic_v2(rng, scenario, gp, params, low=slot_is_low_rate(tid, params), settings=st)
+    traffic, branch = draw_traffic_v2(rng, scenario, gp, params, low=slot_is_low_rate(tid, params), settings=st,
+                                      profile=profile)
     seeds = gen.task_seeds(tid)
     provisional = TaskSpec(
         task_id=tid, scenario=scenario, profile=profile, gpus=gp, traffic=traffic,
-        targets=Targets(p95_ms=math.inf, idle_budget_usd=math.inf),
+        targets=Targets(p95_ms=math.inf, idle_budget_usd=math.inf), rearm_ms=V2_REARM_MS,
         space=ConfigSpace(gpus=list(gp), max_containers=list(V2_MAX_CONTAINERS)),
         **seeds, trace_sha256=gen.trace_hashes(traffic, seeds), **profile_models(profile, profiles_path),
     )
