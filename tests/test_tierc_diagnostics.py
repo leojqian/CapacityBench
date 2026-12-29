@@ -51,7 +51,7 @@ def _as_b4(e: dict, gpu: str, ci: int) -> dict:
     e = copy.deepcopy(e)
     host = f"tb-{gpu}-{ci}"
     e.pop("tierc_check", None)
-    fp = {"name": B4_NAMES[gpu], "uuid": f"GPU-B4-{gpu}-{ci}"}
+    fp = {"name": B4_NAMES.get(gpu, NAMES.get(gpu)), "uuid": f"GPU-B4-{gpu}-{ci}"}
     e.update(protocol=S.TIERC_B4_PROTOCOL, container_index=ci, max_batch=4, wait_ms=20, load=S.TIERC_B4_LOAD,
              load_order=[S.TIERC_B4_LOAD], container_ids=[host],
              where={"fixed": {"container_ids": [host], "regions": [S.B18A_REGION]}},
@@ -128,6 +128,7 @@ def test_checks_near_zero_on_the_truth(diag):
             assert x["rearm_extra"]["busy_ms"] == pytest.approx(V2_REARM_MS, abs=3.0), (gpu, ci, x["rearm_extra"])
             assert x["rearm_extra"]["idle_ms"] == pytest.approx(V2_REARM_MS, abs=3.0), (gpu, ci, x["rearm_extra"])
         assert g["fill_start_delay_ms"] is not None
+    assert "forward delay" in diag["note"]  # the idle re-arm reads about R (fix round 1, Minor 5)
 
 
 def test_sweep_is_passed_explicitly(prepared, tmp_path, monkeypatch):
@@ -172,6 +173,11 @@ def test_cal_drift(prepared):
     d0 = TA.diagnostics(doc, TT._truth_prof(), None)
     assert "error" in d0["gpus"]["T4"]["cal_drift"] and "error" in d0["uuid_overlap"]
     assert d0["gpus"]["T4"]["containers"]["0"]["cal_drift"]["log_ratio"] is None
+    # a calibration file that cannot be read: an error in (b) and (f), never a raise
+    junk = _cal_doc()
+    junk["gpus"]["T4"]["validation"][0]["host"]["cal_ms"]["16"] = "n/a"
+    dj = TA.diagnostics(doc, TT._truth_prof(), junk)
+    assert "cannot be read" in dj["gpus"]["T4"]["cal_drift"]["error"] and "cannot be read" in dj["uuid_overlap"]["error"]
 
 
 def test_fill_start_delay_on_a_hand_record():
@@ -224,7 +230,8 @@ def test_b4_selection_and_exclusions(monkeypatch):
     assert [(x["container"], x["reason"]) for x in a["excluded"]] == [(0, "wrong_gpu")]
     assert "A100-SXM4-80GB" in a["excluded"][0]["detail"]
     assert [(x["container"], x["reason"]) for x in l["excluded"]] == [(0, "clock")]
-    assert [x["container"] for x in a["errors"]] == [2] and "another request" in a["errors"][0]["error"]
+    assert [(x["container"], x["stage"]) for x in a["errors"]] == [(2, "run_time")]
+    assert "another request" in a["errors"][0]["error"]
     assert l["errors"] == []
     view = TC.b18a_view(doc, S.TIERC_B4_PROTOCOL)
     e = next(x for x in view["gpus"]["L40S"]["validation"] if x["container_index"] == 1)
@@ -269,3 +276,54 @@ def test_rearm_extra_needs_enough_rows():
     assert x["idle_ms"] is None and "idle" in x["idle_reason"]
     x = TA.rearm_extra(two + [_row("full_queued", 16, g)] + partial[:4], gamma)
     assert x["busy_ms"] is None and "4 partial-queued" in x["busy_reason"]
+
+
+def test_missing_key_and_missing_gamma_are_reported(prepared):
+    """Fix round 1, Minor 7. (a): a GPU whose handler table misses key 16 (here L4 with 2 containers, below the
+    3-container key floor) has checks {"error": ...}; its other diagnostics still compute. (e): a GPU with no gamma in
+    the profile has rearm_extra {"error": ...} per container."""
+    doc = copy.deepcopy(prepared)
+    doc["gpus"]["L4"]["validation"] = [e for e in doc["gpus"]["L4"]["validation"] if e["container_index"] != 2]
+    prof = copy.deepcopy(TT._truth_prof())
+    del prof["gamma"]["T4"]
+    d = TA.diagnostics(doc, prof, None)
+    assert "missing key" in d["gpus"]["L4"]["checks"]["error"]
+    assert sorted(d["gpus"]["L4"]["containers"]) == ["0", "1"]
+    assert d["gpus"]["L4"]["containers"]["0"]["rearm_extra"]["busy_ms"] is not None
+    assert "error" not in d["gpus"]["T4"]["checks"]
+    for c in d["gpus"]["T4"]["containers"].values():
+        assert c["rearm_extra"] == {"error": "no gamma for T4"}
+
+
+def test_b4_replay_error_never_blocks_the_primary(tmp_path, monkeypatch):
+    """Fix round 1, Important 1: a selected B = 4 record whose replay raises is listed in the B = 4 report's errors
+    (stage "replay") and withholds that GPU's descriptive TOST; the CLI exits 0 and everything else it writes (results,
+    claims, diagnostics) is byte-identical to the run without the B = 4 records."""
+    TT._set_log_ratios(monkeypatch, lambda *k: 0.0)
+    inner = TA.V.end_to_end_check
+
+    def e2e(entry, *a, **k):
+        if k["max_batch"] == 4:
+            raise IndexError("b4 replay failed")
+        return inner(entry, *a, **k)
+
+    monkeypatch.setattr(TA.V, "end_to_end_check", e2e)
+    plain = TT._tierc_doc()
+    with_b4 = copy.deepcopy(plain)
+    src = [e for e in plain["gpus"]["T4"]["validation"] if e["load"] == 0.8]
+    with_b4["gpus"]["T4"]["validation"] += [_as_b4(src[ci], "T4", ci) for ci in (0, 1)]
+    outs = {}
+    for name, doc in (("plain", plain), ("with_b4", with_b4)):
+        (tmp_path / name).mkdir()
+        args, _ = TT._cli_inputs(tmp_path / name, monkeypatch, doc)
+        o = tmp_path / name / "res.json"
+        assert TA.main(args + ["--out", str(o)]) == 0
+        outs[name] = json.loads(o.read_text())
+    b4 = outs["with_b4"]["b4_report"]["gpus"]["T4"]
+    assert [(x["container"], x["stage"]) for x in b4["errors"]] == [(0, "replay"), (1, "replay")]
+    assert "b4 replay failed" in b4["errors"][0]["error"] and b4["containers"] == {}
+    assert b4["equivalence"] == {"withheld": "replay error on container(s) [0, 1]", "label": "descriptive"}
+    assert "T4" not in outs["plain"]["b4_report"]["gpus"]
+    rest = {k: {x: v for x, v in o.items() if x not in ("inputs", "b4_report")} for k, o in outs.items()}
+    assert TA.RT.dumps(rest["with_b4"]) == TA.RT.dumps(rest["plain"])
+    assert outs["with_b4"]["claims"] == outs["plain"]["claims"]

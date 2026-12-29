@@ -377,7 +377,9 @@ def test_cli_refuses_an_unreplayable_record(tmp_path, monkeypatch, capsys):
 
 
 def test_run_time_exclusions_are_listed(monkeypatch):
-    """M2: per condition, the containers excluded at run time with their reasons (disclosure only)."""
+    """M2 (and fix round 1, Minors 2-3): per condition, the containers excluded at run time with their reasons
+    (run_time_excluded), and those whose run-time step stored an error, with its message (run_time_errors);
+    disclosure only."""
     _set_log_ratios(monkeypatch, lambda *k: 0.0)
     doc = _tierc_doc()
     for g in doc["gpus"].values():
@@ -387,17 +389,25 @@ def test_run_time_exclusions_are_listed(monkeypatch):
                 e["host"]["fp_before"]["name"] = "NVIDIA A10G"
             if e["container_ids"] == ["ta-L4-2"]:
                 e["where"]["fixed"]["regions"] = ["us-east"]
+            if e["container_ids"] == ["ta-L4-1"] and e["load"] == 0.5:
+                e["reply_mismatch"] = 1  # the run-time step raises: b18_error on this phase only
     doc[V.STOP_KEY] = {"reason": "owner", "note": "x", "last_index": {"T4": 2, "L4": 2}}
     res = TA.results(TA.prepare(doc), _truth_prof(), planned_k=PLANNED)
     for ld in LOADS:
         t4, l4 = res["conditions"][f"T4 load={ld}"], res["conditions"][f"L4 load={ld}"]
-        assert [(x["container"], x["host"], x["reason"]) for x in t4["excluded"]] == [(1, "ta-T4-1", "wrong_gpu")]
-        assert "A10G" in t4["excluded"][0]["detail"]
-        assert [(x["container"], x["reason"]) for x in l4["excluded"]] == [(2, "region")]
-        assert t4["k_containers"] == 2 and l4["k_containers"] == 2
+        assert [(x["container"], x["host"], x["reason"]) for x in t4["run_time_excluded"]] == [
+            (1, "ta-T4-1", "wrong_gpu")]
+        assert "A10G" in t4["run_time_excluded"][0]["detail"]
+        assert [(x["container"], x["reason"]) for x in l4["run_time_excluded"]] == [(2, "region")]
+        assert t4["run_time_errors"] == []
+        (err,) = l4["run_time_errors"]
+        assert (err["container"], err["host"], [x["load"] for x in err["errors"]]) == (1, "ta-L4-1", [0.5])
+        assert "another request" in err["errors"][0]["error"]
+        assert "excluded" not in t4  # a list under that name would read as a boolean elsewhere
+        assert t4["k_containers"] == 2 and l4["k_containers"] == 1
     assert res["claims"]["gpus"] == {"T4": "not_established", "L4": "not_established"}  # k = 2: not_testable
     clean = TA.results(TA.prepare(_tierc_doc()), _truth_prof(), planned_k=PLANNED)
-    assert all(c["excluded"] == [] for c in clean["conditions"].values())
+    assert all(c["run_time_excluded"] == [] == c["run_time_errors"] for c in clean["conditions"].values())
 
 
 def test_hostless_missing_uuid_containers_stay_apart(monkeypatch):
@@ -453,3 +463,16 @@ def test_heavy_gap_tail_is_a_negative_control():
                     assert x < -0.1 and x < u_off[unit] - 0.05, (ld, x, u_off[unit])
                 else:
                     assert x == u_off[unit], (ld, unit)
+
+
+def test_cli_refuses_an_unreadable_profile(tmp_path, monkeypatch, capsys):
+    """Fix round 1, Minor 1: a failure reading the profile inputs is a named refusal (exit 2), not a traceback."""
+    args, _ = _cli_inputs(tmp_path, monkeypatch, _tierc_doc())
+
+    def bad(*a, **k):
+        raise KeyError("rerank-std")
+
+    monkeypatch.setattr(TA.TC, "profile_inputs", bad)
+    out = tmp_path / "res.json"
+    assert TA.main(args + ["--out", str(out)]) == 2 and not out.exists()
+    assert "KeyError" in capsys.readouterr().err

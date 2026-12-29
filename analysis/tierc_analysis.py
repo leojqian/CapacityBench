@@ -8,18 +8,20 @@ confirmatory analysis, and the only place r is computed (the single look, ruling
   record, which a B1.8a reader would take down the legacy path), each usable container's two load phases are replayed
   through validate.end_to_end_check (v2b accounting, B = 16, W = 20, R = V2_REARM_MS, the profile's gap and nb).
   - primary (G3): per GPU and load, the runs grouped by GPU UUID (host.fp_before.uuid; a missing one is its own unit,
-    "missing:<host>", flagged), each unit the mean of its containers' log r, then the TOST over the units
+    "missing:<host>", or "missing:c<container_index>" when the record has no host id; flagged), each unit the mean of its containers' log r, then the TOST over the units
     (equivalence_over_runs, alpha = specs.TIERC_ALPHA per side, +-10%); k < 3 units is not_testable.
   - container_sensitivity: the same TOST over the containers.
   - claims (G2): a condition is established iff its primary passes and its GPU is not stopped_short (ruling R8: under a
     stop, a GPU not exhausted on the containers up to the stop); a GPU iff both its loads are.
   - sensitivity_rescale (report-only, ruling R15): for each not-established GPU, the h' rescale that would centre it.
-  - per condition, `excluded`: the containers excluded at run time, with their reasons (disclosure only).
+  - per condition, `run_time_excluded` and `run_time_errors`: the containers excluded at run time, with their reasons,
+    and those whose run-time step stored an error, with its message (disclosure only).
 - diagnostics (G4, report-only): checks 1, 2 and 2b at W = 20 per GPU (the sweep passed explicitly, ruling R25), the
   start-up h(16) drift against the calibration run, the full-batch share, the fill-start delay, the re-arm extra on
   the busy and idle paths, and the tier (c) GPUs also seen in the calibration run. A failure is stored, never raised.
 - b4_report (report-only, ruling R24): the B = 4, W = 20 phase, selected directly; per container the full-batch
-  share, the fill-start delay, the measured p95 and r; per GPU the TOST over the containers (k = 4: descriptive).
+  share, the fill-start delay, the measured p95 and r; per GPU the TOST over the containers (k = 4: descriptive). A
+  replay error is listed and withholds that GPU's TOST; it never blocks the confirmatory output.
 - The CLI writes prepare -> results -> diagnostics -> b4_report as one file. It refuses (exit 2, nothing written) a
   registered input with another sha256, an incomplete run, a usable record stamped with another profiles_sha256, and
   any error raised on the way (naming the record when known).
@@ -156,6 +158,26 @@ def _run_time_exclusions(cont: dict) -> list[dict]:
             for k, c in cont.items() if c["status"] == "excluded"]
 
 
+def _run_time_errors(view: dict, gpu: str, cont: dict) -> list[dict]:
+    """The containers whose run-time step stored an error (status "error"; B1.8a replaces them as it does an
+    exclusion), in stored order, each with the b18_error message of every load phase that holds one (disclosure)."""
+    recs = [e for e in view.get("gpus", {}).get(gpu, {}).get("validation", [])
+            if e.get("duration_s") == S.B18A_PHASE_S and "b18_error" in e and not e.get("excluded")]
+    out = []
+    for k, c in cont.items():
+        if c["status"] != "error":
+            continue
+        # the label is the host, or "container <i>" for a record without one (host "")
+        mine = [e for e in recs if e.get("container_index") == k and _host(e) in (c["label"], "")]
+        out.append({"container": k, "host": c["label"],
+                    "errors": [{"load": e.get("load"), "error": e["b18_error"]} for e in mine]})
+    return out
+
+
+def _host(e: dict) -> str:
+    return ",".join(((e.get("where") or {}).get("fixed") or {}).get("container_ids") or [])
+
+
 def _condition(rs: list[dict], stopped_short: bool, exhausted: bool, pk: int) -> dict:
     used = [r for r in rs if not r.get("excluded")]
     by: dict[str, list[dict]] = {}
@@ -247,7 +269,8 @@ def results(doc: dict, prof: dict, calibration_doc: dict | None = None, planned_
             rs = [r for r in runs if (r["gpu"], r["load"]) == (g, ld)]
             conditions[RT.cond(g, ld)] = {"gpu": g, "load": ld,
                                           **_condition(rs, stopped and not exhausted[g], exhausted[g], planned_k[g]),
-                                          "excluded": _run_time_exclusions(cont[g])}
+                                          "run_time_excluded": _run_time_exclusions(cont[g]),
+                                          "run_time_errors": _run_time_errors(view, g, cont[g])}
     claims = _claims(conditions, gpus)
     return {"rule": RULE, "stopped": stopped, "stop": doc.get(V.STOP_KEY), "runs": runs, "conditions": conditions,
             "claims": claims, "sensitivity_rescale": _rescale(conditions, claims, runs, src, prof),
@@ -308,7 +331,12 @@ def _cal_drift(c16: float | None, ref: list[float] | None) -> dict:
             "within_range": bool(min(ref) <= c16 <= max(ref))}
 
 
-def _diag_gpu(view: dict, gpu: str, pairs: dict, prof: dict, ref: dict, has_cal: bool) -> dict:
+DIAG_NOTE = ("report-only (G4): diagnostics to attribute a miss; no drift sentinel, no day selection. The idle "
+             "re-arm extra reads about R, not R plus the forward delay: the clock line sits at the smallest "
+             "send-to-start time, so it absorbs the 2-4 ms forward delay")
+
+
+def _diag_gpu(view: dict, gpu: str, pairs: dict, prof: dict, ref: dict, has_cal: bool, cal_err: str) -> dict:
     out: dict = {}
     rows, phases = IR.collect(view, select=lambda g, *_: g == gpu)
     if not phases:
@@ -336,7 +364,7 @@ def _diag_gpu(view: dict, gpu: str, pairs: dict, prof: dict, ref: dict, has_cal:
     med = [c["fill_start_delay_ms"] for c in conts.values() if c["fill_start_delay_ms"] is not None]
     out["fill_start_delay_ms"] = float(np.median(med)) if med else None  # (d) the median of the container medians
     if not has_cal:
-        out["cal_drift"] = {"error": "no calibration file given"}
+        out["cal_drift"] = {"error": cal_err}
     elif not ref.get(gpu):
         out["cal_drift"] = {"error": f"the calibration run has no usable {gpu} container with a start-up h(16)"}
     else:
@@ -358,20 +386,32 @@ def diagnostics(doc: dict, prof: dict, calibration_doc: dict | None = None) -> d
     (d) the fill-start delay (fill_stats) per container, and per GPU the median of the container medians;
     (e) the re-arm extra per container (rearm_extra, gamma = prof["gamma"][gpu]);
     (f) the tier (c) GPU UUIDs also seen in the calibration run's usable containers.
-    A GPU that fails is stored as {"error": ...}; nothing is raised."""
-    view = TC.b18a_view(doc)
-    pairs = V._b18a_pairs(view)
-    ref = _calibration_ref(calibration_doc)
+    Nothing is raised: a GPU that fails is stored as {"error": ...}, a calibration file that cannot be read as an
+    error in (b) and (f), and a doc whose view cannot be built as a top-level "error"."""
+    base = {"decides": False, "note": DIAG_NOTE, "wait_ms": S.TIERC_WAIT_MS, "rearm_ms": V2_REARM_MS}
+    try:
+        view = TC.b18a_view(doc)
+        pairs = V._b18a_pairs(view)
+    except Exception as ex:
+        return {**base, "error": f"{type(ex).__name__}: {ex}", "gpus": {}, "uuid_overlap": None}
+    try:
+        ref, cal_ok = _calibration_ref(calibration_doc), calibration_doc is not None
+    except Exception as ex:
+        ref, cal_ok = {}, False
+        calibration_doc = None
+        cal_err = f"the calibration file cannot be read: {type(ex).__name__}: {ex}"
+    else:
+        cal_err = "no calibration file given"
     gpus = sorted(g for g, x in doc.get("gpus", {}).items()
                   if any(e.get("protocol") == S.TIERC_PROTOCOL for e in x.get("validation", [])))
     out = {}
     for gpu in gpus:
         try:
-            out[gpu] = _diag_gpu(view, gpu, pairs, prof, ref, calibration_doc is not None)
+            out[gpu] = _diag_gpu(view, gpu, pairs, prof, ref, cal_ok, cal_err)
         except Exception as ex:
             out[gpu] = {"error": f"{type(ex).__name__}: {ex}"}
     if calibration_doc is None:
-        overlap = {"error": "no calibration file given"}
+        overlap = {"error": cal_err}
     else:
         try:
             seen: dict = {}
@@ -383,9 +423,7 @@ def diagnostics(doc: dict, prof: dict, calibration_doc: dict | None = None) -> d
             overlap = [{"uuid": u, **v} for u, v in sorted(seen.items()) if v["tierc"] and v["calibration"]]
         except Exception as ex:
             overlap = {"error": f"{type(ex).__name__}: {ex}"}
-    return {"decides": False,
-            "note": "report-only (G4): diagnostics to attribute a miss; no drift sentinel, no day selection",
-            "wait_ms": S.TIERC_WAIT_MS, "rearm_ms": V2_REARM_MS, "gpus": out, "uuid_overlap": overlap}
+    return {**base, "gpus": out, "uuid_overlap": overlap}
 
 
 # ------------------------------------------------------------------------------- the B = 4 report (report-only)
@@ -416,7 +454,9 @@ def b4_report(doc: dict, prof: dict) -> dict:
     reasons, the errors with their messages and any record not selected; per usable container the full-batch share
     (b = 4), the fill-start delay (fill_stats on inrun_rebuild._phase_rows, full = b 4), the measured p95 and r
     (end_to_end_check, v2b, B = 4, W = 20, R = V2_REARM_MS, the profile's gap and nb); the TOST over the containers' r
-    at TIERC_ALPHA, labelled descriptive (k = 4). A record that cannot be read raises (RecordError)."""
+    at TIERC_ALPHA, labelled descriptive (k = 4). A selected record whose replay raises is listed in `errors` (stage
+    "replay") and withholds its GPU's TOST, so no computed statistic drops it; it never blocks the confirmatory output.
+    A record stamped with another batching, or two selected records of one container, raises (integrity)."""
     gpus: dict = {g: {"containers": {}, "excluded": [], "errors": [], "not_selected": []} for g in S.TIERC_B4_GPUS}
     for gpu, v, e in _b4_records(doc):
         out = gpus.setdefault(gpu, {"containers": {}, "excluded": [], "errors": [], "not_selected": []})
@@ -426,7 +466,7 @@ def b4_report(doc: dict, prof: dict) -> dict:
             out["excluded"].append({"container": ci, "host": host, "reason": e.get("reason"), "detail": e.get("detail")})
             continue
         if "b18_error" in e:
-            out["errors"].append({"container": ci, "host": host, "error": e["b18_error"]})
+            out["errors"].append({"container": ci, "host": host, "stage": "run_time", "error": e["b18_error"]})
             continue
         why = _b4_selected(e)
         if why is not None:
@@ -439,12 +479,16 @@ def b4_report(doc: dict, prof: dict) -> dict:
                                  f"{want}")
         if str(ci) in out["containers"]:
             raise ValueError(f"{gpu} container {ci}: two selected B = 4 records")
-        with _record(gpu, ci, load):
+        try:  # report-only: a replay error is disclosed, never a refusal of the confirmatory output (review I1)
             line = V.clock_line(v)
             r = V.end_to_end_check(v, _table(prof, gpu), prof["blocking_ms"][gpu], GapModel(**prof["gap_model"]),
                                    accounting="v2b", max_batch=S.TIERC_B4_BATCH, wait_ms=S.TIERC_WAIT_MS,
                                    rearm_ms=V2_REARM_MS, nonblocking_ms=prof["nb"], fifo=line)
             rows, _ = IR._phase_rows(gpu, ci, host, load, e.get("session"), v)
+        except Exception as ex:
+            out["errors"].append({"container": ci, "host": host, "stage": "replay",
+                                  "error": f"{type(ex).__name__}: {ex}"})
+            continue
         fs = fill_stats(rows, S.TIERC_B4_BATCH)
         out["containers"][str(ci)] = {
             "host": host, "uuid": TC.uuid_of(e), "load": load, "full_share": fs["full_share"],
@@ -454,6 +498,10 @@ def b4_report(doc: dict, prof: dict) -> dict:
             "sim_p95_ms": r.get("sim_p95_ms"), "n_requests": r.get("n_requests"),
             "max_batch": S.TIERC_B4_BATCH, "wait_ms": S.TIERC_WAIT_MS}
     for out in gpus.values():
+        bad = [x["container"] for x in out["errors"] if x["stage"] == "replay"]
+        if bad:
+            out["equivalence"] = {"withheld": f"replay error on container(s) {bad}", "label": "descriptive"}
+            continue
         eq = V.equivalence_over_runs([{"log_ratio": c["log_ratio"], "excluded": c["excluded"], "reason": c["reason"]}
                                       for _, c in sorted(out["containers"].items())], alpha=S.TIERC_ALPHA)
         out["equivalence"] = {**eq, "label": "descriptive"}
@@ -491,9 +539,9 @@ def main(argv=None) -> int:
             print(f"refused: the {name} file {Path(path).name} has sha256 {got}, not the registered {want}; "
                   "nothing written", file=sys.stderr)
             return 2
-    prof = TC.profile_inputs(a.profiles, expected_sha256=S.TIERC_PROFILES_SHA256)
-    cal = json.loads(Path(a.calibration).read_text())
     try:
+        prof = TC.profile_inputs(a.profiles, expected_sha256=S.TIERC_PROFILES_SHA256)
+        cal = json.loads(Path(a.calibration).read_text())
         doc = prepare(json.loads(Path(a.measured).read_text()))
         check_profile_stamps(doc, prof["sha256"])
         out = results(doc, prof, cal, planned_k=dict(S.TIERC_K))
