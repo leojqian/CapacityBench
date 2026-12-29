@@ -268,7 +268,7 @@ def fit_text(count_tokens, tokens: int, word: str = "capacity", slack: int = 16,
 
 # Tier (c): the paid confirmatory validation of the rebuilt profile (controller rulings R9, R12, R25).
 # Set True only in a reviewed commit after preregistration Addendum 5; every other commit keeps it False.
-TIERC_READY = False
+TIERC_READY = True
 TIERC_PROTOCOL, TIERC_B4_PROTOCOL = "tierc", "tierc-b4"
 TIERC_BATCH, TIERC_WAIT_MS, TIERC_B4_BATCH, TIERC_B4_LOAD = 16, 20, 4, 0.8
 TIERC_B4_GPUS = ("L40S", "A100-40GB")
