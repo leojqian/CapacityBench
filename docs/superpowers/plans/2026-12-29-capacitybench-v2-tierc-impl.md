@@ -683,7 +683,7 @@ Each ruling decides a point where the rulings file, D5 and the code conflict or 
 | R9 | **Load order: an even index starts at 0.5, an odd one at 0.8. A replacement inherits the order of the container it replaces.** | It counterbalances per GPU (D5), and holds the balance among usable containers when exclusions hit one order. It is outcome-independent, since exclusions are decided before r. | None material. |
 | R10 | **B = 4 seeds:** `derive_seed(f"validate:r3b4:{gpu}:0.8", "run", idx)`. | The rulings fix only the pair seeds. This tag is disjoint from r2, r3 and every other registered tag. | None. |
 | R11 | **Rates are computed from `profiles_rebuilt.json` under a sha256 check, and stamped with `profiles_sha256`. The runner never builds profiles for tier (c).** | It pins the graded artifact (R7 of 2026-12-29). The `kind == "validate"` path would rebuild `profiles_measured.json`. | None. |
-| R12 | **Tier (c) cap: $77, with B = 4 items counted against it.** | $77 ≥ 1.15 × $66.54 = $76.52 (rounded up, controller decision), in proportion to the approved ~$67. $96.26 + $77 = $173.26 ≤ $180. | If replacements exceed about $10.5 (about 16% of the plan), a budget stop leaves GPUs `stopped_short`. Raising the cap needs an owner decision and a row. |
+| R12 | **Tier (c) cap: $77, with B = 4 items counted against it.** | $77 ≥ 1.15 × $66.54 = $76.52 (rounded up, controller decision), ($66.54 excludes replacements; the approved ~$67 was the pair plus 15% replacements without B = 4, so like for like this plan is about $75.3, corrected after the Addendum 5 review). $96.26 + $77 = $173.26 ≤ $180. | If replacements exceed about $10.5 (about 16% of the plan), a budget stop leaves GPUs `stopped_short`. Raising the cap needs an owner decision and a row. |
 | R13 | **The GPU order is B1.8a's (A10 last).** | It is owner decision 3 of 2026-12-25, and its A10 scheduling rationale still holds. | None. |
 | R14 | **UUIDs come from `host.fp_before.uuid`. A missing one counts as its own unit, flagged. `k_eff` is Kish's.** | The rulings name the UUID as the unit but not these edge cases. | A missing UUID may inflate k. Expect it to be rare: it was present on every B1.8a record. |
 | R15 | **Elasticity is a central difference of ±2% on h′ through the same replay (gap and nb fixed), averaged over containers. The GPU factor is the log-mean over its testable loads.** | The rulings say "log r / elasticity" for one table per GPU. The risk review used the same perturbation. | A different but equally defensible factor. It is report-only. |
@@ -738,9 +738,9 @@ Each ruling decides a point where the rulings file, D5 and the code conflict or 
       - B = 4 report-only, k = 4 per GPU, selected and excluded as R24 states.
    9. **This plan's rulings R1–R25,** and the departure from D5's "third phase in their containers" (R1).
    10. **Code by sha256, at the commit:**
-       - new or changed: `modal_profiling/profile_modal.py`, `plan.py`, `runner.py`, `run_plan.py`, `tierc.py` and `abort.py`; `modal_profiling/specs.py` (its **post-flip** hash); `analysis/tierc_analysis.py`; `.gitignore`;
+       - new or changed: `modal_profiling/profile_modal.py`, `plan.py`, `runner.py`, `run_plan.py` and `tierc.py`; `modal_profiling/specs.py` (its **post-flip** hash); `analysis/tierc_analysis.py`; `.gitignore`;
        - unchanged since Addendum 4, with all 10 hashes restated: `modal_profiling/validate.py`, `inrun_rebuild.py`, `build_profiles.py`; `capacitybench/sim.py`, `schema.py`, `generate_v2.py`, `prompts.py`, `prompts_v2.py`, `analytic.py`; `analysis/rebuild_tiers.py`;
-       - `scripts/modal_teardown.sh`, which the money path depends on.
+       - `modal_profiling/abort.py` (unchanged; corrected from the first list) and `scripts/modal_teardown.sh`, which the money path depends on.
    11. **Inputs by sha256:**
        - `data/v2/profiles_rebuilt.json` (`ff8806a4…`): the tables, the rates and, for G4 (a), the sweep (R25);
        - `data/measured/bge-reranker-v2-m3.json` (`42412270…`): the calibration for the G4 drift;
