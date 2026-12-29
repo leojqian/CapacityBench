@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
+from capacitybench.generate_v2 import V2_REARM_MS
 from modal_profiling import plan as P
 from modal_profiling import specs as S
 
@@ -342,7 +343,7 @@ def rearm_lookup_ms(probe: dict) -> dict[str, float]:
     return {str(w): d[w] - d[0] - w for w in sorted(d) if w != 0}
 
 
-def build_inrun(measured: Path, sweep: Path, probe: Path = REARM_PROBE_PATH, rearm_ms: float = 61.3,
+def build_inrun(measured: Path, sweep: Path, probe: Path = REARM_PROBE_PATH, rearm_ms: float = V2_REARM_MS,
                 wait_ms: float = S.VALIDATION_WAIT_MS) -> dict:
     """The profiles file at `sweep` with rerank-std's latency_ms, overhead_blocking_ms and overhead_nonblocking_ms
     (= o1_gpu - g_gpu(1) at 0.1 ms; the unclipped field dropped) per GPU, gap_model, nonblocking_overhead_ms and

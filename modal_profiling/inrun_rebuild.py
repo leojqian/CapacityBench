@@ -18,6 +18,7 @@ import math
 
 import numpy as np
 
+from capacitybench.generate_v2 import V2_REARM_MS
 from modal_profiling import specs as S
 from modal_profiling import validate as V
 from modal_profiling.build_profiles import pav
@@ -153,6 +154,8 @@ def handler_table(rows: list[dict], key_floor: int = 3) -> dict:
         X[i, keys.index(b)] = 1.0
         X[i, len(keys) + cs.index(c)] = 1.0
         y[i] = math.log(float(np.median(cell[(c, b)])))
+    if np.linalg.matrix_rank(X) < len(keys) + len(cs) - 1:  # one constant is free (fixed by median u = 0); more is not
+        raise ValueError("disconnected container × key panel: the host-effect fit has no unique levels")
     beta = np.linalg.lstsq(X, y, rcond=None)[0]
     shift = float(np.median(beta[len(keys):]))
     a, u = beta[:len(keys)] + shift, beta[len(keys):] - shift
@@ -166,7 +169,7 @@ def _median_or_none(v) -> float | None:
     return float(np.median(v)) if len(v) else None
 
 
-def estimate(rows: list[dict], phases: list[dict], rearm_ms: float = 61.3, wait_ms: float = 10.0, key_floor: int = 3,
+def estimate(rows: list[dict], phases: list[dict], rearm_ms: float = V2_REARM_MS, wait_ms: float = 10.0, key_floor: int = 3,
              sweep: dict | None = None) -> dict:
     """The D2-D3 estimators on collected rows and phases (rebuild). sweep: {gpu: {16: h, 32: h}}, the pre-rebuild
     sweep handler table (sweep_handler). Raises ValueError, never returns a partial table, when key 1 or 16 is
@@ -252,7 +255,7 @@ def estimate(rows: list[dict], phases: list[dict], rearm_ms: float = 61.3, wait_
             "checks": checks, "host_sd": host_sd, "rearm_ms": rearm_ms, "wait_ms": wait_ms, "key_floor": key_floor}
 
 
-def rebuild(doc: dict, rearm_ms: float = 61.3, wait_ms: float = 10.0, select=None, key_floor: int = 3,
+def rebuild(doc: dict, rearm_ms: float = V2_REARM_MS, wait_ms: float = 10.0, select=None, key_floor: int = 3,
             sweep: dict | None = None) -> dict:
     """The graded rerank-std rebuild from a B1.8a measurement file (estimate on collect). select(gpu, container,
     load, session) restricts the phases (cross-validation folds). sweep defaults to sweep_handler of

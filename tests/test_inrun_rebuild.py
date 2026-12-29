@@ -276,6 +276,23 @@ def test_host_effect_table_and_pava(built):
     assert h["h"][2] == h["h"][3] == pytest.approx((30.0 * 5 + 20.0 * 4) / 9, rel=1e-6)
 
 
+def test_a_disconnected_panel_raises():
+    rows = _cells_rows({(0, 1): 10.0, (0, 2): 20.0, (1, 3): 30.0, (1, 4): 40.0})  # the two containers share no key
+    with pytest.raises(ValueError, match="disconnected container × key panel"):
+        IR.handler_table(rows, key_floor=1)
+    linked = _cells_rows({(0, 1): 10.0, (0, 2): 20.0, (1, 2): 20.0, (1, 3): 30.0})  # key 2 links them
+    assert IR.handler_table(linked, key_floor=1)["h"] == {1: pytest.approx(10.0), 2: pytest.approx(20.0),
+                                                          3: pytest.approx(30.0)}
+
+
+def test_rearm_default_is_the_registered_constant():
+    import inspect
+
+    from capacitybench.generate_v2 import V2_REARM_MS
+    for f in (IR.rebuild, IR.estimate, BP.build_inrun):
+        assert inspect.signature(f).parameters["rearm_ms"].default is V2_REARM_MS
+
+
 def _cells_rows(cells: dict, n: int = 5, gpu: str = "T4") -> list[dict]:
     """Busy (partial-queued) rows: n batches per (container, size) cell, every one at the cell's handler value."""
     return [{"gpu": gpu, "container": c, "host": f"h{c}", "load": 0.5, "session": None, "b": b, "gap_ms": 80.0,
