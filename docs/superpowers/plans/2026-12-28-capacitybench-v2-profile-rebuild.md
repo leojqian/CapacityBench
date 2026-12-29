@@ -1,9 +1,9 @@
-# Graded profile rebuild (rerank-std): design, revision 3
+# Graded profile rebuild (rerank-std): design, revision 3.1
 
-**Status.** Revision 3, 2026-12-28, for a third independent review. Not executed.
-- Revision 1 (`34e50f3`) and revision 2 (`aa9a244`) were both judged not ready. Their findings are answered under "Review findings and answers" below.
-- Nothing here has been computed on rebuilt tables. No end-to-end ratio r of any candidate table has been computed on any container.
-- Every number quoted below is an input-level statistic: gaps, handler times, start delays and counts on the stored files.
+**Status.** Revision 3.1, 2026-12-28. The third independent review judged revision 3 **ready with changes**, with one blocker and seven should-fix findings, none needing a redesign. Revision 3.1 is revision 3 plus the section "Revision 3.1: changes after the third review" at the end, which governs wherever it differs from D1–D7. Not executed.
+- Revision 1 (`34e50f3`) and revision 2 (`aa9a244`) were judged not ready. Their findings are answered under "Review findings and answers".
+- No end-to-end ratio r of any candidate table has been computed on any container.
+- Every number quoted is an input-level statistic: gaps, handler times, start delays and counts on the stored files.
 
 **Spec.**
 - The research round [`docs/research/2026-12-28-graded-profile-rebuild/`](../../research/2026-12-28-graded-profile-rebuild/).
@@ -283,3 +283,78 @@ All tiers replay the grader: `simulate_many` with `rearm_ms` = 61.3 and the expl
 1. D2: is keeping occupancy exact, rather than member latency, the right choice for the fold?
 2. D2: is g_c(16) derived from partial batches with the CPU-probe R acceptable, given the non-circular check against direct full-queued gaps?
 3. D5: the arrival rate is now set from the graded table (load × 16 / (h′(16) + g_common)), not from B1.8a's host-based formula. Is that right for a test of the graded artifact?
+
+## Revision 3.1: changes after the third review
+
+The third review (READY WITH CHANGES) ran the D2 estimators on the stored file, input-level only. Its values are registered below as cross-checks that the build must reproduce. A build differing by more than 0.5 ms (or 0.005 in scale) is a bug to find before tier (a), not a result.
+
+### Definitions (pinned, for D1 and D2)
+
+Every term uses exact attribution of requests to batches, send times mapped onto the container clock by the registered clock line, the registered `_inrun` back-to-back rule (consecutive batch ids, after warm-up), and B = 16.
+- **Full-queued batch:** b = B, and every member was sent before the previous handler ended.
+- **Partial-queued batch:** b < B, and every member was sent before the previous handler ended, so nothing joined during the wait.
+- **Idle batch:** its first member was sent at least 250 ms after the previous handler ended.
+- **g_c(16)** uses partial-queued batches only. **g_c(1)** = g_c(16) − 15 γ_gpu.
+- **o1:** measured once per session on the separate `O1Noop` container. o1_gpu is the median over that GPU's B1.8a sessions and hosts.
+
+### Registered cross-check values (third review)
+
+| GPU | γ (ms/req) | g_gpu(16) | g_gpu(1) | Offset | o1_gpu | o1 − g_gpu(1) |
+|---|---|---|---|---|---|---|
+| T4 | 1.771 | 97.9 | 71.3 | 0.0 | 128.8 | 57.5 |
+| L4 | 1.750 | 100.1 | 73.9 | +2.5 | 137.7 | 63.9 |
+| A10 | 1.593 | 86.8 | 62.9 | −8.4 | 124.8 | 61.8 |
+| L40S | 1.731 | 103.5 | 77.6 | +6.2 | 143.1 | 65.5 |
+| A100-40GB | 1.754 | 87.6 | 61.2 | −10.1 | 137.1 | 75.8 |
+
+- **Profile values:** g_common = 71.35 ms; nb = 63.9 ms (stored at 0.1 ms resolution, as `generate_v2` requires); scale 0.100; `lo_ms` 45.4; `cap_ms` 107.0.
+- **h′ > 0 at every key** (minimum 13.1 ms, A100 at b = 1), and PAVA changes nothing.
+- **Check 1** (g_gpu(16) minus the direct full-queued median; the statistic is the median of container medians): −1.9, +2.1, −3.7, +5.3 and −2.5 ms. It passes.
+- **Check 2** (idle start delay minus (10 + R), clock line): +4.6, +4.2, +1.4, +7.8 and −0.9 ms. It passes.
+- **Check 2b,** registered alongside with the same 15 ms stop rule (clock-free: (latency − h − o1) − W against R): +2.2, +2.1, −3.7, +4.9 and −5.3 ms.
+- **Scope of the idle-path R:** it is measured at W = 10 only. Its use at W = 20, 50 and 100 rests on design 4's busy path.
+
+### Changes
+
+1. **Agent prompt** (blocker B1).
+   - When `rearm_ms` is set, `SEMANTICS_V2` (`prompts_v2.py`) states it in the batching bullet:
+     > A batch that opens below `max_batch_size` (at an idle container, or with fewer queued requests than `max_batch_size` when a container frees) executes when it is full or `wait_ms` + {rearm_ms} ms after it opened, whichever comes first. The extra {rearm_ms} ms is Modal's measured scheduling delay. With `wait_ms = 0` it executes immediately.
+   - A test checks that the sentence appears exactly when `rearm_ms` is set, with the value rendered.
+   - The analytic baseline (`analytic.py`) uses `wait_ms` + `rearm_ms` in place of `wait_ms` when both are positive.
+   - `prompts.py`, `prompts_v2.py` and `analytic.py` join D6's hash list.
+   - Telling the agent R is allowed: it is a platform parameter, not a seed or a trace (AGENTS.md §6 rule 2).
+2. **Rate anchors** (S1). This replaces D7's rate-scaling rule.
+   - Rescaling `latency_ms` + `gap_model.median_ms` would move `batch1_rps` by +62.7% (5.17 → 8.40 rps) and `unit_rps` by +3.4%, shifting the low-rate stratum.
+   - Instead, rerank-std's anchors are pinned at their pre-rebuild values as registered constants in `generate_v2.py`: `unit_rps` 14.78 and `batch1_rps` 5.17, with the pre-rebuild file's sha256 as provenance. The tuned task distribution is therefore unchanged.
+   - Other profiles keep the current formula.
+3. **Tier replay accounting** (S2).
+   - `end_to_end_check` gains the v2b accounting, used by every tier:
+     - h = `latency_ms` (h′) as is, with no subtraction of `overhead_blocking_ms`;
+     - g = `gap_model.median_ms` for every replayed container;
+     - nb = the profile's `nonblocking_overhead_ms`, not the host's o1;
+     - batching = `rearm_ms` with explicit B and W.
+   - A test checks it against a hand calculation. `overhead_blocking_ms` is provenance only, read by nothing in the v2b path.
+4. **Targets with R** (S3).
+   - `sample_task_v2` sets `rearm_ms` on the provisional TaskSpec before the reference config is evaluated, so targets and idle budgets are calibrated under the same rule they are graded under.
+   - A test checks that the reference evaluation sees `rearm_ms`.
+5. **Lone-request error** (S4), disclosed. One profile-level nb puts a lone idle b = 1 request at W = 0 off by +6.4, 0.0, +2.1, −1.7 and −12.0 ms (T4, L4, A10, L40S, A100; sim − real).
+   - On A100 that is −7.5%, with the sim optimistic.
+   - At b = 16 the busy-path error is +1.6 to +20.2 ms, at most 2% of the load-0.8 p95.
+   - Kept, because nb is profile-level by construction: it converts a task's end-to-end target, and a task spans GPUs.
+6. **Fresh-run regime** (S5), registered.
+   - The graded-table rate rule sets A100's rate at 1.105× B1.8a's.
+   - The full-batch share at load 0.8 and W = 20 rises from about 0.07 to about 0.28 on A100, and to 0.19 on L40S.
+   - The sim starts a batch the moment it fills. Physically it starts 12–27 ms after max(fill, free), which is 11–21 ms before the W + R close. This applies to more batches in the fresh run, so tier (c) reports the full-batch share and that fill-start delay per GPU.
+   - The rule is kept, because it makes the conditions independent of which host is drawn.
+7. **Gap scale** (S6). The D2 rule gives 0.100 (per GPU: T4 0.138, L4 0.014, A10 0.116, L40S 0.069, A100 0.038). With log-t at df 8 the draw SD is scale × 1.155, about 8.2 ms.
+   - Because g_c is read off partial batches, the scale carries each host's variation in R.
+   - It matches the real spread of the partial-batch delay (about 9 ms) and overstates the full-batch gap spread (about 5 ms). This replaces revision 3's disclosure of "L4 about 0.008, T4 about 0.06", which were full-queued numbers.
+   - Sensitivity arm: scale 0.04, with oracle and pass flips reported.
+8. **Wording and small specifications** (N1–N6).
+   - **Fill-start delay:** quoted as above (N1).
+   - **Lower bound** (N2). It holds because it bounds billed time by busy time through min over b′ of (h′(b′)·m_lo + g_lo)/b′, for any mix of batch sizes. R adds only forming time, which is not busy. This replaces "an extra wait never lowers cost". h′ ≥ 0 matters only with a handler model.
+   - **Equivalence at `rearm_ms` = None** (N3) compares `simulate(rearm=True)` with `sim.py`.
+   - **The B = 4 phase rate** (N5) is 0.8 × 4 / (h′_gpu(4) + g_common).
+   - **Expected impact** (N6) also includes idle spend, since R's forming time counts as idle: costs rise as well as latency.
+   - **Power** (N6). Using the profile nb adds the host-o1 variance to tier (c)'s between-container SD, a log-SD of 0.003–0.016. It matters only for A100 at load 0.5, where the SD goes from 0.007 to about 0.010; power stays high.
+   - **Routing** (N6). The sim's routing rule, "join the oldest forming batch even when a container is free", matters more with a longer forming window. B1.8a validated one container only, so this stays an unvalidated limitation, predating this design.
