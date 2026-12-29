@@ -394,31 +394,71 @@ class Fixed:
 
     @modal.enter()
     def load(self):
-        self.t_enter = time.time()  # container start: GPU billing starts here, queue time before it is not billed
-        self.sc = Scorer()
-        self.tokens, self.k = specs.SHAPES["rerank-std"]
-        qs, ps = self.sc.texts(specs.VALIDATION_BATCH * self.k, self.tokens)
-        for _ in range(5):
-            self.sc.handler(qs, ps, self.tokens)
-        # per-host validation: this container's own table keys, timed on the same GPU that serves the load
-        self.fp_before = fingerprint()
-        self.cal = calibrate(self.sc, self.tokens, self.k)
-        self.fp_after = fingerprint()
-        self.seq, self.prev = 0, None  # B1.8a addendum 3: batch ids in sequence; each reply carries the previous batch
+        _fixed_enter(self)
 
     @modal.batched(max_batch_size=specs.VALIDATION_BATCH, wait_ms=specs.VALIDATION_WAIT_MS)
     def score(self, xs: list[int]) -> list[dict]:
-        qs, ps = self.sc.texts(len(xs) * self.k, self.tokens)
-        t0 = time.perf_counter()
+        return _fixed_score(self, xs)
+
+
+# The validation classes' shared bodies, moved verbatim from Fixed (their parameter is `self`, so the text is the same).
+# A batched class fixes its B and W in the decorator (ruling R3: static classes, not with_batching), so each (B, W)
+# is its own class with the same start-up (ruling R2: the host calibration too) and the same handler.
+def _fixed_enter(self):
+    self.t_enter = time.time()  # container start: GPU billing starts here, queue time before it is not billed
+    self.sc = Scorer()
+    self.tokens, self.k = specs.SHAPES["rerank-std"]
+    qs, ps = self.sc.texts(specs.VALIDATION_BATCH * self.k, self.tokens)
+    for _ in range(5):
         self.sc.handler(qs, ps, self.tokens)
-        t1 = time.perf_counter()
-        # Addendum 3: a per-container sequence id (no concurrent inputs: one batch at a time), and the previous batch's
-        # [start, end, n], so a batch no reply cites (all its members duplicates) is still recorded
-        bid, prev = self.seq, self.prev
-        self.seq, self.prev = self.seq + 1, [t0, t1, len(xs)]
-        return [{"x": x, "n": len(xs), "batch_id": bid, "prev": prev, "start": t0, "end": t1, "cal_ms": self.cal,
-                 "t_enter": self.t_enter,
-                 "fp_before": self.fp_before, "fp_after": self.fp_after, **self.sc.meta(), **container_meta()} for x in xs]
+    # per-host validation: this container's own table keys, timed on the same GPU that serves the load
+    self.fp_before = fingerprint()
+    self.cal = calibrate(self.sc, self.tokens, self.k)
+    self.fp_after = fingerprint()
+    self.seq, self.prev = 0, None  # B1.8a addendum 3: batch ids in sequence; each reply carries the previous batch
+
+
+def _fixed_score(self, xs):
+    qs, ps = self.sc.texts(len(xs) * self.k, self.tokens)
+    t0 = time.perf_counter()
+    self.sc.handler(qs, ps, self.tokens)
+    t1 = time.perf_counter()
+    # Addendum 3: a per-container sequence id (no concurrent inputs: one batch at a time), and the previous batch's
+    # [start, end, n], so a batch no reply cites (all its members duplicates) is still recorded
+    bid, prev = self.seq, self.prev
+    self.seq, self.prev = self.seq + 1, [t0, t1, len(xs)]
+    return [{"x": x, "n": len(xs), "batch_id": bid, "prev": prev, "start": t0, "end": t1, "cal_ms": self.cal,
+             "t_enter": self.t_enter,
+             "fp_before": self.fp_before, "fp_after": self.fp_after, **self.sc.meta(), **container_meta()} for x in xs]
+
+
+@app.cls(timeout=900, scaledown_window=300, **_ONE, **OH_REGION_KW)
+class FixedB16W20:
+    """Tier (c) pair target: one fixed container, max_batch_size 16, wait 20 ms (ruling R3)."""
+
+    @modal.enter()
+    def load(self):
+        _fixed_enter(self)
+
+    @modal.batched(max_batch_size=specs.TIERC_BATCH, wait_ms=specs.TIERC_WAIT_MS)
+    def score(self, xs: list[int]) -> list[dict]:
+        return _fixed_score(self, xs)
+
+
+@app.cls(timeout=900, scaledown_window=300, **_ONE, **OH_REGION_KW)
+class FixedB4W20:
+    """Tier (c) report-only B = 4 target: its own fresh container, max_batch_size 4, wait 20 ms (rulings R1, R3)."""
+
+    @modal.enter()
+    def load(self):
+        _fixed_enter(self)
+
+    @modal.batched(max_batch_size=specs.TIERC_B4_BATCH, wait_ms=specs.TIERC_WAIT_MS)
+    def score(self, xs: list[int]) -> list[dict]:
+        return _fixed_score(self, xs)
+
+
+FIXED_CLASSES = {"B16W10": Fixed, "B16W20": FixedB16W20, "B4W20": FixedB4W20}  # spec["cls"] -> the class it runs
 
 
 # Load generators run inside Modal on a small CPU function: O2/O3 with 40 KB bodies need 30-130 Mbit/s of upload,
@@ -521,9 +561,20 @@ def validation_driver_west(spec: dict) -> dict:
     return _validation_body(spec)
 
 
+# Tier (c) B = 4 (ruling R1): its own item and container, one 660 s phase and no O1, so its own timeout
+# (specs.TIERC_B4_DRIVER_TIMEOUT_S >= calibration + boot + schedule limit + phase + drain). Pinned like B1.8a: us-west.
+@app.function(image=image, cpu=specs.DRIVER_CPU, memory=specs.DRIVER_MEM_MIB, timeout=specs.TIERC_B4_DRIVER_TIMEOUT_S,
+              min_containers=0, secrets=SECRETS, region="us-west")
+def tierc_b4_driver(spec: dict) -> dict:
+    return _validation_body(spec)
+
+
 def _validation_body(spec: dict) -> dict:
     """Tier 1: open-loop Poisson arrivals at 50% and 80% of capacity against the fixed GPU container. B1.8a runs pass
-    `duration_s` (specs.B18A_PHASE_S) and one arrival seed per load (`seeds`); legacy runs: VALIDATION_S and `seed`."""
+    `duration_s` (specs.B18A_PHASE_S) and one arrival seed per load (`seeds`); legacy runs: VALIDATION_S and `seed`.
+    Tier (c) specs (tierc.driver_spec) also pass `cls` (the FIXED_CLASSES key), `max_batch`, `wait_ms`, the ordered
+    `loads` with their `rates_rps`, `o1` (False: no O1Noop at all) and `legacy_sims` False (ruling R21: no live sim,
+    so no sim-vs-measured number is computed, stored or printed). Absent keys keep the B1.8a behaviour."""
     import threading as th
     from concurrent.futures import ThreadPoolExecutor
 
@@ -531,29 +582,34 @@ def _validation_body(spec: dict) -> dict:
 
     t_all = time.time()  # includes the Fixed container's start-up and its host calibration
     median_table = {int(b): v for b, v in spec["table"].items()}  # median over sweep containers, blocking included
-    fx = Fixed()
+    mb, wait = spec.get("max_batch", specs.VALIDATION_BATCH), spec.get("wait_ms", specs.VALIDATION_WAIT_MS)
+    loads, sims = spec.get("loads", specs.VALIDATION_LOADS), spec.get("legacy_sims", True)
+    fx = FIXED_CLASSES[spec.get("cls", "B16W10")]()  # the class the entrypoint probed
     # The entrypoint already called it once (to learn its region), so the container is warm; a cold one would hit the
     # same schedule limit here. The reply carries the model identity and the host's own timings.
     first = first_call(fx.score.remote, -1)  # probe id -1: never a phase request id (addendum 3)
     # Per-host validation: this container timed the table keys on its own GPU, so the simulation uses THIS host's table
     # (its handler time per B plus the blocking overhead). The median table is reported next to it, as host variance.
     table = V.host_table(first["cal_ms"], spec["blocking_ms"])
-    cap = V.capacity_rps(table, specs.VALIDATION_BATCH)  # 50% / 80% of this host's capacity
+    cap = V.capacity_rps(table, mb)  # 50% / 80% of this host's capacity (unless the spec gives the rates)
     out, fx_rs = [], []
-    # this client sits inside Modal, so measure its own no-op overhead instead of using the home client's O1
-    o1c, body, oh, o1_rs = O1Noop(), "x" * specs.PAYLOAD_BYTES["std"], [], []
-    first_call(o1c.noop.remote, body)
-    for _ in range(specs.NOOP_CALLS // 2 + 100):  # 200 sequential calls
-        t1 = time.perf_counter()
-        r = o1c.noop.remote(body)
-        o1_rs.append(r)
-        oh.append((time.perf_counter() - t1) * 1000 - r["handler_ms"])
-    o1_driver = statistics.median(oh)
-    nonblock = max(0.0, o1_driver - spec["blocking_ms"])  # blocking part is already in the table
+    o1_driver, nonblock, o1_rs = None, 0.0, None
+    if spec.get("o1", True):  # tier (c) B = 4: no O1Noop container, nothing booked for it
+        # this client sits inside Modal, so measure its own no-op overhead instead of using the home client's O1
+        o1c, body, oh, o1_rs = O1Noop(), "x" * specs.PAYLOAD_BYTES["std"], [], []
+        first_call(o1c.noop.remote, body)
+        for _ in range(specs.NOOP_CALLS // 2 + 100):  # 200 sequential calls
+            t1 = time.perf_counter()
+            r = o1c.noop.remote(body)
+            o1_rs.append(r)
+            oh.append((time.perf_counter() - t1) * 1000 - r["handler_ms"])
+        o1_driver = statistics.median(oh)
+        nonblock = max(0.0, o1_driver - spec["blocking_ms"])  # blocking part is already in the table
     dur = spec.get("duration_s", specs.VALIDATION_S)
-    for li, load in enumerate(specs.VALIDATION_LOADS):
+    for li, load in enumerate(loads):
         seed = spec["seeds"][li] if "seeds" in spec else spec["seed"]
-        arr = V.poisson_arrivals(load * cap, dur, seed)
+        rate = spec["rates_rps"][li] if "rates_rps" in spec else load * cap
+        arr = V.poisson_arrivals(rate, dur, seed)
         lat, lock, load_rs, reqs, mismatch = [], th.Lock(), [], [], [0]
         rid0 = (li + 1) * 1_000_000  # addendum 3: request id = phase x 1e6 + arrival rank (probes send -1)
 
@@ -573,23 +629,28 @@ def _validation_body(spec: dict) -> dict:
                 # arrival; addendum 3 exact attribution and the send-side clock envelope
                 reqs.append([round(t_sched, 6), round(lat[-1], 3), r["batch_id"], round(t1 - t0, 6), rid0 + i])
 
+        t_start = time.time()  # the phase's wall-clock start (the gap model's time-of-day, the run window)
         t0 = time.perf_counter()
         with ThreadPoolExecutor(max_workers=512) as ex:
             list(ex.map(fire, enumerate(arr)))
         fx_rs += load_rs
         print(f"{specs.B18A_PHASE_MARKER}{load}", flush=True)  # evidence for the runner if the run fails later
-        measured = V.p95(lat)
-        sim_host = V.p95(V.simulate(arr, table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
-        sim_median = V.p95(V.simulate(arr, median_table, specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS, nonblock))
-        out.append({"load": load, "rate_rps": load * cap, "n": len(arr), "seed": seed, "duration_s": dur,
-                    **V.compare(sim_host, measured),  # ok / rel_error: against this host's own table
-                    "median_table": V.compare(sim_median, measured),  # host variance: the same load against the median table
-                    "host_table_ms": {str(k): round(v, 3) for k, v in table.items()},
-                    "host_vs_median_ratio": {str(k): round(table[k] / median_table[k], 4) for k in table if k in median_table},
-                    "batches": V.batches_from_replies(load_rs), "requests": sorted(reqs), "attribution": "exact",
-                    "container_ids": sorted({r["container_id"] for r in load_rs}), "reply_mismatch": mismatch[0]})
-    where = {"fixed": where_of([first] + fx_rs), "o1noop": where_of(o1_rs)}
-    where["region_mismatch"] = where["fixed"]["regions"] != where["o1noop"]["regions"]  # flagged, not hidden
+        rec = {"load": load, "rate_rps": rate, "n": len(arr), "seed": seed, "duration_s": dur}
+        if sims:  # B1.8a's live check (ruling R21: never for tier (c), whose records hold no sim-vs-measured number)
+            measured = V.p95(lat)
+            sim_host = V.p95(V.simulate(arr, table, mb, wait, nonblock))
+            sim_median = V.p95(V.simulate(arr, median_table, mb, wait, nonblock))
+            rec.update({**V.compare(sim_host, measured),  # ok / rel_error: against this host's own table
+                        "median_table": V.compare(sim_median, measured)})  # host variance: the same load, median table
+        rec["host_table_ms"] = {str(k): round(v, 3) for k, v in table.items()}
+        if sims:
+            rec["host_vs_median_ratio"] = {str(k): round(table[k] / median_table[k], 4) for k in table if k in median_table}
+        out.append({**rec, "batches": V.batches_from_replies(load_rs), "requests": sorted(reqs), "attribution": "exact",
+                    "container_ids": sorted({r["container_id"] for r in load_rs}), "reply_mismatch": mismatch[0],
+                    "max_batch": mb, "wait_ms": wait, "phase_index": li, "t_start_unix": t_start})
+    where = {"fixed": where_of([first] + fx_rs), "o1noop": where_of(o1_rs) if o1_rs is not None else None}
+    # flagged, not hidden; with no O1Noop there is no second GPU container to disagree with
+    where["region_mismatch"] = where["o1noop"] is not None and where["fixed"]["regions"] != where["o1noop"]["regions"]
     return {"results": out, "where": where, "client": {"where": "modal cpu function", **container_meta()},
             "fixed_up_s": time.time() - first["t_enter"],  # GPU container time from its own start (queue time excluded)
             "host": {"cal_ms": first["cal_ms"], "fp_before": first["fp_before"], "fp_after": first["fp_after"]},
@@ -1509,3 +1570,130 @@ def echo(budget_usd: float, out_dir: str = "data/measured"):
            "calls": d["containers"], "client": d["client"]}
     _write(out_dir, specs.ECHO_FILE.format(gpu=GPU), doc)
     print({"gpu": GPU, "all_fresh": doc["all_fresh"], "outside_handler_median_ms": [c["outside_handler_ms"]["median"] for c in per]})
+
+
+@app.local_entrypoint()
+def tierc(budget_usd: float, out_dir: str = "data/measured/tierc", profiles: str = "data/v2/profiles_rebuilt.json",
+          container_index: int = -1, variant: str = "pair", first_load: float = 0.5):
+    """Tier (c): one plan item, the pair (B = 16, W = 20 at both loads, first_load first) or the report-only B = 4 phase
+    (B = 4, W = 20 at load 0.8, its own fresh container), on CB_GPU in us-west. validate's sequence: the probe, the
+    model and wrong-GPU checks, the CPU driver, the phase markers. The records are stamped with the item's protocol
+    and stored unanalysed (the runner checks them after this app has stopped). Ruling R21: nothing computes or prints a
+    simulated-vs-measured number here. Spend is booked under the "tierc" ledger session."""
+    import json
+
+    import validate as V
+
+    if not specs.TIERC_READY:  # before any spend: see specs.TIERC_READY
+        raise RuntimeError("tierc is blocked: specs.TIERC_READY has not been set by the owner; nothing was run or booked")
+    if container_index < 0:
+        raise RuntimeError("tierc needs the plan item's --container-index; nothing was run or booked")
+    if OH_REGION != specs.B18A_REGION:  # the classes and the pair's driver take the region from CB_OVERHEAD_REGION
+        raise RuntimeError(f"tierc runs pinned to {specs.B18A_REGION}: set CB_OVERHEAD_REGION={specs.B18A_REGION} "
+                           "(run_plan --tierc does); nothing was run or booked")
+    plan, runner = _plan()
+    from modal_profiling import tierc as TC
+
+    b4 = variant == "b4"
+    try:  # the rebuilt profile (its registered sha256), the spec (variant, GPU, first_load) and the plan item
+        if GPU not in specs.TIERC_K:
+            raise ValueError(f"{GPU} is not a tier (c) GPU {tuple(specs.TIERC_K)}")
+        prof = TC.profile_inputs(profiles)
+        spec = TC.driver_spec(GPU, container_index, variant, first_load, prof)
+        item = plan.tierc_b4_item(GPU, container_index) if b4 else plan.tierc_item(GPU, container_index, first_load)
+    except Exception as e:
+        raise RuntimeError(f"tierc {GPU} container {container_index} ({variant}): {e}; nothing was run or booked") from e
+    ledger = os.environ.get("CB_LEDGER") or str(runner.LEDGER_PATH)  # the shared ledger, never out_dir's
+    mpath = runner.measurement_path(MODEL_KEY, out_dir)
+    guard = plan.BudgetGuard(budget_usd, runner.ledger_total(ledger))
+    mult = specs.region_mult(OH_REGION)  # the Fixed, O1Noop and driver functions are all pinned together
+    label = f"tier (c) {variant} {GPU} container {container_index}"
+
+    def model_ok(rec):  # a mismatch is a plan stop for the runner (specs.B18A_MODEL_MARKER), never an excluded container
+        try:
+            runner.check_model_record({k: rec.get(k) for k in ("model_key", "hf_id", "revision")}, MODEL_KEY)
+        except ValueError:
+            print(f"{specs.B18A_MODEL_MARKER}1", flush=True)
+            raise
+
+    # a manual run holds the run_plan session lock (a runner-launched child's parent already holds it)
+    lock = runner._b18a_session_lock(out_dir) if os.environ.get("CB_DRIVER") != "1" else None
+    try:  # before any Modal object or spend: a stored stop, a done item, then both caps at the item's booked cost
+        runner._refuse_after_b18a_stop(out_dir)
+        if runner.item_done(item, out_dir):
+            raise RuntimeError(f"{label} is already done; a rerun is refused; nothing was run or booked")
+        if guard.prior_total_usd + item.cost_usd() > specs.TOTAL_CAP_USD:
+            raise RuntimeError(f"{label}: ${guard.prior_total_usd:.2f} total spend + ${item.cost_usd():.2f} would pass "
+                               f"the ${specs.TOTAL_CAP_USD:.0f} total cap; nothing was run or booked")
+        spent = runner.tierc_spent_usd(ledger, measured=mpath)
+        if not runner.tierc_budget_ok(item, spent):
+            raise RuntimeError(f"{label}: ${spent:.2f} spent + ${item.cost_usd():.2f} would pass the "
+                               f"${specs.TIERC_BUDGET_USD:.0f} tier (c) cap; nothing was run or booked")
+    except BaseException:
+        if lock is not None:
+            lock.close()
+        raise
+    try:
+        fx = FIXED_CLASSES[spec["cls"]]()
+        try:
+            probe = first_call(fx.score.remote, -1)  # probe id -1: never a phase request id (addendum 3)
+        except ScheduleTimeout as e:
+            _schedule_failed(e)
+            raise  # nothing ran: nothing booked
+        try:  # before any probe or phase marker: the reply carries the model identity
+            model_ok(probe)
+        except ValueError:
+            guard.charge(GPU, time.time() - probe["t_enter"] + plan.BOOT_S, mult, enforce=False)
+            raise
+        name = (probe.get("fp_before") or {}).get("name")  # missing: proceed, the analysis flags it (gpu_name_missing)
+        if name and not V.gpu_name_matches(GPU, name):  # decided at probe time, as B1.8a
+            print(specs.B18A_WRONG_GPU_MARKER + json.dumps({"name": name, "region": probe.get("region"),
+                                                            "container_id": probe.get("container_id")}), flush=True)
+            guard.charge(GPU, time.time() - probe["t_enter"] + plan.BOOT_S, mult, enforce=False)  # the probe only
+            raise RuntimeError(f"{label}: the host reports {name!r} (wrong_gpu); excluded by run_plan")
+        gpu_region = probe.get("region")
+        print(specs.B18A_PROBE_MARKER + json.dumps({"region": gpu_region, "container_id": probe.get("container_id")}),
+              flush=True)
+        if b4:  # its own driver: one phase and no O1, so a shorter timeout; pinned to us-west
+            driver, driver_cfg = tierc_b4_driver, specs.B18A_REGION
+        else:
+            drivers = {"us-east": (validation_driver_east, "us-east"), "us-west": (validation_driver_west, "us-west")}
+            driver, driver_cfg = drivers.get(gpu_region, (validation_driver, OH_REGION))
+        drv_mult = specs.region_mult(driver_cfg)
+        t_drv = time.time()
+        try:
+            d = driver.remote(spec)
+        except Exception as e:
+            if _schedule_failed(e):  # the driver's own first calls timed out: GPU is up (booked from its start)
+                guard.charge(GPU, time.time() - probe["t_enter"] + plan.BOOT_S, mult, enforce=False)
+                guard.charge_usd((time.time() - t_drv) * plan.driver_price_per_s() * drv_mult)
+                raise
+            billed = plan.tierc_b4_billed_s() if b4 else plan.b18a_billed_s()  # driver time unknown: the worst case
+            guard.charge(GPU, billed, mult, enforce=False)
+            guard.charge_usd(billed * plan.driver_price_per_s() * drv_mult)
+            raise
+        # Fixed from its own start (queue time excluded) + its boot; the pair adds O1Noop's boot and calls
+        guard.charge(GPU, d["fixed_up_s"] + plan.BOOT_S + (0 if b4 else plan.BOOT_S + 20), mult, enforce=False)
+        guard.charge_usd(d["driver_s"] * plan.driver_price_per_s() * drv_mult)
+        for r in d["results"]:
+            print(f"{specs.B18A_PHASE_MARKER}{r['load']}", flush=True)
+        d["region"] = {"gpu_region": gpu_region, "driver_region": d["client"].get("region"), "driver_config": driver_cfg,
+                       "pinned_region": OH_REGION}
+        d["region"]["gpu_driver_mismatch"] = d["region"]["gpu_region"] != d["region"]["driver_region"]
+        d["where"]["region_mismatch"] = d["where"]["region_mismatch"] or d["region"]["gpu_driver_mismatch"]
+        model_ok(d["model"])
+        session_id = os.environ.get("CB_SESSION_ID") or "manual-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        recs = [{**r, "client": d["client"], "overheads": d["overheads"], "where": d["where"], "host": d["host"],
+                 "region_mismatch": d["where"]["region_mismatch"], "regions": d["region"], "pinned_region": OH_REGION,
+                 "protocol": specs.TIERC_B4_PROTOCOL if b4 else specs.TIERC_PROTOCOL,
+                 "container_index": container_index, "run_index": container_index, "variant": variant,
+                 "load_order": list(spec["loads"]), "profiles_sha256": prof["sha256"], "session_id": session_id}
+                for r in d["results"]]
+        runner.merge_measurement(mpath, MODEL_KEY, GPU, "validation", recs)
+        print([{k: r.get(k) for k in ("load", "n", "rate_rps", "excluded")} for r in recs])  # no per-record ratio (R21)
+    finally:
+        try:
+            _finish("tierc", guard, out_dir, session=specs.TIERC_SESSION, ledger=ledger)
+        finally:
+            if lock is not None:
+                lock.close()
