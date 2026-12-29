@@ -265,6 +265,7 @@ def fit_text(count_tokens, tokens: int, word: str = "capacity", slack: int = 16,
         n = max(1, round(n * (tokens + slack) / max(got, 1)))  # proportional: converges for any tokens-per-word ratio
     raise AssertionError(f"could not build a ~{tokens}-token text (last count {got})")
 
+
 # Tier (c): the paid confirmatory validation of the rebuilt profile (controller rulings R9, R12, R25).
 # Set True only in a reviewed commit after preregistration Addendum 5; every other commit keeps it False.
 TIERC_READY = False

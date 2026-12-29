@@ -29,7 +29,7 @@ def profile_inputs(path=None, expected_sha256=S.TIERC_PROFILES_SHA256) -> dict:
     p = Path(path) if path is not None else ROOT / S.TIERC_PROFILES
     raw = p.read_bytes()
     got = hashlib.sha256(raw).hexdigest()
-    if expected_sha256 is not None and got != expected_sha256:
+    if got != expected_sha256:
         raise ValueError(f"{p.name}: sha256 {got} differs from the registered {expected_sha256}")
     profiles = json.loads(raw)
     std = profiles["rerank-std"]
@@ -71,11 +71,14 @@ def driver_spec(gpu: str, container_index: int, variant: str, first_load: float,
 def b18a_view(doc: dict, protocol: str = S.TIERC_PROTOCOL) -> dict:
     """A deep copy in which the records of `protocol` read as B1.8a records, each tierc_check also as `paired`."""
     out = copy.deepcopy(doc)
-    for g in out.get("gpus", {}).values():
+    for gpu, g in out.get("gpus", {}).items():
         kept = []
         for e in g.get("validation", []):
             if e.get("protocol") != protocol:
                 continue
+            if not e.get("excluded") and not V.is_exact(e):  # a non-exact record would take the legacy clock path
+                raise ValueError(f"{gpu} container {e.get('container_index')}: tier (c) record without exact "
+                                 f"attribution cannot be viewed as B1.8a")
             e["protocol"] = S.B18A_PROTOCOL
             if e.get("tierc_check"):
                 e["paired"] = copy.deepcopy(e["tierc_check"])

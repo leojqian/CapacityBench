@@ -65,7 +65,10 @@ def test_profile_inputs_refuse_another_file(tmp_path):
     bad.write_bytes(raw[:-2] + b" " + raw[-2:])
     with pytest.raises(ValueError, match=S.TIERC_PROFILES_SHA256):
         T.profile_inputs(bad)
-    assert T.profile_inputs(bad, expected_sha256=None)["nb"] == 63.9
+    own = hashlib.sha256(bad.read_bytes()).hexdigest()
+    assert T.profile_inputs(bad, expected_sha256=own)["nb"] == 63.9
+    with pytest.raises(ValueError):
+        T.profile_inputs(bad, expected_sha256=None)
 
 
 def test_first_load():
@@ -97,7 +100,7 @@ def test_driver_spec(prof):
 
 
 def _rec(protocol, ci=0, **kw):
-    return {"protocol": protocol, "container_index": ci, "load": 0.5, "duration_s": 660, "tierc_check": {"n": ci},
+    return {"protocol": protocol, "container_index": ci, "load": 0.5, "duration_s": 660, "attribution": "exact", "tierc_check": {"n": ci},
             **kw}
 
 
@@ -113,6 +116,15 @@ def test_view_relabels_only_its_protocol():
     assert all(r["paired"] == r["tierc_check"] for r in recs) and v[V.STOP_KEY] == doc[V.STOP_KEY]
     v4 = T.b18a_view(doc, S.TIERC_B4_PROTOCOL)
     assert [r["container_index"] for r in v4["gpus"]["T4"]["validation"]] == [2]
+
+
+def test_view_refuses_non_exact_records():
+    legacy = _rec("tierc", 4)
+    del legacy["attribution"]
+    with pytest.raises(ValueError, match="T4 container 4"):
+        T.b18a_view({"gpus": {"T4": {"validation": [legacy]}}})
+    skipped = {**legacy, "excluded": True, "reason": "did_not_start"}
+    assert T.b18a_view({"gpus": {"T4": {"validation": [skipped]}}})["gpus"]["T4"]["validation"]
 
 
 def test_clock_line_on_the_view_is_the_exact_line():
@@ -154,7 +166,7 @@ def test_check_record():
 
 def test_containers_statuses():
     def e(ci, load, **kw):
-        return {"protocol": "tierc", "container_index": ci, "load": load, "duration_s": 660,
+        return {"protocol": "tierc", "container_index": ci, "load": load, "duration_s": 660, "attribution": "exact",
                 "where": {"fixed": {"container_ids": [f"c{ci}"], "regions": ["us-west"]}}, **kw}
 
     ents = [e(ci, ld, tierc_check={"n": 1}) for ci in range(4) for ld in (0.5, 0.8)]
