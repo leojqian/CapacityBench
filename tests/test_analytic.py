@@ -282,3 +282,16 @@ def test_residual_service_grows_with_load_and_fades_with_wait(tiny_task):
     c = _cfg(wait_ms=200)    # wait >= service time: a forming batch absorbs arrivals, no residual term
     be = analytic.effective_batch(tiny_task, c)
     assert analytic.predict_v2(tiny_task, c).p95_ms == c.wait_ms + interp_latency(g, round(be))
+
+
+def test_analytic_uses_wait_plus_rearm(tiny_task):
+    # R = 61.3, W = 20 must predict exactly what W' = 81.3 predicts with no R (81.3 is off-grid: model_construct).
+    r = tiny_task.model_copy(update={"rearm_ms": 61.3})
+    c = _cfg(wait_ms=20)
+    c_eq = Config.model_construct(**{**c.model_dump(), "wait_ms": 81.3})
+    assert analytic.predict_v2(r, c) == analytic.predict_v2(tiny_task, c_eq)
+    assert analytic.predict_v2(r, c) != analytic.predict_v2(tiny_task, c)
+    # W = 0 executes at once: R adds nothing
+    c0 = _cfg(wait_ms=0)
+    assert analytic.predict_v2(r, c0) == analytic.predict_v2(tiny_task, c0)
+    assert analytic._eff_wait(r, c) == 81.3 and analytic._eff_wait(r, c0) == 0 and analytic._eff_wait(tiny_task, c) == 20

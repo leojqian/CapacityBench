@@ -85,6 +85,15 @@ NO_SNAPSHOTS = "Cold-start times are for a deployment that uses no GPU memory sn
 _HORIZON_OLD = "the 300 s horizon"
 assert _HORIZON_OLD in v1.SEMANTICS, "v1.SEMANTICS changed: the horizon replacement no longer matches"
 SEMANTICS_V2 = v1.SEMANTICS.replace(_HORIZON_OLD, "the {horizon_s} s horizon")
+# Re-arm extra R (TaskSpec.rearm_ms): a non-full batch closes at open + wait_ms + R. Shown only when R is set, as its
+# own line directly after the batching bullet; SEMANTICS_V2 and v1.SEMANTICS are unchanged.
+_BATCH_BULLET_END = "(linearly interpolated between table sizes).\n"
+assert SEMANTICS_V2.count(_BATCH_BULLET_END) == 1, "v1.SEMANTICS changed: the batching bullet no longer ends as expected"
+_REARM_SENTENCE = (
+    "A batch that opens below `max_batch_size` (at an idle container, or with fewer queued requests than "
+    "`max_batch_size` when a container frees) executes when it is full or `wait_ms` + {r:g} ms after it opened, "
+    "whichever comes first. The extra {r:g} ms is Modal's measured scheduling delay. With `wait_ms = 0` it executes "
+    "immediately.")
 
 
 
@@ -192,6 +201,11 @@ def render(
     over = served_overhead_ms(task)
     p95_shown = round(tg.p95_ms + over, 1) if over else tg.p95_ms
     tools = (_TOOLS_LOADTEST if mode == "loadtest" else _TOOLS_ONESHOT)[variant].format(budget=budget)
+    semantics = SEMANTICS_V2
+    if task.rearm_ms is not None:
+        semantics = semantics.replace(
+            _BATCH_BULLET_END, _BATCH_BULLET_END + _REARM_SENTENCE.format(r=task.rearm_ms) + "\n")
+    semantics = semantics.format(timeout_ms=task.timeout_ms, horizon_s=task.traffic.horizon_s)
     parts = [
         _INTRO[variant],
         f"Endpoint profile: {task.profile}. Scenario: {task.scenario}.",
@@ -202,7 +216,7 @@ def render(
         f"Targets (per trace): p95 latency <= {p95_shown:g} ms; served fraction >= {tg.served_frac:g}; "
         f"idle spend <= ${tg.idle_budget_usd:g}.",
         "Allowed values (the grid; anything else is invalid):\n" + v1._grid(task),
-        SEMANTICS_V2.format(timeout_ms=task.timeout_ms, horizon_s=task.traffic.horizon_s),
+        semantics,
         RULES_V2,
         tools,
         _OUTPUT_HEAD[variant] + "\n" + _OUTPUT_TAIL,

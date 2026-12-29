@@ -75,12 +75,19 @@ def _containers_needed(task: TaskSpec, c: Config) -> int:
     return min(max(1, math.ceil(peak / (0.85 * mu_full))), c.max_containers)
 
 
-def _batch_at(g, c: Config, lam_c: float) -> float:
-    """b_eff = clamp(lam_c * (wait_ms + s(b_eff)) / 1000, 1, max_batch_size), iterated from 1 at most 20
-    times. The map is increasing in b_eff, so the iterates rise monotonically."""
+def _eff_wait(task: TaskSpec, c: Config) -> float:
+    """The time a non-full batch waits before it executes: wait_ms, plus the task's re-arm extra R when
+    wait_ms > 0 (`TaskSpec.rearm_ms`); wait_ms = 0 executes at once. Equals wait_ms when rearm_ms is None."""
+    return c.wait_ms + task.rearm_ms if (task.rearm_ms is not None and c.wait_ms > 0) else c.wait_ms
+
+
+def _batch_at(g, c: Config, lam_c: float, wait: float | None = None) -> float:
+    """b_eff = clamp(lam_c * (wait + s(b_eff)) / 1000, 1, max_batch_size), iterated from 1 at most 20
+    times (wait defaults to c.wait_ms). The map is increasing in b_eff, so the iterates rise monotonically."""
+    w = c.wait_ms if wait is None else wait
     x = 1.0
     for _ in range(20):
-        nx = min(max(lam_c * (c.wait_ms + interp_latency(g, max(1, round(x)))) / 1000.0, 1.0),
+        nx = min(max(lam_c * (w + interp_latency(g, max(1, round(x)))) / 1000.0, 1.0),
                  float(c.max_batch_size))
         if nx == x:
             break
@@ -90,7 +97,8 @@ def _batch_at(g, c: Config, lam_c: float) -> float:
 
 def effective_batch(task: TaskSpec, c: Config) -> float:
     """The effective batch at peak, per container: lam_c = peak / n."""
-    return _batch_at(task.gpus[c.gpu], c, traffic_rates(task.traffic)[1] / _containers_needed(task, c))
+    return _batch_at(task.gpus[c.gpu], c, traffic_rates(task.traffic)[1] / _containers_needed(task, c),
+                     _eff_wait(task, c))
 
 
 WARMUP_S = 60.0     # the simulator's warm-up (thesis A5): min_containers warm at t = -60 s
@@ -155,13 +163,14 @@ def _on_demand(task: TaskSpec, c: Config, n: int) -> tuple[float, float, float]:
     each billing cold + scale-down at least; a drop between segments bills scale-down tails."""
     g, B, k, mn, buf = task.gpus[c.gpu], c.max_batch_size, c.max_containers, c.min_containers, c.buffer_containers
     cs, sd = g.cold_start_ms / 1000.0, float(c.scaledown_window_s)
+    w_eff = _eff_wait(task, c)
     mu_full = 1000.0 * B / interp_latency(g, B)
     segs = _segments(task.traffic)
     trig = []  # per segment: (dur, lam, scale-trigger prob per slot, use-trigger prob per slot)
     for dur, lam in segs:
-        be = _batch_at(g, c, lam / n)
+        be = _batch_at(g, c, lam / n, w_eff)
         s = interp_latency(g, max(1, round(be)))
-        a_out = lam * (c.wait_ms + s) / 1000.0
+        a_out = lam * (w_eff + s) / 1000.0
         sf_out = _pois_sf(a_out, max(0, (k - buf - 1) * B))
         sf_use = _pois_sf(a_out / be, k)
         ps = [1.0 if j <= buf + 1 else sf_out[(j - buf - 1) * B] for j in range(1, k + 1)]
@@ -221,6 +230,7 @@ def predict_v2(task: TaskSpec, c: Config) -> Prediction:
     mean, peak = traffic_rates(task.traffic)
     H = float(task.traffic.horizon_s)
     n = _containers_needed(task, c)
+    w = _eff_wait(task, c)
     be = effective_batch(task, c)
     s = interp_latency(g, max(1, round(be)))      # ms per batch at the effective batch
     mu = 1000.0 * be / s                            # rps per container at the effective batch
@@ -234,8 +244,8 @@ def predict_v2(task: TaskSpec, c: Config) -> Prediction:
     # in service; residual ~ U(0, s), so its p95 is s * (1 - 0.05 / P(busy)). Fades out as wait_ms -> s
     # (a forming batch absorbs arrivals instead).
     p_busy = erlang_c(max(1, min(k, round(L_peak))), peak * s / (1000.0 * be)) if peak > 0 else 0.0
-    resid = s * (1.0 - 0.05 / p_busy) * max(0.0, 1.0 - c.wait_ms / s) if p_busy > 0.05 else 0.0
-    fill = 0.0 if (b == 1 or peak <= 0) else min(c.wait_ms, 1000.0 * (b - 1) * n / peak)
+    resid = s * (1.0 - 0.05 / p_busy) * max(0.0, 1.0 - w / s) if p_busy > 0.05 else 0.0
+    fill = 0.0 if (b == 1 or peak <= 0) else min(w, 1000.0 * (b - 1) * n / peak)
     cold = 0.0
     if mean > 0 and c.min_containers + c.buffer_containers < n:
         cs = g.cold_start_ms / 1000.0
