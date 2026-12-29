@@ -1,6 +1,7 @@
 """Turn data/measured/<model>.json into v2 profiles (data/v2/profiles_measured.json). No Modal import.
 
 python -m modal_profiling.build_profiles --fold-overhead auto
+python -m modal_profiling.build_profiles --inrun data/measured/bge-reranker-v2-m3.json  (rerank-std from B1.8a; D2-D3)
 One request = one query + k passages, so a batch of B requests is B*k pairs per forward pass.
 """
 from __future__ import annotations
@@ -30,17 +31,17 @@ DEFAULT_PROFILES = {
 }
 
 
-def pav(values: list[float]) -> list[float]:
-    """Pool-adjacent-violators: closest non-decreasing sequence in least squares."""
-    blocks: list[list[float]] = []  # [mean, count]
-    for v in values:
-        blocks.append([float(v), 1])
+def pav(values: list[float], weights: list[float] | None = None) -> list[float]:
+    """Pool-adjacent-violators: closest non-decreasing sequence in (weighted) least squares; unit weights by default."""
+    blocks: list[list[float]] = []  # [mean, weight, count]
+    for v, w in zip(values, [1.0] * len(values) if weights is None else weights):
+        blocks.append([float(v), float(w), 1])
         while len(blocks) > 1 and blocks[-2][0] > blocks[-1][0]:
-            m2, c2 = blocks.pop()
-            m1, c1 = blocks.pop()
-            blocks.append([(m1 * c1 + m2 * c2) / (c1 + c2), c1 + c2])
+            m2, w2, c2 = blocks.pop()
+            m1, w1, c1 = blocks.pop()
+            blocks.append([(m1 * w1 + m2 * w2) / (w1 + w2), w1 + w2, c1 + c2])
     out: list[float] = []
-    for m, c in blocks:
+    for m, _, c in blocks:
         out += [m] * c
     return out
 
@@ -325,12 +326,75 @@ def build_all(meas_dir: Path, profiles: dict | None = None, fold_mode: str = "au
     return out
 
 
+INRUN_PROFILE = "rerank-std"
+REARM_PROBE_PATH = ROOT / "data" / "measured" / "rearm_probe_design4.json"
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def rearm_lookup_ms(probe: dict) -> dict[str, float]:
+    """Design 4's per-W re-arm extra: delta(W) - delta(0) - W from the probe's per-W median delays (D1)."""
+    d = {int(w): float(v["median"]) for w, v in probe["delta_by_wait"].items()}
+    return {str(w): d[w] - d[0] - w for w in sorted(d) if w != 0}
+
+
+def build_inrun(measured: Path, sweep: Path, probe: Path = REARM_PROBE_PATH, rearm_ms: float = 61.3,
+                wait_ms: float = S.VALIDATION_WAIT_MS) -> dict:
+    """The profiles file at `sweep` with rerank-std's latency_ms, overhead_blocking_ms (per GPU), gap_model,
+    nonblocking_overhead_ms and provenance.inrun replaced by the in-run rebuild (inrun_rebuild.rebuild); every other
+    profile and field is kept as read. Raises, building nothing, on any estimator error or a GPU the rebuild lacks."""
+    from modal_profiling import inrun_rebuild as IR
+
+    base = json.loads(Path(sweep).read_text())
+    prof = base[INRUN_PROFILE]
+    sw = IR.sweep_handler(base, INRUN_PROFILE)
+    res = IR.rebuild(json.loads(Path(measured).read_text()), rearm_ms=rearm_ms, wait_ms=wait_ms, sweep=sw)
+    missing = sorted(set(prof["gpus"]) - set(res["gpus"]))
+    if missing:
+        raise ValueError(f"{INRUN_PROFILE}: no in-run rebuild for {missing}; nothing is written")
+    for gpu, g in prof["gpus"].items():
+        r = res["gpus"][gpu]
+        g["latency_ms"] = {str(b): round(v, 3) for b, v in sorted(r["latency_ms"].items())}
+        g["overhead_blocking_ms"] = r["overhead_blocking_ms"]
+    prof["gap_model"] = res["gap_model"]
+    prof["nonblocking_overhead_ms"] = res["nonblocking_overhead_ms"]
+    per_gpu = ("gamma", "g16", "g1", "offset", "o1", "o1_minus_g1", "h_ms", "n_containers_per_key", "h_over_b_rises",
+               "pava_changed_h_prime", "gc16", "container_slopes")
+    prof.setdefault("provenance", {})["inrun"] = {
+        "rule": IR.INRUN_RULE, "rule_text": IR.INRUN_RULE_TEXT,
+        "measured_sha256": _sha256(measured), "probe_sha256": _sha256(probe),
+        "rearm_ms": rearm_ms, "wait_ms": wait_ms,
+        "rearm_lookup_ms": rearm_lookup_ms(json.loads(Path(probe).read_text())),
+        "key_floor": res["key_floor"], "g_common": res["g_common"],
+        "sweep_h_ms": {g: {str(b): v for b, v in sorted(t.items())} for g, t in sorted(sw.items())},
+        "h32_unvalidated": True,
+        "gpus": {g: {k: ({str(b): v for b, v in r[k].items()} if isinstance(r[k], dict) else r[k]) for k in per_gpu}
+                 for g, r in res["gpus"].items()},
+        "checks": res["checks"], "host_sd": res["host_sd"],
+    }
+    return base
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--measured-dir", default=str(ROOT / "data" / "measured"))
     ap.add_argument("--out", default=str(OUT_PATH))
     ap.add_argument("--fold-overhead", choices=["auto", "always", "never"], default="auto")
+    ap.add_argument("--inrun", metavar="MEASURED_JSON", help="rebuild rerank-std from this B1.8a measurement file")
+    ap.add_argument("--sweep", metavar="PROFILES_JSON", default=str(OUT_PATH),
+                    help="--inrun: the profiles file read (rerank-std's pre-rebuild sweep table); "
+                         "--out gets it rebuilt")
+    ap.add_argument("--probe", default=str(REARM_PROBE_PATH), help="--inrun: the re-arm probe file (provenance)")
     a = ap.parse_args(argv)
+    if a.inrun:
+        out = build_inrun(Path(a.inrun), Path(a.sweep), Path(a.probe))
+        Path(a.out).write_text(json.dumps(out, indent=1) + "\n")
+        print(f"wrote {a.out}: {INRUN_PROFILE} rebuilt from {a.inrun}")
+        return 0
     out = build_all(Path(a.measured_dir), fold_mode=a.fold_overhead)
     Path(a.out).write_text(json.dumps(out, indent=1) + "\n")
     print(f"wrote {a.out}: {[k for k in out if k != '_meta']}")
