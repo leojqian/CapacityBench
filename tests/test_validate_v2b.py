@@ -32,9 +32,10 @@ def test_b18a_default_unchanged():
 
 def _hand_p95(arr, table, g, nb, B, W, R):
     """One container, FIFO: a batch opens at max(arrival of its oldest, free) and closes full or W + R after opening."""
-    lat, i, free = [], 0, 0.0
+    lat, i, free, busy = [], 0, 0.0, 0
     while i < len(arr):
         opens = max(arr[i], free)
+        busy += free > arr[i]
         full_at = arr[i + B - 1] if i + B - 1 < len(arr) else math.inf
         start = free if (free > arr[i] and full_at <= free) else min(full_at, opens + (W + R) / 1000)
         j = i + 1
@@ -43,7 +44,7 @@ def _hand_p95(arr, table, g, nb, B, W, R):
         end = start + (V.interp(table, j - i) + g) / 1000
         lat += [(end - arr[k]) * 1000 + nb if arr[k] >= 60.0 else None for k in range(i, j)]
         free, i = end, j
-    return V.p95([x for x in lat if x is not None])
+    return V.p95([x for x in lat if x is not None]), busy
 
 
 def test_v2b_accounting_matches_hand_calculation():
@@ -52,7 +53,7 @@ def test_v2b_accounting_matches_hand_calculation():
     e = _entry(rate=3.0)
     arr, _, _ = V.run_trace(e)
     assert S.VALIDATION_WAIT_MS > 0
-    want = _hand_p95(arr, h, g, nb, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, R)
+    want, _ = _hand_p95(arr, h, g, nb, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, R)
     r = V.end_to_end_check(e, h, 999.0, GapModel(median_ms=g), n_sim=5, n_boot=50, accounting="v2b", rearm_ms=R,
                            nonblocking_ms=nb)
     assert not r["excluded"] and r["n_sim"] == 1
@@ -66,10 +67,24 @@ def test_v2b_accounting_matches_hand_calculation():
                               nonblocking_ms=nb)["sim_p95_ms"] > r["sim_p95_ms"]
 
 
+def test_v2b_hand_calculation_with_batches_waiting_on_a_busy_container():
+    R, g, nb = 20.0, 134.0, 7.0
+    h = {1: 50.0, 2: 60.0, 4: 80.0, 8: 120.0, 16: 200.0}
+    e = _entry(rate=12.0)  # service ~ h + g = 190 ms per batch: batches queue behind a busy container
+    arr, _, _ = V.run_trace(e)
+    want, busy = _hand_p95(arr, h, g, nb, S.VALIDATION_BATCH, S.VALIDATION_WAIT_MS, R)
+    assert busy >= 5
+    r = V.end_to_end_check(e, h, 0.0, GapModel(median_ms=g), n_sim=5, n_boot=50, accounting="v2b", rearm_ms=R,
+                           nonblocking_ms=nb)
+    assert r["sim_p95_ms"] == pytest.approx(want, abs=1e-6)
+
+
 def test_v2b_requires_nonblocking_and_a_known_accounting():
     e = _entry(rate=3.0)
     with pytest.raises(ValueError):
         V.end_to_end_check(e, TAB, 0.0, GapModel(median_ms=134.0), accounting="v2b", rearm_ms=20.0)
+    with pytest.raises(ValueError):
+        V.end_to_end_check(e, TAB, 0.0, GapModel(median_ms=134.0), accounting="v2b", nonblocking_ms=7.0)
     with pytest.raises(ValueError):
         V.end_to_end_check(e, TAB, 0.0, GapModel(median_ms=134.0), accounting="nope")
 

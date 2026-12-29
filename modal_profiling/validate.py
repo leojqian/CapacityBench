@@ -994,8 +994,8 @@ def end_to_end_check(entry: dict, profile_table: dict[int, float], blocking_ms: 
     if accounting not in ("b18a", "v2b"):
         raise ValueError(f"accounting must be 'b18a' or 'v2b', got {accounting!r}")
     v2b = accounting == "v2b"
-    if v2b and (nonblocking_ms is None or gap_model is None):
-        raise ValueError("v2b accounting needs nonblocking_ms and a gap_model (the profile's)")
+    if v2b and (nonblocking_ms is None or rearm_ms is None or gap_model is None):
+        raise ValueError("v2b accounting needs nonblocking_ms, rearm_ms and a gap_model (the profile's)")
     arr, dur, src = run_trace(entry)
     _check_window(dur, warmup_s)
     base = {"check": "end_to_end", "decides": False, "trace": src, "warmup_s": warmup_s, "window_s": dur - warmup_s,
