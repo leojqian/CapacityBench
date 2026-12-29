@@ -385,14 +385,16 @@ def tierc_budget_ok(it: P.Item, spent_usd: float) -> bool:
     return spent_usd + it.cost_usd() <= S.TIERC_BUDGET_USD
 
 
-def _refuse_after_b18a_stop(out_dir: Path | str) -> None:
-    """No B1.8a item runs once the measured file holds a stop record (validate.STOP_KEY): the stop is final."""
+def _refuse_after_b18a_stop(out_dir: Path | str, protocol: str = S.B18A_PROTOCOL) -> None:
+    """No B1.8a item runs once the measured file holds a stop record (validate.STOP_KEY): the stop is final.
+    `protocol` names whose measured file it is in the message (tier (c): its own dir, S.TIERC_PROTOCOL)."""
     from modal_profiling import validate as V
 
     path = measurement_path(S.PRIMARY_MODEL, out_dir)
     stop = json.loads(path.read_text()).get(V.STOP_KEY) if path.exists() else None
     if stop:
-        raise RuntimeError(f"B1.8a is stopped ({stop.get('reason')}, recorded in {path.name}): no B1.8a item may run")
+        raise RuntimeError(f"{protocol} is stopped ({stop.get('reason')}, recorded in {path.name}): no {protocol} item "
+                           "may run")
 
 
 def _wall_rate(it: P.Item) -> float:

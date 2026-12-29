@@ -459,6 +459,9 @@ class FixedB4W20:
 
 
 FIXED_CLASSES = {"B16W10": Fixed, "B16W20": FixedB16W20, "B4W20": FixedB4W20}  # spec["cls"] -> the class it runs
+# (max_batch_size, wait_ms) of each class, as in its decorator: records are stamped from this, never from the spec
+FIXED_BW = {"B16W10": (specs.VALIDATION_BATCH, specs.VALIDATION_WAIT_MS), "B16W20": (specs.TIERC_BATCH, specs.TIERC_WAIT_MS),
+            "B4W20": (specs.TIERC_B4_BATCH, specs.TIERC_WAIT_MS)}
 
 
 # Load generators run inside Modal on a small CPU function: O2/O3 with 40 KB bodies need 30-130 Mbit/s of upload,
@@ -572,7 +575,8 @@ def tierc_b4_driver(spec: dict) -> dict:
 def _validation_body(spec: dict) -> dict:
     """Tier 1: open-loop Poisson arrivals at 50% and 80% of capacity against the fixed GPU container. B1.8a runs pass
     `duration_s` (specs.B18A_PHASE_S) and one arrival seed per load (`seeds`); legacy runs: VALIDATION_S and `seed`.
-    Tier (c) specs (tierc.driver_spec) also pass `cls` (the FIXED_CLASSES key), `max_batch`, `wait_ms`, the ordered
+    Tier (c) specs (tierc.driver_spec) also pass `cls` (the FIXED_CLASSES key; its B and W, FIXED_BW, are stamped on
+    every record, and the entrypoint checks the spec's `max_batch` and `wait_ms` against them), the ordered
     `loads` with their `rates_rps`, `o1` (False: no O1Noop at all) and `legacy_sims` False (ruling R21: no live sim,
     so no sim-vs-measured number is computed, stored or printed). Absent keys keep the B1.8a behaviour."""
     import threading as th
@@ -582,9 +586,10 @@ def _validation_body(spec: dict) -> dict:
 
     t_all = time.time()  # includes the Fixed container's start-up and its host calibration
     median_table = {int(b): v for b, v in spec["table"].items()}  # median over sweep containers, blocking included
-    mb, wait = spec.get("max_batch", specs.VALIDATION_BATCH), spec.get("wait_ms", specs.VALIDATION_WAIT_MS)
+    cls = spec.get("cls", "B16W10")
+    mb, wait_w = FIXED_BW[cls]  # the B and W of the class that runs (default: Fixed's, VALIDATION_BATCH / _WAIT_MS)
     loads, sims = spec.get("loads", specs.VALIDATION_LOADS), spec.get("legacy_sims", True)
-    fx = FIXED_CLASSES[spec.get("cls", "B16W10")]()  # the class the entrypoint probed
+    fx = FIXED_CLASSES[cls]()  # the class the entrypoint probed
     # The entrypoint already called it once (to learn its region), so the container is warm; a cold one would hit the
     # same schedule limit here. The reply carries the model identity and the host's own timings.
     first = first_call(fx.score.remote, -1)  # probe id -1: never a phase request id (addendum 3)
@@ -638,8 +643,8 @@ def _validation_body(spec: dict) -> dict:
         rec = {"load": load, "rate_rps": rate, "n": len(arr), "seed": seed, "duration_s": dur}
         if sims:  # B1.8a's live check (ruling R21: never for tier (c), whose records hold no sim-vs-measured number)
             measured = V.p95(lat)
-            sim_host = V.p95(V.simulate(arr, table, mb, wait, nonblock))
-            sim_median = V.p95(V.simulate(arr, median_table, mb, wait, nonblock))
+            sim_host = V.p95(V.simulate(arr, table, mb, wait_w, nonblock))
+            sim_median = V.p95(V.simulate(arr, median_table, mb, wait_w, nonblock))
             rec.update({**V.compare(sim_host, measured),  # ok / rel_error: against this host's own table
                         "median_table": V.compare(sim_median, measured)})  # host variance: the same load, median table
         rec["host_table_ms"] = {str(k): round(v, 3) for k, v in table.items()}
@@ -647,7 +652,7 @@ def _validation_body(spec: dict) -> dict:
             rec["host_vs_median_ratio"] = {str(k): round(table[k] / median_table[k], 4) for k in table if k in median_table}
         out.append({**rec, "batches": V.batches_from_replies(load_rs), "requests": sorted(reqs), "attribution": "exact",
                     "container_ids": sorted({r["container_id"] for r in load_rs}), "reply_mismatch": mismatch[0],
-                    "max_batch": mb, "wait_ms": wait, "phase_index": li, "t_start_unix": t_start})
+                    "max_batch": mb, "wait_ms": wait_w, "phase_index": li, "t_start_unix": t_start})
     where = {"fixed": where_of([first] + fx_rs), "o1noop": where_of(o1_rs) if o1_rs is not None else None}
     # flagged, not hidden; with no O1Noop there is no second GPU container to disagree with
     where["region_mismatch"] = where["o1noop"] is not None and where["fixed"]["regions"] != where["o1noop"]["regions"]
@@ -1581,6 +1586,7 @@ def tierc(budget_usd: float, out_dir: str = "data/measured/tierc", profiles: str
     and stored unanalysed (the runner checks them after this app has stopped). Ruling R21: nothing computes or prints a
     simulated-vs-measured number here. Spend is booked under the "tierc" ledger session."""
     import json
+    from pathlib import Path
 
     import validate as V
 
@@ -1594,6 +1600,12 @@ def tierc(budget_usd: float, out_dir: str = "data/measured/tierc", profiles: str
     plan, runner = _plan()
     from modal_profiling import tierc as TC
 
+    # tier (c) records go only to a tier (c) measured dir, never into the B1.8a calibration file
+    if (Path(out_dir).name != specs.TIERC_DIR
+            or runner.measurement_path(MODEL_KEY, out_dir).resolve() == runner.measurement_path(MODEL_KEY).resolve()):
+        raise RuntimeError(f"tierc --out-dir must be a {specs.TIERC_DIR!r} directory apart from {runner.MEASURED_DIR}, "
+                           f"not {out_dir!r}; nothing was run or booked")
+
     b4 = variant == "b4"
     try:  # the rebuilt profile (its registered sha256), the spec (variant, GPU, first_load) and the plan item
         if GPU not in specs.TIERC_K:
@@ -1601,6 +1613,9 @@ def tierc(budget_usd: float, out_dir: str = "data/measured/tierc", profiles: str
         prof = TC.profile_inputs(profiles)
         spec = TC.driver_spec(GPU, container_index, variant, first_load, prof)
         item = plan.tierc_b4_item(GPU, container_index) if b4 else plan.tierc_item(GPU, container_index, first_load)
+        if FIXED_BW.get(spec["cls"]) != (spec["max_batch"], spec["wait_ms"]):  # the class run must be the spec's B, W
+            raise ValueError(f"class {spec['cls']} runs (B, W) = {FIXED_BW.get(spec['cls'])}, but the spec says "
+                             f"({spec['max_batch']}, {spec['wait_ms']})")
     except Exception as e:
         raise RuntimeError(f"tierc {GPU} container {container_index} ({variant}): {e}; nothing was run or booked") from e
     ledger = os.environ.get("CB_LEDGER") or str(runner.LEDGER_PATH)  # the shared ledger, never out_dir's
@@ -1619,7 +1634,7 @@ def tierc(budget_usd: float, out_dir: str = "data/measured/tierc", profiles: str
     # a manual run holds the run_plan session lock (a runner-launched child's parent already holds it)
     lock = runner._b18a_session_lock(out_dir) if os.environ.get("CB_DRIVER") != "1" else None
     try:  # before any Modal object or spend: a stored stop, a done item, then both caps at the item's booked cost
-        runner._refuse_after_b18a_stop(out_dir)
+        runner._refuse_after_b18a_stop(out_dir, protocol=specs.TIERC_PROTOCOL)
         if runner.item_done(item, out_dir):
             raise RuntimeError(f"{label} is already done; a rerun is refused; nothing was run or booked")
         if guard.prior_total_usd + item.cost_usd() > specs.TOTAL_CAP_USD:
@@ -1663,14 +1678,12 @@ def tierc(budget_usd: float, out_dir: str = "data/measured/tierc", profiles: str
         t_drv = time.time()
         try:
             d = driver.remote(spec)
-        except Exception as e:
-            if _schedule_failed(e):  # the driver's own first calls timed out: GPU is up (booked from its start)
-                guard.charge(GPU, time.time() - probe["t_enter"] + plan.BOOT_S, mult, enforce=False)
-                guard.charge_usd((time.time() - t_drv) * plan.driver_price_per_s() * drv_mult)
-                raise
-            billed = plan.tierc_b4_billed_s() if b4 else plan.b18a_billed_s()  # driver time unknown: the worst case
-            guard.charge(GPU, billed, mult, enforce=False)
-            guard.charge_usd(billed * plan.driver_price_per_s() * drv_mult)
+        except Exception as e:  # driver error, Modal timeout or schedule error: the planned cost or the time elapsed, if more
+            _schedule_failed(e)  # the runner's marker when the driver's own first calls timed out
+            t_fail = time.time()
+            billed = plan.tierc_b4_billed_s() if b4 else plan.b18a_billed_s()  # the item's planned GPU and driver s
+            guard.charge(GPU, max(billed, t_fail - probe["t_enter"] + plan.BOOT_S), mult, enforce=False)
+            guard.charge_usd(max(billed, t_fail - t_drv) * plan.driver_price_per_s() * drv_mult)
             raise
         # Fixed from its own start (queue time excluded) + its boot; the pair adds O1Noop's boot and calls
         guard.charge(GPU, d["fixed_up_s"] + plan.BOOT_S + (0 if b4 else plan.BOOT_S + 20), mult, enforce=False)

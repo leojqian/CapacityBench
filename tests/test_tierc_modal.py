@@ -260,17 +260,22 @@ def test_tierc_entrypoint_refuses_before_any_spend(tmp_path, monkeypatch):
     out, led = tmp_path / "tierc", tmp_path / "ledger.json"
     mfile = runner.measurement_path(S.PRIMARY_MODEL, out)
 
-    def refused(gpu, ready=True, env=None, **kw):
+    calib = runner.measurement_path(S.PRIMARY_MODEL)  # the registered B1.8a calibration file: never written
+    calib_before = calib.read_bytes() if calib.exists() else None
+    lock_before = calib.with_suffix(".session.lock").exists()
+
+    def refused(gpu, ready=True, env=None, match=None, **kw):
         pm, calls = _tierc_pm(monkeypatch, gpu, ready, env)
         monkeypatch.setenv("CB_LEDGER", str(led))
         before = led.read_bytes() if led.exists() else None
         mbefore = mfile.read_bytes() if mfile.exists() else None
         args = {"out_dir": str(out), "container_index": 0, "variant": "pair", "first_load": 0.5, **kw}
-        with pytest.raises(RuntimeError):
+        with pytest.raises(RuntimeError, match=match):
             pm.tierc(1.0, **args)
         assert calls == []
         assert (led.read_bytes() if led.exists() else None) == before
         assert (mfile.read_bytes() if mfile.exists() else None) == mbefore
+        assert (calib.read_bytes() if calib.exists() else None) == calib_before
         assert not (out / "spend_ledger.json").exists()
         sys.modules.pop("profile_modal", None)
 
@@ -283,12 +288,17 @@ def test_tierc_entrypoint_refuses_before_any_spend(tmp_path, monkeypatch):
     refused("H100")
     refused("L40S", profiles=str(ROOT / "data" / "v2" / "profiles_measured.json"))
     refused("L40S", variant="pair", first_load=0.7)
+    # I1: never the B1.8a measured dir (its calibration file), and only a tier (c) dir
+    refused("L40S", out_dir=str(runner.MEASURED_DIR), match="out-dir")
+    refused("L40S", out_dir="data/measured", match="out-dir")
+    refused("L40S", out_dir=str(tmp_path / "elsewhere"), match="out-dir")
+    assert calib.with_suffix(".session.lock").exists() == lock_before  # refused before the session lock too
     assert not led.exists() and not mfile.exists()
     # a stored stop in the tier (c) measured file
     from modal_profiling import validate as V
     out.mkdir(parents=True)
     mfile.write_text(json.dumps({V.STOP_KEY: {"reason": "owner"}}))
-    refused("L40S")
+    refused("L40S", match=f"^{S.TIERC_PROTOCOL} is stopped \\(owner")  # the message names the stopped protocol
     mfile.unlink()
     # the item is already done: a stored record with its protocol, index and loads
     runner.merge_measurement(mfile, S.PRIMARY_MODEL, "L40S", "validation",
@@ -298,8 +308,30 @@ def test_tierc_entrypoint_refuses_before_any_spend(tmp_path, monkeypatch):
     mfile.unlink()
     # the tier (c) cap would pass: $76.50 already booked under tierc in the shared ledger
     runner.ledger_add(S.TIERC_SESSION, 76.50, led)
-    refused("L40S")
+    refused("L40S", match="tier \\(c\\) cap")
     assert not mfile.exists()
+    # Minor 3: the total cap binds while the tier (c) cap does not (no tierc rows; other sessions near $180)
+    led.unlink()
+    cost = P.tierc_item("L40S", 0, 0.5).cost_usd()
+    runner.ledger_add("b18a", S.TOTAL_CAP_USD - cost + 0.01, led)
+    assert runner.tierc_budget_ok(P.tierc_item("L40S", 0, 0.5), runner.tierc_spent_usd(led, measured=mfile))
+    refused("L40S", match="total cap")
+    assert not mfile.exists()
+
+
+def test_tierc_class_must_match_the_spec(tmp_path, monkeypatch):
+    """Minor 1: the class that runs must have the spec's (B, W); a mismatch refuses before any Modal object."""
+    pm, calls = _tierc_pm(monkeypatch, "L40S")
+    assert pm.FIXED_BW == {"B16W10": (16, 10), "B16W20": (16, 20), "B4W20": (4, 20)}
+    led = tmp_path / "ledger.json"
+    monkeypatch.setenv("CB_LEDGER", str(led))
+    real = tierc.driver_spec
+    for bad in ({"wait_ms": 10}, {"max_batch": 4}, {"cls": "B16W10"}):
+        monkeypatch.setattr(tierc, "driver_spec", lambda *a, bad=bad: {**real(*a), **bad})
+        with pytest.raises(RuntimeError, match="nothing was run or booked"):
+            pm.tierc(1.0, out_dir=str(tmp_path / "tierc"), container_index=0, variant="pair", first_load=0.5)
+    assert calls == [] and not led.exists() and not (tmp_path / "tierc").exists()
+    sys.modules.pop("profile_modal", None)
 
 
 def test_tierc_entrypoint_safety_steps():
@@ -410,3 +442,46 @@ def test_tierc_entrypoint_wrong_gpu_and_driver_failure(tmp_path, monkeypatch, ca
     assert runner.ledger_session_total(S.TIERC_SESSION, led) == pytest.approx(exp, abs=1e-4)
     assert not runner.measurement_path(S.PRIMARY_MODEL, out).exists()
     sys.modules.pop("profile_modal", None)
+
+
+@pytest.mark.parametrize("variant,ci", [("pair", 0), ("b4", 0)])
+@pytest.mark.parametrize("schedule", [False, True])
+def test_tierc_failure_books_the_larger_of_plan_and_elapsed(tmp_path, monkeypatch, variant, ci, schedule):
+    """I2: on a driver failure (error, timeout, schedule error) the GPU books max(planned s, elapsed since t_enter +
+    BOOT_S) and the driver max(planned s, elapsed since the driver call): a slow failure books its elapsed time."""
+    b4 = variant == "b4"
+    est = P.tierc_b4_billed_s() if b4 else P.b18a_billed_s()
+    m = S.region_mult("us-west")
+    gpu_rate, drv_rate = P.price_per_s("L40S", m), P.driver_price_per_s() * m
+    led = tmp_path / "led.json"
+    for advance in (est + 500.0, 10.0):  # elapsed above the plan, then below it
+        if led.exists():
+            led.unlink()
+        pm, out, made, ran = _run_pm(monkeypatch, tmp_path, "L40S", variant, ci, 0.8 if b4 else 0.5)
+        clock = {"t": time.time()}
+        t_enter = clock["t"]
+        monkeypatch.setattr(pm, "time", types.SimpleNamespace(time=lambda: clock["t"], perf_counter=time.perf_counter,
+                                                               strftime=time.strftime, gmtime=time.gmtime))
+        fake = pm.FIXED_CLASSES
+
+        def make(key, inner=fake):
+            def mk():
+                fx = inner[key]()
+                return types.SimpleNamespace(score=types.SimpleNamespace(
+                    remote=lambda x: {**fx.score.remote(x), "t_enter": t_enter}))
+            return mk
+        monkeypatch.setattr(pm, "FIXED_CLASSES", {k: make(k) for k in fake})
+        msg = f"{S.SCHEDULE_MSG}: no response" if schedule else "driver lost"
+
+        def fail(spec, advance=advance):
+            clock["t"] += advance
+            raise RuntimeError(msg)
+        for d in ("validation_driver", "validation_driver_east", "validation_driver_west", "tierc_b4_driver"):
+            monkeypatch.setattr(pm, d, types.SimpleNamespace(remote=fail))
+        with pytest.raises(RuntimeError, match=msg):
+            pm.tierc(5.0, out_dir=str(out), container_index=ci, variant=variant, first_load=0.8 if b4 else 0.5)
+        gpu_s, drv_s = max(est, advance + P.BOOT_S), max(est, advance)
+        assert runner.ledger_session_total(S.TIERC_SESSION, led) == pytest.approx(
+            round(gpu_s * gpu_rate + drv_s * drv_rate, 4), abs=1e-4)
+        assert not runner.measurement_path(S.PRIMARY_MODEL, out).exists()
+        sys.modules.pop("profile_modal", None)
