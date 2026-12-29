@@ -6,7 +6,6 @@ import statistics
 from dataclasses import dataclass, field
 
 from modal_profiling import specs as S
-from modal_profiling import tierc
 
 BOOT_S = 60.0  # container boot + weight load, billed
 COLD_SAMPLE_BILLED_S = 25.0  # ~15-20 s start-up + ~5 s call + scaledown_window
@@ -380,10 +379,17 @@ def b18a_topup_replacements(doc: dict) -> list[Item]:
 TIERC_GPU_ORDER = B18A_GPU_ORDER
 
 
+def _tierc():
+    """Lazy import: tierc -> inrun_rebuild -> build_profiles -> plan would be a cycle at module level."""
+    from modal_profiling import tierc
+
+    return tierc
+
+
 def tierc_item(gpu: str, container_index: int, first_load: float | None = None) -> Item:
     return Item("tierc", gpu, S.PRIMARY_MODEL, pin=S.B18A_REGION, container_index=container_index,
                 protocol=S.TIERC_PROTOCOL,
-                first_load=tierc.first_load(container_index) if first_load is None else first_load)
+                first_load=_tierc().first_load(container_index) if first_load is None else first_load)
 
 
 def tierc_b4_item(gpu: str, container_index: int) -> Item:
@@ -414,6 +420,7 @@ def tierc_replacements(doc: dict, planned_k: dict[str, int]) -> list[Item]:
     """The B1.8a replacement rule for the pair containers: one per planned container that ended excluded or with an
     analysis error, index planned k + j (j counting that GPU's such containers in stored order), carrying the
     replaced container's first_load (ruling R9). Replacements, B = 4 items and pending containers are not decided."""
+    tierc = _tierc()
     out = []
     for gpu, pk in planned_k.items():
         bad = [ci for ci, c in tierc.containers(doc, gpu).items()

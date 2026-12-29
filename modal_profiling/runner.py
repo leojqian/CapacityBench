@@ -1014,7 +1014,7 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
                 record_b18a_exclusion(it, *why, out_dir)  # an excluded container, replaced once (addendum item 4)
                 log(f"EXCLUDED {lab}: {why[0]}")
                 if why[0] in ("did_not_start", "incomplete_trace"):
-                    failures.append([it.gpu, it.container_index])
+                    failures.append([it.gpu, it.container_index, it.protocol] if tc else [it.gpu, it.container_index])
                     if len(failures) >= S.B18A_RUNTIME_FAILURE_STOP:  # systematic, not a host property: stop
                         record_b18a_stop(measurement_path(it.model, out_dir),
                                          {"reason": "runtime_failures", "containers": failures},

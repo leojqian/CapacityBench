@@ -525,7 +525,7 @@ def test_rehearsal_runtime_failures_stop(rig):
         rig.session()
     assert rig.ran == [(TC, "T4", 0), (TC, "L4", 0)]
     stop = rig.doc()[V.STOP_KEY]
-    assert stop["reason"] == "runtime_failures" and stop["containers"] == [["T4", 0], ["L4", 0]]
+    assert stop["reason"] == "runtime_failures" and stop["containers"] == [["T4", 0, TC], ["L4", 0, TC]]  # protocol listed
     assert {e["reason"] for g in rig.doc()["gpus"].values() for e in g["validation"]} == {"did_not_start"}
     rc, out, ran = rig.session()
     assert rc == 1 and "tier (c) is stopped: reason runtime_failures" in out and ran == []

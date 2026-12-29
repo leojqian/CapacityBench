@@ -9,7 +9,7 @@ below spends money; the owner approves that separately.
 | File | Role |
 |---|---|
 | `specs.py` | Models (pinned HF revisions), GPUs, list prices, protocol constants. Also mounted into the container. |
-| `plan.py` | Plan, cost estimator, `BudgetGuard` (session $15 / total $110), O3 verdict. No Modal import. |
+| `plan.py` | Plan, cost estimator, `BudgetGuard` (session $15 / total $180), O3 verdict. No Modal import. |
 | `abort.py` | The mechanical abort rules (O1 range, container spread, validation, A100 scheduling, teardown). |
 | `validate.py` | Tier-1 validation: Poisson arrivals, one-container batching simulation, B1.8 checks (TOST, PIT), the paired log-ratio test over k runs, probe statistics. Pure numpy. |
 | `profile_modal.py` | Modal app: `Sweeper` (latency sweep), `Cold`, `Overlap` (O1/O2/O3), `Fixed` (validation target); entrypoints `sweep`, `cold`, `o3`, `validate`. One process per (GPU, model) via `CB_GPU` / `CB_MODEL`. |
@@ -260,3 +260,59 @@ without printing "reported spend":
 - run `bash scripts/modal_teardown.sh` and `modal app list`.
 
 The next session also counts stored containers at their booked cost.
+
+### Tier (c) confirmatory run: the owner's run sheet
+
+**Preconditions.**
+- `TIERC_READY` is True only after Addendum 5 and its reviewed flip commit.
+- The owner's go-ahead is at the exact dry-run cost.
+- It runs on a later day than the calibration (B1.8a ran 2026-12-26 to 2026-12-28).
+
+**Commands.**
+```bash
+# dry run ($0; works while not READY)
+python -m modal_profiling.run_plan --tierc --budget-usd 15 --dry-run
+# each session (the command starts caffeinate itself on macOS; keep AC power and the lid open)
+caffeinate -dimsu python -m modal_profiling.run_plan --tierc --budget-usd 15
+# after each session
+bash scripts/modal_teardown.sh && modal app list
+```
+Repeat the session until it prints `tier (c) queue empty` or a stop. Then run
+`python -m analysis.tierc_analysis data/measured/tierc/bge-reranker-v2-m3.json --out data/v2/tierc_results.json`,
+which refuses before the run is complete or stopped. Always run through `run_plan`, never `modal run ... ::tierc` by hand.
+
+**Session rules.**
+- At least 5 sessions at $15, round-robin in the order T4, L4, L40S, A100-40GB, A10. The 8 B = 4 items run last.
+- Aim for 04:00-12:40 UTC (the run prints a warning outside it). Run inside `tmux`.
+- No other Modal spend from the first tier (c) session until the tier (c) analysis has run, including echo probe
+  session 2 (ruling R23). Other spend could end tier (c) at the total cap, and a teardown from another session would
+  kill a tier (c) child.
+- If the preflight refuses (a live capacitybench app): check `modal app list` and make sure no other session is
+  running. Only then run `bash scripts/modal_teardown.sh` by hand.
+- The first session after the flip rebuilds the image layer that mounts `specs.py`, inside the first child's wall
+  limit. The slack is enough; a slow first item is expected.
+
+**What a session can print.**
+- `END of session ...` (the session cap: run again).
+- The stops, which are final: `budget` at the $77 tier (c) cap, `total_cap` at the $180 project cap, two
+  `analysis_errors`, or two `runtime_failures` in a session. There is no NONEQUIV abort and no top-up.
+- Exclusions are printed. No ratio, r or p95 comparison is printed during the run, and nobody reads the measured file
+  for r before the analysis CLI.
+
+**Expected cost.**
+- Planned: $66.54 at the price sheet: 48 pair containers of 1700 s ($58.28), plus 8 B = 4 containers of 860 s ($8.26).
+- The tier (c) cap is $77; the project cap is $180.
+- The last item may book past the cap by its item budget minus its cost: at most about $1.11 (an A100-40GB pair) or
+  $1.10 (an A100-40GB B = 4 item).
+
+**Files.** The tier (c) measured file is `data/measured/tierc/bge-reranker-v2-m3.json`, separate from the B1.8a file;
+the ledger is shared under the session `tierc`. Lock, tmp and log files there are git-ignored.
+
+**Known limits.**
+- A manual Ctrl-C while a container's driver is running books nothing in the child entrypoint: its failure booking
+  catches `Exception`, not `KeyboardInterrupt`. Under `run_plan` the parent books the item budget (the worst case) on
+  interrupt, so always run through `run_plan`.
+- The `budget`, `analysis_errors` and `runtime_failures` stops end the run that records them with a traceback. The
+  next run prints `tier (c) is stopped: reason <reason>`. Only `total_cap` prints that line on the run that records it.
+- If the model check fails after a driver returns, that run's records are lost (as in B1.8a), and the run stops.
+- The session-lock and interrupt messages still say "B1.8a" during a tier (c) session. This is cosmetic.
