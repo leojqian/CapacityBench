@@ -45,7 +45,7 @@ def _kind(first_arr, last_arr, prev_end, b):
     return "idle" if first_arr - prev_end >= 0.25 else "other"
 
 
-def _phase(rng, h, gamma, g1, u, o1, cap_rps, level, heavy):
+def _phase(rng, h, gamma, g1, u, o1, cap_rps, level, heavy, w_ms=W_TRUE):
     """One phase on one container, on the client's clock. Arrivals: Poisson with a sawtooth rate (period 60 s, from
     0.05 to 1.4 x `level` x capacity, as the 0.7 power of the phase), so every size 1..16, full batches and idle
     batches all occur. A request reaches the container d_in = U(2, 4) ms after it is sent. With E = end of the
@@ -64,7 +64,7 @@ def _phase(rng, h, gamma, g1, u, o1, cap_rps, level, heavy):
     arr_t = send + rng.uniform(0.002, 0.004, n)
     order = np.argsort(arr_t, kind="stable")
     arr = arr_t[order]
-    W, R = W_TRUE / 1000, R_TRUE / 1000
+    W, R = w_ms / 1000, R_TRUE / 1000
     batches, members, kinds = [], [], []
     i, end_prev = 0, -math.inf
     while i < n:
@@ -92,7 +92,7 @@ def _phase(rng, h, gamma, g1, u, o1, cap_rps, level, heavy):
     return send, batches, members, kinds
 
 
-def _entry(gpu, ci, load, gi, variant):
+def _entry(gpu, ci, load, gi, variant, w_ms=W_TRUE):
     a, s, gamma, g1_gpu = VARIANTS[variant][gpu]
     h = true_h(gpu, variant)
     g1 = g1_gpu + G_OFF[ci]
@@ -101,7 +101,7 @@ def _entry(gpu, ci, load, gi, variant):
     seed = 1000 * gi + 10 * ci + (0 if load == 0.5 else 1)
     rng = np.random.default_rng(seed)
     send, batches, members, kinds = _phase(rng, h, gamma, g1, U_TRUE[ci], o1, cap, 0.8 if load == 0.5 else 1.0,
-                                           (gpu, ci) == HEAVY)
+                                           (gpu, ci) == HEAVY, w_ms)
     clock = lambda t: 500.0 + t * (1 + 10e-6)  # noqa: E731  the container clock: 500 s ahead, 10 ppm fast
     n = len(send)
     t_sched = send - rng.uniform(0, 0.0005, n)
@@ -127,22 +127,23 @@ def _entry(gpu, ci, load, gi, variant):
 
 
 @functools.lru_cache(maxsize=None)
-def _build(variant: str) -> tuple[str, str]:
+def _build(variant: str, w_ms: float = W_TRUE) -> tuple[str, str]:
     doc, truth = {"gpus": {}}, {}
     for gi, gpu in enumerate(VARIANTS[variant]):
         doc["gpus"][gpu] = {"validation": []}
         for ci in range(3):
             for load in S.VALIDATION_LOADS:
-                rec, tr = _entry(gpu, ci, load, gi, variant)
+                rec, tr = _entry(gpu, ci, load, gi, variant, w_ms)
                 doc["gpus"][gpu]["validation"].append(rec)
                 truth[f"{gpu}|{ci}|{load}"] = tr
     return json.dumps(doc), json.dumps(truth)
 
 
-def synthetic_b18a_doc(variant: str = "base", with_truth: bool = False):
+def synthetic_b18a_doc(variant: str = "base", with_truth: bool = False, w_ms: float = W_TRUE):
     """A B1.8a measurement file (2 GPUs x 3 containers x loads 0.5 and 0.8, exact attribution) from known h, u, gamma,
-    g, R = 61.3 ms, W = 10 ms and o1 (VARIANTS and the constants above). A fresh plain-JSON copy on every call."""
-    d, t = _build(variant)
+    g, R = 61.3 ms, W = w_ms (default 10 ms) and o1 (VARIANTS and the constants above). A fresh plain-JSON copy on
+    every call."""
+    d, t = _build(variant, w_ms)
     return (json.loads(d), json.loads(t)) if with_truth else json.loads(d)
 
 

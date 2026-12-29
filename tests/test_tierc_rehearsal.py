@@ -401,10 +401,13 @@ def test_rehearsal_total_cap_stop(rig):
     assert rc == 1 and "tier (c) is stopped: reason total_cap" in out and ran == []
 
 
-def test_total_cap_stop_marks_stopped_short(rig):
+def test_total_cap_stop_marks_stopped_short(rig, monkeypatch):
     """A total-cap stop after some items leaves every GPU short of its planned k: the analysis runs on the stored
-    records and marks them stopped_short (ruling R8)."""
-    TA = pytest.importorskip("analysis.tierc_analysis")  # Task 5a switches this to a plain import
+    records and marks them stopped_short (ruling R8). The rig's phases hold 10 s of traffic stamped 660 s, so none
+    has a request after the 60 s warm-up to replay: the replay is stubbed (this test reads only stopped_short)."""
+    from analysis import tierc_analysis as TA
+    monkeypatch.setattr(TA.V, "end_to_end_check", lambda *a, **k: {"excluded": False, "log_ratio": 0.0,
+                                                                    "sim_p95_ms": 1.0})
     rig.ledger.unlink()
     runner.ledger_add("other", 175.0, rig.ledger)
     rig.fake = _fake_modal(rig)

@@ -185,7 +185,7 @@ def test_owner_stop_record_and_cli(tmp_path, monkeypatch, capsys):
 
 
 def test_owner_stop_unblocks_analysis(tmp_path):
-    TA = pytest.importorskip("analysis.tierc_analysis")  # Task 5a
+    from analysis import tierc_analysis as TA
     p = tmp_path / "m.json"
     stubs = [("T4", {**_stub(TC, i, ld), "excluded": True, "reason": "did_not_start", "detail": "x"})
              for i in range(2) for ld in S.VALIDATION_LOADS]
