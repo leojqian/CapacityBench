@@ -116,8 +116,9 @@ NOOP_CALLS, NOOP_WARMUP = 500, 50
 
 # Abort rules (design report): $15 per session and a total cap, plus mechanical stops. The total cap was $50 and is
 # $110 by the owner's decision of 2026-12-25 (it covers the spend so far, the B1.8a validation budget and probes),
-# and $150 by the owner's go-ahead of 2026-12-28 (the profile-rebuild confirmatory run; prereg Deviations table).
-SESSION_CAP_USD, TOTAL_CAP_USD = 15.0, 150.0
+# $150 by the owner's go-ahead of 2026-12-28 (the profile-rebuild confirmatory run; prereg Deviations table), and
+# $180 for the tier (c) confirmatory run (TIERC_BUDGET_USD below sits inside it).
+SESSION_CAP_USD, TOTAL_CAP_USD = 15.0, 180.0
 O1_RANGE_MS, O1_MAX_IQR_MS = (50.0, 150.0), 30.0
 O1_RANGE_PINNED_MS = (5.0, 300.0)  # in-Modal client with the overhead classes pinned to one region
 SWEEP_OVERRUN_RESERVE_S = 2 * 300  # GPU seconds held back from each sweep budget for deadline overrun
@@ -263,3 +264,22 @@ def fit_text(count_tokens, tokens: int, word: str = "capacity", slack: int = 16,
             return text
         n = max(1, round(n * (tokens + slack) / max(got, 1)))  # proportional: converges for any tokens-per-word ratio
     raise AssertionError(f"could not build a ~{tokens}-token text (last count {got})")
+
+# Tier (c): the paid confirmatory validation of the rebuilt profile (controller rulings R9, R12, R25).
+# Set True only in a reviewed commit after preregistration Addendum 5; every other commit keeps it False.
+TIERC_READY = False
+TIERC_PROTOCOL, TIERC_B4_PROTOCOL = "tierc", "tierc-b4"
+TIERC_BATCH, TIERC_WAIT_MS, TIERC_B4_BATCH, TIERC_B4_LOAD = 16, 20, 4, 0.8
+TIERC_B4_GPUS = ("L40S", "A100-40GB")
+TIERC_B4_K = 4  # containers per B = 4 GPU
+TIERC_K = {"T4": 12, "L4": 12, "A10": 12, "L40S": 6, "A100-40GB": 6}  # B = 16 containers per GPU (option A)
+TIERC_BUDGET_USD = 77.0  # ruling R12
+TIERC_ALPHA = 0.05  # per side (a 90% interval), single stage
+TIERC_SEED_TAG, TIERC_B4_SEED_TAG = "validate:r3", "validate:r3b4"
+TIERC_PROFILES = "data/v2/profiles_rebuilt.json"
+TIERC_PROFILES_SHA256 = "ff8806a4183d02bfe5d595181d98afe64d0c4002dab64e8ada19c18aed76feaf"
+TIERC_CALIBRATION_SHA256 = "42412270a6d59591cb7175537d19f7415dc2d66862e6b780eac81bdf847eda02"
+TIERC_B4_DRIVER_TIMEOUT_S = 1500
+TIERC_DIR = "tierc"
+TIERC_SESSION = "tierc"  # the ledger session name
+TIERC_WINDOW_UTC = (4.0, 12 + 40 / 60)  # hours; a warning, not a rule
