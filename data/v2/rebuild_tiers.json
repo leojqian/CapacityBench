@@ -1,0 +1,3227 @@
+{
+ "a": {
+  "conditions": {
+   "A10 load=0.5": {
+    "alpha": 0.05,
+    "between_run_sd": 0.03438189229926619,
+    "confidence": 0.9,
+    "df": 4,
+    "excluded_details": [],
+    "excluded_reasons": [],
+    "interval": [
+     -0.01933541935735987,
+     0.04622334481578924
+    ],
+    "k": 5,
+    "margin_log": [
+     -0.10536051565782628,
+     0.09531017980432493
+    ],
+    "mean_log_ratio": 0.013443962729214687,
+    "n_excluded": 0,
+    "oc": {
+     "0.85": 2.4695153699738626e-09,
+     "0.90": 0.016509721998090976,
+     "0.95": 0.9168942950345291,
+     "1.00": 0.9999749880821972,
+     "1.05": 0.8142423922048013,
+     "1.10": 0.016509721998090976,
+     "1.15": 2.5459002733763114e-07
+    },
+    "outcome3": "pass",
+    "runs": [
+     {
+      "container": 0,
+      "excluded": false,
+      "gpu": "A10",
+      "host": "ta-01MAV1SGGT4EGT3DWACZC9Z99R",
+      "load": 0.5,
+      "log_ratio": 0.033405280363425945,
+      "measured_p95_ms": 713.159,
+      "n_requests": 4371,
+      "session": null,
+      "sim_p95_ms": 737.384655985817
+     },
+     {
+      "container": 1,
+      "excluded": false,
+      "gpu": "A10",
+      "host": "ta-01MAVA8JJ78F805XP1N6GXQA4R",
+      "load": 0.5,
+      "log_ratio": -0.03193599419712061,
+      "measured_p95_ms": 808.128,
+      "n_requests": 4481,
+      "session": null,
+      "sim_p95_ms": 782.7273846539061
+     },
+     {
+      "container": 2,
+      "excluded": false,
+      "gpu": "A10",
+      "host": "ta-01MAXEW2KA13EDVPP6ZA1PRAVR",
+      "load": 0.5,
+      "log_ratio": -0.0021025722611486023,
+      "measured_p95_ms": 685.249,
+      "n_requests": 4190,
+      "session": null,
+      "sim_p95_ms": 683.8097280774595
+     },
+     {
+      "container": 3,
+      "excluded": false,
+      "gpu": "A10",
+      "host": "ta-01MAXPBPSD1P8QS3QA9J7BJYBR",
+      "load": 0.5,
+      "log_ratio": 0.00953499520721919,
+      "measured_p95_ms": 748.991,
+      "n_requests": 4371,
+      "session": null,
+      "sim_p95_ms": 756.1667817514423
+     },
+     {
+      "container": 4,
+      "excluded": false,
+      "gpu": "A10",
+      "host": "ta-01MAXTPDANRSXYPGV86MVYRRQR",
+      "load": 0.5,
+      "log_ratio": 0.05831810453369751,
+      "measured_p95_ms": 704.295,
+      "n_requests": 4455,
+      "session": null,
+      "sim_p95_ms": 746.5894286159586
+     }
+    ],
+    "se": 0.01537604967524715,
+    "t_crit": 2.1318467863266495,
+    "verdict": "pass"
+   },
+   "A10 load=0.8": {
+    "alpha": 0.05,
+    "between_run_sd": 0.06679706990535392,
+    "confidence": 0.9,
+    "df": 4,
+    "excluded_details": [],
+    "excluded_reasons": [],
+    "interval": [
+     -0.07448724138996961,
+     0.052880191305871745
+    ],
+    "k": 5,
+    "margin_log": [
+     -0.10536051565782628,
+     0.09531017980432493
+    ],
+    "mean_log_ratio": -0.010803525042048933,
+    "n_excluded": 0,
+    "oc": {
+     "0.85": 2.6132999003447566e-05,
+     "0.90": 0.016507459800225943,
+     "0.95": 0.3710042070571137,
+     "1.00": 0.7736499338221009,
+     "1.05": 0.28156391427246136,
+     "1.10": 0.016507459800225943,
+     "1.15": 0.00014736150206584586
+    },
+    "outcome3": "pass",
+    "runs": [
+     {
+      "container": 0,
+      "excluded": false,
+      "gpu": "A10",
+      "host": "ta-01MAV1SGGT4EGT3DWACZC9Z99R",
+      "load": 0.8,
+      "log_ratio": 0.046077255776469636,
+      "measured_p95_ms": 1511.141,
+      "n_requests": 6966,
+      "session": null,
+      "sim_p95_ms": 1582.3993172136957
+     },
+     {
+      "container": 1,
+      "excluded": false,
+      "gpu": "A10",
+      "host": "ta-01MAVA8JJ78F805XP1N6GXQA4R",
+      "load": 0.8,
+      "log_ratio": -0.07304209450749069,
+      "measured_p95_ms": 1883.894,
+      "n_requests": 7221,
+      "session": null,
+      "sim_p95_ms": 1751.1957088081933
+     },
+     {
+      "container": 2,
+      "excluded": false,
+      "gpu": "A10",
+      "host": "ta-01MAXEW2KA13EDVPP6ZA1PRAVR",
+      "load": 0.8,
+      "log_ratio": -0.06490352585559597,
+      "measured_p95_ms": 1614.173,
+      "n_requests": 7001,
+      "session": null,
+      "sim_p95_ms": 1512.734931331021
+     },
+     {
+      "container": 3,
+      "excluded": false,
+      "gpu": "A10",
+      "host": "ta-01MAXPBPSD1P8QS3QA9J7BJYBR",
+      "load": 0.8,
+      "log_ratio": -0.036046927809487116,
+      "measured_p95_ms": 1538.869,
+      "n_requests": 6898,
+      "session": null,
+      "sim_p95_ms": 1484.385383203115
+     },
+     {
+      "container": 4,
+      "excluded": false,
+      "gpu": "A10",
+      "host": "ta-01MAXTPDANRSXYPGV86MVYRRQR",
+      "load": 0.8,
+      "log_ratio": 0.07389766718585947,
+      "measured_p95_ms": 1536.113,
+      "n_requests": 7075,
+      "session": null,
+      "sim_p95_ms": 1653.9276726778203
+     }
+    ],
+    "se": 0.02987255780123536,
+    "t_crit": 2.1318467863266495,
+    "verdict": "pass"
+   },
+   "A100-40GB load=0.5": {
+    "alpha": 0.05,
+    "between_run_sd": 0.01998599598806361,
+    "confidence": 0.9,
+    "df": 2,
+    "excluded_details": [],
+    "excluded_reasons": [],
+    "interval": [
+     -0.044693961467138534,
+     0.022692999514757874
+    ],
+    "k": 3,
+    "margin_log": [
+     -0.10536051565782628,
+     0.09531017980432493
+    ],
+    "mean_log_ratio": -0.011000480976190332,
+    "n_excluded": 0,
+    "oc": {
+     "0.85": 1.7763568394002505e-15,
+     "0.90": 0.0017502379108779165,
+     "0.95": 0.9612730444424935,
+     "1.00": 0.9999999532380855,
+     "1.05": 0.8668425183953069,
+     "1.10": 0.0017502379108779165,
+     "1.15": 6.3367089353505435e-12
+    },
+    "outcome3": "pass",
+    "runs": [
+     {
+      "container": 0,
+      "excluded": false,
+      "gpu": "A100-40GB",
+      "host": "ta-01MAV0938P3WA70YAG8FJAYGWR",
+      "load": 0.5,
+      "log_ratio": -0.027147311507563502,
+      "measured_p95_ms": 509.499,
+      "n_requests": 10336,
+      "session": null,
+      "sim_p95_ms": 495.85352888409386
+     },
+     {
+      "container": 1,
+      "excluded": false,
+      "gpu": "A100-40GB",
+      "host": "ta-01MAV7YJFKJPQMEJQZGY8SYF8R",
+      "load": 0.5,
+      "log_ratio": -0.01720641910896795,
+      "measured_p95_ms": 521.466,
+      "n_requests": 10488,
+      "session": null,
+      "sim_p95_ms": 512.5701894492739
+     },
+     {
+      "container": 3,
+      "excluded": false,
+      "gpu": "A100-40GB",
+      "host": "ta-01MAXMVSVXSHSBZ6M7C3JAGN9R",
+      "load": 0.5,
+      "log_ratio": 0.011352287687960455,
+      "measured_p95_ms": 509.323,
+      "n_requests": 10535,
+      "session": null,
+      "sim_p95_ms": 515.1379251240759
+     }
+    ],
+    "se": 0.011538920163731306,
+    "t_crit": 2.9199855803537202,
+    "verdict": "pass"
+   },
+   "A100-40GB load=0.8": {
+    "alpha": 0.05,
+    "between_run_sd": 0.009673785594276556,
+    "confidence": 0.9,
+    "df": 2,
+    "excluded_details": [],
+    "excluded_reasons": [],
+    "interval": [
+     -0.02727108671817641,
+     0.005346102476601642
+    ],
+    "k": 3,
+    "margin_log": [
+     -0.10536051565782628,
+     0.09531017980432493
+    ],
+    "mean_log_ratio": -0.010962492120787384,
+    "n_excluded": 0,
+    "oc": {
+     "0.85": 0.0,
+     "0.90": 0.0017502379108779165,
+     "0.95": 0.9999999999931253,
+     "1.00": 1.0,
+     "1.05": 0.9999999683515761,
+     "1.10": 0.0017502379108779165,
+     "1.15": 0.0
+    },
+    "outcome3": "pass",
+    "runs": [
+     {
+      "container": 0,
+      "excluded": false,
+      "gpu": "A100-40GB",
+      "host": "ta-01MAV0938P3WA70YAG8FJAYGWR",
+      "load": 0.8,
+      "log_ratio": -0.01667356836700412,
+      "measured_p95_ms": 828.218,
+      "n_requests": 16593,
+      "session": null,
+      "sim_p95_ms": 814.5231389272102
+     },
+     {
+      "container": 1,
+      "excluded": false,
+      "gpu": "A100-40GB",
+      "host": "ta-01MAV7YJFKJPQMEJQZGY8SYF8R",
+      "load": 0.8,
+      "log_ratio": -0.0164207878790154,
+      "measured_p95_ms": 808.525,
+      "n_requests": 16503,
+      "session": null,
+      "sim_p95_ms": 795.3567945252861
+     },
+     {
+      "container": 3,
+      "excluded": false,
+      "gpu": "A100-40GB",
+      "host": "ta-01MAXMVSVXSHSBZ6M7C3JAGN9R",
+      "load": 0.8,
+      "log_ratio": 0.0002068798836573693,
+      "measured_p95_ms": 811.116,
+      "n_requests": 16632,
+      "session": null,
+      "sim_p95_ms": 811.2838209425025
+     }
+    ],
+    "se": 0.005585162716938294,
+    "t_crit": 2.9199855803537202,
+    "verdict": "pass"
+   },
+   "L4 load=0.5": {
+    "alpha": 0.05,
+    "between_run_sd": 0.06384851217237512,
+    "confidence": 0.9,
+    "df": 5,
+    "excluded_details": [],
+    "excluded_reasons": [],
+    "interval": [
+     -0.048483178187216217,
+     0.05656550876624984
+    ],
+    "k": 6,
+    "margin_log": [
+     -0.10536051565782628,
+     0.09531017980432493
+    ],
+    "mean_log_ratio": 0.004041165289516815,
+    "n_excluded": 0,
+    "oc": {
+     "0.85": 1.2888963248580687e-05,
+     "0.90": 0.021949783813044466,
+     "0.95": 0.5234465126881543,
+     "1.00": 0.9283162640085199,
+     "1.05": 0.408861359290337,
+     "1.10": 0.021949783813044466,
+     "1.15": 9.945391561816397e-05
+    },
+    "outcome3": "pass",
+    "runs": [
+     {
+      "container": 0,
+      "excluded": false,
+      "gpu": "L4",
+      "host": "ta-01MATX743X6ZJ4W2B7FT5F4XZR",
+      "load": 0.5,
+      "log_ratio": -0.036046912413894294,
+      "measured_p95_ms": 920.114,
+      "n_requests": 2903,
+      "session": null,
+      "sim_p95_ms": 887.5374014993544
+     },
+     {
+      "container": 1,
+      "excluded": false,
+      "gpu": "L4",
+      "host": "ta-01MAV4N9ACEFPM45WW28G3FTFR",
+      "load": 0.5,
+      "log_ratio": -0.043154255232563124,
+      "measured_p95_ms": 888.831,
+      "n_requests": 2766,
+      "session": null,
+      "sim_p95_ms": 851.2900126771787
+     },
+     {
+      "container": 2,
+      "excluded": false,
+      "gpu": "L4",
+      "host": "ta-01MAVDASGZNPQEXTTGJNEAK11R",
+      "load": 0.5,
+      "log_ratio": -0.002943904528951927,
+      "measured_p95_ms": 931.244,
+      "n_requests": 2921,
+      "session": null,
+      "sim_p95_ms": 928.5065379613219
+     },
+     {
+      "container": 3,
+      "excluded": false,
+      "gpu": "L4",
+      "host": "ta-01MAXHQS8Y5WJ8YN1WTYF2X2GR",
+      "load": 0.5,
+      "log_ratio": -0.00479254931733376,
+      "measured_p95_ms": 851.506,
+      "n_requests": 2749,
+      "session": null,
+      "sim_p95_ms": 847.434878817818
+     },
+     {
+      "container": 4,
+      "excluded": false,
+      "gpu": "L4",
+      "host": "ta-01MAXS7C8TZX0H574EA0JH6CSR",
+      "load": 0.5,
+      "log_ratio": -0.01892894801384487,
+      "measured_p95_ms": 940.304,
+      "n_requests": 2812,
+      "session": null,
+      "sim_p95_ms": 922.6724344144476
+     },
+     {
+      "container": 5,
+      "excluded": false,
+      "gpu": "L4",
+      "host": "ta-01MAXYFDFEF423AQEBWBEDB7SR",
+      "load": 0.5,
+      "log_ratio": 0.13011356124368886,
+      "measured_p95_ms": 857.754,
+      "n_requests": 3084,
+      "session": null,
+      "sim_p95_ms": 976.9455379613522
+     }
+    ],
+    "se": 0.026066045943033297,
+    "t_crit": 2.0150483733330207,
+    "verdict": "pass"
+   },
+   "L4 load=0.8": {
+    "alpha": 0.05,
+    "between_run_sd": 0.07083637254889769,
+    "confidence": 0.9,
+    "df": 5,
+    "excluded_details": [],
+    "excluded_reasons": [],
+    "interval": [
+     -0.04899554767104215,
+     0.06755012695201991
+    ],
+    "k": 6,
+    "margin_log": [
+     -0.10536051565782628,
+     0.09531017980432493
+    ],
+    "mean_log_ratio": 0.009277289640488878,
+    "n_excluded": 0,
+    "oc": {
+     "0.85": 3.281996801751674e-05,
+     "0.90": 0.0219493665632845,
+     "0.95": 0.441058930341068,
+     "1.00": 0.848122785228683,
+     "1.05": 0.34176415274642225,
+     "1.10": 0.0219493665632845,
+     "1.15": 0.00019103374611545432
+    },
+    "outcome3": "pass",
+    "runs": [
+     {
+      "container": 0,
+      "excluded": false,
+      "gpu": "L4",
+      "host": "ta-01MATX743X6ZJ4W2B7FT5F4XZR",
+      "load": 0.8,
+      "log_ratio": -0.018179341442085536,
+      "measured_p95_ms": 2237.275,
+      "n_requests": 4610,
+      "session": null,
+      "sim_p95_ms": 2196.9702805180127
+     },
+     {
+      "container": 1,
+      "excluded": false,
+      "gpu": "L4",
+      "host": "ta-01MAV4N9ACEFPM45WW28G3FTFR",
+      "load": 0.8,
+      "log_ratio": -0.0507308768878237,
+      "measured_p95_ms": 1891.652,
+      "n_requests": 4403,
+      "session": null,
+      "sim_p95_ms": 1798.08038755068
+     },
+     {
+      "container": 2,
+      "excluded": false,
+      "gpu": "L4",
+      "host": "ta-01MAVDASGZNPQEXTTGJNEAK11R",
+      "load": 0.8,
+      "log_ratio": 0.015239157395304155,
+      "measured_p95_ms": 2126.962,
+      "n_requests": 4680,
+      "session": null,
+      "sim_p95_ms": 2159.6233422782907
+     },
+     {
+      "container": 3,
+      "excluded": false,
+      "gpu": "L4",
+      "host": "ta-01MAXHQS8Y5WJ8YN1WTYF2X2GR",
+      "load": 0.8,
+      "log_ratio": 0.024076751335409426,
+      "measured_p95_ms": 2026.617,
+      "n_requests": 4589,
+      "session": null,
+      "sim_p95_ms": 2076.003501099091
+     },
+     {
+      "container": 4,
+      "excluded": false,
+      "gpu": "L4",
+      "host": "ta-01MAXS7C8TZX0H574EA0JH6CSR",
+      "load": 0.8,
+      "log_ratio": -0.052908580061395614,
+      "measured_p95_ms": 1898.744,
+      "n_requests": 4410,
+      "session": null,
+      "sim_p95_ms": 1800.8954886503366
+     },
+     {
+      "container": 5,
+      "excluded": false,
+      "gpu": "L4",
+      "host": "ta-01MAXYFDFEF423AQEBWBEDB7SR",
+      "load": 0.8,
+      "log_ratio": 0.13816662750352454,
+      "measured_p95_ms": 2186.078,
+      "n_requests": 4826,
+      "session": null,
+      "sim_p95_ms": 2509.9822922329727
+     }
+    ],
+    "se": 0.028918827995748797,
+    "t_crit": 2.0150483733330207,
+    "verdict": "pass"
+   },
+   "L40S load=0.5": {
+    "alpha": 0.05,
+    "between_run_sd": 0.03449293754147582,
+    "confidence": 0.9,
+    "df": 3,
+    "excluded_details": [],
+    "excluded_reasons": [],
+    "interval": [
+     -0.021789897073997953,
+     0.05938452089501427
+    ],
+    "k": 4,
+    "margin_log": [
+     -0.10536051565782628,
+     0.09531017980432493
+    ],
+    "mean_log_ratio": 0.018797311910508156,
+    "n_excluded": 0,
+    "oc": {
+     "0.85": 7.2417126739665605e-09,
+     "0.90": 0.009302220184925103,
+     "0.95": 0.7827780926196728,
+     "1.00": 0.9991592121980826,
+     "1.05": 0.6345773233654242,
+     "1.10": 0.009302220184925158,
+     "1.15": 4.094575956625768e-07
+    },
+    "outcome3": "pass",
+    "runs": [
+     {
+      "container": 0,
+      "excluded": false,
+      "gpu": "L40S",
+      "host": "ta-01MATYSKZ6SH81JQDAMHSSXR7R",
+      "load": 0.5,
+      "log_ratio": -0.006101588778669734,
+      "measured_p95_ms": 606.35,
+      "n_requests": 8593,
+      "session": null,
+      "sim_p95_ms": 602.6615657417655
+     },
+     {
+      "container": 1,
+      "excluded": false,
+      "gpu": "L40S",
+      "host": "ta-01MAV6B12F4SM9BJSJDT9GGKFR",
+      "load": 0.5,
+      "log_ratio": 0.05296857131313851,
+      "measured_p95_ms": 576.01,
+      "n_requests": 8661,
+      "session": null,
+      "sim_p95_ms": 607.3429315944271
+     },
+     {
+      "container": 2,
+      "excluded": false,
+      "gpu": "L40S",
+      "host": "ta-01MAVES81HHXGS6JW4SRQ6ZN7R",
+      "load": 0.5,
+      "log_ratio": 0.043645617270100016,
+      "measured_p95_ms": 558.166,
+      "n_requests": 8419,
+      "session": null,
+      "sim_p95_ms": 583.0669556220404
+     },
+     {
+      "container": 3,
+      "excluded": false,
+      "gpu": "L40S",
+      "host": "ta-01MAXK7B7RWHZJ282G860FXAWR",
+      "load": 0.5,
+      "log_ratio": -0.015323352162536176,
+      "measured_p95_ms": 612.419,
+      "n_requests": 8567,
+      "session": null,
+      "sim_p95_ms": 603.1062217059674
+     }
+    ],
+    "se": 0.01724646877073791,
+    "t_crit": 2.353363434801821,
+    "verdict": "pass"
+   },
+   "L40S load=0.8": {
+    "alpha": 0.05,
+    "between_run_sd": 0.0180114577484703,
+    "confidence": 0.9,
+    "df": 3,
+    "excluded_details": [],
+    "excluded_reasons": [],
+    "interval": [
+     -0.023857995598040093,
+     0.018529510474687847
+    ],
+    "k": 4,
+    "margin_log": [
+     -0.10536051565782628,
+     0.09531017980432493
+    ],
+    "mean_log_ratio": -0.0026642425616761234,
+    "n_excluded": 0,
+    "oc": {
+     "0.85": 0.0,
+     "0.90": 0.009302220184925103,
+     "0.95": 0.9998690247547453,
+     "1.00": 0.9999999999999999,
+     "1.05": 0.9975401039116664,
+     "1.10": 0.009302220184925158,
+     "1.15": 1.5576429035490946e-13
+    },
+    "outcome3": "pass",
+    "runs": [
+     {
+      "container": 0,
+      "excluded": false,
+      "gpu": "L40S",
+      "host": "ta-01MATYSKZ6SH81JQDAMHSSXR7R",
+      "load": 0.8,
+      "log_ratio": -0.02835606980089895,
+      "measured_p95_ms": 1051.307,
+      "n_requests": 13483,
+      "session": null,
+      "sim_p95_ms": 1021.9147589621788
+     },
+     {
+      "container": 1,
+      "excluded": false,
+      "gpu": "L40S",
+      "host": "ta-01MAV6B12F4SM9BJSJDT9GGKFR",
+      "load": 0.8,
+      "log_ratio": 0.01349497897557723,
+      "measured_p95_ms": 1024.012,
+      "n_requests": 13877,
+      "session": null,
+      "sim_p95_ms": 1037.9246849651727
+     },
+     {
+      "container": 2,
+      "excluded": false,
+      "gpu": "L40S",
+      "host": "ta-01MAVES81HHXGS6JW4SRQ6ZN7R",
+      "load": 0.8,
+      "log_ratio": 0.0002838032447632723,
+      "measured_p95_ms": 1028.709,
+      "n_requests": 13545,
+      "session": null,
+      "sim_p95_ms": 1029.0009923843504
+     },
+     {
+      "container": 3,
+      "excluded": false,
+      "gpu": "L40S",
+      "host": "ta-01MAXK7B7RWHZJ282G860FXAWR",
+      "load": 0.8,
+      "log_ratio": 0.003920317333853953,
+      "measured_p95_ms": 1004.321,
+      "n_requests": 13267,
+      "session": null,
+      "sim_p95_ms": 1008.2659847686376
+     }
+    ],
+    "se": 0.00900572887423515,
+    "t_crit": 2.353363434801821,
+    "verdict": "pass"
+   },
+   "T4 load=0.5": {
+    "alpha": 0.05,
+    "between_run_sd": 0.04917767650634573,
+    "confidence": 0.9,
+    "df": 12,
+    "excluded_details": [],
+    "excluded_reasons": [],
+    "interval": [
+     -0.008221606295539731,
+     0.04039717854852188
+    ],
+    "k": 13,
+    "margin_log": [
+     -0.10536051565782628,
+     0.09531017980432493
+    ],
+    "mean_log_ratio": 0.016087786126491074,
+    "n_excluded": 0,
+    "oc": {
+     "0.85": 1.164926821672907e-09,
+     "0.90": 0.03735117549903899,
+     "0.95": 0.9854359922372647,
+     "1.00": 0.9999999018856037,
+     "1.05": 0.9482812706174027,
+     "1.10": 0.03735117549903905,
+     "1.15": 2.3112978997374967e-07
+    },
+    "outcome3": "pass",
+    "runs": [
+     {
+      "container": 0,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MATVPF6VDSVHD3GZ7E89QCAR",
+      "load": 0.5,
+      "log_ratio": 0.01921064504252749,
+      "measured_p95_ms": 1130.483,
+      "n_requests": 1849,
+      "session": null,
+      "sim_p95_ms": 1152.4102516152188
+     },
+     {
+      "container": 1,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAV37D8SZ1W31QYWAGX0P5QR",
+      "load": 0.5,
+      "log_ratio": -0.034381488817177064,
+      "measured_p95_ms": 1191.862,
+      "n_requests": 1830,
+      "session": null,
+      "sim_p95_ms": 1151.5804477898077
+     },
+     {
+      "container": 2,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAVBS07PMZ9JP25GAQ1RBQ0R",
+      "load": 0.5,
+      "log_ratio": 0.019743352333136153,
+      "measured_p95_ms": 1246.423,
+      "n_requests": 1923,
+      "session": null,
+      "sim_p95_ms": 1271.2761029226092
+     },
+     {
+      "container": 3,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAXG9N5V0E8XBC34590J28ZR",
+      "load": 0.5,
+      "log_ratio": 0.04931375917806097,
+      "measured_p95_ms": 1082.697,
+      "n_requests": 1942,
+      "session": null,
+      "sim_p95_ms": 1137.4272453417225
+     },
+     {
+      "container": 4,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAXQSKVTSGA4FBZE60DPFNRR",
+      "load": 0.5,
+      "log_ratio": 0.05038185648983394,
+      "measured_p95_ms": 1096.432,
+      "n_requests": 1841,
+      "session": null,
+      "sim_p95_ms": 1153.0875006295494
+     },
+     {
+      "container": 5,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAXW4V52N9N15T6RVV8FBCRR",
+      "load": 0.5,
+      "log_ratio": -0.009651655538002917,
+      "measured_p95_ms": 1096.679,
+      "n_requests": 1793,
+      "session": null,
+      "sim_p95_ms": 1086.1451483826945
+     },
+     {
+      "container": 6,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAXZX0TSF7A93CBEN0N54FWR",
+      "load": 0.5,
+      "log_ratio": -0.05690345680706741,
+      "measured_p95_ms": 1244.014,
+      "n_requests": 1875,
+      "session": null,
+      "sim_p95_ms": 1175.2016988566643
+     },
+     {
+      "container": 7,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAY1B4ZNE1DA31T7FQ92YX4R",
+      "load": 0.5,
+      "log_ratio": -0.04476800799890232,
+      "measured_p95_ms": 1174.781,
+      "n_requests": 1804,
+      "session": null,
+      "sim_p95_ms": 1123.3482552879186
+     },
+     {
+      "container": 8,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAY2S99X99VENPC86B7JMRNR",
+      "load": 0.5,
+      "log_ratio": -0.031982590603170984,
+      "measured_p95_ms": 1177.49,
+      "n_requests": 1890,
+      "session": null,
+      "sim_p95_ms": 1140.4266693000513
+     },
+     {
+      "container": 9,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAY4AEHH8RDBNK9TWCYZNHTR",
+      "load": 0.5,
+      "log_ratio": 0.054232790062783746,
+      "measured_p95_ms": 1159.752,
+      "n_requests": 1863,
+      "session": null,
+      "sim_p95_ms": 1224.385369892797
+     },
+     {
+      "container": 10,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAY72CV1FTNR81R6DVC7N0TR",
+      "load": 0.5,
+      "log_ratio": 0.06626481737633863,
+      "measured_p95_ms": 987.162,
+      "n_requests": 1894,
+      "session": null,
+      "sim_p95_ms": 1054.792112868835
+     },
+     {
+      "container": 11,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAY8GPRMSSMCZPV64APH3ZQR",
+      "load": 0.5,
+      "log_ratio": 0.10646188154603353,
+      "measured_p95_ms": 1126.923,
+      "n_requests": 1947,
+      "session": null,
+      "sim_p95_ms": 1253.5164869827431
+     },
+     {
+      "container": 12,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAYAJG9KVRSR1686C8F42P9R",
+      "load": 0.5,
+      "log_ratio": 0.02121931737999021,
+      "measured_p95_ms": 1157.386,
+      "n_requests": 1916,
+      "session": null,
+      "sim_p95_ms": 1182.2073556463229
+     }
+    ],
+    "se": 0.01363943340398541,
+    "t_crit": 1.7822875556493174,
+    "verdict": "pass"
+   },
+   "T4 load=0.8": {
+    "alpha": 0.05,
+    "between_run_sd": 0.07280826550756418,
+    "confidence": 0.9,
+    "df": 12,
+    "excluded_details": [],
+    "excluded_reasons": [],
+    "interval": [
+     -0.036291706141320844,
+     0.03568911212944078
+    ],
+    "k": 13,
+    "margin_log": [
+     -0.10536051565782628,
+     0.09531017980432493
+    ],
+    "mean_log_ratio": -0.0003012970059400295,
+    "n_excluded": 0,
+    "oc": {
+     "0.85": 1.986023186906216e-06,
+     "0.90": 0.03735117549903877,
+     "0.95": 0.8146558991626078,
+     "1.00": 0.9980501425747761,
+     "1.05": 0.6989693450928949,
+     "1.10": 0.037351175499038936,
+     "1.15": 3.394078415663859e-05
+    },
+    "outcome3": "pass",
+    "runs": [
+     {
+      "container": 0,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MATVPF6VDSVHD3GZ7E89QCAR",
+      "load": 0.8,
+      "log_ratio": 0.012784838110869398,
+      "measured_p95_ms": 3153.883,
+      "n_requests": 3104,
+      "session": null,
+      "sim_p95_ms": 3194.4637399217404
+     },
+     {
+      "container": 1,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAV37D8SZ1W31QYWAGX0P5QR",
+      "load": 0.8,
+      "log_ratio": -0.04383090228321205,
+      "measured_p95_ms": 3675.749,
+      "n_requests": 3039,
+      "session": null,
+      "sim_p95_ms": 3518.1174075528465
+     },
+     {
+      "container": 2,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAVBS07PMZ9JP25GAQ1RBQ0R",
+      "load": 0.8,
+      "log_ratio": -0.062267055035974114,
+      "measured_p95_ms": 2880.297,
+      "n_requests": 3051,
+      "session": null,
+      "sim_p95_ms": 2706.4189998350334
+     },
+     {
+      "container": 3,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAXG9N5V0E8XBC34590J28ZR",
+      "load": 0.8,
+      "log_ratio": 0.07471799945285941,
+      "measured_p95_ms": 2414.289,
+      "n_requests": 2989,
+      "session": null,
+      "sim_p95_ms": 2601.590095470197
+     },
+     {
+      "container": 4,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAXQSKVTSGA4FBZE60DPFNRR",
+      "load": 0.8,
+      "log_ratio": 0.014351077465527636,
+      "measured_p95_ms": 3061.711,
+      "n_requests": 3048,
+      "session": null,
+      "sim_p95_ms": 3105.966650323477
+     },
+     {
+      "container": 5,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAXW4V52N9N15T6RVV8FBCRR",
+      "load": 0.8,
+      "log_ratio": -0.009946964910843957,
+      "measured_p95_ms": 2436.075,
+      "n_requests": 2949,
+      "session": null,
+      "sim_p95_ms": 2411.9635640611355
+     },
+     {
+      "container": 6,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAXZX0TSF7A93CBEN0N54FWR",
+      "load": 0.8,
+      "log_ratio": -0.07205527959137706,
+      "measured_p95_ms": 3085.313,
+      "n_requests": 2964,
+      "session": null,
+      "sim_p95_ms": 2870.8203675846667
+     },
+     {
+      "container": 7,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAY1B4ZNE1DA31T7FQ92YX4R",
+      "load": 0.8,
+      "log_ratio": -0.11988371119660797,
+      "measured_p95_ms": 3489.116,
+      "n_requests": 2871,
+      "session": null,
+      "sim_p95_ms": 3094.9281710447385
+     },
+     {
+      "container": 8,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAY2S99X99VENPC86B7JMRNR",
+      "load": 0.8,
+      "log_ratio": -0.08193065913387258,
+      "measured_p95_ms": 3253.805,
+      "n_requests": 2995,
+      "session": null,
+      "sim_p95_ms": 2997.847171678483
+     },
+     {
+      "container": 9,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAY4AEHH8RDBNK9TWCYZNHTR",
+      "load": 0.8,
+      "log_ratio": 0.03647819686959793,
+      "measured_p95_ms": 3054.07,
+      "n_requests": 3056,
+      "session": null,
+      "sim_p95_ms": 3167.5338637647133
+     },
+     {
+      "container": 10,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAY72CV1FTNR81R6DVC7N0TR",
+      "load": 0.8,
+      "log_ratio": 0.07411167270651986,
+      "measured_p95_ms": 2498.881,
+      "n_requests": 2942,
+      "session": null,
+      "sim_p95_ms": 2691.1125739703543
+     },
+     {
+      "container": 11,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAY8GPRMSSMCZPV64APH3ZQR",
+      "load": 0.8,
+      "log_ratio": 0.1292261048289095,
+      "measured_p95_ms": 2634.284,
+      "n_requests": 3015,
+      "session": null,
+      "sim_p95_ms": 2997.6766035834535
+     },
+     {
+      "container": 12,
+      "excluded": false,
+      "gpu": "T4",
+      "host": "ta-01MAYAJG9KVRSR1686C8F42P9R",
+      "load": 0.8,
+      "log_ratio": 0.04432782164038363,
+      "measured_p95_ms": 3556.884,
+      "n_requests": 3129,
+      "session": null,
+      "sim_p95_ms": 3718.099692160489
+     }
+    ],
+    "se": 0.02019337958193222,
+    "t_crit": 1.7822875556493174,
+    "verdict": "pass"
+   }
+  },
+  "stop_a": false,
+  "stop_a_conditions": [],
+  "stop_a_margin_log": [
+   -0.10536051565782628,
+   0.09531017980432493
+  ]
+ },
+ "b": {
+  "cross_load": {
+   "conditions": {
+    "A10 load=0.8": {
+     "alpha": 0.05,
+     "between_run_sd": 0.06622104808510215,
+     "confidence": 0.9,
+     "df": 4,
+     "excluded_details": [],
+     "excluded_reasons": [],
+     "interval": [
+      -0.11983884983651721,
+      0.006430234974810552
+     ],
+     "k": 5,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": -0.05670430743085333,
+     "n_excluded": 0,
+     "oc": {
+      "0.85": 2.4337515081906957e-05,
+      "0.90": 0.0165080145644948,
+      "0.95": 0.3773235430378922,
+      "1.00": 0.7844052501596652,
+      "1.05": 0.2863341074378252,
+      "1.10": 0.0165080145644948,
+      "1.15": 0.0001401605099996539
+     },
+     "outcome3": "inconclusive",
+     "runs": [
+      {
+       "container": 0,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAV1SGGT4EGT3DWACZC9Z99R",
+       "load": 0.8,
+       "log_ratio": -0.009264252207779733,
+       "measured_p95_ms": 1511.141,
+       "n_requests": 6966,
+       "session": null,
+       "sim_p95_ms": 1497.2060567342637
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAVA8JJ78F805XP1N6GXQA4R",
+       "load": 0.8,
+       "log_ratio": -0.1254169744043866,
+       "measured_p95_ms": 1883.894,
+       "n_requests": 7221,
+       "session": null,
+       "sim_p95_ms": 1661.837531592802
+      },
+      {
+       "container": 2,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAXEW2KA13EDVPP6ZA1PRAVR",
+       "load": 0.8,
+       "log_ratio": -0.1154699842818803,
+       "measured_p95_ms": 1614.173,
+       "n_requests": 7001,
+       "session": null,
+       "sim_p95_ms": 1438.1430990996832
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAXPBPSD1P8QS3QA9J7BJYBR",
+       "load": 0.8,
+       "log_ratio": -0.06091440006048743,
+       "measured_p95_ms": 1538.869,
+       "n_requests": 6898,
+       "session": null,
+       "sim_p95_ms": 1447.9276553860032
+      },
+      {
+       "container": 4,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAXTPDANRSXYPGV86MVYRRQR",
+       "load": 0.8,
+       "log_ratio": 0.02754407380026743,
+       "measured_p95_ms": 1536.113,
+       "n_requests": 7075,
+       "session": null,
+       "sim_p95_ms": 1579.0119029488849
+      }
+     ],
+     "se": 0.029614953011914136,
+     "t_crit": 2.1318467863266495,
+     "verdict": "fail"
+    },
+    "A100-40GB load=0.8": {
+     "alpha": 0.05,
+     "between_run_sd": 0.009300212015092216,
+     "confidence": 0.9,
+     "df": 2,
+     "excluded_details": [],
+     "excluded_reasons": [],
+     "interval": [
+      -0.03725560209665374,
+      -0.005897994271720726
+     ],
+     "k": 3,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": -0.021576798184187233,
+     "n_excluded": 0,
+     "oc": {
+      "0.85": 0.0,
+      "0.90": 0.0017502379108779165,
+      "0.95": 0.9999999999995641,
+      "1.00": 1.0,
+      "1.05": 0.9999999953712082,
+      "1.10": 0.0017502379108779165,
+      "1.15": 0.0
+     },
+     "outcome3": "pass",
+     "runs": [
+      {
+       "container": 0,
+       "excluded": false,
+       "gpu": "A100-40GB",
+       "host": "ta-01MAV0938P3WA70YAG8FJAYGWR",
+       "load": 0.8,
+       "log_ratio": -0.030368471323701712,
+       "measured_p95_ms": 828.218,
+       "n_requests": 16593,
+       "session": null,
+       "sim_p95_ms": 803.444358149342
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "A100-40GB",
+       "host": "ta-01MAV7YJFKJPQMEJQZGY8SYF8R",
+       "load": 0.8,
+       "log_ratio": -0.022521729918861515,
+       "measured_p95_ms": 808.525,
+       "n_requests": 16503,
+       "session": null,
+       "sim_p95_ms": 790.5191409483123
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "A100-40GB",
+       "host": "ta-01MAXMVSVXSHSBZ6M7C3JAGN9R",
+       "load": 0.8,
+       "log_ratio": -0.011840193309998474,
+       "measured_p95_ms": 811.116,
+       "n_requests": 16632,
+       "session": null,
+       "sim_p95_ms": 801.5688612814884
+      }
+     ],
+     "se": 0.005369479910434083,
+     "t_crit": 2.9199855803537202,
+     "verdict": "pass"
+    },
+    "L4 load=0.8": {
+     "alpha": 0.05,
+     "between_run_sd": 0.06105917751115535,
+     "confidence": 0.9,
+     "df": 5,
+     "excluded_details": [],
+     "excluded_reasons": [],
+     "interval": [
+      -0.055990965031755595,
+      0.044468485091197364
+     ],
+     "k": 6,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": -0.005761239970279113,
+     "n_excluded": 0,
+     "oc": {
+      "0.85": 8.234913389970622e-06,
+      "0.90": 0.021949789617471738,
+      "0.95": 0.5611191597809961,
+      "1.00": 0.9512388554255161,
+      "1.05": 0.44083209281346614,
+      "1.10": 0.021949789617471738,
+      "1.15": 7.284471434393369e-05
+     },
+     "outcome3": "pass",
+     "runs": [
+      {
+       "container": 0,
+       "excluded": false,
+       "gpu": "L4",
+       "host": "ta-01MATX743X6ZJ4W2B7FT5F4XZR",
+       "load": 0.8,
+       "log_ratio": -0.04010156241902639,
+       "measured_p95_ms": 2237.275,
+       "n_requests": 4610,
+       "session": null,
+       "sim_p95_ms": 2149.3318900479962
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "L4",
+       "host": "ta-01MAV4N9ACEFPM45WW28G3FTFR",
+       "load": 0.8,
+       "log_ratio": -0.05608648014583712,
+       "measured_p95_ms": 1891.652,
+       "n_requests": 4403,
+       "session": null,
+       "sim_p95_ms": 1788.4763231040565
+      },
+      {
+       "container": 2,
+       "excluded": false,
+       "gpu": "L4",
+       "host": "ta-01MAVDASGZNPQEXTTGJNEAK11R",
+       "load": 0.8,
+       "log_ratio": -4.7707818079884274e-05,
+       "measured_p95_ms": 2126.962,
+       "n_requests": 4680,
+       "session": null,
+       "sim_p95_ms": 2126.8605297043237
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "L4",
+       "host": "ta-01MAXHQS8Y5WJ8YN1WTYF2X2GR",
+       "load": 0.8,
+       "log_ratio": 0.012706976302104087,
+       "measured_p95_ms": 2026.617,
+       "n_requests": 4589,
+       "session": null,
+       "sim_p95_ms": 2052.5334855553083
+      },
+      {
+       "container": 4,
+       "excluded": false,
+       "gpu": "L4",
+       "host": "ta-01MAXS7C8TZX0H574EA0JH6CSR",
+       "load": 0.8,
+       "log_ratio": -0.05528888500364497,
+       "measured_p95_ms": 1898.744,
+       "n_requests": 4410,
+       "session": null,
+       "sim_p95_ms": 1796.6139059759953
+      },
+      {
+       "container": 5,
+       "excluded": false,
+       "gpu": "L4",
+       "host": "ta-01MAXYFDFEF423AQEBWBEDB7SR",
+       "load": 0.8,
+       "log_ratio": 0.10425021926280961,
+       "measured_p95_ms": 2186.078,
+       "n_requests": 4826,
+       "session": null,
+       "sim_p95_ms": 2426.2801693683186
+      }
+     ],
+     "se": 0.024927304836058727,
+     "t_crit": 2.0150483733330207,
+     "verdict": "pass"
+    },
+    "L40S load=0.8": {
+     "alpha": 0.05,
+     "between_run_sd": 0.019499560237810843,
+     "confidence": 0.9,
+     "df": 3,
+     "excluded_details": [],
+     "excluded_reasons": [],
+     "interval": [
+      -0.05377670132738153,
+      -0.00788714926900199
+     ],
+     "k": 4,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": -0.03083192529819176,
+     "n_excluded": 0,
+     "oc": {
+      "0.85": 1.1102230246251565e-16,
+      "0.90": 0.009302220184925214,
+      "0.95": 0.9992938310445212,
+      "1.00": 0.9999999999999425,
+      "1.05": 0.9921975582366476,
+      "1.10": 0.009302220184925214,
+      "1.15": 2.378874874864323e-12
+     },
+     "outcome3": "pass",
+     "runs": [
+      {
+       "container": 0,
+       "excluded": false,
+       "gpu": "L40S",
+       "host": "ta-01MATYSKZ6SH81JQDAMHSSXR7R",
+       "load": 0.8,
+       "log_ratio": -0.05630628812431148,
+       "measured_p95_ms": 1051.307,
+       "n_requests": 13483,
+       "session": null,
+       "sim_p95_ms": 993.7474926622726
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "L40S",
+       "host": "ta-01MAV6B12F4SM9BJSJDT9GGKFR",
+       "load": 0.8,
+       "log_ratio": -0.012298323775567518,
+       "measured_p95_ms": 1024.012,
+       "n_requests": 13877,
+       "session": null,
+       "sim_p95_ms": 1011.4954926622843
+      },
+      {
+       "container": 2,
+       "excluded": false,
+       "gpu": "L40S",
+       "host": "ta-01MAVES81HHXGS6JW4SRQ6ZN7R",
+       "load": 0.8,
+       "log_ratio": -0.035241072483560294,
+       "measured_p95_ms": 1028.709,
+       "n_requests": 13545,
+       "session": null,
+       "sim_p95_ms": 993.0875472120774
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "L40S",
+       "host": "ta-01MAXK7B7RWHZJ282G860FXAWR",
+       "load": 0.8,
+       "log_ratio": -0.019482016809327735,
+       "measured_p95_ms": 1004.321,
+       "n_requests": 13267,
+       "session": null,
+       "sim_p95_ms": 984.9441641842204
+      }
+     ],
+     "se": 0.009749780118905422,
+     "t_crit": 2.353363434801821,
+     "verdict": "pass"
+    },
+    "T4 load=0.8": {
+     "alpha": 0.05,
+     "between_run_sd": 0.07934014964182418,
+     "confidence": 0.9,
+     "df": 12,
+     "excluded_details": [],
+     "excluded_reasons": [],
+     "interval": [
+      -0.005603622565727544,
+      0.07283484665381257
+     ],
+     "k": 13,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": 0.033615612044042516,
+     "n_excluded": 0,
+     "oc": {
+      "0.85": 5.939219723805067e-06,
+      "0.90": 0.037351175498929856,
+      "0.95": 0.750083810532265,
+      "1.00": 0.993273847378808,
+      "1.05": 0.6299715781455877,
+      "1.10": 0.03735117549892991,
+      "1.15": 7.166118475909755e-05
+     },
+     "outcome3": "pass",
+     "runs": [
+      {
+       "container": 0,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MATVPF6VDSVHD3GZ7E89QCAR",
+       "load": 0.8,
+       "log_ratio": 0.07056522526734252,
+       "measured_p95_ms": 3153.883,
+       "n_requests": 3104,
+       "session": null,
+       "sim_p95_ms": 3384.4777720381458
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAV37D8SZ1W31QYWAGX0P5QR",
+       "load": 0.8,
+       "log_ratio": -0.005866376719613146,
+       "measured_p95_ms": 3675.749,
+       "n_requests": 3039,
+       "session": null,
+       "sim_p95_ms": 3654.2487974427686
+      },
+      {
+       "container": 2,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAVBS07PMZ9JP25GAQ1RBQ0R",
+       "load": 0.8,
+       "log_ratio": -0.024870287477200822,
+       "measured_p95_ms": 2880.297,
+       "n_requests": 3051,
+       "session": null,
+       "sim_p95_ms": 2809.546623431153
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAXG9N5V0E8XBC34590J28ZR",
+       "load": 0.8,
+       "log_ratio": 0.09479744619567729,
+       "measured_p95_ms": 2414.289,
+       "n_requests": 2989,
+       "session": null,
+       "sim_p95_ms": 2654.3565732064067
+      },
+      {
+       "container": 4,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAXQSKVTSGA4FBZE60DPFNRR",
+       "load": 0.8,
+       "log_ratio": 0.03407819083875215,
+       "measured_p95_ms": 3061.711,
+       "n_requests": 3048,
+       "session": null,
+       "sim_p95_ms": 3167.84675776163
+      },
+      {
+       "container": 5,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAXW4V52N9N15T6RVV8FBCRR",
+       "load": 0.8,
+       "log_ratio": 0.00023935554310664658,
+       "measured_p95_ms": 2436.075,
+       "n_requests": 2949,
+       "session": null,
+       "sim_p95_ms": 2436.6581578429204
+      },
+      {
+       "container": 6,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAXZX0TSF7A93CBEN0N54FWR",
+       "load": 0.8,
+       "log_ratio": -0.03691272485072164,
+       "measured_p95_ms": 3085.313,
+       "n_requests": 2964,
+       "session": null,
+       "sim_p95_ms": 2973.5020096897883
+      },
+      {
+       "container": 7,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY1B4ZNE1DA31T7FQ92YX4R",
+       "load": 0.8,
+       "log_ratio": -0.11242179010502998,
+       "measured_p95_ms": 3489.116,
+       "n_requests": 2871,
+       "session": null,
+       "sim_p95_ms": 3118.1086587684276
+      },
+      {
+       "container": 8,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY2S99X99VENPC86B7JMRNR",
+       "load": 0.8,
+       "log_ratio": -0.05044266747607882,
+       "measured_p95_ms": 3253.805,
+       "n_requests": 2995,
+       "session": null,
+       "sim_p95_ms": 3093.7452540229415
+      },
+      {
+       "container": 9,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY4AEHH8RDBNK9TWCYZNHTR",
+       "load": 0.8,
+       "log_ratio": 0.0885338535195322,
+       "measured_p95_ms": 3054.07,
+       "n_requests": 3056,
+       "session": null,
+       "sim_p95_ms": 3336.789045011137
+      },
+      {
+       "container": 10,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY72CV1FTNR81R6DVC7N0TR",
+       "load": 0.8,
+       "log_ratio": 0.10813711734512024,
+       "measured_p95_ms": 2498.881,
+       "n_requests": 2942,
+       "session": null,
+       "sim_p95_ms": 2784.25448745012
+      },
+      {
+       "container": 11,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY8GPRMSSMCZPV64APH3ZQR",
+       "load": 0.8,
+       "log_ratio": 0.16391261272365137,
+       "measured_p95_ms": 2634.284,
+       "n_requests": 3015,
+       "session": null,
+       "sim_p95_ms": 3103.4799023135874
+      },
+      {
+       "container": 12,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAYAJG9KVRSR1686C8F42P9R",
+       "load": 0.8,
+       "log_ratio": 0.10725300176801465,
+       "measured_p95_ms": 3556.884,
+       "n_requests": 3129,
+       "session": null,
+       "sim_p95_ms": 3959.5796967578635
+      }
+     ],
+     "se": 0.022004998287429457,
+     "t_crit": 1.7822875556493174,
+     "verdict": "pass"
+    }
+   },
+   "error": null,
+   "extrapolation": {
+    "A10": {
+     "extrapolated_keys": [
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+     ],
+     "top_key": 7
+    },
+    "A100-40GB": {
+     "extrapolated_keys": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+     ],
+     "top_key": 10
+    },
+    "L4": {
+     "extrapolated_keys": [
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+     ],
+     "top_key": 7
+    },
+    "L40S": {
+     "extrapolated_keys": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+     ],
+     "top_key": 10
+    },
+    "T4": {
+     "extrapolated_keys": [
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+     ],
+     "top_key": 6
+    }
+   },
+   "fallback_containers": [],
+   "fit_load": 0.5,
+   "key_floor": 3,
+   "predict_load": 0.8
+  },
+  "go_no_go": true,
+  "go_no_go_conditions": {
+   "cross_load": [
+    "A10 load=0.8"
+   ],
+   "loco": []
+  },
+  "go_no_go_margin_log": [
+   -0.05129329438755058,
+   0.04879016416943205
+  ],
+  "go_no_go_missing": [],
+  "loco": {
+   "conditions": {
+    "A10 load=0.5": {
+     "alpha": 0.05,
+     "between_run_sd": 0.04508959315275415,
+     "confidence": 0.9,
+     "df": 4,
+     "excluded_details": [],
+     "excluded_reasons": [],
+     "interval": [
+      -0.027528152478563085,
+      0.058447860081622206
+     ],
+     "k": 5,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": 0.01545985380152956,
+     "n_excluded": 0,
+     "oc": {
+      "0.85": 3.409873590154433e-07,
+      "0.90": 0.01650972199808831,
+      "0.95": 0.7086469690058878,
+      "1.00": 0.9942767275977213,
+      "1.05": 0.5695223273542789,
+      "1.10": 0.01650972199808831,
+      "1.15": 7.2455949435834555e-06
+     },
+     "outcome3": "pass",
+     "runs": [
+      {
+       "container": 0,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAV1SGGT4EGT3DWACZC9Z99R",
+       "load": 0.5,
+       "log_ratio": 0.04968665685775706,
+       "measured_p95_ms": 713.159,
+       "n_requests": 4371,
+       "session": null,
+       "sim_p95_ms": 749.4885599222802
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAVA8JJ78F805XP1N6GXQA4R",
+       "load": 0.5,
+       "log_ratio": -0.046172278396802054,
+       "measured_p95_ms": 808.128,
+       "n_requests": 4481,
+       "session": null,
+       "sim_p95_ms": 771.6631984704742
+      },
+      {
+       "container": 2,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAXEW2KA13EDVPP6ZA1PRAVR",
+       "load": 0.5,
+       "log_ratio": 0.000515163097114711,
+       "measured_p95_ms": 685.249,
+       "n_requests": 4190,
+       "session": null,
+       "sim_p95_ms": 685.6021059429011
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAXPBPSD1P8QS3QA9J7BJYBR",
+       "load": 0.5,
+       "log_ratio": 0.004680317841532725,
+       "measured_p95_ms": 748.991,
+       "n_requests": 4371,
+       "session": null,
+       "sim_p95_ms": 752.5047322181099
+      },
+      {
+       "container": 4,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAXTPDANRSXYPGV86MVYRRQR",
+       "load": 0.5,
+       "log_ratio": 0.06858940960804535,
+       "measured_p95_ms": 704.295,
+       "n_requests": 4455,
+       "session": null,
+       "sim_p95_ms": 754.2973940693371
+      }
+     ],
+     "se": 0.020164679073473465,
+     "t_crit": 2.1318467863266495,
+     "verdict": "pass"
+    },
+    "A10 load=0.8": {
+     "alpha": 0.05,
+     "between_run_sd": 0.0832204875751815,
+     "confidence": 0.9,
+     "df": 4,
+     "excluded_details": [],
+     "excluded_reasons": [],
+     "interval": [
+      -0.08373990661133394,
+      0.07494339888643393
+     ],
+     "k": 5,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": -0.00439825386245001,
+     "n_excluded": 0,
+     "oc": {
+      "0.85": 0.00012158601391254464,
+      "0.90": 0.015952689194000058,
+      "0.95": 0.2131760684174112,
+      "1.00": 0.4238179065527195,
+      "1.05": 0.16670535074799697,
+      "1.10": 0.015952689194000058,
+      "1.15": 0.00043593965962984704
+     },
+     "outcome3": "pass",
+     "runs": [
+      {
+       "container": 0,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAV1SGGT4EGT3DWACZC9Z99R",
+       "load": 0.8,
+       "log_ratio": 0.07604219393288655,
+       "measured_p95_ms": 1511.141,
+       "n_requests": 6966,
+       "session": null,
+       "sim_p95_ms": 1630.533380439214
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAVA8JJ78F805XP1N6GXQA4R",
+       "load": 0.8,
+       "log_ratio": -0.0943406333181887,
+       "measured_p95_ms": 1883.894,
+       "n_requests": 7221,
+       "session": null,
+       "sim_p95_ms": 1714.2921895850627
+      },
+      {
+       "container": 2,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAXEW2KA13EDVPP6ZA1PRAVR",
+       "load": 0.8,
+       "log_ratio": -0.05986247986745902,
+       "measured_p95_ms": 1614.173,
+       "n_requests": 7001,
+       "session": null,
+       "sim_p95_ms": 1520.3799509457624
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAXPBPSD1P8QS3QA9J7BJYBR",
+       "load": 0.8,
+       "log_ratio": -0.03498545233249282,
+       "measured_p95_ms": 1538.869,
+       "n_requests": 6898,
+       "session": null,
+       "sim_p95_ms": 1485.9618584326702
+      },
+      {
+       "container": 4,
+       "excluded": false,
+       "gpu": "A10",
+       "host": "ta-01MAXTPDANRSXYPGV86MVYRRQR",
+       "load": 0.8,
+       "log_ratio": 0.09115510227300393,
+       "measured_p95_ms": 1536.113,
+       "n_requests": 7075,
+       "session": null,
+       "sim_p95_ms": 1682.717930611173
+      }
+     ],
+     "se": 0.03721733346775649,
+     "t_crit": 2.1318467863266495,
+     "verdict": "pass"
+    },
+    "A100-40GB load=0.5": {
+     "alpha": 0.05,
+     "between_run_sd": 0.02500869727810872,
+     "confidence": 0.9,
+     "df": 2,
+     "excluded_details": [],
+     "excluded_reasons": [],
+     "interval": [
+      -0.051092253062044575,
+      0.03322979467050135
+     ],
+     "k": 3,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": -0.008931229195771611,
+     "n_excluded": 0,
+     "oc": {
+      "0.85": 3.020916850005051e-12,
+      "0.90": 0.0017502379108779165,
+      "0.95": 0.7952002652030121,
+      "1.00": 0.9998778255663565,
+      "1.05": 0.6186338631768962,
+      "1.10": 0.0017502379108779165,
+      "1.15": 9.94988758051818e-10
+     },
+     "outcome3": "pass",
+     "runs": [
+      {
+       "container": 0,
+       "excluded": false,
+       "gpu": "A100-40GB",
+       "host": "ta-01MAV0938P3WA70YAG8FJAYGWR",
+       "load": 0.5,
+       "log_ratio": -0.029878603343958355,
+       "measured_p95_ms": 509.499,
+       "n_requests": 10336,
+       "session": null,
+       "sim_p95_ms": 494.5010560284221
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "A100-40GB",
+       "host": "ta-01MAV7YJFKJPQMEJQZGY8SYF8R",
+       "load": 0.5,
+       "log_ratio": -0.015672087621632372,
+       "measured_p95_ms": 521.466,
+       "n_requests": 10488,
+       "session": null,
+       "sim_p95_ms": 513.3572456785874
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "A100-40GB",
+       "host": "ta-01MAXMVSVXSHSBZ6M7C3JAGN9R",
+       "load": 0.5,
+       "log_ratio": 0.018757003378275888,
+       "measured_p95_ms": 509.323,
+       "n_requests": 10535,
+       "session": null,
+       "sim_p95_ms": 518.966532381565
+      }
+     ],
+     "se": 0.01443877810559793,
+     "t_crit": 2.9199855803537202,
+     "verdict": "pass"
+    },
+    "A100-40GB load=0.8": {
+     "alpha": 0.05,
+     "between_run_sd": 0.017388720435708854,
+     "confidence": 0.9,
+     "df": 2,
+     "excluded_details": [],
+     "excluded_reasons": [],
+     "interval": [
+      -0.03475104790495062,
+      0.023878655924973298
+     ],
+     "k": 3,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": -0.005436195989988662,
+     "n_excluded": 0,
+     "oc": {
+      "0.85": 0.0,
+      "0.90": 0.0017502379108779165,
+      "0.95": 0.9931594085701758,
+      "1.00": 0.9999999999754328,
+      "1.05": 0.956714249836794,
+      "1.10": 0.0017502379108779165,
+      "1.15": 1.0080825063596421e-13
+     },
+     "outcome3": "pass",
+     "runs": [
+      {
+       "container": 0,
+       "excluded": false,
+       "gpu": "A100-40GB",
+       "host": "ta-01MAV0938P3WA70YAG8FJAYGWR",
+       "load": 0.8,
+       "log_ratio": -0.017534617168580333,
+       "measured_p95_ms": 828.218,
+       "n_requests": 16593,
+       "session": null,
+       "sim_p95_ms": 813.8220966137159
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "A100-40GB",
+       "host": "ta-01MAV7YJFKJPQMEJQZGY8SYF8R",
+       "load": 0.8,
+       "log_ratio": -0.01326462036239621,
+       "measured_p95_ms": 808.525,
+       "n_requests": 16503,
+       "session": null,
+       "sim_p95_ms": 797.8710394061853
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "A100-40GB",
+       "host": "ta-01MAXMVSVXSHSBZ6M7C3JAGN9R",
+       "load": 0.8,
+       "log_ratio": 0.014490649561010555,
+       "measured_p95_ms": 811.116,
+       "n_requests": 16632,
+       "session": null,
+       "sim_p95_ms": 822.9551691711624
+      }
+     ],
+     "se": 0.010039382424419653,
+     "t_crit": 2.9199855803537202,
+     "verdict": "pass"
+    },
+    "L4 load=0.5": {
+     "alpha": 0.05,
+     "between_run_sd": 0.024507084445167894,
+     "confidence": 0.9,
+     "df": 2,
+     "excluded_details": [
+      "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16",
+      "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16",
+      "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16"
+     ],
+     "excluded_reasons": [
+      "fold_error",
+      "fold_error",
+      "fold_error"
+     ],
+     "interval": [
+      -0.06558092351090725,
+      0.017049831757575854
+     ],
+     "k": 3,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": -0.024265545876665694,
+     "n_excluded": 3,
+     "oc": {
+      "0.85": 1.705191543521778e-12,
+      "0.90": 0.0017502379108779165,
+      "0.95": 0.8162704635468442,
+      "1.00": 0.9999292145566284,
+      "1.05": 0.6435039045191553,
+      "1.10": 0.0017502379108779165,
+      "1.15": 6.737161384329227e-10
+     },
+     "outcome3": "pass",
+     "runs": [
+      {
+       "container": 0,
+       "detail": "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16",
+       "excluded": true,
+       "gpu": "L4",
+       "host": "ta-01MATX743X6ZJ4W2B7FT5F4XZR",
+       "load": 0.5,
+       "reason": "fold_error",
+       "session": null
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "L4",
+       "host": "ta-01MAV4N9ACEFPM45WW28G3FTFR",
+       "load": 0.5,
+       "log_ratio": -0.050973273123495005,
+       "measured_p95_ms": 888.831,
+       "n_requests": 2766,
+       "session": null,
+       "sim_p95_ms": 844.6597158222427
+      },
+      {
+       "container": 2,
+       "detail": "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16",
+       "excluded": true,
+       "gpu": "L4",
+       "host": "ta-01MAVDASGZNPQEXTTGJNEAK11R",
+       "load": 0.5,
+       "reason": "fold_error",
+       "session": null
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "L4",
+       "host": "ta-01MAXHQS8Y5WJ8YN1WTYF2X2GR",
+       "load": 0.5,
+       "log_ratio": -0.002811054685937584,
+       "measured_p95_ms": 851.506,
+       "n_requests": 2749,
+       "session": null,
+       "sim_p95_ms": 849.1157312307057
+      },
+      {
+       "container": 4,
+       "excluded": false,
+       "gpu": "L4",
+       "host": "ta-01MAXS7C8TZX0H574EA0JH6CSR",
+       "load": 0.5,
+       "log_ratio": -0.019012309820564496,
+       "measured_p95_ms": 940.304,
+       "n_requests": 2812,
+       "session": null,
+       "sim_p95_ms": 922.5955219791288
+      },
+      {
+       "container": 5,
+       "detail": "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16",
+       "excluded": true,
+       "gpu": "L4",
+       "host": "ta-01MAXYFDFEF423AQEBWBEDB7SR",
+       "load": 0.5,
+       "reason": "fold_error",
+       "session": null
+      }
+     ],
+     "se": 0.014149171801470574,
+     "t_crit": 2.9199855803537202,
+     "verdict": "pass"
+    },
+    "L4 load=0.8": {
+     "alpha": 0.05,
+     "between_run_sd": 0.061503181524594414,
+     "confidence": 0.9,
+     "df": 2,
+     "excluded_details": [
+      "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16",
+      "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16",
+      "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16"
+     ],
+     "excluded_reasons": [
+      "fold_error",
+      "fold_error",
+      "fold_error"
+     ],
+     "interval": [
+      -0.13112677549063972,
+      0.0762440503684065
+     ],
+     "k": 3,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": -0.027441362561116622,
+     "n_excluded": 3,
+     "oc": {
+      "0.85": 0.0,
+      "0.90": 0.0,
+      "0.95": 0.0,
+      "1.00": 0.0,
+      "1.05": 0.0,
+      "1.10": 0.0,
+      "1.15": 0.0
+     },
+     "outcome3": "inconclusive",
+     "runs": [
+      {
+       "container": 0,
+       "detail": "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16",
+       "excluded": true,
+       "gpu": "L4",
+       "host": "ta-01MATX743X6ZJ4W2B7FT5F4XZR",
+       "load": 0.8,
+       "reason": "fold_error",
+       "session": null
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "L4",
+       "host": "ta-01MAV4N9ACEFPM45WW28G3FTFR",
+       "load": 0.8,
+       "log_ratio": -0.062427112485883084,
+       "measured_p95_ms": 1891.652,
+       "n_requests": 4403,
+       "session": null,
+       "sim_p95_ms": 1777.172128035229
+      },
+      {
+       "container": 2,
+       "detail": "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16",
+       "excluded": true,
+       "gpu": "L4",
+       "host": "ta-01MAVDASGZNPQEXTTGJNEAK11R",
+       "load": 0.8,
+       "reason": "fold_error",
+       "session": null
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "L4",
+       "host": "ta-01MAXHQS8Y5WJ8YN1WTYF2X2GR",
+       "load": 0.8,
+       "log_ratio": 0.0435738377832835,
+       "measured_p95_ms": 2026.617,
+       "n_requests": 4589,
+       "session": null,
+       "sim_p95_ms": 2116.8766800037083
+      },
+      {
+       "container": 4,
+       "excluded": false,
+       "gpu": "L4",
+       "host": "ta-01MAXS7C8TZX0H574EA0JH6CSR",
+       "load": 0.8,
+       "log_ratio": -0.06347081298075027,
+       "measured_p95_ms": 1898.744,
+       "n_requests": 4410,
+       "session": null,
+       "sim_p95_ms": 1781.974112931148
+      },
+      {
+       "container": 5,
+       "detail": "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16",
+       "excluded": true,
+       "gpu": "L4",
+       "host": "ta-01MAXYFDFEF423AQEBWBEDB7SR",
+       "load": 0.8,
+       "reason": "fold_error",
+       "session": null
+      }
+     ],
+     "se": 0.035508878409243,
+     "t_crit": 2.9199855803537202,
+     "verdict": "fail"
+    },
+    "L40S load=0.5": {
+     "alpha": 0.05,
+     "between_run_sd": 0.059096103394545636,
+     "confidence": 0.9,
+     "df": 3,
+     "excluded_details": [],
+     "excluded_reasons": [],
+     "interval": [
+      -0.05538305809252114,
+      0.08369155077547033
+     ],
+     "k": 4,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": 0.01415424634147459,
+     "n_excluded": 0,
+     "oc": {
+      "0.85": 9.023053867407427e-06,
+      "0.90": 0.00929767963847039,
+      "0.95": 0.2957419560140512,
+      "1.00": 0.6957750547623087,
+      "1.05": 0.21590189348180144,
+      "1.10": 0.009297679638470446,
+      "1.15": 5.721583994600099e-05
+     },
+     "outcome3": "pass",
+     "runs": [
+      {
+       "container": 0,
+       "excluded": false,
+       "gpu": "L40S",
+       "host": "ta-01MATYSKZ6SH81JQDAMHSSXR7R",
+       "load": 0.5,
+       "log_ratio": -0.03155052030447085,
+       "measured_p95_ms": 606.35,
+       "n_requests": 8593,
+       "session": null,
+       "sim_p95_ms": 587.5179841085118
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "L40S",
+       "host": "ta-01MAV6B12F4SM9BJSJDT9GGKFR",
+       "load": 0.5,
+       "log_ratio": 0.07115061931226163,
+       "measured_p95_ms": 576.01,
+       "n_requests": 8661,
+       "session": null,
+       "sim_p95_ms": 618.4866709342548
+      },
+      {
+       "container": 2,
+       "excluded": false,
+       "gpu": "L40S",
+       "host": "ta-01MAVES81HHXGS6JW4SRQ6ZN7R",
+       "load": 0.5,
+       "log_ratio": 0.05888594756629738,
+       "measured_p95_ms": 558.166,
+       "n_requests": 8419,
+       "session": null,
+       "sim_p95_ms": 592.0211477196314
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "L40S",
+       "host": "ta-01MAXK7B7RWHZJ282G860FXAWR",
+       "load": 0.5,
+       "log_ratio": -0.0418690612081898,
+       "measured_p95_ms": 612.419,
+       "n_requests": 8567,
+       "session": null,
+       "sim_p95_ms": 587.306968378822
+      }
+     ],
+     "se": 0.029548051697272818,
+     "t_crit": 2.353363434801821,
+     "verdict": "pass"
+    },
+    "L40S load=0.8": {
+     "alpha": 0.05,
+     "between_run_sd": 0.036490138155898674,
+     "confidence": 0.9,
+     "df": 3,
+     "excluded_details": [],
+     "excluded_reasons": [],
+     "interval": [
+      -0.04687809036504598,
+      0.03899646650191271
+     ],
+     "k": 4,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": -0.003940811931566633,
+     "n_excluded": 0,
+     "oc": {
+      "0.85": 2.0536179756724948e-08,
+      "0.90": 0.009302220184925103,
+      "0.95": 0.7290772713324494,
+      "1.00": 0.9976395110578602,
+      "1.05": 0.5778387032817864,
+      "1.10": 0.009302220184925158,
+      "1.15": 8.350096967202347e-07
+     },
+     "outcome3": "pass",
+     "runs": [
+      {
+       "container": 0,
+       "excluded": false,
+       "gpu": "L40S",
+       "host": "ta-01MATYSKZ6SH81JQDAMHSSXR7R",
+       "load": 0.8,
+       "log_ratio": -0.053699705083165135,
+       "measured_p95_ms": 1051.307,
+       "n_requests": 13483,
+       "session": null,
+       "sim_p95_ms": 996.341156855873
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "L40S",
+       "host": "ta-01MAV6B12F4SM9BJSJDT9GGKFR",
+       "load": 0.8,
+       "log_ratio": 0.03403270982654051,
+       "measured_p95_ms": 1024.012,
+       "n_requests": 13877,
+       "session": null,
+       "sim_p95_ms": 1059.4617065467507
+      },
+      {
+       "container": 2,
+       "excluded": false,
+       "gpu": "L40S",
+       "host": "ta-01MAVES81HHXGS6JW4SRQ6ZN7R",
+       "load": 0.8,
+       "log_ratio": 5.355133697804434e-05,
+       "measured_p95_ms": 1028.709,
+       "n_requests": 13545,
+       "session": null,
+       "sim_p95_ms": 1028.7640902173757
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "L40S",
+       "host": "ta-01MAXK7B7RWHZJ282G860FXAWR",
+       "load": 0.8,
+       "log_ratio": 0.003850196193380048,
+       "measured_p95_ms": 1004.321,
+       "n_requests": 13267,
+       "session": null,
+       "sim_p95_ms": 1008.1952864866356
+      }
+     ],
+     "se": 0.018245069077949337,
+     "t_crit": 2.353363434801821,
+     "verdict": "pass"
+    },
+    "T4 load=0.5": {
+     "alpha": 0.05,
+     "between_run_sd": 0.05130230851788515,
+     "confidence": 0.9,
+     "df": 12,
+     "excluded_details": [],
+     "excluded_reasons": [],
+     "interval": [
+      -0.006158539676468171,
+      0.044560731282030176
+     ],
+     "k": 13,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": 0.019201095802781003,
+     "n_excluded": 0,
+     "oc": {
+      "0.85": 3.3274565325314143e-09,
+      "0.90": 0.0373511754990391,
+      "0.95": 0.9781826527299986,
+      "1.00": 0.9999995492943713,
+      "1.05": 0.9315139643587397,
+      "1.10": 0.0373511754990391,
+      "1.15": 4.6386560448308245e-07
+     },
+     "outcome3": "pass",
+     "runs": [
+      {
+       "container": 0,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MATVPF6VDSVHD3GZ7E89QCAR",
+       "load": 0.5,
+       "log_ratio": 0.023015620414242287,
+       "measured_p95_ms": 1130.483,
+       "n_requests": 1849,
+       "session": null,
+       "sim_p95_ms": 1156.8034970356498
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAV37D8SZ1W31QYWAGX0P5QR",
+       "load": 0.5,
+       "log_ratio": -0.034945033333027314,
+       "measured_p95_ms": 1191.862,
+       "n_requests": 1830,
+       "session": null,
+       "sim_p95_ms": 1150.9316637704037
+      },
+      {
+       "container": 2,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAVBS07PMZ9JP25GAQ1RBQ0R",
+       "load": 0.5,
+       "log_ratio": 0.024920833858236496,
+       "measured_p95_ms": 1246.423,
+       "n_requests": 1923,
+       "session": null,
+       "sim_p95_ms": 1277.8751800172577
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAXG9N5V0E8XBC34590J28ZR",
+       "load": 0.5,
+       "log_ratio": 0.055075211607596264,
+       "measured_p95_ms": 1082.697,
+       "n_requests": 1942,
+       "session": null,
+       "sim_p95_ms": 1143.9993926851278
+      },
+      {
+       "container": 4,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAXQSKVTSGA4FBZE60DPFNRR",
+       "load": 0.5,
+       "log_ratio": 0.05723853923742151,
+       "measured_p95_ms": 1096.432,
+       "n_requests": 1841,
+       "session": null,
+       "sim_p95_ms": 1161.0210235441618
+      },
+      {
+       "container": 5,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAXW4V52N9N15T6RVV8FBCRR",
+       "load": 0.5,
+       "log_ratio": -0.012728103213089275,
+       "measured_p95_ms": 1096.679,
+       "n_requests": 1793,
+       "session": null,
+       "sim_p95_ms": 1082.8088143261245
+      },
+      {
+       "container": 6,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAXZX0TSF7A93CBEN0N54FWR",
+       "load": 0.5,
+       "log_ratio": -0.054986931495942123,
+       "measured_p95_ms": 1244.014,
+       "n_requests": 1875,
+       "session": null,
+       "sim_p95_ms": 1177.4561623362947
+      },
+      {
+       "container": 7,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY1B4ZNE1DA31T7FQ92YX4R",
+       "load": 0.5,
+       "log_ratio": -0.04357497298007249,
+       "measured_p95_ms": 1174.781,
+       "n_requests": 1804,
+       "session": null,
+       "sim_p95_ms": 1124.6892488619087
+      },
+      {
+       "container": 8,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY2S99X99VENPC86B7JMRNR",
+       "load": 0.5,
+       "log_ratio": -0.03225362222574818,
+       "measured_p95_ms": 1177.49,
+       "n_requests": 1890,
+       "session": null,
+       "sim_p95_ms": 1140.1176194924678
+      },
+      {
+       "container": 9,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY4AEHH8RDBNK9TWCYZNHTR",
+       "load": 0.5,
+       "log_ratio": 0.06093983531121959,
+       "measured_p95_ms": 1159.752,
+       "n_requests": 1863,
+       "session": null,
+       "sim_p95_ms": 1232.6249787972292
+      },
+      {
+       "container": 10,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY72CV1FTNR81R6DVC7N0TR",
+       "load": 0.5,
+       "log_ratio": 0.0676593864840814,
+       "measured_p95_ms": 987.162,
+       "n_requests": 1894,
+       "session": null,
+       "sim_p95_ms": 1056.2641195334768
+      },
+      {
+       "container": 11,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY8GPRMSSMCZPV64APH3ZQR",
+       "load": 0.5,
+       "log_ratio": 0.11195093067397117,
+       "measured_p95_ms": 1126.923,
+       "n_requests": 1947,
+       "session": null,
+       "sim_p95_ms": 1260.4160191746805
+      },
+      {
+       "container": 12,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAYAJG9KVRSR1686C8F42P9R",
+       "load": 0.5,
+       "log_ratio": 0.027302551097263723,
+       "measured_p95_ms": 1157.386,
+       "n_requests": 1916,
+       "session": null,
+       "sim_p95_ms": 1189.4209179404347
+      }
+     ],
+     "se": 0.01422870030083907,
+     "t_crit": 1.7822875556493174,
+     "verdict": "pass"
+    },
+    "T4 load=0.8": {
+     "alpha": 0.05,
+     "between_run_sd": 0.07542922061176699,
+     "confidence": 0.9,
+     "df": 12,
+     "excluded_details": [],
+     "excluded_reasons": [],
+     "interval": [
+      -0.03647900473730848,
+      0.03809298215608497
+     ],
+     "k": 13,
+     "margin_log": [
+      -0.10536051565782628,
+      0.09531017980432493
+     ],
+     "mean_log_ratio": 0.0008069887093882414,
+     "n_excluded": 0,
+     "oc": {
+      "0.85": 3.173527179822777e-06,
+      "0.90": 0.037351175499036215,
+      "0.95": 0.7887669231828326,
+      "1.00": 0.9966588876597686,
+      "1.05": 0.670534824692117,
+      "1.10": 0.037351175499036215,
+      "1.15": 4.670483395741165e-05
+     },
+     "outcome3": "pass",
+     "runs": [
+      {
+       "container": 0,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MATVPF6VDSVHD3GZ7E89QCAR",
+       "load": 0.8,
+       "log_ratio": 0.012364694626689876,
+       "measured_p95_ms": 3153.883,
+       "n_requests": 3104,
+       "session": null,
+       "sim_p95_ms": 3193.1218887007267
+      },
+      {
+       "container": 1,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAV37D8SZ1W31QYWAGX0P5QR",
+       "load": 0.8,
+       "log_ratio": -0.050825537722720096,
+       "measured_p95_ms": 3675.749,
+       "n_requests": 3039,
+       "session": null,
+       "sim_p95_ms": 3493.5953203620434
+      },
+      {
+       "container": 2,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAVBS07PMZ9JP25GAQ1RBQ0R",
+       "load": 0.8,
+       "log_ratio": -0.048665411489712304,
+       "measured_p95_ms": 2880.297,
+       "n_requests": 3051,
+       "session": null,
+       "sim_p95_ms": 2743.482235412795
+      },
+      {
+       "container": 3,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAXG9N5V0E8XBC34590J28ZR",
+       "load": 0.8,
+       "log_ratio": 0.08175681584146459,
+       "measured_p95_ms": 2414.289,
+       "n_requests": 2989,
+       "session": null,
+       "sim_p95_ms": 2619.9668097567715
+      },
+      {
+       "container": 4,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAXQSKVTSGA4FBZE60DPFNRR",
+       "load": 0.8,
+       "log_ratio": 0.013142412935333195,
+       "measured_p95_ms": 3061.711,
+       "n_requests": 3048,
+       "session": null,
+       "sim_p95_ms": 3102.2148463941726
+      },
+      {
+       "container": 5,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAXW4V52N9N15T6RVV8FBCRR",
+       "load": 0.8,
+       "log_ratio": -0.007913223329990955,
+       "measured_p95_ms": 2436.075,
+       "n_requests": 2949,
+       "session": null,
+       "sim_p95_ms": 2416.8738661031275
+      },
+      {
+       "container": 6,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAXZX0TSF7A93CBEN0N54FWR",
+       "load": 0.8,
+       "log_ratio": -0.08771722864131666,
+       "measured_p95_ms": 3085.313,
+       "n_requests": 2964,
+       "session": null,
+       "sim_p95_ms": 2826.2079955400554
+      },
+      {
+       "container": 7,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY1B4ZNE1DA31T7FQ92YX4R",
+       "load": 0.8,
+       "log_ratio": -0.12104420110065646,
+       "measured_p95_ms": 3489.116,
+       "n_requests": 2871,
+       "session": null,
+       "sim_p95_ms": 3091.338621369413
+      },
+      {
+       "container": 8,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY2S99X99VENPC86B7JMRNR",
+       "load": 0.8,
+       "log_ratio": -0.08516422560879942,
+       "measured_p95_ms": 3253.805,
+       "n_requests": 2995,
+       "session": null,
+       "sim_p95_ms": 2988.1690893612463
+      },
+      {
+       "container": 9,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY4AEHH8RDBNK9TWCYZNHTR",
+       "load": 0.8,
+       "log_ratio": 0.0543983737585788,
+       "measured_p95_ms": 3054.07,
+       "n_requests": 3056,
+       "session": null,
+       "sim_p95_ms": 3224.8082820425557
+      },
+      {
+       "container": 10,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY72CV1FTNR81R6DVC7N0TR",
+       "load": 0.8,
+       "log_ratio": 0.0739217448203301,
+       "measured_p95_ms": 2498.881,
+       "n_requests": 2942,
+       "session": null,
+       "sim_p95_ms": 2690.601505182325
+      },
+      {
+       "container": 11,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAY8GPRMSSMCZPV64APH3ZQR",
+       "load": 0.8,
+       "log_ratio": 0.12490874983438081,
+       "measured_p95_ms": 2634.284,
+       "n_requests": 3015,
+       "session": null,
+       "sim_p95_ms": 2984.7624670424116
+      },
+      {
+       "container": 12,
+       "excluded": false,
+       "gpu": "T4",
+       "host": "ta-01MAYAJG9KVRSR1686C8F42P9R",
+       "load": 0.8,
+       "log_ratio": 0.051327889298465684,
+       "measured_p95_ms": 3556.884,
+       "n_requests": 3129,
+       "session": null,
+       "sim_p95_ms": 3744.2179496985195
+      }
+     ],
+     "se": 0.020920301737231625,
+     "t_crit": 1.7822875556493174,
+     "verdict": "pass"
+    }
+   },
+   "folds": [
+    {
+     "error": null,
+     "held_out": [
+      "A10",
+      0,
+      "ta-01MAV1SGGT4EGT3DWACZC9Z99R"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "A10",
+      1,
+      "ta-01MAVA8JJ78F805XP1N6GXQA4R"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "A10",
+      2,
+      "ta-01MAXEW2KA13EDVPP6ZA1PRAVR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "A10",
+      3,
+      "ta-01MAXPBPSD1P8QS3QA9J7BJYBR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "A10",
+      4,
+      "ta-01MAXTPDANRSXYPGV86MVYRRQR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "A100-40GB",
+      0,
+      "ta-01MAV0938P3WA70YAG8FJAYGWR"
+     ],
+     "key_floor": 2
+    },
+    {
+     "error": null,
+     "held_out": [
+      "A100-40GB",
+      1,
+      "ta-01MAV7YJFKJPQMEJQZGY8SYF8R"
+     ],
+     "key_floor": 2
+    },
+    {
+     "error": null,
+     "held_out": [
+      "A100-40GB",
+      3,
+      "ta-01MAXMVSVXSHSBZ6M7C3JAGN9R"
+     ],
+     "key_floor": 2
+    },
+    {
+     "error": "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16",
+     "held_out": [
+      "L4",
+      0,
+      "ta-01MATX743X6ZJ4W2B7FT5F4XZR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "L4",
+      1,
+      "ta-01MAV4N9ACEFPM45WW28G3FTFR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16",
+     "held_out": [
+      "L4",
+      2,
+      "ta-01MAVDASGZNPQEXTTGJNEAK11R"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "L4",
+      3,
+      "ta-01MAXHQS8Y5WJ8YN1WTYF2X2GR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "L4",
+      4,
+      "ta-01MAXS7C8TZX0H574EA0JH6CSR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": "L4: missing key [16] (fewer than 3 containers with >= 5 busy batches): the table needs 1 and 16",
+     "held_out": [
+      "L4",
+      5,
+      "ta-01MAXYFDFEF423AQEBWBEDB7SR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "L40S",
+      0,
+      "ta-01MATYSKZ6SH81JQDAMHSSXR7R"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "L40S",
+      1,
+      "ta-01MAV6B12F4SM9BJSJDT9GGKFR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "L40S",
+      2,
+      "ta-01MAVES81HHXGS6JW4SRQ6ZN7R"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "L40S",
+      3,
+      "ta-01MAXK7B7RWHZJ282G860FXAWR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "T4",
+      0,
+      "ta-01MATVPF6VDSVHD3GZ7E89QCAR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "T4",
+      1,
+      "ta-01MAV37D8SZ1W31QYWAGX0P5QR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "T4",
+      2,
+      "ta-01MAVBS07PMZ9JP25GAQ1RBQ0R"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "T4",
+      3,
+      "ta-01MAXG9N5V0E8XBC34590J28ZR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "T4",
+      4,
+      "ta-01MAXQSKVTSGA4FBZE60DPFNRR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "T4",
+      5,
+      "ta-01MAXW4V52N9N15T6RVV8FBCRR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "T4",
+      6,
+      "ta-01MAXZX0TSF7A93CBEN0N54FWR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "T4",
+      7,
+      "ta-01MAY1B4ZNE1DA31T7FQ92YX4R"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "T4",
+      8,
+      "ta-01MAY2S99X99VENPC86B7JMRNR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "T4",
+      9,
+      "ta-01MAY4AEHH8RDBNK9TWCYZNHTR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "T4",
+      10,
+      "ta-01MAY72CV1FTNR81R6DVC7N0TR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "T4",
+      11,
+      "ta-01MAY8GPRMSSMCZPV64APH3ZQR"
+     ],
+     "key_floor": 3
+    },
+    {
+     "error": null,
+     "held_out": [
+      "T4",
+      12,
+      "ta-01MAYAJG9KVRSR1686C8F42P9R"
+     ],
+     "key_floor": 3
+    }
+   ]
+  },
+  "loso": {
+   "conditions": {
+    "A10 load=0.5": {
+     "outcome3": "not_testable",
+     "reason": "A10's containers span 0 stored session(s); leave-one-session-out needs at least 2",
+     "verdict": "not_testable"
+    },
+    "A10 load=0.8": {
+     "outcome3": "not_testable",
+     "reason": "A10's containers span 0 stored session(s); leave-one-session-out needs at least 2",
+     "verdict": "not_testable"
+    },
+    "A100-40GB load=0.5": {
+     "outcome3": "not_testable",
+     "reason": "A100-40GB's containers span 0 stored session(s); leave-one-session-out needs at least 2",
+     "verdict": "not_testable"
+    },
+    "A100-40GB load=0.8": {
+     "outcome3": "not_testable",
+     "reason": "A100-40GB's containers span 0 stored session(s); leave-one-session-out needs at least 2",
+     "verdict": "not_testable"
+    },
+    "L4 load=0.5": {
+     "outcome3": "not_testable",
+     "reason": "L4's containers span 0 stored session(s); leave-one-session-out needs at least 2",
+     "verdict": "not_testable"
+    },
+    "L4 load=0.8": {
+     "outcome3": "not_testable",
+     "reason": "L4's containers span 0 stored session(s); leave-one-session-out needs at least 2",
+     "verdict": "not_testable"
+    },
+    "L40S load=0.5": {
+     "outcome3": "not_testable",
+     "reason": "L40S's containers span 0 stored session(s); leave-one-session-out needs at least 2",
+     "verdict": "not_testable"
+    },
+    "L40S load=0.8": {
+     "outcome3": "not_testable",
+     "reason": "L40S's containers span 0 stored session(s); leave-one-session-out needs at least 2",
+     "verdict": "not_testable"
+    },
+    "T4 load=0.5": {
+     "outcome3": "not_testable",
+     "reason": "T4's containers span 0 stored session(s); leave-one-session-out needs at least 2",
+     "verdict": "not_testable"
+    },
+    "T4 load=0.8": {
+     "outcome3": "not_testable",
+     "reason": "T4's containers span 0 stored session(s); leave-one-session-out needs at least 2",
+     "verdict": "not_testable"
+    }
+   },
+   "folds": []
+  }
+ },
+ "containers_per_gpu": {
+  "A10": 5,
+  "A100-40GB": 3,
+  "L4": 6,
+  "L40S": 4,
+  "T4": 13
+ },
+ "inputs": {
+  "measured": {
+   "name": "bge-reranker-v2-m3.json",
+   "sha256": "42412270a6d59591cb7175537d19f7415dc2d66862e6b780eac81bdf847eda02"
+  },
+  "profiles_measured": {
+   "name": "profiles_measured.json",
+   "sha256": "f47302681385d207b098dc304a61eb110d0c16dcd5efbe70d078b0707e0d7e15"
+  },
+  "sweep_h_ms": {
+   "A10": {
+    "1": 67.36381000000148,
+    "16": 1027.1338100000014,
+    "2": 129.97981000000146,
+    "32": 2039.0828100000012,
+    "4": 255.93381000000147,
+    "8": 521.2198100000014
+   },
+   "A100-40GB": {
+    "1": 23.976959000005223,
+    "16": 346.2169590000052,
+    "2": 45.70495900000523,
+    "32": 679.4619590000052,
+    "4": 87.54595900000521,
+    "8": 171.28795900000523
+   },
+   "L4": {
+    "1": 86.05554300000344,
+    "16": 1498.6925430000033,
+    "2": 186.85954300000344,
+    "32": 2999.4375430000036,
+    "4": 372.1685430000034,
+    "8": 748.5215430000035
+   },
+   "L40S": {
+    "1": 30.2934110000011,
+    "16": 449.00441100000114,
+    "2": 56.68241100000111,
+    "32": 907.6784110000011,
+    "4": 107.33241100000109,
+    "8": 228.36341100000112
+   },
+   "T4": {
+    "1": 145.95528849999735,
+    "16": 2421.567288499997,
+    "2": 293.5812884999973,
+    "32": 4861.275288499997,
+    "4": 607.1612884999973,
+    "8": 1218.9232884999974
+   }
+  }
+ },
+ "inrun_rule": "b18a-inrun-rev3.1",
+ "key_floor": 3,
+ "note": "report-only (design revision 3.1, D5): tiers (a) and (b) decide nothing; the flags are for the owner",
+ "rearm_ms": 61.3,
+ "replay": {
+  "accounting": "v2b",
+  "max_batch": 16,
+  "rearm_ms": 61.3,
+  "wait_ms": 10
+ },
+ "rule": "b18a-rebuild-tiers-rev3.1",
+ "wait_ms": 10.0
+}
