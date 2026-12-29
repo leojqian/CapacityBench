@@ -5,8 +5,12 @@ Nothing here runs unless you omit --dry-run.  Teardown (scripts/modal_teardown.s
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import os
+import subprocess
+import sys
+import time
 
 from modal_profiling import plan as P
 from modal_profiling import runner
@@ -38,7 +42,16 @@ def main(argv=None) -> int:
                     "always resumes; run again until it reports the queue empty")
     ap.add_argument("--topup", action="store_true", help="with --b18a: run the stored top-up decision (the owner's go-ahead "
                     "at its printed cost)")
+    ap.add_argument("--tierc", action="store_true", help="the tier (c) confirmatory run (blocked until specs.TIERC_READY; "
+                    "--dry-run works before): always resumes; run again until it reports the queue empty")
     a = ap.parse_args(argv)
+    if a.tierc:
+        mode = [f for f, on in (("--b18a", a.b18a), ("--topup", a.topup), ("--resume", a.resume),
+                                ("--no-teardown", a.no_teardown)) if on]
+        mode += [f"--{k.replace('_', '-')}" for k in B18A_EXCLUSIVE if getattr(a, k) != ap.get_default(k)]
+        if mode:
+            ap.error(f"--tierc runs alone: drop {' '.join(mode)}")
+        return tierc_main(a)
     if a.topup and not a.b18a:
         ap.error("--topup needs --b18a")
     if a.b18a:
@@ -99,20 +112,27 @@ B18A_EXCLUSIVE = ("pilot", "session", "gpus", "h100", "pinned_control", "contain
                   "declared_blocking_ms", "probe")
 
 
-def _b18a_left(plan: P.Plan) -> list[P.Item]:
-    """The plan's items still to run, plus the replacements the recorded containers call for, in run order. Records
-    pending analysis are analysed first, as a live session does at its start, on a temporary copy of the measured
-    file (analyse_b18a writes), so the measured file is never changed here."""
+def _registered_left(plan: P.Plan, out_dir) -> list[P.Item]:
+    """The registered plan's items still to run, plus the replacements the recorded containers call for, in run order.
+    Records pending analysis are analysed first with the plan family's analyse step, as a live session does at its
+    start, on a temporary copy of the family's measured file (analyse_b18a writes), so that file is never changed."""
     import shutil
     import tempfile
 
-    src = runner.measurement_path(S.PRIMARY_MODEL, runner.MEASURED_DIR)
+    tc = P.registered_family(plan) == S.TIERC_PROTOCOL
+    src = runner.measurement_path(S.PRIMARY_MODEL, out_dir)
     with tempfile.TemporaryDirectory() as d:
         if src.exists():
-            shutil.copy2(src, runner.measurement_path(S.PRIMARY_MODEL, d))
-            runner.analyse_b18a(runner.measurement_path(S.PRIMARY_MODEL, d), require_exact=True)
+            tmp = runner.measurement_path(S.PRIMARY_MODEL, d)
+            shutil.copy2(src, tmp)
+            for proto in ((S.TIERC_PROTOCOL, S.TIERC_B4_PROTOCOL) if tc else (S.B18A_PROTOCOL,)):
+                runner.analyse_b18a(tmp, require_exact=True, protocol=proto)
         left = [it for it in plan.items if not runner.item_done(it, d)]
-        return runner.b18a_queue(left, plan.planned_k, d, set())
+        return (runner.tierc_queue if tc else runner.b18a_queue)(left, plan.planned_k, d, set())
+
+
+def _b18a_left(plan: P.Plan) -> list[P.Item]:
+    return _registered_left(plan, runner.MEASURED_DIR)
 
 
 def b18a_main(a) -> int:
@@ -151,6 +171,66 @@ def b18a_main(a) -> int:
     left = _b18a_left(plan)
     print(f"reported spend ${spent_now:.2f}; " + (f"{len(left)} B1.8a items left: run again" if left else
                                                   "B1.8a queue empty"))
+    return 0
+
+
+def _utcnow() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def _stored_stop(path):
+    from modal_profiling import validate as V
+
+    return (json.loads(path.read_text()).get(V.STOP_KEY) if path.exists() else None) or None
+
+
+def tierc_main(a) -> int:
+    """run_plan --tierc: the tier (c) plan in run order, always resumed, in its own measured dir (runner.TIERC_DIR) and
+    the shared ledger. No Plan.split: a session ends when the next item's minimum budget does not fit; run it again for
+    the next session. The dry run works while specs.TIERC_READY is False, so the cost can be registered first."""
+    P.BudgetGuard(a.budget_usd)  # refuses a --budget-usd over the session cap
+    path = runner.measurement_path(S.PRIMARY_MODEL, runner.TIERC_DIR)
+    stop = _stored_stop(path)
+    if stop:  # the stop is final: nothing to estimate, nothing may run
+        print(f"tier (c) is stopped: reason {stop.get('reason')}, last_index {stop.get('last_index')} "
+              f"(recorded in {path.name}); no tier (c) item can run")
+        return 1
+    plan = P.tierc_plan()
+    left = _registered_left(plan, runner.TIERC_DIR)
+    pair = sum(i.cost_usd() for i in plan.items if i.protocol == S.TIERC_PROTOCOL)
+    spent = runner.tierc_spent_usd(runner.LEDGER_PATH, measured=path)
+    print(f"tier (c) plan {plan.name}: planned cost ${plan.cost_usd():.2f} (pair ${pair:.2f}, B = 4 "
+          f"${plan.cost_usd() - pair:.2f}); {len(left)} items left, estimate ${sum(i.cost_usd() for i in left):.2f}; "
+          f"tier (c) spend so far ${spent:.2f}; headroom ${S.TIERC_BUDGET_USD - spent:.2f} under the "
+          f"${S.TIERC_BUDGET_USD:.0f} cap; project total ${runner.ledger_total(runner.LEDGER_PATH):.2f} of "
+          f"${S.TOTAL_CAP_USD:.0f}; TIERC_READY {S.TIERC_READY}; session budget ${a.budget_usd:.2f}")
+    now = _utcnow()
+    lo, hi = S.TIERC_WINDOW_UTC
+    if not lo <= now.hour + now.minute / 60 + now.second / 3600 < hi:  # ruling R17: a warning, never a refusal
+        print(f"warning: UTC {now:%H:%M} is outside the tier (c) window {int(lo):02d}:{round(lo % 1 * 60):02d}-"
+              f"{int(hi):02d}:{round(hi % 1 * 60):02d} UTC (a warning, not a rule)")
+    if a.dry_run:
+        return 0
+    if not S.TIERC_READY:
+        print("tier (c) is blocked: specs.TIERC_READY has not been set by the owner; nothing was run or booked")
+        return 1
+    try:  # before the session lock and the session: a refusal books nothing and tears nothing down (ruling R17)
+        runner.preflight_apps()
+    except RuntimeError as e:
+        print(e)
+        return 1
+    if sys.platform == "darwin":  # ruling R17: no sleep while this process lives
+        subprocess.Popen(["caffeinate", "-dimsu", "-w", str(os.getpid())])
+    os.environ["CB_SESSION_ID"] = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())  # every child stamps its records
+    spent_now = runner.run_plan(plan, a.budget_usd, teardown=True, out_dir=runner.TIERC_DIR, ledger=runner.LEDGER_PATH,
+                                profiles_path=runner.TIERC_PROFILES)
+    print(f"reported spend ${spent_now:.2f}")
+    stop = _stored_stop(path)
+    if stop:
+        print(f"tier (c) is stopped: reason {stop.get('reason')}")
+        return 1
+    left = _registered_left(plan, runner.TIERC_DIR)
+    print(f"{len(left)} tier (c) items left: run again" if left else "tier (c) queue empty")
     return 0
 
 

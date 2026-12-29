@@ -162,6 +162,9 @@ def item_command(it: P.Item, budget: float, profiles_path: Path | str = PROFILES
     if it.kind == "tierc":  # the shared ledger (the total cap and the tierc session read it), never out_dir's
         ledger = Path(ledger) if ledger else LEDGER_PATH
         if ledger.resolve() == (Path(out_dir) / "spend_ledger.json").resolve():
+            if Path(out_dir).resolve() == MEASURED_DIR.resolve():  # the ledger is right: the out dir is not
+                raise ValueError(f"tier (c) writes to its own out dir ({TIERC_DIR}), never the out dir {out_dir}, "
+                                 "the B1.8a measured directory")
             raise ValueError(f"tier (c) books to the shared ledger, not {ledger}")
         if os.environ.get("CB_SESSION_ID"):
             env["CB_SESSION_ID"] = os.environ["CB_SESSION_ID"]
@@ -241,6 +244,9 @@ def post_checks(item: P.Item, out_dir: Path | str = MEASURED_DIR) -> None:
         A.check_overhead(oh["o1_median_ms"], oh.get("o1_iqr_ms", 0.0), pinned=bool(item.pin))
     if item.kind == "sweep":
         A.check_spread([c for c in g.get("containers", []) if not c.get("aborted")], item.gpu)
+    if item.kind == "tierc":  # tier (c): the run-time step and its stops; never r, no NONEQUIV abort, no top-up
+        tierc_stop_checks(path)
+        return
     if item.kind == "validate":  # B1.8a states per condition and GPU; only NONEQUIV on 2+ GPUs aborts
         if item.b18a:  # (check_validation_analysis skips B1.8a records)
             b18a_stop_checks(path)
@@ -426,6 +432,11 @@ def tierc_min_budget_usd(it: P.Item) -> float:
     return (S.B18A_DRIVER_START_S + t + S.B18A_WALL_MARGIN_S) * _wall_rate(it)
 
 
+def _min_budget_usd(it: P.Item) -> float:
+    """The minimum budget of a registered item: tierc_min_budget_usd for tier (c), b18a_min_budget_usd for B1.8a."""
+    return tierc_min_budget_usd(it) if it.kind == "tierc" else b18a_min_budget_usd(it)
+
+
 def record_b18a_exclusion(it: P.Item, reason: str, detail: str, out_dir: Path | str) -> None:
     """A B1.8a container that recorded no load phase (schedule timeout, crash): one excluded record per load, so the
     container counts as run (item_done) and excluded with a registered cause, and its replacement is scheduled."""
@@ -434,6 +445,9 @@ def record_b18a_exclusion(it: P.Item, reason: str, detail: str, out_dir: Path | 
     recs = [{"protocol": it.protocol, "container_index": it.container_index, "run_index": it.container_index,
              "load": ld, "duration_s": S.B18A_PHASE_S, "pinned_region": it.pin or None, "ok": None, "excluded": True,
              "reason": reason, "detail": detail, "date": time.strftime("%Y-%m-%d")} for ld in _item_loads(it)]
+    if it.kind == "tierc":  # ruling R21: no live-sim key on a tier (c) record
+        for r in recs:
+            del r["ok"]
     merge_measurement(measurement_path(it.model, out_dir), it.model, it.gpu, "validation", recs)
 
 
@@ -671,17 +685,35 @@ def tierc_queue(queue: list[P.Item], planned_k: dict, out_dir: Path | str, tried
     return sorted(queue + new, key=P.tierc_key)
 
 
+PREFLIGHT_TIMEOUT_S = 60  # `modal app list --json` at preflight; no answer in time is a refusal
+
+
 def preflight_apps(run=subprocess.run) -> None:
     """Ruling R17: refuse to start a tier (c) session while any capacitybench app is live (its teardown would kill
-    that app). run_plan.tierc_main calls it before the session lock and _run_session, so a refusal books nothing."""
-    lst = run(["modal", "app", "list", "--json"], capture_output=True, text=True, cwd=ROOT)
+    that app). run_plan.tierc_main calls it before the session lock and _run_session, so a refusal books nothing.
+    A listing that fails, times out, or is not a JSON list of apps refuses too: an unverified listing counts as live."""
+    advice = ("nothing was run or booked; check that no other session is running, then run "
+              "scripts/modal_teardown.sh, then check `modal app list`")
     try:
-        if lst.returncode != 0:
-            raise A.AbortRule(f"`modal app list --json` failed (rc={lst.returncode}): {_tail(_text(lst.stderr))}")
-        A.check_apps_stopped(lst.stdout or "")
-    except A.AbortRule as e:
-        raise RuntimeError(f"{e}: nothing was run or booked; check that no other session is running, then run "
-                           "scripts/modal_teardown.sh by hand") from e
+        lst = run(["modal", "app", "list", "--json"], capture_output=True, text=True, cwd=ROOT,
+                  timeout=PREFLIGHT_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"tier (c) preflight: `modal app list --json` did not answer within {PREFLIGHT_TIMEOUT_S} s: "
+                           f"{advice}") from None
+    if lst.returncode != 0:
+        raise RuntimeError(f"tier (c) preflight: `modal app list --json` failed (rc={lst.returncode}): "
+                           f"{_tail(_text(lst.stderr))}: {advice}")
+    try:
+        apps = json.loads(lst.stdout or "")
+    except ValueError as e:
+        raise RuntimeError(f"tier (c) preflight: could not read `modal app list --json`: {e}: {advice}") from None
+    if not isinstance(apps, list) or not all(isinstance(x, dict) for x in apps):
+        raise RuntimeError(f"tier (c) preflight: `modal app list --json` is not a list of apps: {advice}")
+    try:
+        A.check_apps_stopped(lst.stdout)
+    except A.AbortRule:
+        raise RuntimeError(f"tier (c) preflight: a capacitybench app is live (`modal app list --json` shows it not "
+                           f"stopped): {advice}") from None
 
 
 def _topup_ready(doc: dict, gpu: str, out_dir: Path | str) -> bool:
@@ -750,6 +782,9 @@ def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True,
     session has left. scripts/modal_teardown.sh always runs at the end; afterwards our own `modal app list --json`
     check must show no running capacitybench app. Returns this session's reported spend.
     """
+    if not S.TIERC_READY and any(it.kind == "tierc" for it in plan.items):
+        raise RuntimeError("tier (c) items are blocked: specs.TIERC_READY has not been set by the owner; nothing was "
+                           "run or booked")
     if not S.B18A_READY and any(it.kind == "validate" for it in plan.items):
         raise RuntimeError("validate items are blocked: the B1.8a execution prerequisites (preregistration B1.8a "
                            "addendum 2, item 7) are implemented, but specs.B18A_READY has not been set by the owner")
@@ -832,35 +867,43 @@ def _b18a_session_lock(out_dir: Path | str):
 
 def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, ledger, profiles_path, resume,
                  seed_from) -> float:
-    """run_plan's body, after the readiness checks (and, for B1.8a, under the session lock)."""
+    """run_plan's body, after the readiness checks (and, for B1.8a and tier (c), under the session lock). A registered
+    plan (plan.registered_family) runs through the B1.8a machinery; tier (c) dispatches to its own spend, cap, queue
+    and stop checks, records a total_cap stop when the project cap ends it (ruling R23), and never reaches the B1.8a
+    tail (PITs, top-up, verdicts)."""
     ledger = Path(ledger) if ledger else Path(out_dir) / "spend_ledger.json"
     if seed_from:
         seed_out_dir(out_dir, seed_from)
-    if any(it.b18a for it in plan.items):
-        _refuse_after_b18a_stop(out_dir)
+    tc = any(it.kind == "tierc" for it in plan.items)  # a plan with a tier (c) item holds nothing else (it raises)
+    fam = P.registered_family(plan) if tc else S.B18A_PROTOCOL if any(it.b18a for it in plan.items) else None
+    if fam:
+        _refuse_after_b18a_stop(out_dir, fam)
     profiles_path = profiles_path or (PROFILES_PATH if Path(out_dir) == MEASURED_DIR else Path(out_dir) / "profiles_measured.json")
     session_prior = 0.0
-    if plan.planned_k:  # B1.8a: a finished container is never bought again, whatever `resume` says
-        plan = P.Plan(plan.name, [it for it in plan.items if not (it.b18a and item_done(it, out_dir))], plan.planned_k)
+    if plan.planned_k:  # B1.8a, tier (c): a finished container is never bought again, whatever `resume` says
+        plan = P.Plan(plan.name, [it for it in plan.items if not (it.registered and item_done(it, out_dir))],
+                      plan.planned_k)
     if resume:  # skip finished items; the session total (cap) includes what the ledger already holds under this name
         plan, session_prior = resume_plan(plan, out_dir, ledger)
         log(f"resume: {len(plan.items)} items left, session '{plan.name}' already spent ${session_prior:.4f}")
     guard = P.BudgetGuard(budget_usd, prior_total_usd=ledger_total(ledger) - session_prior, session_spent_usd=session_prior)
-    b18a_prior = (b18a_spent_usd(ledger, measured=measurement_path(S.PRIMARY_MODEL, out_dir)) if plan.planned_k
+    spent_fn, cap, label = ((tierc_spent_usd, S.TIERC_BUDGET_USD, "tier (c)") if tc
+                            else (b18a_spent_usd, S.B18A_BUDGET_USD, "B1.8a"))
+    b18a_prior = (spent_fn(ledger, measured=measurement_path(S.PRIMARY_MODEL, out_dir)) if plan.planned_k
                   else 0.0)  # read once: the session lock bars other writers, and this session's rows add session spend
-    if plan.planned_k:  # B1.8a: no whole-plan estimate; each item must fit the $60 cap and what the session has left
+    if plan.planned_k:  # registered: no whole-plan estimate; each item must fit its cap and what the session has left
         log(f"plan '{plan.name}': {len(plan.items)} items left, estimate ${plan.cost_usd():.2f}; session cap "
-            f"${budget_usd:.2f}; B1.8a spend ${b18a_prior:.2f}, headroom ${S.B18A_BUDGET_USD - b18a_prior:.2f} of "
-            f"${S.B18A_BUDGET_USD:.0f}; prior total ${guard.prior_total_usd:.2f}")
+            f"${budget_usd:.2f}; {label} spend ${b18a_prior:.2f}, headroom ${cap - b18a_prior:.2f} of "
+            f"${cap:.0f}; prior total ${guard.prior_total_usd:.2f}")
     else:
         guard.check_estimate(plan)
         log(f"plan '{plan.name}': estimated ${plan.cost_usd():.2f} of ${budget_usd:.2f}; prior total ${guard.prior_total_usd:.2f}")
     queue, tried, failures = list(plan.items), set(), []
-    if plan.planned_k:  # B1.8a: analyse what a crashed session left and run its stop checks, then add its replacements
+    if plan.planned_k:  # registered: analyse what a crashed session left and run its stop checks, then its replacements
         mpath = measurement_path(S.PRIMARY_MODEL, out_dir)
         if mpath.exists():  # a crash before post_checks: the stops apply before anything is bought
-            b18a_stop_checks(mpath)  # analyse_b18a first
-        _refuse_after_b18a_stop(out_dir)
+            (tierc_stop_checks if tc else b18a_stop_checks)(mpath)  # analyse_b18a first
+        _refuse_after_b18a_stop(out_dir, fam)
     booked = [0.0, 0]  # this session's spend already in the ledger, and its rows
 
     def book(usd: float) -> None:  # every charge reaches the ledger when it is made: a killed process loses nothing booked
@@ -871,39 +914,50 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
     try:
         while True:
             if plan.planned_k:
-                queue = b18a_queue(queue, plan.planned_k, out_dir, tried)
+                queue = (tierc_queue if tc else b18a_queue)(queue, plan.planned_k, out_dir, tried)
             if not queue:
-                if plan.planned_k:  # every container is in: the PITs with the leave-one-container-out drift law
+                if plan.planned_k and not tc:  # every container is in: the PITs with the leave-one-container-out drift law
                     analyse_b18a_pit(measurement_path(S.PRIMARY_MODEL, out_dir))
                     _decide_b18a_topup(out_dir, b18a_prior + guard.spent_usd - guard.session_spent_at_start, log)
                 break
             it = queue.pop(0)
-            if it.b18a:
-                _refuse_after_b18a_stop(out_dir)
-                tried.add((it.gpu, it.container_index))
+            if it.registered:
+                _refuse_after_b18a_stop(out_dir, fam)
+                tried.add(P.tierc_id(it) if tc else (it.gpu, it.container_index))
                 spent = b18a_prior + guard.spent_usd - guard.session_spent_at_start
-                if not b18a_budget_ok(it, spent):  # the $60 cap, before the session check: a budget stop
+                lab = f"{it.protocol} {it.gpu} container {it.container_index}" if tc else \
+                    f"validate {it.gpu} container {it.container_index}"
+                if not (tierc_budget_ok if tc else b18a_budget_ok)(it, spent):  # the cap, before the session check
                     record_b18a_stop(measurement_path(it.model, out_dir),
                                      {"reason": "budget", "gpu": it.gpu, "container_index": it.container_index,
-                                      "spent_usd": spent, "item_usd": it.cost_usd(), "cap_usd": S.B18A_BUDGET_USD})
-                    raise P.BudgetExceeded(f"B1.8a {it.gpu} container {it.container_index}: ${spent:.2f} spent + "
-                                           f"${it.cost_usd():.2f} would pass the ${S.B18A_BUDGET_USD:.0f} B1.8a cap; "
-                                           "recorded as a budget stop")
-                need = b18a_min_budget_usd(it)  # the wall limit must cover the timeout
+                                      **({"protocol": it.protocol} if tc else {}),
+                                      "spent_usd": spent, "item_usd": it.cost_usd(), "cap_usd": cap},
+                                     protocol=S.TIERC_PROTOCOL if tc else S.B18A_PROTOCOL)
+                    raise P.BudgetExceeded(f"{label} {it.gpu} container {it.container_index}: "
+                                           f"${spent:.2f} spent + ${it.cost_usd():.2f} would pass the ${cap:.0f} "
+                                           f"{label} cap; recorded as a budget stop")
+                need = _min_budget_usd(it)  # the wall limit must cover the timeout
                 if need > guard.remaining_usd():  # run order: the session ends here, the next starts with this item
                     total_left = S.TOTAL_CAP_USD - guard.prior_total_usd - guard.spent_usd
-                    why = ("the project total cap binds; no further B1.8a session can run" if total_left < need
-                           else "run again for the next session")
-                    log(f"END of session at validate {it.gpu} container {it.container_index}: needs ${need:.2f} > "
+                    if tc and total_left < need:  # ruling R23: the project cap ends the run, as a stop
+                        record_b18a_stop(measurement_path(it.model, out_dir),
+                                         {"reason": "total_cap", "gpu": it.gpu, "container_index": it.container_index,
+                                          "protocol": it.protocol, "total_left_usd": total_left, "need_usd": need},
+                                         protocol=S.TIERC_PROTOCOL)
+                        why = "the project total cap binds; recorded as a total_cap stop"
+                    else:
+                        why = ("the project total cap binds; no further B1.8a session can run" if total_left < need
+                               else "run again for the next session")
+                    log(f"END of session at {lab}: needs ${need:.2f} > "
                         f"${guard.remaining_usd():.2f} left (session ${guard.budget_usd - guard.spent_usd:.2f}, "
                         f"total cap ${total_left:.2f}); {why}")
                     break
             if guard.remaining_usd() <= 0:
                 raise P.BudgetExceeded("budget exhausted")
             # hard cap: fixed-cost steps that do not fit in what is left are skipped (and recorded), not launched
-            need = b18a_min_budget_usd(it) if it.b18a else it.cost_usd()  # B1.8a: the wall limit must cover the timeout
-            if it.kind in ("o3", "cold", "validate") and need > guard.remaining_usd():
-                msg = (f"insufficient budget: {'needs' if it.b18a else 'estimate'} ${need:.2f} > "
+            need = _min_budget_usd(it) if it.registered else it.cost_usd()  # the wall limit must cover the timeout
+            if it.kind in ("o3", "cold", "validate", "tierc") and need > guard.remaining_usd():
+                msg = (f"insufficient budget: {'needs' if it.registered else 'estimate'} ${need:.2f} > "
                        f"${guard.remaining_usd():.2f} left in the session")
                 log(f"SKIP {it.kind} {it.gpu}: {msg}")
                 record_skip(out_dir, it, msg)
@@ -938,15 +992,15 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
             reported = float(m[-1]) if m else it.cost_usd()  # unknown cost: book the estimate
             guard.charge_usd(reported)  # the entrypoint already priced GPU seconds, region multiplier and CPU drivers
             book(reported)
-            if it.b18a and res.returncode != 0 and not item_done(it, out_dir):  # classified by its evidence
+            if it.registered and res.returncode != 0 and not item_done(it, out_dir):  # classified by its evidence
                 detail = f"failed at runtime (rc={res.returncode}): {_tail(out)}"
                 if S.B18A_WRONG_GPU_MARKER in out:  # the probe's host is another GPU: a host property, not a failure
                     host = out.split(S.B18A_WRONG_GPU_MARKER, 1)[1].partition("\n")[0]
                     record_b18a_exclusion(it, "wrong_gpu", host, out_dir)  # replaced once; never in `failures`
-                    log(f"EXCLUDED validate {it.gpu} container {it.container_index}: wrong_gpu {host}")
+                    log(f"EXCLUDED {lab}: wrong_gpu {host}")
                     continue
                 if S.B18A_MODEL_MARKER in out:  # the container measured another model: a plan stop, not a container property
-                    raise RuntimeError(f"B1.8a validate {it.gpu} container {it.container_index}: model record mismatch; "
+                    raise RuntimeError(f"{label} {lab}: model record mismatch; "
                                        f"nothing recorded, fix the image or model pin and --resume: {detail}")
                 if SCHEDULE_MARKER in out:
                     why = ("schedule_timeout", "not scheduled within the schedule limit")
@@ -955,20 +1009,21 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
                 elif S.B18A_PROBE_MARKER in out:  # the GPU container answered (region known), no phase finished
                     why = ("did_not_start", detail)
                 else:  # nothing reached a GPU: not a property of the container (token, network, image, code): stop
-                    raise RuntimeError(f"B1.8a validate {it.gpu} container {it.container_index} failed with no probe, "
+                    raise RuntimeError(f"{label} {lab} failed with no probe, "
                                        f"region or GPU evidence; nothing recorded, fix it and --resume: {detail}")
                 record_b18a_exclusion(it, *why, out_dir)  # an excluded container, replaced once (addendum item 4)
-                log(f"EXCLUDED validate {it.gpu} container {it.container_index}: {why[0]}")
+                log(f"EXCLUDED {lab}: {why[0]}")
                 if why[0] in ("did_not_start", "incomplete_trace"):
                     failures.append([it.gpu, it.container_index])
                     if len(failures) >= S.B18A_RUNTIME_FAILURE_STOP:  # systematic, not a host property: stop
                         record_b18a_stop(measurement_path(it.model, out_dir),
-                                         {"reason": "runtime_failures", "containers": failures})
-                        raise A.AbortRule(f"B1.8a: {len(failures)} containers failed at runtime in this session "
+                                         {"reason": "runtime_failures", "containers": failures},
+                                         protocol=S.TIERC_PROTOCOL if tc else S.B18A_PROTOCOL)
+                        raise A.AbortRule(f"{label}: {len(failures)} containers failed at runtime in this session "
                                           f"({failures}); fix the cause before more runs")
                 continue
-            if it.b18a and res.returncode != 0:  # its records were stored before the failure: they stand, analysed below
-                log(f"validate {it.gpu} container {it.container_index}: rc={res.returncode} after its records were stored")
+            if it.registered and res.returncode != 0:  # its records were stored before the failure: they stand, analysed below
+                log(f"{lab}: rc={res.returncode} after its records were stored")
             else:
                 if SCHEDULE_MARKER in out:
                     A.check_scheduled(it.gpu, False)

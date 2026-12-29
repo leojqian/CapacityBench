@@ -2,6 +2,7 @@
 protocol, the item command and the preflight. No Modal, no spend: temp dirs and fakes only."""
 import copy
 import json
+import subprocess
 import types
 
 import pytest
@@ -315,6 +316,8 @@ def test_item_done_and_command(tmp_path, monkeypatch):
     assert runner.item_command(pair, 1.0, base_dir=out)["env"]["CB_LEDGER"] == str(runner.LEDGER_PATH)
     with pytest.raises(ValueError, match="shared ledger"):
         runner.item_command(pair, 1.0, base_dir=out, ledger=out / "spend_ledger.json")
+    with pytest.raises(ValueError, match="out dir .* the B1.8a measured directory"):  # the out dir is what is wrong
+        runner.item_command(pair, 1.0)
     monkeypatch.delenv("CB_SESSION_ID")
     assert "CB_SESSION_ID" not in runner.item_command(pair, 1.0, base_dir=out, ledger=led)["env"]
     # B1.8a commands unchanged
@@ -332,6 +335,7 @@ def test_exclusion_stubs(tmp_path):
     assert [(e["protocol"], e["container_index"], e["load"]) for e in v] == \
         [(B4, 2, 0.8), (TC, 1, 0.5), (TC, 1, 0.8)]
     assert all(e["excluded"] and e["reason"] == "wrong_gpu" and e["pinned_region"] == "us-west" for e in v)
+    assert not any({"ok", "ok_point", "paired", "rel_error"} & set(e) for e in v)  # R21: no live-sim key on a stub
     assert runner.item_done(P.tierc_b4_item("A100-40GB", 2), out) and runner.item_done(P.tierc_item("A100-40GB", 1), out)
     assert runner.tierc_stored_usd(m) == 0.0
     assert P.tierc_replacements(json.loads(m.read_text()), {"A100-40GB": 6})[0].container_index == 6
@@ -342,13 +346,33 @@ def test_preflight_apps():
 
     def run(listing):
         def f(argv, **kw):
-            calls.append(argv)
+            calls.append((argv, kw))
             return types.SimpleNamespace(returncode=0, stdout=json.dumps(listing), stderr="")
         return f
+    advice = "nothing was run or booked.*scripts/modal_teardown.sh, then check `modal app list`"
     runner.preflight_apps(run=run([]))
     runner.preflight_apps(run=run([{"description": "capacitybench-old", "state": "stopped"}]))
-    assert calls[0] == ["modal", "app", "list", "--json"]
-    with pytest.raises(RuntimeError, match="nothing was run or booked.*modal_teardown.sh by hand"):
+    assert calls[0][0] == ["modal", "app", "list", "--json"] and calls[0][1]["timeout"] == 60
+    with pytest.raises(RuntimeError, match=advice) as e:
         runner.preflight_apps(run=run([{"description": "capacitybench-profile", "state": "ephemeral"}]))
-    with pytest.raises(RuntimeError, match="nothing was run or booked"):  # an unreadable listing refuses too
+    assert "after teardown" not in str(e.value) and "modal app stop" not in str(e.value)  # one instruction only
+    with pytest.raises(RuntimeError, match=advice):  # an unreadable listing refuses too
         runner.preflight_apps(run=lambda argv, **kw: types.SimpleNamespace(returncode=1, stdout="", stderr="auth"))
+
+
+@pytest.mark.parametrize("raw", ['{"apps": []}', '"capacitybench"', "[1, 2]", "null", "not json"])
+def test_preflight_refuses_a_listing_that_is_not_a_list_of_apps(raw):
+    run = lambda argv, **kw: types.SimpleNamespace(returncode=0, stdout=raw, stderr="")  # noqa: E731
+    with pytest.raises(RuntimeError, match="nothing was run or booked.*modal_teardown.sh"):
+        runner.preflight_apps(run=run)
+
+
+def test_preflight_timeout_refuses():
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(kw.get("timeout"))
+        raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+    with pytest.raises(RuntimeError, match="did not answer within 60 s.*nothing was run or booked"):
+        runner.preflight_apps(run=run)
+    assert seen == [60]
