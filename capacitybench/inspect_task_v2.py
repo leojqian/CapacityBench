@@ -60,6 +60,9 @@ async def _load_test(config_json: str) -> str:
         return json.dumps({"error": f"invalid config: {e}", "calls_remaining": budget - used})
     if used >= budget:
         return json.dumps({"error": "load_test budget exhausted", "calls_remaining": 0})
+    if grade._has_models(spec) and spec.dev_seed not in spec.gap_sha256:
+        raise grade.TraceMismatchError(f"{spec.task_id}: no gap/handler table hash for dev seed {spec.dev_seed}")
+    grade._check_tables(spec, spec.dev_seed)
     st.set(CALLS_KEY, used + 1)
     arr = _v1._arrivals(spec.traffic, spec.dev_seed)
     r = sim.simulate(spec, ans.config, arr, fail_fast=False, trace_seed=spec.dev_seed)
