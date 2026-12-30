@@ -684,7 +684,7 @@ def check(path: str | Path, echo: Callable[[str], None] = print) -> int:
 
         n_gap = 0
         for t in model_tasks:
-            for s in [*t.oracle_seeds, *t.heldout_seeds, *t.validation_seeds]:
+            for s in [t.dev_seed, *t.oracle_seeds, *t.heldout_seeds, *t.validation_seeds]:
                 if s not in t.gap_sha256:
                     problems.append(f"{t.task_id}: no gap hash for seed {s}")
                 elif t.gap_sha256[s] != sim.model_tables_sha256(t, s):
