@@ -37,7 +37,7 @@ Finding 1 is the important one. The scored v2 task set is drawn with `generate_v
 
 | ID | Check | Command | Expected |
 | --- | --- | --- | --- |
-| AC-0 | The tier (c) results are committed before the PR opens | `git fetch -q origin && git log origin/v2-integrate --oneline --grep='tier (c) results' \| wc -l` | `1` or more |
+| AC-0 | The tier (c) results are committed before the PR opens | `git fetch -q origin && git log origin/v2-integrate --format=%s \| grep -c '^data(v2): tier (c) results'` (subject lines only: a body that mentions "tier (c) results" must not count) | `1` or more |
 | AC-1 | Finding 1 fixed: remove the `xfail` marker from the existing test, and it passes | `$PT "tests/test_generate_v2.py::test_low_rate_branch_fixed_across_loosened_attempts"` | `1 passed` |
 | AC-2 | Finding 2 | `$PT tests/test_prompts_v2.py -k handler_model` | at least 1 passed, 0 failed |
 | AC-3 | Finding 7 | `$PT tests/test_analytic.py -k "eff_wait and batch_one"` | at least 1 passed, 0 failed |

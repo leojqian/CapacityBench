@@ -142,14 +142,16 @@ def _gap_line(task: TaskSpec) -> str:
 
 
 def _handler_line(task: TaskSpec) -> str:
-    """The per-container handler multiplier's median and 5-95% range, from its tables under the realism-role seeds."""
+    """The per-container handler multiplier's median and 5-95% range, from its tables under the realism-role seeds.
+    With a gap model too, it says the gap is added after the multiple (the simulator runs a batch for h(b) x m + g)."""
     from capacitybench.sim import handler_table
 
     m = np.concatenate([handler_table(task.handler_model, derive_seed(task.task_id, "realism", i))
                         for i in range(N_STAT_DRAWS)])
     lo, med, hi = np.percentile(m, [5, 50, 95])
     return (f"Each container also runs every batch at its own fixed multiple of the table latency, drawn once per "
-            f"container: median {med:.2f}x, 5-95% range {lo:.2f}x-{hi:.2f}x.")
+            f"container: median {med:.2f}x, 5-95% range {lo:.2f}x-{hi:.2f}x."
+            + (" The multiple applies to the table latency only; the gap is added after it." if task.gap_model else ""))
 
 
 def _traffic_v2(task: TaskSpec) -> str:

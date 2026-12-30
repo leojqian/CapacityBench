@@ -380,7 +380,8 @@ def test_handler_model_sentence():
     lo, med, hi = np.percentile(pooled, [5, 50, 95])
     line = (f"Each container also runs every batch at its own fixed multiple of the table latency, drawn once per "
             f"container: median {med:.2f}x, 5-95% range {lo:.2f}x-{hi:.2f}x.")
-    assert line in h and h.replace("\n" + line, "") == plain
+    order = " The multiple applies to the table latency only; the gap is added after it."
+    assert line in h and h.replace("\n" + line, "") == plain and order not in h
     assert not re.search(r"\b\d{10}\b", h)
     both = v2.render(t.model_copy(update={"handler_model": hm, "gap_model": GapModel()}), "loadtest", 8)
-    assert both.index("fixed gap to every batch") < both.index(line)
+    assert both.index("fixed gap to every batch") < both.index(line + order)

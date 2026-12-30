@@ -32,7 +32,7 @@ During the tier (c) test, two things cost us whole sessions and money:
 
 | ID | Check | Command | Expected |
 | --- | --- | --- | --- |
-| AC-0 | The tier (c) results are committed before the PR opens | `git fetch -q origin && git log origin/v2-integrate --oneline --grep='tier (c) results' \| wc -l` | `1` or more |
+| AC-0 | The tier (c) results are committed before the PR opens | `git fetch -q origin && git log origin/v2-integrate --format=%s \| grep -c '^data(v2): tier (c) results'` (subject lines only: a body that mentions "tier (c) results" must not count) | `1` or more |
 | AC-1 | Teardown passes `-y` | `grep -c 'app stop -y' scripts/modal_teardown.sh` | `1` |
 | AC-2 | A fake `modal` that refuses `app stop` without `-y` is stopped | `$PT tests/test_modal_profiling.py -k "teardown and yes"` | at least 1 passed, 0 failed |
 | AC-3 | A child that prints the preemption line is stopped early, excluded as `container_change`, and the session goes on to the next item | `$PT tests/test_modal_profiling.py -k "preemption and continues"` | at least 1 passed, 0 failed |

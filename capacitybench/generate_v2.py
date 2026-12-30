@@ -234,7 +234,9 @@ def unit_rps(gpus: dict[str, GpuOption]) -> float:
 
 
 def batch1_rps(gpus: dict[str, GpuOption]) -> float:
-    """One container's batch-1 rate (rps) on the same GPU as unit_rps."""
+    """One container's batch-1 rate (rps) on the same GPU as unit_rps. Ruling (review finding 3): it ignores the gap
+    and handler models, as unit_rps does: it only scales the low-rate draws (RATE_ANCHORS pins it for rerank-std);
+    the simulator and the acceptance screen decide."""
     return 1000.0 / _median_gpu(gpus).latency_ms[1]
 
 
