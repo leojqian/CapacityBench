@@ -140,6 +140,7 @@ def merge_measurement(path: Path | str, model_key: str, gpu: str, section: str, 
 
 PROFILES_PATH = ROOT / "data" / "v2" / "profiles_measured.json"
 SCHEDULE_MARKER = "CB_SCHEDULE_TIMEOUT=1"
+PREEMPTION_MARKER = "Container terminated due to preemption"  # Modal's line when it takes a GPU back (spec 04)
 GAP_FILE = "gap_probe.json"
 
 
@@ -773,7 +774,75 @@ def _tail(text: str, n: int = 600) -> str:
     return text.strip()[-n:]
 
 
-def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True, log=print,
+def run_child(argv, stop_on=None, **kw):
+    """subprocess.run, which run_plan uses for every child. With `stop_on` (a registered item, spec 04) the child's
+    stdout and stderr are read as they arrive and the child is killed at the first line equal to `stop_on` (whitespace
+    trimmed); the result's `stopped` is then True. The timeout and an interruption behave as in subprocess.run: the
+    child is killed and the exception raised (TimeoutExpired with the output read so far)."""
+    if stop_on is None:
+        return subprocess.run(argv, **kw)
+    import threading
+
+    timeout = kw.pop("timeout", None)
+    kw.pop("capture_output", None)
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+    out, err, hit = [], [], threading.Event()
+
+    def pump(stream, buf):
+        for line in stream:
+            buf.append(line)
+            if line.strip() == stop_on:
+                hit.set()
+
+    pumps = [threading.Thread(target=pump, args=a, daemon=True) for a in ((p.stdout, out), (p.stderr, err))]
+    try:
+        for t in pumps:
+            t.start()
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while not hit.is_set() and p.poll() is None:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            hit.wait(0.1)
+        if hit.is_set():
+            p.kill()
+        p.wait()
+        for t in pumps:  # killed: 5 s for what is in the pipes; exited: the output, within the wall limit
+            t.join(5 if hit.is_set() else None if deadline is None else max(0.0, deadline - time.monotonic()))
+        if not hit.is_set() and any(t.is_alive() for t in pumps):  # exited, but its pipes are still open
+            raise subprocess.TimeoutExpired(argv, timeout)
+    except BaseException as e:
+        p.kill()
+        p.wait()
+        for t in pumps:
+            if t.ident is not None:  # started
+                t.join(5)
+        if isinstance(e, subprocess.TimeoutExpired):
+            e.stdout, e.stderr = "".join(out), "".join(err)
+        raise
+    res = subprocess.CompletedProcess(argv, p.returncode, "".join(out), "".join(err))
+    res.stopped = hit.is_set()
+    return res
+
+
+def stop_item_app(it: P.Item, run) -> list:
+    """`modal app stop -y` the item's app (profile_modal.py names it capacitybench-profile-<gpu>-<model>), found in
+    `modal app list --json` as the teardown finds apps; return the ids stopped. A listing that is not JSON stops
+    nothing here: the session's teardown and its app check still run."""
+    name = f"capacitybench-profile-{it.gpu.lower()}-{it.model}"
+    lst = run(["modal", "app", "list", "--json"], capture_output=True, text=True, cwd=ROOT)
+    try:
+        apps = json.loads(lst.stdout or "")
+    except ValueError:
+        return []
+    ids = [a.get("App ID") or a.get("app_id") for a in apps
+           if (a.get("description") or a.get("Description") or a.get("name") or "") == name
+           and "stopped" not in str(a.get("State") or a.get("state") or "").lower()]
+    for i in ids:
+        run(["modal", "app", "stop", "-y", i], capture_output=True, text=True, cwd=ROOT)
+    return ids
+
+
+def run_plan(plan: P.Plan, budget_usd: float, run=run_child, teardown=True, log=print,
              out_dir: Path | str = MEASURED_DIR, ledger: Path | str | None = None,
              profiles_path: Path | str | None = None, resume: bool = False, seed_from: Path | str | None = None) -> float:
     """Check the estimate, run each item, charge the reported cost, apply the abort rules.
@@ -975,9 +1044,11 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
             c = item_command(it, item_budget(it, budget_usd, guard.remaining_usd()), profiles_path, out_dir, ledger)
             log(f"run {it.kind} {it.gpu} {it.model} (budget ${c['argv'][c['argv'].index('--budget-usd') + 1]})")
             budget_i = float(c["argv"][c["argv"].index("--budget-usd") + 1])
+            t0 = time.monotonic()
             try:  # the wall limit includes queue time, so one step can never run (and bill) past its budget unnoticed
                 res = run(c["argv"], env={**os.environ, **c["env"]}, capture_output=True, text=True, cwd=ROOT,
-                          timeout=item_wall_limit_s(it, budget_i))
+                          timeout=item_wall_limit_s(it, budget_i),
+                          **({"stop_on": PREEMPTION_MARKER} if it.registered else {}))  # spec 04: read as it runs
             except BaseException as e:  # timeout, Ctrl-C etc.: the child's spend is unknown, book the item's budget (worst case)
                 guard.charge_usd(budget_i)
                 try:
@@ -986,12 +1057,26 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
                     pass
                 save_log(out_dir, plan.name, it, f"[{type(e).__name__}] {e}\n--- stdout\n{_text(getattr(e, 'stdout', None))}\n--- stderr\n{_text(getattr(e, 'stderr', None))}")
                 raise
+            elapsed = time.monotonic() - t0
+            preempted = bool(getattr(res, "stopped", False))  # Modal took the GPU back: run_child stopped the child
             out = (res.stdout or "") + (res.stderr or "")
-            save_log(out_dir, plan.name, it, f"rc={res.returncode}\n--- stdout\n{res.stdout or ''}\n--- stderr\n{res.stderr or ''}")
-            m = COST_RE.findall(out)
-            reported = float(m[-1]) if m else it.cost_usd()  # unknown cost: book the estimate
+            note = f"stopped on preemption: the line '{PREEMPTION_MARKER}' after {elapsed:.1f} s\n" if preempted else ""
+            save_log(out_dir, plan.name, it, f"rc={res.returncode}\n{note}--- stdout\n{res.stdout or ''}\n--- stderr\n{res.stderr or ''}")
+            if preempted:  # spec 04: wall time (queue included) at the worst-case rate, an upper bound
+                reported = min(budget_i, elapsed * _wall_rate(it))
+            else:
+                m = COST_RE.findall(out)
+                reported = float(m[-1]) if m else it.cost_usd()  # unknown cost: book the estimate
             guard.charge_usd(reported)  # the entrypoint already priced GPU seconds, region multiplier and CPU drivers
             book(reported)
+            if preempted:  # stop its app, exclude it (replaced once) and go on with the next item
+                log(f"PREEMPTED {lab} after {elapsed:.0f} s: booked ${reported:.4f}; stopped apps "
+                    f"{stop_item_app(it, run)}")
+                if not item_done(it, out_dir):
+                    record_b18a_exclusion(it, "container_change", f"stopped on preemption after {elapsed:.0f} s: "
+                                          f"{_tail(out)}", out_dir)
+                    log(f"EXCLUDED {lab}: container_change")
+                    continue
             if it.registered and res.returncode != 0 and not item_done(it, out_dir):  # classified by its evidence
                 detail = f"failed at runtime (rc={res.returncode}): {_tail(out)}"
                 if S.B18A_WRONG_GPU_MARKER in out:  # the probe's host is another GPU: a host property, not a failure
