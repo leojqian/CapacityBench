@@ -2775,8 +2775,11 @@ def test_teardown_stops_a_busy_app_with_yes(tmp_path):
 
 
 _T4_APP = f"capacitybench-profile-t4-{S.PRIMARY_MODEL}"
+# Modal's line, verbatim from a tier (c) child log: the marker starts a longer line
+_MODAL_PREEMPTED = ("Container terminated due to preemption. Your Function will be restarted with the same input. "
+                    "For more details, see https://modal.com/docs/guide/preemption")
 _CHILD_PREEMPTED = ("import sys, time\nprint('loading model', flush=True)\n"
-                    f"print({runner.PREEMPTION_MARKER!r}, file=sys.stderr, flush=True)\ntime.sleep(60)\n")
+                    f"print({_MODAL_PREEMPTED!r}, file=sys.stderr, flush=True)\ntime.sleep(60)\n")
 _PIDFILE = "import os\nopen(os.environ['CB_TEST_PIDFILE'], 'w').write(str(os.getpid()))\nprint('started', flush=True)\n"
 _CHILD_HANGS = _PIDFILE + "import time\ntime.sleep(60)\n"
 _CHILD_CTRL_C = _PIDFILE + "import signal, time\nos.kill(os.getppid(), signal.SIGINT)\ntime.sleep(60)\n"
@@ -2809,7 +2812,7 @@ def _preempt_fake(tmp_path, ran, calls, child=None, timeout=None, advance=None):
                                         **{**kw, **({"timeout": timeout} if timeout else {})})
             if advance:
                 advance()
-            res = _Done("loading model\n", -9, runner.PREEMPTION_MARKER + "\n")
+            res = _Done("loading model\n", -9, _MODAL_PREEMPTED + "\n")
             res.stopped = True
             return res
         return ok(argv, env=env, **kw)
@@ -2913,3 +2916,14 @@ def test_run_child_returns_like_subprocess_run_without_the_stop_line():
                            stop_on=runner.PREEMPTION_MARKER)
     assert (res.returncode, res.stderr, res.stopped) == (3, "err\n", False)
     assert res.stdout == f"out\nnote: {runner.PREEMPTION_MARKER} elsewhere\n"
+
+
+def test_run_child_is_not_stopped_by_the_phrase_mid_line():
+    """Spec 04 fix round 1: only a line that starts with the marker (Modal's real line) stops the child; a line that
+    merely contains the phrase after other text runs on to the child's own end."""
+    code = ("import time\nprint('note: " + runner.PREEMPTION_MARKER + "', flush=True)\ntime.sleep(1)\n"
+            "print('done', flush=True)\n")
+    res = runner.run_child([sys.executable, "-c", code], capture_output=True, text=True, timeout=30,
+                           stop_on=runner.PREEMPTION_MARKER)
+    assert (res.returncode, res.stopped) == (0, False)
+    assert res.stdout == f"note: {runner.PREEMPTION_MARKER}\ndone\n"

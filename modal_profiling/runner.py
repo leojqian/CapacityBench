@@ -776,8 +776,9 @@ def _tail(text: str, n: int = 600) -> str:
 
 def run_child(argv, stop_on=None, **kw):
     """subprocess.run, which run_plan uses for every child. With `stop_on` (a registered item, spec 04) the child's
-    stdout and stderr are read as they arrive and the child is killed at the first line equal to `stop_on` (whitespace
-    trimmed); the result's `stopped` is then True. The timeout and an interruption behave as in subprocess.run: the
+    stdout and stderr are read as they arrive and the child is killed at the first line that starts with `stop_on`
+    (leading whitespace trimmed; Modal's line goes on "... preemption. Your Function will be restarted ..."); the
+    result's `stopped` is then True. The timeout and an interruption behave as in subprocess.run: the
     child is killed and the exception raised (TimeoutExpired with the output read so far)."""
     if stop_on is None:
         return subprocess.run(argv, **kw)
@@ -791,7 +792,7 @@ def run_child(argv, stop_on=None, **kw):
     def pump(stream, buf):
         for line in stream:
             buf.append(line)
-            if line.strip() == stop_on:
+            if line.strip().startswith(stop_on):
                 hit.set()
 
     pumps = [threading.Thread(target=pump, args=a, daemon=True) for a in ((p.stdout, out), (p.stderr, err))]
