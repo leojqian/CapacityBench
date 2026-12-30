@@ -2720,3 +2720,56 @@ def test_teardown_ignores_sigterm_and_sighup(tmp_path, monkeypatch):
     finally:
         for s, h in prev.items():
             signal.signal(s, h)
+
+
+# ------------------------------------------------------------------ spec 04: teardown -y and early preemption handling
+_FAKE_MODAL = r"""#!/usr/bin/env bash
+# A fake `modal` with one busy capacitybench app. Like the current Modal CLI with no terminal attached, `app stop`
+# without -y/--yes asks for confirmation, gets none and gives up (rc 1), leaving the app running.
+state="$FAKE_MODAL_DIR/state"
+echo "$*" >> "$FAKE_MODAL_DIR/calls"
+[ -f "$state" ] || echo running > "$state"
+case "$1 $2" in
+  "app list")
+    if [ "${3:-}" = "--json" ]; then
+      echo "[{\"Description\": \"capacitybench-profile-t4-x\", \"App ID\": \"ap-1\", \"State\": \"$(cat "$state")\"}]"
+    else
+      echo "ap-1  capacitybench-profile-t4-x  $(cat "$state")"
+    fi ;;
+  "app stop")
+    shift 2
+    for a in "$@"; do
+      if [ "$a" = "-y" ] || [ "$a" = "--yes" ]; then echo stopped > "$state"; exit 0; fi
+    done
+    echo "App has running containers. Stop it? [y/N]: Aborted." >&2
+    exit 1 ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+def test_teardown_stops_a_busy_app_with_yes(tmp_path):
+    """Spec 04 AC-2: modal_teardown.sh passes -y to `modal app stop`, so a fake `modal` that refuses without it (as the
+    CLI does when the app still has running containers and no terminal is attached) is stopped. Temporary HOME."""
+    import os
+
+    bin_dir, home = tmp_path / "bin", tmp_path / "home"
+    bin_dir.mkdir()
+    home.mkdir()
+    (bin_dir / "modal").write_text(_FAKE_MODAL)
+    (bin_dir / "modal").chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "MODAL"}
+    env.update(HOME=str(home), PATH=f"{bin_dir}{os.pathsep}{env['PATH']}", FAKE_MODAL_DIR=str(tmp_path))
+
+    def modal(*args):
+        return subprocess.run(["modal", *args], env=env, capture_output=True, text=True)
+
+    assert modal("app", "stop", "ap-1").returncode == 1  # the fake refuses without -y
+    with pytest.raises(A.AbortRule, match="still running"):
+        A.check_apps_stopped(modal("app", "list", "--json").stdout)
+    td = subprocess.run(["bash", str(ROOT / "scripts" / "modal_teardown.sh")], env=env, capture_output=True,
+                        text=True, cwd=tmp_path)
+    assert td.returncode == 0, td.stderr
+    assert "app stop -y ap-1" in (tmp_path / "calls").read_text().splitlines()
+    A.check_apps_stopped(modal("app", "list", "--json").stdout)  # the runner's own check now passes
+
