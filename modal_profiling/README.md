@@ -9,7 +9,7 @@ below spends money; the owner approves that separately.
 | File | Role |
 |---|---|
 | `specs.py` | Models (pinned HF revisions), GPUs, list prices, protocol constants. Also mounted into the container. |
-| `plan.py` | Plan, cost estimator, `BudgetGuard` (session $15 / total $180), O3 verdict. No Modal import. |
+| `plan.py` | Plan, cost estimator, `BudgetGuard` (session $15 / total $210), O3 verdict. No Modal import. |
 | `abort.py` | The mechanical abort rules (O1 range, container spread, validation, A100 scheduling, teardown). |
 | `validate.py` | Tier-1 validation: Poisson arrivals, one-container batching simulation, B1.8 checks (TOST, PIT), the paired log-ratio test over k runs, probe statistics. Pure numpy. |
 | `profile_modal.py` | Modal app: `Sweeper` (latency sweep), `Cold`, `Overlap` (O1/O2/O3), `Fixed` (validation target); entrypoints `sweep`, `cold`, `o3`, `validate`. One process per (GPU, model) via `CB_GPU` / `CB_MODEL`. |
@@ -303,7 +303,7 @@ it marks each GPU not exhausted at the stop `stopped_short`, so none of that GPU
 
 **What a session can print.**
 - `END of session ...` (the session cap: run again).
-- The stops, which are final: `budget` at the $77 tier (c) cap, `total_cap` at the $180 project cap, two
+- The stops, which are final: `budget` at the $110 tier (c) cap, `total_cap` at the $210 project cap, two
   `analysis_errors`, two `runtime_failures` in a session, or `owner` (recorded by the owner stop above). There is no
   NONEQUIV abort and no top-up.
 - Exclusions are printed. No ratio, r or p95 comparison is printed during the run, and nobody reads the measured file
@@ -311,7 +311,7 @@ it marks each GPU not exhausted at the stop `stopped_short`, so none of that GPU
 
 **Expected cost.**
 - Planned: $66.54 at the price sheet: 48 pair containers of 1700 s ($58.28), plus 8 B = 4 containers of 860 s ($8.26).
-- The tier (c) cap is $77; the project cap is $180.
+- The tier (c) cap is $110; the project cap is $210 (both raised from $77 and $180 by the owner on 2026-12-30, before any result; Deviations table).
 - The last item may book past the cap by its item budget minus its cost: at most about $1.11 (an A100-40GB pair) or
   $1.10 (an A100-40GB B = 4 item).
 

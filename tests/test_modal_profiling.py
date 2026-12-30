@@ -116,7 +116,7 @@ def test_guard_session_and_total_caps():
 
 
 def test_caps_owner_decision_2026_12_25():
-    assert S.SESSION_CAP_USD == 15.0 and S.TOTAL_CAP_USD == 180.0 and S.B18A_BUDGET_USD == 60.0
+    assert S.SESSION_CAP_USD == 15.0 and S.TOTAL_CAP_USD == 210.0 and S.B18A_BUDGET_USD == 60.0
 
 
 def test_guard_aborts_on_running_spend():

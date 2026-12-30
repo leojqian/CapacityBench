@@ -261,8 +261,8 @@ def _pass_path(rig):
     rc, out, ran = rig.session("--dry-run")  # the owner's first command: costs nothing, launches nothing
     assert (rc, ran) == (0, []) and rig.calls == []
     assert "tier (c) plan tierc: planned cost $66.54 (pair $58.28, B = 4 $8.26); 56 items left, estimate $66.54" in out
-    assert (f"tier (c) spend so far $0.00; headroom $77.00 under the $77 cap; project total ${PRIOR_TOTAL_USD:.2f} of "
-            "$180; TIERC_READY True; session budget $15.00") in out
+    assert (f"tier (c) spend so far $0.00; headroom $110.00 under the $110 cap; project total ${PRIOR_TOTAL_USD:.2f} of "
+            "$210; TIERC_READY True; session budget $15.00") in out
     assert not rig.path.exists() and [s["session"] for s in rig.rows()] == ["other"]
 
     per = _sessions_until_empty(rig)
@@ -331,7 +331,7 @@ def test_rehearsal_r_is_never_computed(rig, monkeypatch):
 # ------------------------------------------------------------------ the stops
 def test_rehearsal_budget_stop(rig):
     """Every pair container lands outside us-west (excluded "region", billed in full) and is replaced once, which
-    would cost about $116: tier (c) spend stops within $77 with a budget stop, final for the run and the dry run."""
+    would cost about $116: tier (c) spend stops within $110 with a budget stop, final for the run and the dry run."""
     plan = P.tierc_plan()
     pairs = [i for i in plan.items if i.protocol == TC]
     rig.fake = _fake_modal(rig, regions={P.tierc_id(i): "eu-west" for i in pairs})
@@ -341,7 +341,7 @@ def test_rehearsal_budget_stop(rig):
         try:
             rc, out, ran = rig.session()
         except P.BudgetExceeded as e:
-            assert "$77 tier (c) cap" in str(e)
+            assert "$110 tier (c) cap" in str(e)
             per.append(rig.ran[n:])
             break
         assert rc == 0 and "queue empty" not in out
@@ -376,7 +376,7 @@ def test_rehearsal_budget_stop(rig):
 
 def test_rehearsal_total_cap_stop(rig):
     """R23. A session the session cap ends (more is left under the total cap) is an END, not a stop; a session the
-    $180 project cap ends records a total_cap stop, which is final."""
+    $210 project cap ends records a total_cap stop, which is final."""
     first = P.tierc_item("T4", 0)
     need = runner.tierc_min_budget_usd(first)
     assert need == pytest.approx(1.09, abs=0.005) and first.cost_usd() < 1.0 < need  # 1.5 c + 0.05 would fit
@@ -388,8 +388,8 @@ def test_rehearsal_total_cap_stop(rig):
     assert not rig.path.exists() or V.STOP_KEY not in rig.doc()
 
     rig.ledger.unlink()
-    runner.ledger_add("other", 179.0, rig.ledger)  # 178.0 would launch T4 pair 0 ($2.00 left > $1.09)
-    assert S.TOTAL_CAP_USD - 179.0 < need < S.TOTAL_CAP_USD - 178.0
+    runner.ledger_add("other", S.TOTAL_CAP_USD - 1.0, rig.ledger)  # cap - 2.0 would launch T4 pair 0 ($2.00 left > $1.09)
+    assert 1.0 < need < 2.0
     rc, out, ran = rig.session()
     assert ran == [] and rig.modal_runs() == [] and rc == 1 and "tier (c) is stopped: reason total_cap" in out
     stop = rig.doc()[V.STOP_KEY]
@@ -409,7 +409,7 @@ def test_total_cap_stop_marks_stopped_short(rig, monkeypatch):
     monkeypatch.setattr(TA.V, "end_to_end_check", lambda *a, **k: {"excluded": False, "log_ratio": 0.0,
                                                                     "sim_p95_ms": 1.0})
     rig.ledger.unlink()
-    runner.ledger_add("other", 175.0, rig.ledger)
+    runner.ledger_add("other", S.TOTAL_CAP_USD - 5.0, rig.ledger)
     rig.fake = _fake_modal(rig)
     rc, out, ran = rig.session()
     assert rc == 1 and ran == [(TC, "T4", 0), (TC, "L4", 0), (TC, "L40S", 0)]

@@ -229,9 +229,9 @@ def _items():
 def test_tierc_budget_ok():
     for it in _items():
         c = it.cost_usd()
-        assert runner.tierc_budget_ok(it, 77.0 - c), it
-        assert not runner.tierc_budget_ok(it, 77.01 - c), it
-    assert S.TIERC_BUDGET_USD == 77.0
+        assert runner.tierc_budget_ok(it, 110.0 - c), it
+        assert not runner.tierc_budget_ok(it, 110.01 - c), it
+    assert S.TIERC_BUDGET_USD == 110.0
 
 
 def test_item_budget_covers_the_child_for_every_tierc_item():

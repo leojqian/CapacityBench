@@ -15,12 +15,13 @@ from tests.test_inrun_rebuild import synthetic_b18a_doc
 
 ROOT = Path(__file__).resolve().parents[1]
 GPUS = tuple(S.TIERC_K)
-# sha256 of modal_profiling/specs.py after the flip commit, as registered in preregistration Addendum 5
-SPECS_POSTFLIP_SHA256 = "1c438532ddcc9362db05810d27dc3bce98ae5796140a6500107868d838e4b92d"
+# sha256 of modal_profiling/specs.py after the flip commit, as registered in preregistration Addendum 5 and updated
+# by the 2026-12-30 cap raise (Deviations table)
+SPECS_POSTFLIP_SHA256 = "f526bed0524436c8ac0e747b48947caa0b6758a433b84de98de6a5d4799ba513"
 
 
 def test_specs_constants():
-    assert S.TOTAL_CAP_USD == 180.0
+    assert S.TOTAL_CAP_USD == 210.0
     # TIERC_READY may be True only in the flip commit: specs.py must then be exactly the bytes Addendum 5 registers
     # (ruling R19). Before the flip, the registered sed must reproduce that hash.
     specs = (ROOT / "modal_profiling" / "specs.py").read_text()
@@ -28,7 +29,7 @@ def test_specs_constants():
         specs = re.sub(r"(?m)^TIERC_READY = False", "TIERC_READY = True", specs)
     assert hashlib.sha256(specs.encode()).hexdigest() == SPECS_POSTFLIP_SHA256
     assert S.TIERC_K == {"T4": 12, "L4": 12, "A10": 12, "L40S": 6, "A100-40GB": 6}
-    assert S.TIERC_B4_K == 4 and S.TIERC_BUDGET_USD == 77.0
+    assert S.TIERC_B4_K == 4 and S.TIERC_BUDGET_USD == 110.0
     assert S.TIERC_PROFILES_SHA256 == hashlib.sha256((ROOT / S.TIERC_PROFILES).read_bytes()).hexdigest()
 
 

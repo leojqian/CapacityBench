@@ -306,11 +306,11 @@ def test_tierc_entrypoint_refuses_before_any_spend(tmp_path, monkeypatch):
                                "duration_s": S.B18A_PHASE_S} for ld in S.VALIDATION_LOADS])
     refused("L40S")
     mfile.unlink()
-    # the tier (c) cap would pass: $76.50 already booked under tierc in the shared ledger
-    runner.ledger_add(S.TIERC_SESSION, 76.50, led)
+    # the tier (c) cap would pass: $109.50 already booked under tierc in the shared ledger
+    runner.ledger_add(S.TIERC_SESSION, 109.50, led)
     refused("L40S", match="tier \\(c\\) cap")
     assert not mfile.exists()
-    # Minor 3: the total cap binds while the tier (c) cap does not (no tierc rows; other sessions near $180)
+    # Minor 3: the total cap binds while the tier (c) cap does not (no tierc rows; other sessions near $210)
     led.unlink()
     cost = P.tierc_item("L40S", 0, 0.5).cost_usd()
     runner.ledger_add("b18a", S.TOTAL_CAP_USD - cost + 0.01, led)
