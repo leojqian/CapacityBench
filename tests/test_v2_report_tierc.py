@@ -253,3 +253,577 @@ def test_main_without_flag_is_byte_identical(tierc_main_fixture):
     assert not [n for n in got if n.startswith("tierc_")]
     assert str(fx.tmp) not in (out / "report_output.txt").read_text()
     assert got == GOLDEN
+
+
+# ------------------------------------------------------------------ synthetic tier (c) results and registered inputs
+
+CAL_SHA = hashlib.sha256(b"SYNTHETIC calibration, not a tier (c) input").hexdigest()
+LOADS = (0.5, 0.8)
+NE_REASON = "2 usable run(s); the across-run interval needs at least 3"
+
+
+def _cond(kind: str, ld: float) -> dict:
+    """One synthetic condition (round values) of a GPU of the given kind at load ld."""
+    if kind == "established" or (kind == "fail" and ld == 0.8):
+        return dict(outcome3="pass", mlr=0.0, interval=[-0.05, 0.05], stopped=False, k=12)
+    if kind == "inconclusive":
+        return dict(outcome3="inconclusive", mlr=0.0, interval=[-0.2, 0.2], stopped=False, k=12)
+    if kind == "fail":
+        return dict(outcome3="fail", mlr=0.2, interval=[0.15, 0.25], stopped=False, k=12)
+    if kind == "stopped_short":
+        return dict(outcome3="pass", mlr=0.0, interval=[-0.05, 0.05], stopped=True, k=4)
+    assert kind == "not_testable"
+    return dict(outcome3="not_testable", mlr=0.2, interval=None, stopped=False, k=2)
+
+
+def fake_tierc(status: dict, factors: dict | None = None, sha: str = "", measured_sha: str = "",
+               calibration_sha: str = CAL_SHA, nb: float = SYN_NB) -> dict:
+    """A synthetic results dict shaped as analysis/tierc_analysis.py writes it. status: {gpu: established |
+    inconclusive | fail | stopped_short | not_testable}; factors: {gpu: GPU-level factor or None} for the
+    not-established GPUs (default 1.25; None leaves the GPU without a load estimate)."""
+    factors = factors or {}
+    conditions, cclaims, rescale = {}, {}, {}
+    gpus = {}
+    for g, kind in status.items():
+        ok = True
+        loads = {}
+        for ld in LOADS:
+            c = _cond(kind, ld)
+            name = f"{g} load={ld}"
+            primary = {"outcome3": c["outcome3"], "mean_log_ratio": c["mlr"], "interval": c["interval"]}
+            if c["interval"] is None:
+                primary["reason"] = NE_REASON
+            conditions[name] = {"gpu": g, "load": ld, "primary": primary, "stopped_short": c["stopped"],
+                                "k_uuid": c["k"]}
+            est = c["outcome3"] == "pass" and not c["stopped"]
+            ok = ok and est
+            cclaims[name] = ({"claim": "established", "outcome3": c["outcome3"]} if est else
+                             {"claim": "not_established", "outcome3": c["outcome3"],
+                              "reason": "stopped_short" if c["stopped"] else c["outcome3"]})
+            loads[str(ld)] = {"mean_log_ratio": c["mlr"], "elasticity": 1.0,
+                              "testable": c["outcome3"] != "not_testable", "factor": factors.get(g, 1.25)}
+        gpus[g] = "established" if ok else "not_established"
+        if not ok:
+            f = factors.get(g, 1.25)
+            rescale[g] = {"loads": loads if f is not None else {}, "factor": f}
+    return {"_fixture": FIXTURE_MARK, "rule": "tierc-r3", "stopped": False, "stop": None,
+            "conditions": conditions,
+            "claims": {"conditions": cclaims, "gpus": gpus,
+                       "headline": {"primary": "all_tasks",
+                                    "secondary_excludes_oracle_gpus": sorted(g for g, s in gpus.items()
+                                                                             if s != "established")}},
+            "sensitivity_rescale": {"decides": False, "note": "SYNTHETIC", "step": [0.98, 1.02], "gpus": rescale},
+            "inputs": {"rule": "tierc-r3", "profiles": {"name": "profiles_synthetic.json", "sha256": sha},
+                       "measured": {"name": "measured_synthetic.json", "sha256": measured_sha},
+                       "calibration": {"name": "calibration_synthetic.json", "sha256": calibration_sha},
+                       "replay": {"accounting": "v2b", "max_batch": 16, "wait_ms": 20, "rearm_ms": V2_REARM_MS,
+                                  "nonblocking_ms": nb}}}
+
+
+def use_fake_registered(monkeypatch, profiles_path, measured_path, calibration_sha: str = CAL_SHA,
+                        nb: float = SYN_NB) -> dict:
+    """Patch v2_report.tierc_registered_inputs with synthetic registered values (the fixture never does: I8)."""
+    reg = {"profiles_path": Path(profiles_path), "profiles_sha256": _sha(profiles_path),
+           "calibration_sha256": calibration_sha, "measured_path": Path(measured_path),
+           "replay": {"accounting": "v2b", "max_batch": 16, "wait_ms": 20, "rearm_ms": V2_REARM_MS,
+                      "nonblocking_ms": nb}}
+    monkeypatch.setattr(v2, "tierc_registered_inputs", lambda: reg)
+    return reg
+
+
+def _write_results(fx, doc: dict, keep_marker: bool = False, name: str = "synthetic_tierc.json") -> str:
+    d = json.loads(json.dumps(doc))
+    if not keep_marker:
+        d.pop("_fixture")
+    (fx.tmp / name).write_text(json.dumps(d, indent=1))
+    return name
+
+
+def _doc(fx, monkeypatch, status, factors=None):
+    reg = use_fake_registered(monkeypatch, fx.profiles_path, fx.measured_path)
+    return fake_tierc(status, factors, sha=reg["profiles_sha256"], measured_sha=_sha(fx.measured_path))
+
+
+def _flagged(fx, doc, out="out") -> Path:
+    return fx.run(out=out, extra=["--tierc-results", _write_results(fx, doc)])
+
+
+def _refused(fx, doc=None, raw: str | None = None, keep_marker: bool = False) -> str:
+    if raw is not None:
+        (fx.tmp / "synthetic_tierc.json").write_text(raw)
+        name = "synthetic_tierc.json"
+    else:
+        name = _write_results(fx, doc, keep_marker=keep_marker)
+    with pytest.raises(SystemExit) as e:
+        v2.main(fx.argv(extra=["--tierc-results", name]))
+    msg = str(e.value)
+    assert msg.startswith("refusing --tierc-results:"), msg
+    out = fx.tmp / "out"
+    assert not out.exists() or not any(out.iterdir())
+    return msg
+
+
+def _report(out: Path, tmp: Path) -> str:
+    text = (out / "report_output.txt").read_text()
+    assert str(tmp) not in text
+    return text
+
+
+def _csv(path: Path) -> list[dict]:
+    with open(path, newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def _block(text: str, header_start: str) -> str:
+    """The report lines from the `## ` header starting with header_start up to the next `## ` header."""
+    lines = text.splitlines()
+    i = next(k for k, ln in enumerate(lines) if ln.startswith(header_start))
+    j = next((k for k in range(i + 1, len(lines)) if lines[k].startswith("## ")), len(lines))
+    return "\n".join(lines[i:j])
+
+
+# ------------------------------------------------------------------ main: identity of the existing outputs
+
+def test_flag_keeps_existing_outputs_identical(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    plain = fx.run(out="plain")
+    doc = _doc(fx, monkeypatch, {"T4": "established", "L4": "established"})
+    out = _flagged(fx, doc)
+    base_text = (plain / "report_output.txt").read_text()
+    text = _report(out, fx.tmp)
+    assert text.startswith(base_text) and len(text) > len(base_text)
+    for p in sorted(plain.iterdir()):
+        if p.suffix == ".csv":
+            assert (out / p.name).read_bytes() == p.read_bytes(), p.name
+    assert "the secondary equals the primary" in text
+    assert "the rescale variants equal the primary" in text
+    rows = _csv(out / "tierc_robustness.csv")
+    assert rows and {r["label"] for r in rows} == {"robust"}
+    for r in rows:
+        assert r["secondary_verdict"] == r["s1_verdict"] == r["s2_verdict"] == "= primary"
+
+
+# ------------------------------------------------------------------ loading and refusals
+
+def test_tierc_loads_optional_fields(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    doc = _doc(fx, monkeypatch, {"T4": "established", "L4": "not_testable", "A10": "fail"})
+    assert "T4" not in doc["sensitivity_rescale"]["gpus"]
+    c8 = doc["conditions"]["L4 load=0.8"]
+    c8["primary"]["mean_log_ratio"], c8["k_uuid"] = None, 0  # k = 0: no estimate, so no loads entry
+    l4 = doc["sensitivity_rescale"]["gpus"]["L4"]
+    l4["loads"] = {"0.5": {"mean_log_ratio": 0.2, "elasticity": 1.0, "testable": False, "factor": 0.8}}
+    l4["factor"] = None
+    a10 = doc["sensitivity_rescale"]["gpus"]["A10"]
+    a10["loads"]["0.5"].update(elasticity=-0.1, factor=None)
+    out = _flagged(fx, doc)
+    text = _report(out, fx.tmp)
+    status = _block(text, "## Tier (c) validation status")
+    (l4_line,) = [ln for ln in status.splitlines() if ln.startswith("  L4:")]
+    assert f"interval n/a (not testable: {NE_REASON})" in l4_line
+    assert "load 0.8: no estimate" in l4_line
+    assert "no factor (no testable load)" in l4_line
+    (a10_line,) = [ln for ln in status.splitlines() if ln.startswith("  A10:")]
+    assert "factor n/a (elasticity -0.1 ≤ 0)" in a10_line
+    s1 = _block(text, "## Headlines: tierc_rescale_s1")
+    assert "No affected task (every GPU established, or no factor): the rescale variants equal the primary." in s1
+    assert "L4: no factor (no testable load)" in s1
+
+
+def test_tierc_refuses_profile_sha_mismatch(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    doc = _doc(fx, monkeypatch, {"T4": "established", "L4": "established"})
+    want = doc["inputs"]["profiles"]["sha256"]
+    doc["inputs"]["profiles"]["sha256"] = "0" * 64
+    msg = _refused(fx, doc)
+    assert "0" * 64 in msg and want in msg
+
+
+def test_tierc_refuses_profile_file_mismatch(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    doc = _doc(fx, monkeypatch, {"T4": "established", "L4": "established"})
+    want = doc["inputs"]["profiles"]["sha256"]
+    fx.profiles_path.write_text(fx.profiles_path.read_text().replace("SYNTHETIC test", "SYNTHETIc test"))
+    msg = _refused(fx, doc)
+    assert want in msg and _sha(fx.profiles_path) in msg
+
+
+def test_tierc_refuses_task_mismatch(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    doc = _doc(fx, monkeypatch, {"T4": "established", "L4": "established"})
+    tid = fx.ids[0]
+    assert fx.tasks[tid].profile == "rerank-std"
+    t4 = fx.tasks[tid].gpus["T4"]
+    bad_t4 = t4.model_copy(update={"latency_ms": {**t4.latency_ms, 16: t4.latency_ms[16] + 0.001}})
+    variants = [("latency_ms", {"gpus": {**fx.tasks[tid].gpus, "T4": bad_t4}}),
+                ("gap_model", {"gap_model": SYN_GAP.model_copy(update={"median_ms": 5.5})}),
+                ("nonblocking_overhead_ms", {"nonblocking_overhead_ms": 2.0}),
+                ("rearm_ms", {"rearm_ms": 60.0})]
+    for field, upd in variants:
+        fx.write_tasks({**fx.tasks, tid: fx.tasks[tid].model_copy(update=upd)})
+        msg = _refused(fx, doc)
+        assert tid in msg and field in msg, msg
+        if field == "latency_ms":
+            assert "T4" in msg
+
+
+def test_tierc_refuses_without_a_validated_profile_task(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    doc = _doc(fx, monkeypatch, {"T4": "established", "L4": "established"})
+    fx.write_tasks({t: s.model_copy(update={"profile": "hand"}) for t, s in fx.tasks.items()})
+    assert "no scored task carries the rerank-std table" in _refused(fx, doc)
+
+
+def test_tierc_refuses_inconsistent_headline(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    doc = _doc(fx, monkeypatch, {"T4": "established", "L4": "fail"})
+    doc["claims"]["headline"]["secondary_excludes_oracle_gpus"] = []
+    msg = _refused(fx, doc)
+    assert "['L4']" in msg and "[]" in msg
+
+
+def test_tierc_refuses_malformed_file(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    good = _doc(fx, monkeypatch, {"T4": "established", "L4": "fail"})
+
+    def bad(edit):
+        d = json.loads(json.dumps(good))
+        edit(d)
+        return d
+
+    assert "k_uuid" in _refused(fx, bad(lambda d: d["conditions"]["T4 load=0.5"].pop("k_uuid")))
+    assert "not JSON" in _refused(fx, raw="{not json")
+    assert "rule" in _refused(fx, bad(lambda d: d.update(rule="x")))
+    assert "claims" in _refused(fx, bad(lambda d: d.pop("claims")))
+    assert "sensitivity_rescale" in _refused(fx, bad(lambda d: d["sensitivity_rescale"]["gpus"].pop("L4")))
+    msg = _refused(fx, bad(lambda d: d["sensitivity_rescale"]["gpus"]["L4"].update(factor=-1.0)))
+    assert "L4" in msg and "factor" in msg
+
+
+def test_tierc_refuses_a_fixture_or_foreign_results_file(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    good = _doc(fx, monkeypatch, {"T4": "established", "L4": "established"})
+
+    def bad(edit):
+        d = json.loads(json.dumps(good))
+        edit(d)
+        return d
+
+    assert "a test fixture is not a tier (c) result" in _refused(fx, good, keep_marker=True)
+    msg = _refused(fx, bad(lambda d: d["inputs"]["calibration"].update(sha256="1" * 64)))
+    assert "1" * 64 in msg and CAL_SHA in msg
+    msg = _refused(fx, bad(lambda d: d["inputs"]["measured"].update(sha256="2" * 64)))
+    assert "2" * 64 in msg and _sha(fx.measured_path) in msg
+    saved = fx.measured_path.read_bytes()
+    fx.measured_path.unlink()
+    assert "measured" in _refused(fx, good)
+    fx.measured_path.write_bytes(saved)
+    msg = _refused(fx, bad(lambda d: d["inputs"]["replay"].update(wait_ms=10)))
+    assert "'wait_ms': 10" in msg and "'wait_ms': 20" in msg
+
+
+# ------------------------------------------------------------------ GPU status and the secondary
+
+def _stub_task(gpus, oracle_gpu, profile="hand"):
+    return types.SimpleNamespace(gpus={g: None for g in gpus}, profile=profile,
+                                 oracle=types.SimpleNamespace(config=types.SimpleNamespace(gpu=oracle_gpu)))
+
+
+def test_gpu_status_labels():
+    doc = fake_tierc({"G1": "established", "G2": "inconclusive", "G3": "fail", "G4": "stopped_short"})
+    gs = ("G1", "G2", "G3", "G4", "G5")
+    tasks = {f"t{g}": _stub_task(gs, g) for g in gs}
+    rows = v2.gpu_status(doc, tasks)
+    labels = {r["gpu"]: r["label"] for r in rows}
+    assert labels == {"G1": "established", "G2": "inconclusive (counted as not established)",
+                      "G3": "not established: fail", "G4": "not established: stopped short",
+                      "G5": "not established: not in tier (c)"}
+    lines = {r["gpu"]: r["line"] for r in rows}
+    assert "unresolved, not a failure of the mechanism" in lines["G2"]
+    assert "load 0.5: fail" in lines["G3"] and "load 0.8: pass" in lines["G3"]
+    assert v2.secondary_ids(tasks, labels) == {"tG1"}
+
+
+def test_secondary_excludes_by_oracle_gpu_only(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    doc = _doc(fx, monkeypatch, {"T4": "established", "L4": "fail"}, factors={"L4": None})
+    labels = {r["gpu"]: r["label"] for r in v2.gpu_status(doc, fx.tasks)}
+    keep = v2.secondary_ids(fx.tasks, labels)
+    assert keep == {t for t in fx.ids if t.endswith("-lo")}  # the T4-oracle tasks of both profiles
+    chose_l4 = {r["task_id"] for r in fx.records if r["task_id"] in keep and '"gpu": "L4"' in (r["answer"] or "")}
+    assert chose_l4  # answers that chose L4 do not remove a task
+    out = _flagged(fx, doc)
+    text = _report(out, fx.tmp)
+    status = _block(text, "## Tier (c) validation status")
+    excluded = sorted(set(fx.ids) - keep)
+    assert ("Secondary excludes oracle GPUs: L4; 48 tasks excluded (hand: 24, rerank-std: 24): "
+            + ", ".join(excluded)) in status
+    assert "## Headlines: tierc_secondary (48 tasks in 48 cells)" in text
+    metrics = [r for r in _csv(out / "tierc_metrics.csv") if r["subset"] == "tierc_secondary"]
+    assert {(r["model"], r["mode"]) for r in metrics} == {(m, md) for m in H5 for md in ("oneshot", "loadtest")}
+    assert {r["n_tasks"] for r in metrics if r["metric"] == "valid_rate"} == {"48"}
+    maxt = [r for r in _csv(out / "tierc_maxt.csv") if r["subset"] == "tierc_secondary"]
+    assert maxt and {r["n_clusters"] for r in maxt} == {"48"}  # every arm against each baseline on the same tasks
+
+
+def test_secondary_floor():
+    slots = {f"t{c}-{r}": c for c in range(48) for r in range(2)}
+    tasks = {t: _stub_task(("T4", "L4"), "T4" if c < 23 else "L4") for t, c in slots.items()}
+    keep = v2.secondary_ids(tasks, {"T4": "established", "L4": "not established: fail"})
+    assert v2.secondary_floor_ok(keep, slots) == (False, 23)
+    assert v2._below_floor(len(keep), 23) == "not computed (46 tasks in 23 cells, below the floor of 24 cells)"
+    tasks = {t: _stub_task(("T4", "L4"), "T4" if c < 24 else "L4") for t, c in slots.items()}
+    keep = v2.secondary_ids(tasks, {"T4": "established", "L4": "not established: fail"})
+    assert v2.secondary_floor_ok(keep, slots) == (True, 24)
+    claim = dict(kind="confirmatory", claim="V3", mode="loadtest", primary=(0.2, "confirmed"),
+                 tierc_secondary=None, tierc_rescale_s1=v2.SAME, tierc_rescale_s2=v2.SAME)
+    (row,) = v2.robustness_rows([claim], {"tierc_secondary": (46, 23), "tierc_rescale_s1": (96, 48),
+                                          "tierc_rescale_s2": (96, 48)})
+    assert row["secondary_label"] == "not evaluated" and row["secondary_verdict"] == "not computed"
+    assert row["label"] == "robust"
+
+
+# ------------------------------------------------------------------ robustness
+
+COUNTS = {"tierc_secondary": (48, 48), "tierc_rescale_s1": (96, 48), "tierc_rescale_s2": (90, 46)}
+
+
+def _claim(primary, sec, s1=None, s2=None, name="V3"):
+    return dict(kind="confirmatory", claim=name, mode="loadtest", primary=primary, tierc_secondary=sec,
+                tierc_rescale_s1=v2.SAME if s1 is None else s1, tierc_rescale_s2=v2.SAME if s2 is None else s2)
+
+
+def test_robustness_labels():
+    def one(primary, sec):
+        (r,) = v2.robustness_rows([_claim(primary, sec)], COUNTS)
+        return r["secondary_label"], r["label"]
+
+    conf = (0.2, "confirmed")
+    assert one(conf, (0.1, "not confirmed")) == ("attenuated", "attenuated")
+    assert one(conf, (-0.05, "not confirmed")) == ("not robust", "not robust")
+    assert one(conf, (-0.1, "significant against prediction")) == ("not robust", "not robust")
+    assert one(conf, (None, "missing input")) == ("not evaluated", "robust")
+    assert one((0.01, "not confirmed"), (0.3, "confirmed")) == ("variant-only", "variant-only")
+    assert one((0.01, "not confirmed"), (-0.01, "not confirmed")) == ("robust (primary not significant)",) * 2
+    for pv in ("missing input", "not evaluated (family incomplete)"):
+        (r,) = v2.robustness_rows([_claim((0.2, pv), (0.3, "confirmed"), (0.3, "confirmed"), None)], COUNTS)
+        assert (r["secondary_label"], r["s1_label"], r["s2_label"], r["label"]) == ("not evaluated",) * 4
+    (r,) = v2.robustness_rows([_claim(conf, (0.2, "confirmed"), (0.2, "confirmed"), (0.2, "confirmed"))], COUNTS)
+    assert (r["secondary_label"], r["s1_label"], r["s2_label"], r["label"]) == ("robust",) * 4
+    (r,) = v2.robustness_rows([_claim(conf, (0.2, "confirmed"), (0.1, "not confirmed"), (-0.1, "not confirmed"))],
+                              COUNTS)
+    assert (r["s1_label"], r["s2_label"], r["label"]) == ("attenuated", "not robust", "not robust")
+    assert (r["s2_n_tasks"], r["s2_n_cells"]) == (90, 46)
+    # the verdict rule is factored out of confirmatory_block, whose lines are unchanged
+    entries = {"V3": (0.3, 0.001), "V4": (-0.3, 0.002), "V5": (0.1, 0.4)}
+    assert v2.confirmatory_verdicts(entries) == {"V3": "confirmed", "V4": "significant against prediction",
+                                                 "V5": "not confirmed"}
+    assert v2.confirmatory_block(entries) == [
+        "Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):",
+        "  V3: estimate=+0.300 raw p=0.0010 (two-sided) Holm p=0.0030 predicted > 0 verdict=confirmed",
+        "  V4: estimate=-0.300 raw p=0.0020 (two-sided) Holm p=0.0040 predicted > 0 "
+        "verdict=significant against prediction",
+        "  V5: estimate=+0.100 raw p=0.4000 (two-sided) Holm p=0.4000 predicted > 0 verdict=not confirmed"]
+    assert v2.confirmatory_verdicts({"V3": (0.3, 0.001), "V4": None, "V5": (0.1, 0.4)}) == {
+        "V3": "not evaluated (family incomplete)", "V4": "missing input", "V5": "not evaluated (family incomplete)"}
+
+
+def _pair(mode, a, b, diff, lo, hi):
+    return dict(mode=mode, model_a=a, model_b=b, n_clusters=48, diff=diff, ci_lo=lo, ci_hi=hi, crit=2.0)
+
+
+def test_ordering_robustness_rule():
+    primary = [_pair("oneshot", "A", "B", 0.3, 0.1, 0.5), _pair("oneshot", "A", "C", 0.05, -0.1, 0.2),
+               _pair("loadtest", "A", "B", -0.3, -0.5, -0.1)]
+    variants = {"tierc_secondary": [_pair("oneshot", "A", "B", 0.2, 0.05, 0.35),
+                                    _pair("loadtest", "A", "B", -0.1, -0.3, 0.1)],
+                "tierc_rescale_s1": [_pair("oneshot", "A", "B", 0.1, -0.1, 0.3),
+                                     _pair("loadtest", "A", "B", 0.05, -0.1, 0.2)],
+                "tierc_rescale_s2": v2.SAME}
+    claims = v2.ordering_rows(primary, variants)
+    assert [(c["mode"], c["claim"]) for c in claims] == [("oneshot", "A > B"), ("loadtest", "B > A")]  # A-C spans 0
+    rows = {r["mode"]: r for r in v2.robustness_rows(claims, COUNTS)}
+    assert rows["oneshot"]["secondary_label"] == "robust"
+    assert rows["oneshot"]["s1_label"] == "attenuated"
+    assert rows["oneshot"]["s2_label"] == "= primary"
+    assert rows["oneshot"]["label"] == "attenuated"
+    assert rows["loadtest"]["primary_estimate"] == pytest.approx(0.3)
+    assert rows["loadtest"]["secondary_label"] == "attenuated"  # B > A, the interval spans 0, same sign
+    assert rows["loadtest"]["s1_label"] == "not robust"  # the diff turns to A > B
+    assert rows["loadtest"]["label"] == "not robust"
+    p_rank = [dict(mode="oneshot", model=m, mean_score=s, rank=k) for m, s, k in (("A", 0.9, 1), ("B", 0.8, 2),
+                                                                                    ("C", 0.7, 3))]
+    v_rank = [dict(mode="oneshot", model=m, mean_score=s, rank=k) for m, s, k in (("A", 0.8, 2), ("B", 0.9, 1),
+                                                                                    ("C", 0.7, 3))]
+    (tau, shift), = v2.ranking_agreement(p_rank, v_rank).values()
+    assert tau == pytest.approx(1 / 3) and shift == 1
+
+
+def test_variant_blocks_are_labelled(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    doc = _doc(fx, monkeypatch, {"T4": "established", "L4": "fail"}, factors={"L4": 1.25})
+    out = _flagged(fx, doc)
+    text = _report(out, fx.tmp)
+    prefix = "(descriptive in this variant; not in the robustness rule)"
+    for v in ("tierc_secondary", "tierc_rescale_s1", "tierc_rescale_s2"):
+        block = _block(text, f"## Headlines: {v} ")
+        assert "(variant; not a confirmatory result)" in block
+        w = [ln for ln in block.splitlines() if "W3" in ln or "W4" in ln]
+        assert w and all(ln.startswith(prefix) for ln in w)
+        if v != "tierc_secondary":
+            assert "N1/W1" not in block
+    primary = _block(text, "## Headlines: all ")
+    assert prefix not in primary and "(variant; not a confirmatory result)" not in primary
+    rows = _csv(out / "tierc_robustness.csv")
+    assert {r["claim"] for r in rows if r["kind"] == "confirmatory"} == {"V3", "V4", "V5"}
+    assert not [r for r in rows if "W3" in r["claim"] or "W4" in r["claim"]]
+
+
+# ------------------------------------------------------------------ rescale variants
+
+def test_rescale_changes_only_in_memory_tables(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    before = {t: s.model_copy(deep=True) for t, s in fx.tasks.items()}
+    std = [t for t in fx.ids if fx.tasks[t].profile == "rerank-std"]
+    tasks = {t: fx.tasks[t] for t in fx.ids}
+    new, affected = v2.rescale_tasks(tasks, {"L4": 1.25})
+    assert sorted(affected) == sorted(std)
+    for tid, t in tasks.items():
+        n = new[tid]
+        assert t == before[tid]  # the input TaskSpecs are unchanged
+        if t.profile != "rerank-std":
+            assert n == t
+            continue
+        assert n.gpus["L4"].latency_ms == {b: v * 1.25 for b, v in t.gpus["L4"].latency_ms.items()}
+        assert n.gpus["T4"] == t.gpus["T4"]
+        for f in ("gap_model", "gap_sha256", "rearm_ms", "nonblocking_overhead_ms", "targets", "oracle",
+                  "trace_sha256", "heldout_seeds"):
+            assert getattr(n, f) == getattr(t, f), f
+    assert v2.rescale_tasks(tasks, {})[1] == []
+    t = new[std[0]]
+    G.grade(t, _answer(t.oracle.config.model_copy(update={"gpu": "L4"})))  # the gap-hash check passes
+    hashes = {p: _sha(p) for p in (fx.tmp / "tasks.jsonl", fx.profiles_path, fx.measured_path)}
+    files = {p for p in fx.tmp.rglob("*") if p.is_file()}
+    doc = _doc(fx, monkeypatch, {"T4": "established", "L4": "fail"}, factors={"L4": 1.25})
+    name = _write_results(fx, doc)
+    out = fx.run(extra=["--tierc-results", name])
+    assert {p: _sha(p) for p in hashes} == hashes
+    new_files = {p for p in fx.tmp.rglob("*") if p.is_file()} - files - {fx.tmp / name}
+    assert new_files and all(out in p.parents for p in new_files)
+
+
+def _rescaled_records(fx, factors):
+    tasks, affected = v2.rescale_tasks(fx.tasks, factors)
+    rows = [dict(r) for r in fx.records] + v2.baseline_records(fx.baseline_rows)
+    return tasks, affected, rows
+
+
+def test_rescale_s1_factor_one_reproduces_logged_scores(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    tasks, affected, rows = _rescaled_records(fx, {"T4": 1.0, "L4": 1.0})
+    assert len(affected) == 48
+    new = v2.regrade_rows(rows, tasks, affected)
+    for a, b in zip(rows, new):
+        if a["model"].startswith("baseline:"):
+            assert {k: a[k] for k in ("score", "passed", "valid")} == {k: b[k] for k in ("score", "passed", "valid")}
+            assert a["efficiency"] == pytest.approx(b["efficiency"], abs=1e-12)
+        else:
+            assert a == b
+    doc = _doc(fx, monkeypatch, {"T4": "fail", "L4": "fail"}, factors={"T4": 1.0, "L4": 1.0})
+    (rec,) = [r for r in fx.records if r["task_id"] == fx.ids[5] and r["model"] == H5[1]
+              and r["mode"] == "loadtest" and r["epoch"] == 2]
+    rec["score"] += 0.01
+    msg = _refused(fx, doc)
+    assert fx.ids[5] in msg and H5[1] in msg and "loadtest" in msg and "epoch 2" in msg
+
+
+def test_rescale_s1_regrade_fields(tierc_main_fixture):
+    fx = tierc_main_fixture
+    tasks, affected, rows = _rescaled_records(fx, {"L4": 1.25})
+    new = v2.regrade_rows(rows, tasks, affected)
+    n_checked = 0
+    for a, b in zip(rows, new):
+        t = fx.tasks[a["task_id"]]
+        if t.profile == "hand":
+            assert a == b
+            continue
+        ans = json.dumps({"config": json.loads(a["config"])}) if a["model"].startswith("baseline:") else a["answer"]
+        g = G.grade(tasks[a["task_id"]], ans)
+        assert tasks[a["task_id"]].oracle == t.oracle  # S1: the frozen oracle
+        if g.valid and g.mean_cost_usd:
+            assert b["efficiency"] == min(1.0, t.oracle.heldout_cost_usd / g.mean_cost_usd)
+        assert (b["score"], b["passed"], b["valid"], b["mean_cost_usd"], b["overclaim"]) == (
+            g.score, g.passed, g.valid, g.mean_cost_usd, g.overclaim)
+        assert {k: b[f"viol_{k}"] for k in v2.report.VIOLS} == g.violations
+        n_checked += '"gpu": "L4"' in ans and g.efficiency < 1
+    assert n_checked  # some answers on L4 really got costlier
+
+
+def test_rescale_s2_factor_one_reproduces_the_frozen_oracle(tierc_main_fixture):
+    fx = tierc_main_fixture
+    tasks, affected, rows = _rescaled_records(fx, {"T4": 1.0, "L4": 1.0})
+    pick = [fx.ids[0], fx.ids[N_CELLS]]  # one low-rate (T4) and one high-rate (L4) rerank-std task
+    assert set(pick) <= set(affected)
+    oracles, dropped = v2.resolve_rescaled(tasks, pick, workers=2)
+    assert dropped == []
+    for t in pick:
+        assert oracles[t].config == fx.tasks[t].oracle.config
+        assert oracles[t].heldout_cost_usd == fx.tasks[t].oracle.heldout_cost_usd
+    s2 = {t: tasks[t].model_copy(update={"oracle": oracles[t]}) for t in pick}
+    sub = [r for r in rows if r["task_id"] in pick]
+    new = v2.regrade_rows(sub, s2, pick, oracle_cost=True)
+    assert [r["score"] for r in new] == [r["score"] for r in sub]
+    assert {r["oracle_cost_usd"] for r in new if r["task_id"] == pick[0]} == {fx.tasks[pick[0]].oracle.heldout_cost_usd}
+
+
+def test_rescale_s2_drops_infeasible_tasks_for_every_arm(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    doc = _doc(fx, monkeypatch, {"T4": "fail", "L4": "fail"}, factors={"T4": 50.0, "L4": 50.0})
+    out = _flagged(fx, doc)
+    text = _report(out, fx.tmp)
+    s2 = _block(text, "## Headlines: tierc_rescale_s2 ")
+    std = sorted(t for t in fx.ids if fx.tasks[t].profile == "rerank-std")
+    assert s2.startswith("## Headlines: tierc_rescale_s2 (48 tasks in 24 cells)")
+    assert ("S2 dropped 48 tasks (no passing config or < 4 of 5 validation passes): " + ", ".join(std)) in s2
+    metrics = [r for r in _csv(out / "tierc_metrics.csv") if r["subset"] == "tierc_rescale_s2"]
+    assert {r["n_tasks"] for r in metrics if r["metric"] == "valid_rate"} == {"48"}
+    maxt = [r for r in _csv(out / "tierc_maxt.csv") if r["subset"] == "tierc_rescale_s2"]
+    assert maxt and {r["n_clusters"] for r in maxt} == {"24"}  # the hand tasks remain, for every arm
+    assert "not computed (0 tasks in 0 cells, below the floor of 24 cells)" in _block(text, "## Headlines: tierc_secondary")
+
+
+# ------------------------------------------------------------------ exposure and determinism
+
+def test_exposure_table_is_descriptive(monkeypatch):
+    tasks = {"t1": _stub_task(("T4", "L4"), "T4"), "t2": _stub_task(("T4", "L4"), "L4")}
+    cfg = lambda g: json.dumps({"config": {"gpu": g}})  # noqa: E731
+
+    def rec(tid, g, score, **kw):
+        return dict(model="M", mode="oneshot", task_id=tid, epoch=1, score=score, errored=False, answer=g, **kw)
+
+    recs = [rec("t1", cfg("T4"), 1.0), rec("t1", cfg("T4"), 0.5), rec("t2", cfg("L4"), 0.2),
+            rec("t2", cfg("T4"), 0.6), rec("t2", None, 0.0), rec("t1", "garbage", 0.0),
+            dict(rec("t2", None, 0.0), errored=True)]
+    base = [dict(model="baseline:B", mode="n/a", task_id="t1", epoch=0, score=0.4, config=json.dumps({"gpu": "L4"})),
+            dict(model="baseline:B", mode="n/a", task_id="t2", epoch=0, score=0.0, config="")]
+    parse = lambda ans, t: types.SimpleNamespace(config=types.SimpleNamespace(gpu=json.loads(ans)["config"]["gpu"]))  # noqa: E731
+    monkeypatch.setattr(v2.G, "parse_answer", parse)
+    rows = v2.exposure_rows(recs, base, tasks, {"T4": "established", "L4": "not established: fail"})
+    m, b = rows
+    assert (m["model"], m["mode"], m["n_answers"], m["n_valid"], m["n_not_established"]) == ("M", "oneshot", 7, 4, 1)
+    assert m["share_not_established"] == 0.25
+    assert m["mean_score_not_established"] == pytest.approx(0.2)
+    assert m["mean_score_established"] == pytest.approx((1.0 + 0.5 + 0.6) / 3)
+    assert (b["model"], b["n_answers"], b["n_valid"], b["n_not_established"]) == ("baseline:B", 2, 1, 1)
+    assert v2.EXPOSURE_HEADER.startswith("## Tier (c) GPU exposure") and "no between-agent inference" in v2.EXPOSURE_HEADER
+
+
+def test_tierc_outputs_are_deterministic(tierc_main_fixture, monkeypatch):
+    fx = tierc_main_fixture
+    doc = _doc(fx, monkeypatch, {"T4": "established", "L4": "fail"}, factors={"L4": 1.25})
+    a, b = _flagged(fx, doc, out="run1"), _flagged(fx, doc, out="run2")
+    names = sorted(p.name for p in a.iterdir())
+    assert names == sorted(p.name for p in b.iterdir()) and "tierc_robustness.csv" in names
+    for n in names:
+        assert (a / n).read_bytes() == (b / n).read_bytes(), n
+    _report(a, fx.tmp)
