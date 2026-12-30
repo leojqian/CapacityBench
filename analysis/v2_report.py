@@ -721,6 +721,7 @@ def confirmatory_block(entries: dict, alpha: float = 0.05) -> list[str]:
     adjusted p < alpha and estimate < 0; otherwise not confirmed. Holm is never run over fewer than three: an
     incomplete family gets a warning and no adjusted p or verdict."""
     ok, complete, adj = _holm_family(entries, CONFIRMATORY)
+    verdicts = confirmatory_verdicts(entries, alpha)
     L = ["Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):"]
     if not complete:
         L.append("WARNING: family incomplete (missing input: " + ", ".join(h for h, _ in CONFIRMATORY if h not in ok)
@@ -733,11 +734,26 @@ def confirmatory_block(entries: dict, alpha: float = 0.05) -> list[str]:
         if not complete:
             L.append(f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p=n/a verdict=not evaluated (family incomplete)")
             continue
-        a = adj[h]
-        verdict = ("confirmed" if a < alpha and est > 0 else
-                   "significant against prediction" if a < alpha and est < 0 else "not confirmed")
-        L.append(f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p={a:.4f} predicted > 0 verdict={verdict}")
+        L.append(f"  {h}: estimate={est:+.3f} raw p={p:.4f} ({side}) Holm p={adj[h]:.4f} predicted > 0 "
+                 f"verdict={verdicts[h]}")
     return L
+
+
+def confirmatory_verdicts(entries: dict, alpha: float = 0.05) -> dict[str, str]:
+    """`confirmatory_block`'s verdict per V3-V5: "missing input", "not evaluated (family incomplete)", "confirmed",
+    "significant against prediction" or "not confirmed"."""
+    ok, complete, adj = _holm_family(entries, CONFIRMATORY)
+    out = {}
+    for h, _side in CONFIRMATORY:
+        if h not in ok:
+            out[h] = "missing input"
+        elif not complete:
+            out[h] = "not evaluated (family incomplete)"
+        else:
+            est, a = ok[h][0], adj[h]
+            out[h] = ("confirmed" if a < alpha and est > 0 else
+                      "significant against prediction" if a < alpha and est < 0 else "not confirmed")
+    return out
 
 
 def _v3_means(base_records: list[dict]) -> tuple[float, float, int]:
@@ -1181,12 +1197,15 @@ def _model_series(llm, model, mode):
 def build_headlines(records: list[dict], base_records: list[dict], slack_rows: list[dict],
                     clusters: dict[str, str], sens: list[dict] | None, v1_reps: int = report.N_BOOT,
                     maxt_reps: int = report.N_BOOT, boot_reps: int = report.N_BOOT, v3_arm: str | None = None,
-                    v3_full_set: bool = False, family: dict | None = None, fstar: str | None = None) -> dict:
+                    v3_full_set: bool = False, family: dict | None = None, fstar: str | None = None,
+                    variant: str | None = None) -> dict:
     """The V1-V8 lines plus the tables behind them (ranking, max-T, V1 strata, stability) for one task subset.
     `v3_arm` is the V3 comparator main chose on the whole --tasks set and passes to every subset (`v3_full_set`:
     that set is the full scored set); None chooses it with `v3_comparator(base_records)`. `family` maps the
     shortcut-family members to their per-task scores and `fstar` names F* (both from main, on the --tasks set);
-    they feed the descriptive N1/W1 rows."""
+    they feed the descriptive N1/W1 rows. `variant` names a tier (c) variant (Addendum 6): its Holm family is
+    labelled non-confirmatory, its Family 2 lines descriptive, and a rescale variant has no N1/W1 rows. The
+    returned `confirm` maps V3-V5 to (estimate, registered p) or None."""
     from capacitybench import generate_v2 as g2
 
     llm = [r for r in records if not r["model"].startswith("baseline:")]
@@ -1282,7 +1301,10 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     else:
         L.append("V5 Opus - Haiku oneshot: n/a (no v2 logs)")
 
-    L += confirmatory_block(confirm)
+    cb = confirmatory_block(confirm)
+    if variant:
+        cb[0] = VARIANT_HOLM_HEADER
+    L += cb
 
     # W2: Family 2 (net wins), serial gate behind V3-V5
     _ok, complete, adj = _holm_family(confirm, CONFIRMATORY)
@@ -1296,16 +1318,19 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
         if rs and ep and set(rs) & set(ep):
             w = net_wins(ep, rs, clusters)
             w_entries[h] = dict(w, p=sign_flip_p(w["omega"], clusters))  # the registered exact cell sign flip
-    L += family2_block(w_entries, gate_open=complete and not not_rej, gate_note=gate_note)
-    L += [f"  {h} ({opus} {mode} vs {arm}) {_wtl(w_entries[h])}" for h, mode, arm in w_arms if h in w_entries]
+    f2 = family2_block(w_entries, gate_open=complete and not not_rej, gate_note=gate_note)
+    f2 += [f"  {h} ({opus} {mode} vs {arm}) {_wtl(w_entries[h])}" for h, mode, arm in w_arms if h in w_entries]
+    L += [VARIANT_W_PREFIX + x for x in f2] if variant else f2
 
     # N1 / W1 (descriptive): G and net wins against T_k, B*, Q, F* and every shortcut-family member
-    norm_rows, nw_rows = _normalised_rows(llm, models, base_records, clusters, arm3, family or {}, fstar)
-    for m in models:
-        for mode in ("oneshot", "loadtest"):
-            line = _n1w1_line(m, mode, llm, norm_rows, nw_rows, fstar)
-            if line:
-                L.append(line)
+    norm_rows, nw_rows = [], []
+    if variant not in RESCALE_VARIANTS:  # rescale variants: the shortcut-family scores are not re-graded
+        norm_rows, nw_rows = _normalised_rows(llm, models, base_records, clusters, arm3, family or {}, fstar)
+        for m in models:
+            for mode in ("oneshot", "loadtest"):
+                line = _n1w1_line(m, mode, llm, norm_rows, nw_rows, fstar)
+                if line:
+                    L.append(line)
     tables["normalised"], tables["net_wins"] = norm_rows, nw_rows
 
     # V6
@@ -1332,7 +1357,7 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     de = report.task_means(base_records, "baseline:dev_exhaustive", "n/a", "passed")
     L.append(f"V8 dev_exhaustive (dev-trace search reference) pass rate: {_mean(de):.3f} over {len(de)} tasks" if de else
              "V8 dev_exhaustive (dev-trace search reference) pass rate: n/a (no dev_exhaustive rows)")
-    return dict(lines=L, **tables)
+    return dict(lines=L, confirm=confirm, **tables)
 
 
 def _delta_star() -> float:
@@ -1833,6 +1858,700 @@ def merge_log_dirs(per_dir: list[list[dict]]) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------------------ tier (c) blocks (Addendum 6)
+# docs/tasks/02-tierc-reporting.md, registered by sha256 in docs/v2/preregistration.md Addendum 6. Only with
+# --tierc-results; without it nothing here runs and nothing extra is read or imported.
+
+TIERC_RULE = "tierc-r3"
+TIERC_PROFILE = "rerank-std"  # the profile table tier (c) validated (tierc.profile_inputs reads profiles["rerank-std"])
+TIERC_LOADS = (0.5, 0.8)
+TIERC_FIXTURE_KEY = "_fixture"
+SECONDARY_MIN_CELLS = 24  # design-coverage floor: at least half of the 48 v2b cells hold a task
+R8_TOL = 1e-9
+SAME = "= primary"  # a variant equal to the primary by construction (nothing excluded, nothing rescaled)
+TIERC_VARIANTS = ("tierc_secondary", "tierc_rescale_s1", "tierc_rescale_s2")
+RESCALE_VARIANTS = TIERC_VARIANTS[1:]
+VARIANT_HOLM_HEADER = "Confirmatory family (Holm across V3-V5) (variant; not a confirmatory result):"
+VARIANT_W_PREFIX = "(descriptive in this variant; not in the robustness rule) "
+NO_AFFECTED = "No affected task (every GPU established, or no factor): the rescale variants equal the primary."
+EXPOSURE_HEADER = "## Tier (c) GPU exposure (descriptive, exploratory; no between-agent inference)"
+NOT_EVALUATED = ("missing input", "not evaluated (family incomplete)")
+SIGNIFICANT = ("confirmed", "significant against prediction", "significant")
+CONFIRM_MODE = {"V3": "loadtest", "V4": "oneshot", "V5": "oneshot"}
+ROBUST_PREFIX = {"tierc_secondary": "secondary", "tierc_rescale_s1": "s1", "tierc_rescale_s2": "s2"}
+ROBUST_COLS = (["kind", "claim", "mode", "primary_estimate", "primary_verdict"]
+               + [f"{p}_{k}" for p in ROBUST_PREFIX.values() for k in ("estimate", "verdict", "label", "n_tasks", "n_cells")]
+               + ["label"])
+STATUS_COLS = (["gpu", "label"] + [f"{k}_{ld}" for ld in TIERC_LOADS for k in (
+    "claim", "outcome3", "mean_log_ratio", "interval_lo", "interval_hi", "k_uuid", "stopped_short")] + ["factor"])
+EXPOSURE_COLS = ["model", "mode", "n_answers", "n_valid", "n_not_established", "share_not_established",
+                 "mean_score_not_established", "mean_score_established"]
+SUBSET_TABLES = (("metrics", ["subset", "model", "mode", "metric", "n_tasks", "n_clusters", "value", "ci_lo", "ci_hi"]),
+                 ("ranking", ["subset", "mode", "model", "mean_score", "rank", "rank_lo", "rank_hi", "n_clusters"]),
+                 ("maxt", ["subset", "arm", "mode", "model", "n_clusters", "diff", "ci_lo", "ci_hi", "crit", "single_lo",
+                           "single_hi"]),
+                 ("pairwise_maxt", ["subset", "mode", "model_a", "model_b", "n_clusters", "diff", "ci_lo", "ci_hi",
+                                    "crit"]),
+                 ("v1_strata", ["subset", "stratum", "n", "rho", "used"]),
+                 ("normalised", None), ("net_wins", None))  # None: NORM_COLS / NW_COLS, as main writes them
+_LABEL_ORDER = ("robust", "robust (primary not significant)", "variant-only", "attenuated", "not robust",
+                "not evaluated")
+_WORST = {"not robust": 3, "attenuated": 2, "variant-only": 1}
+_MISSING = object()
+
+
+def tierc_registered_inputs() -> dict:
+    """The registered tier (c) inputs (Addendum 5): profile file and sha256, calibration sha256, the committed
+    measured file and the replay. Relative paths are resolved against the repo root."""
+    from capacitybench import generate_v2 as g2
+    from modal_profiling import runner, specs
+
+    path = _ROOT / specs.TIERC_PROFILES
+    nb = json.loads(path.read_text())[TIERC_PROFILE]["nonblocking_overhead_ms"]
+    return {"profiles_path": path, "profiles_sha256": specs.TIERC_PROFILES_SHA256,
+            "calibration_sha256": specs.TIERC_CALIBRATION_SHA256,
+            "measured_path": runner.measurement_path(specs.PRIMARY_MODEL, runner.TIERC_DIR),
+            "replay": {"accounting": "v2b", "max_batch": specs.TIERC_BATCH, "wait_ms": specs.TIERC_WAIT_MS,
+                       "rearm_ms": g2.V2_REARM_MS, "nonblocking_ms": nb}}
+
+
+def _tierc_refuse(msg: str):
+    raise SystemExit(f"refusing --tierc-results: {msg}")
+
+
+def _file_sha256(path) -> str:
+    import hashlib
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _has_key(x, key: str) -> bool:
+    if isinstance(x, dict):
+        return key in x or any(_has_key(v, key) for v in x.values())
+    return isinstance(x, list) and any(_has_key(v, key) for v in x)
+
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _cond_key(gpu: str, ld: float) -> str:
+    return f"{gpu} load={ld}"  # tierc_analysis / rebuild_tiers.cond
+
+
+def load_tierc(path, tasks: dict) -> dict:
+    """The tier (c) results file, after refusals R1-R7 and R9-R12 (docs/tasks/02-tierc-reporting.md); each is a
+    SystemExit starting "refusing --tierc-results:"."""
+    from capacitybench import generate_v2 as g2
+    from capacitybench.schema import GapModel
+
+    p = Path(path)
+    if not p.is_file():
+        _tierc_refuse(f"{p.name}: file missing (R1)")
+    try:
+        doc = json.loads(p.read_text())
+    except (ValueError, UnicodeDecodeError) as e:
+        _tierc_refuse(f"{p.name} is not JSON: {e} (R1)")
+    if not isinstance(doc, dict):
+        _tierc_refuse(f"{p.name} is not a JSON object (R1)")
+    if _has_key(doc, TIERC_FIXTURE_KEY):
+        _tierc_refuse(f"{p.name} holds a `{TIERC_FIXTURE_KEY}` key: a test fixture is not a tier (c) result (R9)")
+    if doc.get("rule") != TIERC_RULE:
+        _tierc_refuse(f"rule is {doc.get('rule')!r}, not {TIERC_RULE!r} (R1)")
+
+    def need(keys, ok, name):
+        cur = doc
+        for k in keys:
+            cur = cur.get(k, _MISSING) if isinstance(cur, dict) else _MISSING
+        if cur is _MISSING or not ok(cur):
+            _tierc_refuse(f"required path {name} is missing or of the wrong type (R1)")
+        return cur
+
+    for k in ("profiles", "measured", "calibration"):
+        need(("inputs", k, "sha256"), lambda v: isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v),
+             f"inputs.{k}.sha256")
+    need(("inputs", "replay"), lambda v: isinstance(v, dict), "inputs.replay")
+    need(("stopped",), lambda v: isinstance(v, bool), "stopped")
+    gpus = need(("claims", "gpus"), lambda v: isinstance(v, dict) and all(isinstance(s, str) for s in v.values()),
+                "claims.gpus")
+    if any(s not in ("established", "not_established") for s in gpus.values()):
+        _tierc_refuse(f"claims.gpus {gpus} holds a label other than established / not_established (R6)")
+    for g in gpus:
+        for ld in TIERC_LOADS:
+            c = _cond_key(g, ld)
+            for k in ("claim", "outcome3"):
+                need(("claims", "conditions", c, k), lambda v: isinstance(v, str), f"claims.conditions[{c}].{k}")
+            need(("conditions", c, "primary", "outcome3"), lambda v: isinstance(v, str),
+                 f"conditions[{c}].primary.outcome3")
+            need(("conditions", c, "stopped_short"), lambda v: isinstance(v, bool), f"conditions[{c}].stopped_short")
+            need(("conditions", c, "k_uuid"), lambda v: isinstance(v, int) and not isinstance(v, bool),
+                 f"conditions[{c}].k_uuid")
+            need(("conditions", c, "primary", "mean_log_ratio"), lambda v: v is None or _num(v),
+                 f"conditions[{c}].primary.mean_log_ratio")
+            need(("conditions", c, "primary", "interval"),
+                 lambda v: v is None or (isinstance(v, list) and len(v) == 2 and all(_num(x) for x in v)),
+                 f"conditions[{c}].primary.interval")
+    need(("claims", "headline", "secondary_excludes_oracle_gpus"), lambda v: isinstance(v, list),
+         "claims.headline.secondary_excludes_oracle_gpus")
+    need(("sensitivity_rescale", "gpus"), lambda v: isinstance(v, dict), "sensitivity_rescale.gpus")
+    for g, s in gpus.items():
+        if s != "established":
+            need(("sensitivity_rescale", "gpus", g),
+                 lambda v: isinstance(v, dict) and "factor" in v and isinstance(v.get("loads"), dict)
+                 and all(isinstance(x, dict) for x in v["loads"].values()),
+                 f"sensitivity_rescale.gpus[{g}] (with factor and loads)")
+
+    for g, s in gpus.items():
+        per = [doc["claims"]["conditions"][_cond_key(g, ld)]["claim"] for ld in TIERC_LOADS]
+        if (s == "established") != all(c == "established" for c in per):
+            _tierc_refuse(f"claims.gpus[{g}] is {s!r} but its claims.conditions are {per}: a GPU is established "
+                          "exactly when both of its conditions are (R6)")
+    orphan = sorted(set(doc["sensitivity_rescale"]["gpus"]) - set(gpus))
+    if orphan:
+        _tierc_refuse(f"sensitivity_rescale.gpus has entries for {orphan}, which have no claim in claims.gpus: their "
+                      "factors would be applied to an undefined claim (R7)")
+
+    reg = tierc_registered_inputs()
+    inp = doc["inputs"]
+    if inp["profiles"]["sha256"] != reg["profiles_sha256"]:
+        _tierc_refuse(f"inputs.profiles.sha256 {inp['profiles']['sha256']} is not the registered profiles sha256 "
+                      f"{reg['profiles_sha256']} (R2)")
+    got = _file_sha256(reg["profiles_path"]) if Path(reg["profiles_path"]).is_file() else "missing"
+    if got != reg["profiles_sha256"]:
+        _tierc_refuse(f"the profiles file {Path(reg['profiles_path']).name} has sha256 {got}, not the registered "
+                      f"{reg['profiles_sha256']} (R3)")
+    if inp["calibration"]["sha256"] != reg["calibration_sha256"]:
+        _tierc_refuse(f"inputs.calibration.sha256 {inp['calibration']['sha256']} is not the registered calibration "
+                      f"sha256 {reg['calibration_sha256']} (R10)")
+    mp = Path(reg["measured_path"])
+    got = _file_sha256(mp) if mp.is_file() else "missing (no committed measured file)"
+    if got != inp["measured"]["sha256"]:
+        _tierc_refuse(f"the measured file {mp.name} has sha256 {got}, not inputs.measured.sha256 "
+                      f"{inp['measured']['sha256']} (R11)")
+    if inp["replay"] != reg["replay"]:
+        _tierc_refuse(f"inputs.replay {inp['replay']} is not the registered replay {reg['replay']} (R12)")
+
+    std = sorted(t for t, s in tasks.items() if s.profile == TIERC_PROFILE)
+    if not std:
+        _tierc_refuse(f"no scored task carries the {TIERC_PROFILE} table tier (c) validated (R4)")
+    prof = json.loads(Path(reg["profiles_path"]).read_text())[TIERC_PROFILE]
+    gm = GapModel(**prof["gap_model"])
+    for tid in std:
+        t = tasks[tid]
+        for g, o in sorted(t.gpus.items()):
+            fg = prof["gpus"].get(g)
+            if fg is None:
+                _tierc_refuse(f"task {tid}: GPU {g} is absent from the registered {TIERC_PROFILE} profile (R5)")
+            if dict(o.latency_ms) != {int(b): float(v) for b, v in fg["latency_ms"].items()}:
+                _tierc_refuse(f"task {tid}: latency_ms of GPU {g} differs from the registered {TIERC_PROFILE} "
+                              "table (R5)")
+        if t.gap_model != gm:
+            _tierc_refuse(f"task {tid}: gap_model differs from the registered {TIERC_PROFILE} profile (R5)")
+        if t.nonblocking_overhead_ms != prof["nonblocking_overhead_ms"]:
+            _tierc_refuse(f"task {tid}: nonblocking_overhead_ms {t.nonblocking_overhead_ms} is not the registered "
+                          f"{prof['nonblocking_overhead_ms']} (R5)")
+        if t.rearm_ms != g2.V2_REARM_MS:
+            _tierc_refuse(f"task {tid}: rearm_ms {t.rearm_ms} is not V2_REARM_MS {g2.V2_REARM_MS} (R5)")
+    want = sorted(g for g, s in gpus.items() if s != "established")
+    have = doc["claims"]["headline"]["secondary_excludes_oracle_gpus"]
+    if have != want:
+        _tierc_refuse(f"claims.headline.secondary_excludes_oracle_gpus {have} disagrees with the not-established "
+                      f"GPUs of claims.gpus {want} (R6)")
+    for g in want:
+        e = doc["sensitivity_rescale"]["gpus"][g]
+        for f in [e["factor"]] + [x.get("factor") for x in e["loads"].values()]:
+            if f is not None and not (_num(f) and math.isfinite(f) and f > 0):
+                _tierc_refuse(f"GPU {g}: factor {f!r} is not a finite number > 0 (R7)")
+    return doc
+
+
+def _g(x) -> str:
+    return "n/a" if x is None else f"{x:g}"
+
+
+def _rescale_text(entry: dict) -> str:
+    """A not-established GPU's report-only rescale (R15): its factor and, per load, the elasticity and factor."""
+    parts = []
+    for ld in TIERC_LOADS:
+        x = entry["loads"].get(str(ld))
+        if x is None:
+            parts.append(f"load {ld:g}: no estimate")
+        elif x.get("factor") is None:
+            parts.append(f"load {ld:g}: factor n/a (elasticity {_g(x.get('elasticity'))} ≤ 0)")
+        else:
+            parts.append(f"load {ld:g}: elasticity {_g(x.get('elasticity'))}, factor {x['factor']:g}")
+    head = "no factor (no testable load)" if entry["factor"] is None else f"factor {entry['factor']:g}"
+    return f"{head} ({'; '.join(parts)})"
+
+
+def gpu_status(doc: dict, tasks: dict) -> list[dict]:
+    """One row per GPU in claims.gpus or in any scored task's gpus, sorted: its label (established; inconclusive
+    (counted as not established); not established: <reasons>; not established: not in tier (c)), its per-load
+    outcome, mean log r, 90% interval, k_uuid and stopped_short, its rescale factor, and its report line."""
+    claims, conds = doc["claims"], doc["conditions"]
+    resc = doc["sensitivity_rescale"]["gpus"]
+    rows = []
+    for g in sorted(set(claims["gpus"]) | {g for t in tasks.values() for g in t.gpus}):
+        if g not in claims["gpus"]:
+            rows.append(dict(gpu=g, label="not established: not in tier (c)",
+                             line=f"  {g}: not established: not in tier (c)"))
+            continue
+        row, per, reasons = dict(gpu=g), [], []
+        for ld in TIERC_LOADS:
+            c = _cond_key(g, ld)
+            cc, cond = claims["conditions"][c], conds[c]
+            pr = cond["primary"]
+            if cc["claim"] != "established":
+                reasons.append("stopped short" if cond["stopped_short"] else cc["outcome3"].replace("_", " "))
+            m, iv = pr["mean_log_ratio"], pr["interval"]
+            row.update({f"claim_{ld}": cc["claim"], f"outcome3_{ld}": pr["outcome3"], f"mean_log_ratio_{ld}": m,
+                        f"interval_lo_{ld}": iv[0] if iv else None, f"interval_hi_{ld}": iv[1] if iv else None,
+                        f"k_uuid_{ld}": cond["k_uuid"], f"stopped_short_{ld}": cond["stopped_short"]})
+            per.append(f"load {ld:g}: {pr['outcome3']}, "
+                       + ("mean log r n/a (k = 0)" if m is None else f"mean log r {m:+.3f}") + ", "
+                       + (f"interval n/a (not testable: {pr.get('reason')})" if iv is None
+                          else f"90% interval [{iv[0]:+.3f}, {iv[1]:+.3f}]")
+                       + f", k_uuid {cond['k_uuid']}, stopped_short {cond['stopped_short']}")
+        if claims["gpus"][g] == "established":
+            label = "established"
+        elif all(r == "inconclusive" for r in reasons):
+            label = "inconclusive (counted as not established)"
+        else:
+            label = "not established: " + ", ".join(dict.fromkeys(reasons))
+        entry = resc.get(g) if label != "established" else None
+        row.update(label=label, factor=entry["factor"] if entry else None)
+        row["line"] = (f"  {g}: {label}" + (" (unresolved, not a failure of the mechanism)" if label.startswith(
+            "inconclusive") else "") + "; " + "; ".join(per) + (f"; rescale: {_rescale_text(entry)}" if entry else ""))
+        rows.append(row)
+    return rows
+
+
+def secondary_ids(tasks: dict, status: dict) -> set[str]:
+    """The pre-registered secondary (Addendum 5 G2, ruling (a)): every task, whatever its profile, whose oracle GPU
+    is labelled established. A task property, so the same set for every model, mode and baseline."""
+    return {t for t, s in tasks.items() if s.oracle is not None and status.get(s.oracle.config.gpu) == "established"}
+
+
+def secondary_floor_ok(task_ids, slots: dict) -> tuple[bool, int]:
+    """(computed, n_cells): a variant is computed only if its tasks cover >= SECONDARY_MIN_CELLS of the v2b cells."""
+    k = len({slots[t] for t in task_ids if t in slots})
+    return k >= SECONDARY_MIN_CELLS, k
+
+
+def _below_floor(n_tasks: int, n_cells: int) -> str:
+    return f"not computed ({n_tasks} tasks in {n_cells} cells, below the floor of {SECONDARY_MIN_CELLS} cells)"
+
+
+def rescale_factors(doc: dict) -> dict[str, float]:
+    """{GPU: factor} for every not-established GPU with a non-null factor (R15)."""
+    return {g: e["factor"] for g, e in doc["sensitivity_rescale"]["gpus"].items()
+            if doc["claims"]["gpus"].get(g) != "established" and e["factor"] is not None}
+
+
+def rescale_tasks(tasks: dict, factors: dict) -> tuple[dict, list[str]]:
+    """(tasks with rescaled tables, affected ids), in memory (ruling (b)): on every rerank-std task, each GPU g in
+    `factors` gets latency_ms[b] x factor. Everything else (gap model, re-arm, nb, targets, seeds, prices, cold
+    starts, oracle) is unchanged; the input TaskSpecs are not modified."""
+    out, affected = dict(tasks), []
+    for tid in sorted(tasks):
+        t = tasks[tid]
+        if t.profile != TIERC_PROFILE or not set(t.gpus) & set(factors):
+            continue
+        gpus = {g: o.model_copy(update={"latency_ms": {b: v * factors[g] for b, v in o.latency_ms.items()}})
+                if g in factors else o for g, o in t.gpus.items()}
+        out[tid] = t.model_copy(update={"gpus": gpus})
+        affected.append(tid)
+    return out, affected
+
+
+def _regrade_answer(row: dict) -> str | None:
+    if row["model"].startswith("baseline:"):
+        return json.dumps({"config": json.loads(row["config"])}) if row.get("config") else None
+    return None if row.get("errored") else row.get("answer")
+
+
+def regrade_rows(rows: list[dict], tasks: dict, affected, oracle_cost: bool = False) -> list[dict]:
+    """Rows in order; each on an `affected` task re-graded with grade.grade on tasks[task_id] (fixed answers,
+    cached by task and answer): score, passed, valid, efficiency, mean_cost_usd, viol_*, overclaim and, with
+    `oracle_cost`, oracle_cost_usd from the task's oracle. Errored or missing answers score 0, valid false (R25)."""
+    aff, cache, out = set(affected), {}, []
+    for r in rows:
+        if r["task_id"] not in aff:
+            out.append(r)
+            continue
+        ans = _regrade_answer(r)
+        if ans is None:
+            out.append(dict(r, score=0.0, passed=False, valid=False))
+            continue
+        key = (r["task_id"], ans)
+        if key not in cache:
+            cache[key] = G.grade(tasks[r["task_id"]], ans)
+        g = cache[key]
+        upd = dict(score=g.score, passed=g.passed, valid=g.valid, efficiency=g.efficiency,
+                   mean_cost_usd=g.mean_cost_usd, overclaim=g.overclaim,
+                   **{f"viol_{k}": g.violations.get(k, 0) for k in report.VIOLS})
+        if oracle_cost:
+            upd["oracle_cost_usd"] = tasks[r["task_id"]].oracle.heldout_cost_usd
+        out.append(dict(r, **upd))
+    return out
+
+
+def factor_one_check(rows: list[dict], tasks: dict, affected) -> None:
+    """R8, the drift guard: every row on an affected task, re-graded on the unrescaled task, reproduces its logged
+    score within R8_TOL."""
+    aff = set(affected)
+    for a, b in zip(rows, regrade_rows(rows, tasks, affected)):
+        if a["task_id"] in aff and not abs(float(b["score"]) - float(a["score"])) <= R8_TOL:  # NaN refuses
+            arm = a["model"] if a["model"].startswith("baseline:") else f"{a['model']} {a['mode']}"
+            _tierc_refuse(f"re-grading task {a['task_id']} ({arm}, epoch {a['epoch']}) at factor 1 gives score "
+                          f"{float(b['score'])!r}, not its logged {float(a['score'])!r} (R8)")
+
+
+def resolve_rescaled(tasks: dict, affected, workers: int) -> tuple[dict, list[str]]:
+    """S2 (oracles re-solved as analysis/sensitivity.py re-solves them): ({task: re-solved oracle}, dropped ids).
+    sensitivity.solve_all at overhead 0 (an identity on the tables) runs oracle.solve(task, workers=1) per task in a
+    Pool(workers), exhaustive when per_item_non_increasing fails, and validates on the validation seeds; a task with
+    no passing config or < MIN_VALIDATION_PASSES is dropped."""
+    import sensitivity
+
+    solved = sensitivity.solve_all([tasks[t] for t in affected], 0.0, workers, shift=False, validate=True)
+    ok = set(sensitivity.feasible_ids(solved))
+    return {t: solved[t]["oracle"] for t in affected if t in ok}, sorted(t for t in affected if t not in ok)
+
+
+def _direction(est, verdict: str) -> int:
+    if verdict == "confirmed":
+        return 1
+    if verdict == "significant against prediction":
+        return -1
+    return 0 if est is None or est != est or est == 0 else (1 if est > 0 else -1)
+
+
+def variant_label(primary: tuple, variant) -> str:
+    """Block 4's label of one variant of a claim; primary and variant are (estimate, verdict), the variant may also
+    be SAME (equal by construction) or None (not computed)."""
+    pe, pv = primary
+    if pv in NOT_EVALUATED or variant is None:
+        return "not evaluated"
+    if variant == SAME:
+        return SAME
+    ve, vv = variant
+    if vv in NOT_EVALUATED:
+        return "not evaluated"
+    vsig = vv in SIGNIFICANT
+    if pv in SIGNIFICANT:
+        if (ve is not None and pe is not None and ve * pe < 0) or (vsig and _direction(ve, vv) != _direction(pe, pv)):
+            return "not robust"
+        return "robust" if vsig else "attenuated"
+    return "variant-only" if vsig else "robust (primary not significant)"
+
+
+def claim_label(primary_verdict: str, labels: list[str]) -> str:
+    """The worst variant label (not robust > attenuated > variant-only > robust); not evaluated variants do not enter."""
+    ev = [lb for lb in labels if lb != "not evaluated"]
+    if primary_verdict in NOT_EVALUATED or not ev:
+        return "not evaluated"
+    worst = max(ev, key=lambda lb: _WORST.get(lb, 0))
+    if worst in _WORST:
+        return worst
+    return "robust" if primary_verdict in SIGNIFICANT else "robust (primary not significant)"
+
+
+def robustness_rows(claims: list[dict], counts: dict) -> list[dict]:
+    """One tierc_robustness.csv row per claim. A claim has kind, claim, mode, primary = (estimate, verdict) and, per
+    variant in TIERC_VARIANTS, (estimate, verdict), SAME or None; counts maps a variant to (n_tasks, n_cells)."""
+    rows = []
+    for c in claims:
+        pe, pv = c["primary"]
+        row = dict(kind=c["kind"], claim=c["claim"], mode=c["mode"], primary_estimate=pe, primary_verdict=pv)
+        labels = []
+        for v, p in ROBUST_PREFIX.items():
+            x = c.get(v)
+            lab = variant_label(c["primary"], x)
+            est, verdict = (pe, SAME) if x == SAME else (None, "not computed") if x is None else x
+            row.update({f"{p}_estimate": est, f"{p}_verdict": verdict, f"{p}_label": lab,
+                        f"{p}_n_tasks": counts[v][0], f"{p}_n_cells": counts[v][1]})
+            labels.append(lab)
+        row["label"] = claim_label(pv, labels)
+        rows.append(row)
+    return rows
+
+
+def ordering_rows(primary: list[dict], variants: dict) -> list[dict]:
+    """Ordering claims for robustness_rows: each primary pairwise max-T row whose interval excludes 0, oriented so
+    the claim is "<better> > <worse>"; per variant its oriented diff, "significant" when its interval excludes 0
+    ("missing input" without the pair), or the variant's SAME / None."""
+    claims = []
+    for r in primary:
+        if not (r["ci_lo"] > 0 or r["ci_hi"] < 0):
+            continue
+        sgn = 1.0 if r["diff"] > 0 else -1.0
+        a, b = (r["model_a"], r["model_b"]) if sgn > 0 else (r["model_b"], r["model_a"])
+        c = dict(kind="ordering", claim=f"{a} > {b}", mode=r["mode"], primary=(sgn * r["diff"], "significant"))
+        for v, rows in variants.items():
+            if rows is None or rows == SAME:
+                c[v] = rows
+                continue
+            m = next((x for x in rows if (x["mode"], x["model_a"], x["model_b"]) == (r["mode"], r["model_a"],
+                                                                                      r["model_b"])), None)
+            c[v] = ((None, "missing input") if m is None or math.isnan(m["diff"]) else
+                    (sgn * m["diff"], "significant" if (m["ci_lo"] > 0 or m["ci_hi"] < 0) else "not significant"))
+        claims.append(c)
+    return claims
+
+
+def ranking_agreement(primary: list[dict], variant: list[dict]) -> dict:
+    """Descriptive, per mode: (Kendall tau-a between the primary and variant orderings by mean score, the largest
+    absolute shift of the `rank` column) over the models both rankings hold."""
+    out = {}
+    for mode in sorted({r["mode"] for r in primary}):
+        p = {r["model"]: r for r in primary if r["mode"] == mode}
+        v = {r["model"]: r for r in variant if r["mode"] == mode}
+        ms = sorted(set(p) & set(v))
+        if ms:
+            tau = kendall_tau(np.array([p[m]["mean_score"] for m in ms]), np.array([v[m]["mean_score"] for m in ms]))
+            out[mode] = (float(tau), max(abs(int(p[m]["rank"]) - int(v[m]["rank"])) for m in ms))
+    return out
+
+
+def exposure_rows(records: list[dict], base: list[dict], tasks: dict, status: dict) -> list[dict]:
+    """Block 5 (descriptive): per (model, mode) of the registered records, then per baseline, the share of valid
+    answers whose chosen GPU is not established and the mean primary score split by it. Errored, missing and
+    unparseable answers count in n_answers only."""
+    def gpu_of(r):  # one validity rule for LLM answers and baseline configs: the answer the re-grade grades
+        ans = _regrade_answer(r)
+        if ans is None:
+            return None
+        try:
+            return G.parse_answer(ans, tasks[r["task_id"]]).config.gpu
+        except G.AnswerError:
+            return None
+
+    llm = [r for r in records if not r["model"].startswith("baseline:")]
+    rows = []
+    for model, mode in sorted({(r["model"], r["mode"]) for r in llm}) + sorted({(r["model"], r["mode"]) for r in base}):
+        rs = [r for r in llm + base if r["model"] == model and r["mode"] == mode]
+        valid = [(g, float(r["score"])) for r in rs if (g := gpu_of(r)) is not None]
+        ne = [s for g, s in valid if status.get(g) != "established"]
+        es = [s for g, s in valid if status.get(g) == "established"]
+        rows.append(dict(model=model, mode=mode, n_answers=len(rs), n_valid=len(valid), n_not_established=len(ne),
+                         share_not_established=len(ne) / len(valid) if valid else float("nan"),
+                         mean_score_not_established=float(np.mean(ne)) if ne else float("nan"),
+                         mean_score_established=float(np.mean(es)) if es else float("nan")))
+    return rows
+
+
+def tierc_prepare(path, tasks: dict, records: list[dict], base: list[dict]) -> dict:
+    """Every tier (c) refusal, before anything is written: load_tierc (R1-R7, R9-R12), then the factor-1 re-grade
+    (R8) of the registered records and baseline rows on the affected tasks."""
+    doc = load_tierc(path, tasks)
+    reg = tierc_registered_inputs()
+    rows = gpu_status(doc, tasks)
+    factors = rescale_factors(doc)
+    rescaled, affected = rescale_tasks(tasks, factors)
+    factor_one_check(records + base, tasks, affected)
+    return dict(doc=doc, reg=reg, rows=rows, status={r["gpu"]: r["label"] for r in rows}, factors=factors,
+                rescaled=rescaled, affected=affected, name=Path(path).name, sha256=_file_sha256(path),
+                measured_sha256=_file_sha256(reg["measured_path"]))
+
+
+def _conf_text(confirm: dict, h: str) -> str:
+    ok, complete, adj = _holm_family(confirm, CONFIRMATORY)
+    v = confirmatory_verdicts(confirm)[h]
+    if h not in ok:
+        return f"verdict={v}"
+    est, p = ok[h]
+    return f"estimate={est:+.3f} raw p={p:.4f} Holm p=" + (f"{adj[h]:.4f}" if complete else "n/a") + f" verdict={v}"
+
+
+def _conf_entry(confirm: dict, h: str) -> tuple:
+    e = confirm[h]
+    return (None if e is None else e[0], confirmatory_verdicts(confirm)[h])
+
+
+def tierc_section(tc: dict, out: Path, records, base, srows, sens, tasks, clusters, sl, primary: dict, kw: dict,
+                  workers: int) -> list[str]:
+    """Blocks 1-5 of the tier (c) section (appended to report_output.txt) and the tierc_* CSVs. `primary` is the
+    build_headlines result on all tasks; `kw` the arguments every subset passes to build_headlines (V3 comparator,
+    shortcut family and F* from the primary). Nothing here refuses."""
+    doc, status, rows = tc["doc"], tc["status"], tc["rows"]
+    reg = tc["reg"]
+    stop = doc.get("stop")
+    keep = secondary_ids(tasks, status)
+    excl = sorted(set(tasks) - keep)
+    per_profile = {p: sum(tasks[t].profile == p for t in excl) for p in sorted({t.profile for t in tasks.values()})}
+    ne = [r["gpu"] for r in rows if r["label"] != "established"]
+    L = ["", "## Tier (c) validation status (Addendum 6)",
+         f"Results file {tc['name']}: sha256 {tc['sha256']}; rule {doc['rule']}; stopped {doc['stopped']}; stop: "
+         + ("none" if not stop else str(stop.get("reason", stop) if isinstance(stop, dict) else stop)),
+         f"Measured file {Path(reg['measured_path']).name}: sha256 {tc['measured_sha256']} (inputs.measured.sha256 "
+         f"{doc['inputs']['measured']['sha256']})",
+         f"Calibration sha256 {doc['inputs']['calibration']['sha256']} (registered {reg['calibration_sha256']}); "
+         f"profiles {Path(reg['profiles_path']).name} sha256 {doc['inputs']['profiles']['sha256']} (registered "
+         f"{reg['profiles_sha256']})",
+         "GPU labels (Addendum 5 G2; a GPU with no tier (c) claim is not established); per load: outcome, mean log r, "
+         "90% interval, k_uuid, stopped_short; a not-established GPU also shows its report-only rescale (R15):"]
+    L += [r["line"] for r in rows]
+    L.append(f"Secondary excludes oracle GPUs: {', '.join(ne) or 'none'}; {len(excl)} tasks excluded ("
+             + ", ".join(f"{p}: {n}" for p, n in per_profile.items()) + "): " + (", ".join(excl) or "none"))
+
+    heads: dict = {}
+    counts: dict = {}
+    tables: dict = {name: [] for name, _ in SUBSET_TABLES}
+
+    def collect(v, h, rec):
+        heads[v] = h
+        tables["metrics"].extend(metric_rows(rec, clusters, v))
+        for name, _ in SUBSET_TABLES[1:]:
+            tables[name].extend(dict(subset=v, **r) for r in h.get(name, []))
+
+    def cells(ids):
+        return secondary_floor_ok(ids, sl)
+
+    _ok_all, k_all = cells(tasks)
+    # Block 2: the pre-registered secondary
+    ok, k = cells(keep)
+    counts["tierc_secondary"] = (len(keep), k)
+    L += ["", f"## Headlines: tierc_secondary ({len(keep)} tasks in {k} cells); pre-registered secondary (Addendum 5 "
+              "G2), never the headline",
+          "Estimand: tasks whose oracle GPU type passed tier (c) on rerank-std; excluded by oracle GPU across profiles "
+          "(ruling (a): doubt about a GPU transfers across profiles), the same tasks for every model, mode and "
+          "baseline. Kept tasks of other profiles are not validated by tier (c) either."]
+    if not excl:
+        L.append("Every oracle GPU is established: the secondary equals the primary.")
+        heads["tierc_secondary"], counts["tierc_secondary"] = SAME, (len(tasks), k_all)
+    elif not ok:
+        L.append(_below_floor(len(keep), k))
+        heads["tierc_secondary"] = None
+    else:
+        rec, bs, sr, se = _subset(records, base, srows, sens, keep)
+        h = build_headlines(rec, bs, sr, clusters, se, variant="tierc_secondary", **kw)
+        L += h["lines"]
+        collect("tierc_secondary", h, rec)
+
+    # Block 3: the report-only rescale variants (R15), fixed answers
+    affected, rescaled = tc["affected"], tc["rescaled"]
+    gl = []
+    for g in ne:
+        e = doc["sensitivity_rescale"]["gpus"].get(g)
+        if e is None:
+            continue
+        n_aff = sum(g in tasks[t].gpus for t in affected) if g in tc["factors"] else 0
+        gl.append(f"Not rescaled: {g}: no factor (no testable load)" if e["factor"] is None else
+                  f"Rescaled GPU {g}: {_rescale_text(e)}; {n_aff} affected {TIERC_PROFILE} tasks")
+    scope = (f"Only {TIERC_PROFILE} tables change (ruling (b): a measured magnitude does not transfer across profiles); "
+             "gap model, re-arm, non-blocking overhead, targets, seeds, prices and cold starts unchanged; answers and "
+             "baseline configs held fixed; V3 comparator from the primary; V1 and V2 not recomputed; the normalised and net-win rows against the shortcut family are not printed.")
+    s1_head = "report-only sensitivity (R15), fixed oracle"
+    s2_head = "report-only sensitivity (R15), re-solved oracle"
+    if not affected:
+        for v, head in zip(RESCALE_VARIANTS, (s1_head, s2_head)):
+            L += ["", f"## Headlines: {v} ({len(tasks)} tasks in {k_all} cells); {head}", *gl, NO_AFFECTED]
+            heads[v], counts[v] = SAME, (len(tasks), k_all)
+    else:
+        n = len(records)
+        s1 = regrade_rows(records + base, rescaled, affected)
+        counts["tierc_rescale_s1"] = (len(tasks), k_all)
+        L += ["", f"## Headlines: tierc_rescale_s1 ({len(tasks)} tasks in {k_all} cells); {s1_head}", scope, *gl]
+        h = build_headlines(s1[:n], s1[n:], [], clusters, None, variant="tierc_rescale_s1", **kw)
+        L += h["lines"]
+        collect("tierc_rescale_s1", h, s1[:n])
+        oracles, dropped = resolve_rescaled(rescaled, affected, workers)
+        keep2 = set(tasks) - set(dropped)
+        import sensitivity
+
+        s2_tasks = {t: sensitivity.with_oracle(rescaled[t], o) for t, o in oracles.items()}
+        s2 = regrade_rows([r for r in records + base if r["task_id"] in keep2], s2_tasks, list(s2_tasks),
+                          oracle_cost=True)
+        ok2, k2 = cells(keep2)
+        counts["tierc_rescale_s2"] = (len(keep2), k2)
+        L += ["", f"## Headlines: tierc_rescale_s2 ({len(keep2)} tasks in {k2} cells); {s2_head}", scope, *gl,
+              f"S2 dropped {len(dropped)} tasks (no passing config or < 4 of 5 validation passes): "
+              + (", ".join(dropped) or "none")
+              + " (the tasks most sensitive to the rescale, dropped for every arm; S1 keeps them)"]
+        if not ok2:
+            L.append(_below_floor(len(keep2), k2))
+            heads["tierc_rescale_s2"] = None
+        else:
+            rec2 = [r for r in s2 if not r["model"].startswith("baseline:")]
+            h = build_headlines(rec2, [r for r in s2 if r["model"].startswith("baseline:")], [], clusters, None,
+                                variant="tierc_rescale_s2", **kw)
+            L += h["lines"]
+            collect("tierc_rescale_s2", h, rec2)
+
+    # Block 4: robustness of V3-V5 and the primary model orderings
+    def as_variant(v, key):
+        x = heads[v]
+        return x if not isinstance(x, dict) else x.get(key, [])
+
+    pconf = primary["confirm"]
+    claims = []
+    for hyp, _side in CONFIRMATORY:
+        c = dict(kind="confirmatory", claim=hyp, mode=CONFIRM_MODE[hyp], primary=_conf_entry(pconf, hyp))
+        for v in TIERC_VARIANTS:
+            x = heads[v]
+            c[v] = _conf_entry(x["confirm"], hyp) if isinstance(x, dict) else x
+        claims.append(c)
+    n_conf = len(claims)
+    claims += ordering_rows(primary.get("pairwise_maxt", []), {v: as_variant(v, "pairwise_maxt") for v in TIERC_VARIANTS})
+    rrows = robustness_rows(claims, counts)
+    L += ["", "## Tier (c) robustness (Addendum 6); the headline is the primary verdict in every case",
+          "Per claim and variant: robust, attenuated (significance lost, same sign; never 'not robust' on that alone), "
+          "not robust (sign change or significant the other way; only for a significant primary), variant-only (never "
+          "support), robust (primary not significant), = primary (equal by construction), not evaluated. The variant "
+          "Holm families are concordance checks, not confirmatory results."]
+    for c, r in zip(claims, rrows):
+        if r["kind"] == "confirmatory":
+            head = f"  {r['claim']} ({r['mode']}): primary {_conf_text(pconf, r['claim'])}"
+        else:
+            head = f"  ordering {r['mode']}: {r['claim']}: primary diff={r['primary_estimate']:+.3f} (interval excludes 0)"
+        parts = []
+        for v, p in ROBUST_PREFIX.items():
+            x = heads[v]
+            if r["kind"] == "confirmatory" and isinstance(x, dict):
+                desc = _conf_text(x["confirm"], r["claim"])
+            elif isinstance(c[v], tuple):
+                desc = (f"diff={_fmt3(c[v][0])} {c[v][1]}" if r["kind"] == "ordering" else f"verdict={c[v][1]}")
+            else:
+                desc = r[f"{p}_verdict"]
+            parts.append(f"{v}: {desc} [{r[f'{p}_label']}; {r[f'{p}_n_tasks']} tasks in {r[f'{p}_n_cells']} cells]")
+        L.append(head + " | " + " | ".join(parts) + f" => {r['label']}")
+    for v in TIERC_VARIANTS:
+        x = heads[v]
+        if not isinstance(x, dict):
+            L.append(f"  Kendall tau-a and largest rank shift, primary vs {v} (descriptive): "
+                     + ("= primary" if x == SAME else "not computed"))
+            continue
+        agree = ranking_agreement(primary.get("ranking", []), x.get("ranking", []))
+        L.append(f"  Kendall tau-a and largest rank shift, primary vs {v} (descriptive): "
+                 + ("; ".join(f"{m} tau-a={t:.3f} shift={s}" for m, (t, s) in agree.items()) or "n/a"))
+    tally = {lb: sum(r["label"] == lb for r in rrows) for lb in _LABEL_ORDER}
+    name = lambda r: r["claim"] if r["kind"] == "confirmatory" else f"{r['mode']} {r['claim']}"  # noqa: E731
+    L.append("Tier (c) robustness: " + (", ".join(f"{lb} {n}" for lb, n in tally.items() if n) or "no claims")
+             + f" over {n_conf} confirmatory verdicts and {len(rrows) - n_conf} primary orderings; not robust: "
+             + (", ".join(name(r) for r in rrows if r["label"] == "not robust") or "none") + "; attenuated: "
+             + (", ".join(name(r) for r in rrows if r["label"] == "attenuated") or "none"))
+
+    # Block 5: GPU exposure (descriptive)
+    erows = exposure_rows(records, base, tasks, status)
+    L += ["", EXPOSURE_HEADER,
+          "Not a subset analysis: this table enters no test and supports no comparison between agents. Share of valid "
+          "answers whose chosen GPU is not established; mean primary scores split by that indicator (no intervals)."]
+    f3 = lambda x: "n/a" if math.isnan(x) else f"{x:.3f}"  # noqa: E731
+    L += [f"  {r['model']} {r['mode']}: n_answers={r['n_answers']} n_valid={r['n_valid']} not established="
+          f"{r['n_not_established']} (share {f3(r['share_not_established'])}); mean score not established="
+          f"{f3(r['mean_score_not_established'])} established={f3(r['mean_score_established'])}"
+          for r in erows]
+
+    _write(out / "tierc_status.csv", STATUS_COLS, rows)
+    _write(out / "tierc_robustness.csv", ROBUST_COLS, rrows)
+    _write(out / "tierc_exposure.csv", EXPOSURE_COLS, erows)
+    for name_, cols in SUBSET_TABLES:
+        cols = cols or (NORM_COLS if name_ == "normalised" else NW_COLS)
+        _write(out / f"tierc_{name_}.csv", cols, tables[name_])
+    return L
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("logs", nargs="+")
@@ -1857,6 +2576,8 @@ def main(argv=None) -> int:
                          "(default models_v2.txt; not checked with --allow-v1-logs)")
     ap.add_argument("--reps", type=int, default=report.N_BOOT,
                     help="bootstrap replicates (V1 CI, max-T intervals and rank sets; the sign-flip test is exact)")
+    ap.add_argument("--tierc-results", default=None, metavar="PATH",
+                    help="tier (c) results JSON: appends the Addendum 6 blocks and the tierc_* CSVs (optional)")
     a = ap.parse_args(argv)
     if a.workers > slack.MAX_WORKERS:
         ap.error(f"at most {slack.MAX_WORKERS} workers (shared machine)")
@@ -1894,6 +2615,7 @@ def main(argv=None) -> int:
         with open(a.sens_pertask, newline="") as f:
             sens = [r for r in csv.DictReader(f) if r["task_id"] in tasks and (r["model"], r["mode"]) in admitted]
     prices = json.loads(Path(a.prices).read_text()) if a.prices else None
+    tc = tierc_prepare(a.tierc_results, tasks, records, base) if a.tierc_results else None  # refusals: nothing written
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -1949,10 +2671,12 @@ def main(argv=None) -> int:
                  f"[{_fmt(r['score_ci_lo'])}, {_fmt(r['score_ci_hi'])}] pass={_fmt(r['pass_rate'])}")
     metrics, ranking, maxt, strata, pmaxt, norm, nws = [], [], [], [], [], [], []
     arm3 = v3_comparator(base)  # registered: chosen once, on the whole --tasks set, from baseline rows only
+    kw = dict(v1_reps=a.reps, maxt_reps=a.reps, boot_reps=a.reps, v3_arm=arm3, v3_full_set=full_set, family=fam_scores,
+              fstar=gate["fstar"])
+    heads = {}
     for name, keep in subsets:
         rec, bs, sr, se = _subset(records, base, srows, sens, keep)
-        h = build_headlines(rec, bs, sr, clusters, se, v1_reps=a.reps, maxt_reps=a.reps, boot_reps=a.reps, v3_arm=arm3,
-                            v3_full_set=full_set, family=fam_scores, fstar=gate["fstar"])
+        h = heads[name] = build_headlines(rec, bs, sr, clusters, se, **kw)
         L += ["", f"## Headlines: {name} ({len(keep)} tasks)" + ("" if name == "all" else
               f"; excluded {len(weak)} tasks whose oracle passes < 4 of 5 held-out traces: {', '.join(sorted(weak))}")] + h["lines"]
         metrics += metric_rows(rec, clusters, name)
@@ -1971,6 +2695,8 @@ def main(argv=None) -> int:
     _write(out / "v1_strata.csv", ["subset", "stratum", "n", "rho", "used"], strata)
     _write(out / "normalised.csv", NORM_COLS, norm)
     _write(out / "net_wins.csv", NW_COLS, nws)
+    if tc:
+        L += tierc_section(tc, out, records, base, srows, sens, tasks, clusters, sl, heads["all"], kw, a.workers)
     (out / "report_output.txt").write_text("\n".join(L) + "\n")
     print("\n".join(L))
     return 0

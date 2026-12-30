@@ -525,9 +525,14 @@ def test_round_end_to_end_with_fakes(tmp_path, monkeypatch):
      - 2 consecutive rounds where a targeted metric moves the wrong way with no explanation in the log;
      - a fix would need a sim, oracle, grade or acceptance change;
      - a level is degenerate (rule 4).
+
+**Blocked by finding 1 of `docs/tasks/01-v2-review-fixes.md`:** `generate_v2.slot_is_low_rate` keys the low-rate branch on the attempt's tightness, so a loosened attempt takes the sibling slot's branch (36 of 96 v2b slot/level pairs flip). The tuning rounds draw through it (`sample_task_v2`). Fix it under its own Deviations row, and remove the strict xfail on `tests/test_generate_v2.py::test_low_rate_branch_fixed_across_loosened_attempts`, before the freeze. Only rounds run after the fix, and their confirmation draws, count toward item 6.
+
 - [ ] **Step 6: Freeze commit.** Add `V2B_SEED = 2026122301` to `generate_v2.py` and a "Frozen" section (fingerprint, passing round) to `tuning_log.md`. Run `$PT` → all pass. Commit with message `freeze(v2b): generator and params frozen at fingerprint <sha>; R5 held on dev<N>`.
 
 ### Task 7: Draw the scored set once, verify, archive Amendment A
+
+**Blocked by finding 1 of `docs/tasks/01-v2-review-fixes.md`:** see the note before Task 6 Step 6. Do not draw the set unless the fix landed before the freeze.
 
 **Files:**
 - Move (`git mv`):
