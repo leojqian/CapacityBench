@@ -266,9 +266,9 @@ def _cond(kind: str, ld: float) -> dict:
     """One synthetic condition (round values) of a GPU of the given kind at load ld."""
     if kind == "established" or (kind == "fail" and ld == 0.8):
         return dict(outcome3="pass", mlr=0.0, interval=[-0.05, 0.05], stopped=False, k=12)
-    if kind == "inconclusive":
+    if kind == "inconclusive" or (kind == "fail_inconclusive" and ld == 0.8):
         return dict(outcome3="inconclusive", mlr=0.0, interval=[-0.2, 0.2], stopped=False, k=12)
-    if kind == "fail":
+    if kind in ("fail", "fail_inconclusive"):
         return dict(outcome3="fail", mlr=0.2, interval=[0.15, 0.25], stopped=False, k=12)
     if kind == "stopped_short":
         return dict(outcome3="pass", mlr=0.0, interval=[-0.05, 0.05], stopped=True, k=4)
@@ -480,6 +480,16 @@ def test_tierc_refuses_inconsistent_headline(tierc_main_fixture, monkeypatch):
     doc["claims"]["headline"]["secondary_excludes_oracle_gpus"] = []
     msg = _refused(fx, doc)
     assert "['L4']" in msg and "[]" in msg
+    # a GPU label that contradicts its own condition claims is refused, never labelled inconclusive (ruling)
+    for g, label in (("T4", "not_established"), ("L4", "established")):
+        d = _doc(fx, monkeypatch, {"T4": "established", "L4": "fail"})
+        d["claims"]["gpus"][g] = label
+        d["claims"]["headline"]["secondary_excludes_oracle_gpus"] = sorted(
+            x for x, s in d["claims"]["gpus"].items() if s != "established")
+        if label == "not_established":
+            d["sensitivity_rescale"]["gpus"][g] = {"loads": {}, "factor": None}
+        msg = _refused(fx, d)
+        assert g in msg and "claims.conditions" in msg, msg
 
 
 def test_tierc_refuses_malformed_file(tierc_main_fixture, monkeypatch):
@@ -498,6 +508,11 @@ def test_tierc_refuses_malformed_file(tierc_main_fixture, monkeypatch):
     assert "sensitivity_rescale" in _refused(fx, bad(lambda d: d["sensitivity_rescale"]["gpus"].pop("L4")))
     msg = _refused(fx, bad(lambda d: d["sensitivity_rescale"]["gpus"]["L4"].update(factor=-1.0)))
     assert "L4" in msg and "factor" in msg
+    # a rescale entry for a GPU absent from claims.gpus (its claim is undefined) is refused, whatever its factor
+    for f in (1.25, float("nan"), -1.0):
+        msg = _refused(fx, bad(lambda d: d["sensitivity_rescale"]["gpus"].update(
+            T4x={"loads": {}, "factor": f})))
+        assert "T4x" in msg and "claims.gpus" in msg, msg
 
 
 def test_tierc_refuses_a_fixture_or_foreign_results_file(tierc_main_fixture, monkeypatch):
@@ -530,15 +545,17 @@ def _stub_task(gpus, oracle_gpu, profile="hand"):
 
 
 def test_gpu_status_labels():
-    doc = fake_tierc({"G1": "established", "G2": "inconclusive", "G3": "fail", "G4": "stopped_short"})
-    gs = ("G1", "G2", "G3", "G4", "G5")
+    doc = fake_tierc({"G1": "established", "G2": "inconclusive", "G3": "fail", "G4": "stopped_short",
+                      "G6": "fail_inconclusive"})
+    gs = ("G1", "G2", "G3", "G4", "G5", "G6")
     tasks = {f"t{g}": _stub_task(gs, g) for g in gs}
     rows = v2.gpu_status(doc, tasks)
     labels = {r["gpu"]: r["label"] for r in rows}
     assert labels == {"G1": "established", "G2": "inconclusive (counted as not established)",
                       "G3": "not established: fail", "G4": "not established: stopped short",
-                      "G5": "not established: not in tier (c)"}
+                      "G5": "not established: not in tier (c)", "G6": "not established: fail, inconclusive"}
     lines = {r["gpu"]: r["line"] for r in rows}
+    assert "unresolved" not in lines["G6"]
     assert "unresolved, not a failure of the mechanism" in lines["G2"]
     assert "load 0.5: fail" in lines["G3"] and "load 0.8: pass" in lines["G3"]
     assert v2.secondary_ids(tasks, labels) == {"tG1"}
@@ -672,6 +689,8 @@ def test_variant_blocks_are_labelled(tierc_main_fixture, monkeypatch):
         assert w and all(ln.startswith(prefix) for ln in w)
         if v != "tierc_secondary":
             assert "N1/W1" not in block
+        else:
+            assert "N1/W1 (descriptive)" in block  # ruling 4: the secondary keeps the N1/W1 rows
     primary = _block(text, "## Headlines: all ")
     assert prefix not in primary and "(variant; not a confirmatory result)" not in primary
     rows = _csv(out / "tierc_robustness.csv")
@@ -732,9 +751,20 @@ def test_rescale_s1_factor_one_reproduces_logged_scores(tierc_main_fixture, monk
     doc = _doc(fx, monkeypatch, {"T4": "fail", "L4": "fail"}, factors={"T4": 1.0, "L4": 1.0})
     (rec,) = [r for r in fx.records if r["task_id"] == fx.ids[5] and r["model"] == H5[1]
               and r["mode"] == "loadtest" and r["epoch"] == 2]
+    logged = rec["score"]
     rec["score"] += 0.01
     msg = _refused(fx, doc)
     assert fx.ids[5] in msg and H5[1] in msg and "loadtest" in msg and "epoch 2" in msg
+    rec["score"] = float("nan")  # a NaN never compares as reproduced
+    msg = _refused(fx, doc)
+    assert fx.ids[5] in msg and "nan" in msg and "(R8)" in msg
+    rec["score"] = logged
+    rows = [dict(r) for r in fx.records]
+    monkeypatch.setattr(v2.G, "grade", lambda t, a: types.SimpleNamespace(
+        score=float("nan"), passed=False, valid=True, efficiency=0.0, mean_cost_usd=1.0, overclaim=False,
+        violations={}))
+    with pytest.raises(SystemExit, match=r"refusing --tierc-results:.*nan.*\(R8\)"):
+        v2.factor_one_check(rows, fx.tasks, affected)
 
 
 def test_rescale_s1_regrade_fields(tierc_main_fixture):
@@ -794,7 +824,7 @@ def test_rescale_s2_drops_infeasible_tasks_for_every_arm(tierc_main_fixture, mon
 
 # ------------------------------------------------------------------ exposure and determinism
 
-def test_exposure_table_is_descriptive(monkeypatch):
+def test_exposure_table_is_descriptive(tierc_main_fixture, monkeypatch):
     tasks = {"t1": _stub_task(("T4", "L4"), "T4"), "t2": _stub_task(("T4", "L4"), "L4")}
     cfg = lambda g: json.dumps({"config": {"gpu": g}})  # noqa: E731
 
@@ -805,16 +835,49 @@ def test_exposure_table_is_descriptive(monkeypatch):
             rec("t2", cfg("T4"), 0.6), rec("t2", None, 0.0), rec("t1", "garbage", 0.0),
             dict(rec("t2", None, 0.0), errored=True)]
     base = [dict(model="baseline:B", mode="n/a", task_id="t1", epoch=0, score=0.4, config=json.dumps({"gpu": "L4"})),
-            dict(model="baseline:B", mode="n/a", task_id="t2", epoch=0, score=0.0, config="")]
-    parse = lambda ans, t: types.SimpleNamespace(config=types.SimpleNamespace(gpu=json.loads(ans)["config"]["gpu"]))  # noqa: E731
+            dict(model="baseline:B", mode="n/a", task_id="t2", epoch=0, score=0.0, config=""),
+            dict(model="baseline:B", mode="n/a", task_id="t2", epoch=1, score=0.0, config=json.dumps({"gpu": "H100"}))]
+
+    def parse(ans, t):
+        try:
+            gpu = json.loads(ans)["config"]["gpu"]
+        except ValueError:
+            raise v2.G.AnswerError("no JSON") from None
+        if gpu not in t.gpus:
+            raise v2.G.AnswerError("off-grid GPU")
+        return types.SimpleNamespace(config=types.SimpleNamespace(gpu=gpu))
+
+    status = {"T4": "established", "L4": "not established: fail"}
     monkeypatch.setattr(v2.G, "parse_answer", parse)
-    rows = v2.exposure_rows(recs, base, tasks, {"T4": "established", "L4": "not established: fail"})
+    rows = v2.exposure_rows(recs, base, tasks, status)
     m, b = rows
     assert (m["model"], m["mode"], m["n_answers"], m["n_valid"], m["n_not_established"]) == ("M", "oneshot", 7, 4, 1)
     assert m["share_not_established"] == 0.25
     assert m["mean_score_not_established"] == pytest.approx(0.2)
     assert m["mean_score_established"] == pytest.approx((1.0 + 0.5 + 0.6) / 3)
-    assert (b["model"], b["n_answers"], b["n_valid"], b["n_not_established"]) == ("baseline:B", 2, 1, 1)
+    assert (b["model"], b["n_answers"], b["n_valid"], b["n_not_established"]) == ("baseline:B", 3, 1, 1)  # same rule
+    monkeypatch.setattr(v2.G, "parse_answer", lambda ans, t: 1 / 0)
+    with pytest.raises(ZeroDivisionError):  # only AnswerError means an invalid answer; a coding error surfaces
+        v2.exposure_rows(recs, base, tasks, status)
+    monkeypatch.undo()
+    # the real parse_answer on the fixture's records and baselines, against a count by hand
+    fx = tierc_main_fixture
+    real = {(r["model"], r["mode"]): r for r in v2.exposure_rows(
+        fx.records, v2.baseline_records(fx.baseline_rows), fx.tasks, status)}
+    rows_by_arm = {}
+    for r in fx.records:
+        rows_by_arm.setdefault((r["model"], r["mode"]), []).append((r["answer"], r["score"]))
+    for r in fx.baseline_rows:
+        rows_by_arm.setdefault((f"baseline:{r['baseline']}", "n/a"), []).append(
+            (json.dumps({"config": json.loads(r["config"])}), float(r["score"])))
+    assert set(real) == set(rows_by_arm)
+    for arm, rs in rows_by_arm.items():
+        ok = [(json.loads(a)["config"]["gpu"], s) for a, s in rs if a != INVALID_ANSWER]
+        ne = [s for g, s in ok if g == "L4"]
+        e = real[arm]
+        assert (e["n_answers"], e["n_valid"], e["n_not_established"]) == (len(rs), len(ok), len(ne)), arm
+        assert e["mean_score_not_established"] == pytest.approx(sum(ne) / len(ne))
+    assert real[(H5[1], "loadtest")]["n_valid"] < 288  # the invalid answers really are excluded
     assert v2.EXPOSURE_HEADER.startswith("## Tier (c) GPU exposure") and "no between-agent inference" in v2.EXPOSURE_HEADER
 
 

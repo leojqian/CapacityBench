@@ -2001,6 +2001,16 @@ def load_tierc(path, tasks: dict) -> dict:
                  and all(isinstance(x, dict) for x in v["loads"].values()),
                  f"sensitivity_rescale.gpus[{g}] (with factor and loads)")
 
+    for g, s in gpus.items():
+        per = [doc["claims"]["conditions"][_cond_key(g, ld)]["claim"] for ld in TIERC_LOADS]
+        if (s == "established") != all(c == "established" for c in per):
+            _tierc_refuse(f"claims.gpus[{g}] is {s!r} but its claims.conditions are {per}: a GPU is established "
+                          "exactly when both of its conditions are (R6)")
+    orphan = sorted(set(doc["sensitivity_rescale"]["gpus"]) - set(gpus))
+    if orphan:
+        _tierc_refuse(f"sensitivity_rescale.gpus has entries for {orphan}, which have no claim in claims.gpus: their "
+                      "factors would be applied to an undefined claim (R7)")
+
     reg = tierc_registered_inputs()
     inp = doc["inputs"]
     if inp["profiles"]["sha256"] != reg["profiles_sha256"]:
@@ -2191,7 +2201,7 @@ def factor_one_check(rows: list[dict], tasks: dict, affected) -> None:
     score within R8_TOL."""
     aff = set(affected)
     for a, b in zip(rows, regrade_rows(rows, tasks, affected)):
-        if a["task_id"] in aff and abs(float(b["score"]) - float(a["score"])) > R8_TOL:
+        if a["task_id"] in aff and not abs(float(b["score"]) - float(a["score"])) <= R8_TOL:  # NaN refuses
             arm = a["model"] if a["model"].startswith("baseline:") else f"{a['model']} {a['mode']}"
             _tierc_refuse(f"re-grading task {a['task_id']} ({arm}, epoch {a['epoch']}) at factor 1 gives score "
                           f"{float(b['score'])!r}, not its logged {float(a['score'])!r} (R8)")
@@ -2308,14 +2318,13 @@ def exposure_rows(records: list[dict], base: list[dict], tasks: dict, status: di
     """Block 5 (descriptive): per (model, mode) of the registered records, then per baseline, the share of valid
     answers whose chosen GPU is not established and the mean primary score split by it. Errored, missing and
     unparseable answers count in n_answers only."""
-    def gpu_of(r):
+    def gpu_of(r):  # one validity rule for LLM answers and baseline configs: the answer the re-grade grades
+        ans = _regrade_answer(r)
+        if ans is None:
+            return None
         try:
-            if r["model"].startswith("baseline:"):
-                return json.loads(r["config"])["gpu"] if r.get("config") else None
-            if r.get("errored") or r.get("answer") is None or r["task_id"] not in tasks:
-                return None
-            return G.parse_answer(r["answer"], tasks[r["task_id"]]).config.gpu
-        except (G.AnswerError, ValueError, TypeError, KeyError):
+            return G.parse_answer(ans, tasks[r["task_id"]]).config.gpu
+        except G.AnswerError:
             return None
 
     llm = [r for r in records if not r["model"].startswith("baseline:")]
