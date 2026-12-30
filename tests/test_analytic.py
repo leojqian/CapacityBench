@@ -295,3 +295,39 @@ def test_analytic_uses_wait_plus_rearm(tiny_task):
     c0 = _cfg(wait_ms=0)
     assert analytic.predict_v2(r, c0) == analytic.predict_v2(tiny_task, c0)
     assert analytic._eff_wait(r, c) == 81.3 and analytic._eff_wait(r, c0) == 0 and analytic._eff_wait(tiny_task, c) == 20
+
+
+def test_eff_wait_no_rearm_at_batch_one(tiny_task):
+    """Review finding 7 (docs/tasks/03-deferred-review-fixes.md): at max_batch_size 1 every batch is full when it
+    opens, so the simulator executes it at once and never adds R (sim.open_batch); _eff_wait must not add it."""
+    r = tiny_task.model_copy(update={"rearm_ms": 61.3})
+    c1 = _cfg(max_batch_size=1, wait_ms=20)
+    assert analytic._eff_wait(r, c1) == 20
+    assert analytic.predict_v2(r, c1) == analytic.predict_v2(tiny_task, c1)
+    assert analytic._eff_wait(r, _cfg(max_batch_size=4, wait_ms=20)) == 81.3  # B > 1 still adds R
+
+
+def _shifted(task, ms):
+    """The task with every latency-table entry raised by ms (interp_latency is linear, so every batch size is)."""
+    gpus = {n: g.model_copy(update={"latency_ms": {b: v + ms for b, v in g.latency_ms.items()}})
+            for n, g in task.gpus.items()}
+    return task.model_copy(update={"gpus": gpus})
+
+
+def test_predict_v2_uses_the_gap_model_median(tiny_task):
+    """Review finding 3 (docs/tasks/03-deferred-review-fixes.md): planner v2 adds the gap model's median to every
+    batch's service time (the simulator runs a batch for h(b) x m + gap); the handler model, whose median multiplier
+    is exactly 1, changes nothing."""
+    from capacitybench.schema import GapModel, HandlerModel
+
+    gm = GapModel()
+    g = tiny_task.model_copy(update={"gap_model": gm, "rearm_ms": 61.3})
+    sh = _shifted(tiny_task.model_copy(update={"rearm_ms": 61.3}), gm.median_ms)
+    for kw in ({}, {"wait_ms": 0}, {"max_batch_size": 1}, {"min_containers": 0, "buffer_containers": 1}):
+        c = _cfg(**kw)
+        assert analytic.predict_v2(g, c) == analytic.predict_v2(sh, c), kw
+        assert analytic.effective_batch(g, c) == analytic.effective_batch(sh, c), kw
+    no_gap = tiny_task.model_copy(update={"rearm_ms": 61.3})
+    assert analytic.predict_v2(g, _cfg()) != analytic.predict_v2(no_gap, _cfg())
+    h = tiny_task.model_copy(update={"handler_model": HandlerModel()})
+    assert analytic.predict_v2(h, _cfg()) == analytic.predict_v2(tiny_task, _cfg())

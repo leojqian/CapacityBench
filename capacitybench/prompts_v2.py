@@ -141,6 +141,17 @@ def _gap_line(task: TaskSpec) -> str:
             f"drawn once per container: median {med:.0f} ms, 5-95% range {lo:.0f}-{hi:.0f} ms.")
 
 
+def _handler_line(task: TaskSpec) -> str:
+    """The per-container handler multiplier's median and 5-95% range, from its tables under the realism-role seeds."""
+    from capacitybench.sim import handler_table
+
+    m = np.concatenate([handler_table(task.handler_model, derive_seed(task.task_id, "realism", i))
+                        for i in range(N_STAT_DRAWS)])
+    lo, med, hi = np.percentile(m, [5, 50, 95])
+    return (f"Each container also runs every batch at its own fixed multiple of the table latency, drawn once per "
+            f"container: median {med:.2f}x, 5-95% range {lo:.2f}x-{hi:.2f}x.")
+
+
 def _traffic_v2(task: TaskSpec) -> str:
     """v1's traffic text, with the v2b labels: "ramp" for the ramp scenario, and the rate-modulated steady process
     (two levels, encoded as windows) described as such rather than as bursts. Other tasks: v1's text verbatim."""
@@ -211,7 +222,8 @@ def render(
         f"Endpoint profile: {task.profile}. Scenario: {task.scenario}.",
         "GPU options:\n" + v1._gpu_table(task) + "\n" + NO_SNAPSHOTS
         + ("\n" + _overhead_line(over, mode) if over else "")
-        + ("\n" + _gap_line(task) if task.gap_model is not None else ""),
+        + ("\n" + _gap_line(task) if task.gap_model is not None else "")
+        + ("\n" + _handler_line(task) if task.handler_model is not None else ""),
         _traffic_v2(task),
         f"Targets (per trace): p95 latency <= {p95_shown:g} ms; served fraction >= {tg.served_frac:g}; "
         f"idle spend <= ${tg.idle_budget_usd:g}.",

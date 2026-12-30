@@ -237,7 +237,8 @@ class TaskSpec(BaseModel):
     nonblocking_overhead_ms: float | None = None
     # v2 D1: the measured re-arm delay R (ms). A batch that opens below max_batch_size with wait_ms > 0 closes at
     # open + wait_ms + R. Unset (None): it closes at open + wait_ms, and the key is dropped (old files byte-identical).
-    rearm_ms: float | None = None
+    # Negative, NaN and infinite values are refused (review finding 8).
+    rearm_ms: float | None = Field(None, ge=0, allow_inf_nan=False)
 
     @model_serializer(mode="wrap")
     def _drop_unset_optionals(self, handler):
