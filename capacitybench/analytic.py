@@ -251,6 +251,8 @@ _MASS = 1e-9         # I10: stationary mass allowed above N/2
 _N_MAX = 5000        # I10: a chain needing more states is unstable
 _OFFSETS = 24        # step 2: offsets inside a phase, equal midpoints
 _CACHE_CAP = 400_000  # cached entries before the caches are dropped (every cached value is a pure function of its key)
+_LAT_CAP_BYTES = 400_000_000  # latency distributions kept before that cache is dropped
+_LAT_BYTES = 0
 
 
 def _round3(x: float) -> float:
@@ -343,8 +345,10 @@ _MIX: dict = {}        # p95 of a segment mixture
 
 
 def _cache_clear() -> None:
+    global _LAT_BYTES
     for d in (_CHAINS, _FORM, _LATS, _CONVS, _SEARCH, _MIX, _POIS):
         d.clear()
+    _LAT_BYTES = 0
 
 
 def _cache_guard() -> None:
@@ -613,7 +617,12 @@ def _latency(fam: int, rho: float) -> tuple[np.ndarray, np.ndarray]:
     uniq[:-1] = v[1:] != v[:-1]
     uniq[-1] = True
     cum = np.cumsum(w)[uniq]
+    global _LAT_BYTES
+    if _LAT_BYTES > _LAT_CAP_BYTES:
+        _LATS.clear()
+        _LAT_BYTES = 0
     r = _LATS[key] = (v[uniq], cum / cum[-1])
+    _LAT_BYTES += r[0].nbytes + r[1].nbytes
     return r
 
 
@@ -737,6 +746,20 @@ def _cut(fam: int, lam: float, T: float, x: int, mn: int) -> int:
     return mn
 
 
+_SEGS: dict = {}
+
+
+def _segments_of(spec) -> tuple[list[tuple[float, float]], float]:
+    """(`_segments(spec)`, `_rate(spec, -WARMUP_S)`), cached on the traffic parameters."""
+    key = (spec.kind, spec.horizon_s, spec.base_rps, spec.peak_rps, tuple(map(tuple, spec.bursts)))
+    r = _SEGS.get(key)
+    if r is None:
+        if len(_SEGS) > 1000:
+            _SEGS.clear()
+        r = _SEGS[key] = (_segments(spec), _rate(spec, -WARMUP_S))
+    return r
+
+
 def _serving(task: TaskSpec, c: Config) -> list[int | None] | None:
     """Step 3: the serving count per segment of `_segments` (None for a zero-rate segment), or None when a
     positive-rate segment is unstable at max_containers."""
@@ -746,13 +769,12 @@ def _serving(task: TaskSpec, c: Config) -> list[int | None] | None:
     spec = task.traffic
     cs = g.cold_start_ms / 1000.0
     muB = 1000.0 * B / interp_latency(g, B)
-    segs = _segments(spec)
+    segs, lam_w = _segments_of(spec)
 
     def rise_start(lam: float, L: int) -> int:
         beta = max(0.0, lam - L * muB) * cs
         return min(mx, max(mn, math.ceil(beta / B) + buf))
 
-    lam_w = _rate(spec, -WARMUP_S)
     carried = rise_start(lam_w, mn) if lam_w > 0 else mn
     hist = [(0.0, max(carried, mn))]                     # (end_s, serving before the running max); w ends at 0
     prev_lam, L = lam_w, max(carried, mn)
@@ -798,7 +820,7 @@ def _queue_p95(task: TaskSpec, c: Config) -> float:
     if serving is None:
         return math.inf
     acc: dict[float, float] = {}
-    for (dur, lam), m in zip(_segments(task.traffic), serving):
+    for (dur, lam), m in zip(_segments_of(task.traffic)[0], serving):
         if lam > 0:
             rho = _round3(lam / m)
             acc[rho] = acc.get(rho, 0.0) + lam * dur
