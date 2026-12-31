@@ -300,30 +300,70 @@ def build_profile(meas: dict, tokens: int, k: int, fold_mode: str = "auto", over
     }
 
 
-def build_all(meas_dir: Path, profiles: dict | None = None, fold_mode: str = "auto", only_gpus: set | None = None) -> dict:
-    profiles = profiles or DEFAULT_PROFILES
-    out = {"_meta": {
+def _overhead_by_gpu(meas_dir: Path) -> dict:
+    prim = Path(meas_dir) / f"{S.PRIMARY_MODEL}.json"  # O1/O3 are measured once per GPU, on the primary model
+    if not prim.exists():
+        return {}
+    return {g: d["overhead"] for g, d in json.loads(prim.read_text()).get("gpus", {}).items() if d.get("overhead")}
+
+
+def _build_with_pooled_nonblocking(meas: dict, tokens: int, k: int, fold_mode: str, overhead_by_gpu: dict,
+                                   only_gpus: set | None = None) -> dict:
+    out = build_profile(meas, tokens, k, fold_mode, overhead_by_gpu, only_gpus, skip_unusable=True)
+    unclipped = [g["overhead_nonblocking_unclipped_ms"] for g in out["gpus"].values()]
+    if unclipped:  # Task 7: one pooled constant for every GPU, clipped at 0 only here
+        out["nonblocking_overhead_ms"] = shipped_nonblocking_ms(float(np.mean(unclipped)))
+    return out
+
+
+def _meta(fold_mode: str, **extra) -> dict:
+    return {
         "built": time.strftime("%Y-%m-%d"),
         "price_formula": "GPU list + 2 cores x 0.0000131 + 8 GiB x 0.00000222 per second",
         "fold_overhead_mode": fold_mode,
         "sensitivity_note": "'sensitivity' holds p90 and slowest-container tables (overhead added as in the main table); not graded data",
         "source_dir": "data/measured",
-    }}
+        **extra,
+    }
+
+
+def build_all(meas_dir: Path, profiles: dict | None = None, fold_mode: str = "auto", only_gpus: set | None = None) -> dict:
+    profiles = profiles or DEFAULT_PROFILES
+    out = {"_meta": _meta(fold_mode)}
     cache: dict[str, dict] = {}
-    prim = Path(meas_dir) / f"{S.PRIMARY_MODEL}.json"  # O1/O3 are measured once per GPU, on the primary model
-    overhead_by_gpu = {}
-    if prim.exists():
-        overhead_by_gpu = {g: d["overhead"] for g, d in json.loads(prim.read_text()).get("gpus", {}).items() if d.get("overhead")}
+    overhead_by_gpu = _overhead_by_gpu(meas_dir)
     for name, (model, tokens, k) in profiles.items():
         if model not in cache:
             path = Path(meas_dir) / f"{model}.json"
             cache[model] = json.loads(path.read_text()) if path.exists() else {}
         if not cache[model]:
             continue
-        out[name] = build_profile(cache[model], tokens, k, fold_mode, overhead_by_gpu, only_gpus, skip_unusable=True)
-        unclipped = [g["overhead_nonblocking_unclipped_ms"] for g in out[name]["gpus"].values()]
-        if unclipped:  # Task 7: one pooled constant for every GPU, clipped at 0 only here
-            out[name]["nonblocking_overhead_ms"] = shipped_nonblocking_ms(float(np.mean(unclipped)))
+        out[name] = _build_with_pooled_nonblocking(cache[model], tokens, k, fold_mode, overhead_by_gpu, only_gpus)
+    return out
+
+
+EMBED_EXT_KS = (1, 2, 4, 8)  # passages per call: the candidate embedding profiles of spec 12
+EMBED_EXT_PATH = ROOT / "data" / "measured" / P.EMBED_EXT_DIR / "bge-m3.json"
+EMBED_EXT_OUT = ROOT / "data" / "v2" / "profiles_embed_ext.json"
+
+
+def build_embed_ext(meas_dir: Path, ext_path: Path = EMBED_EXT_PATH, ks=EMBED_EXT_KS, fold_mode: str = "auto") -> dict:
+    """Candidate embedder profiles `embed-bge-m3-k<k>` (512 tokens, k passages per call) from the bge-m3 sweep at P <= 256.
+
+    Same code path as the shipped `embed-bge-m3`: build_profile with the same overhead (O1/O3 from the primary model's
+    file in meas_dir) and the same pooled non-blocking constant. Cold starts are not re-measured by the extension: a GPU
+    with none in ext_path takes them from meas_dir/bge-m3.json (same model, revision and image).
+    """
+    meas = json.loads(Path(ext_path).read_text())
+    old = Path(meas_dir) / "bge-m3.json"
+    old_gpus = json.loads(old.read_text()).get("gpus", {}) if old.exists() else {}
+    for gpu, gdoc in meas["gpus"].items():
+        if not gdoc.get("cold_starts"):
+            gdoc["cold_starts"] = old_gpus.get(gpu, {}).get("cold_starts", [])
+    ob = _overhead_by_gpu(meas_dir)
+    out = {"_meta": _meta(fold_mode, extension="bge-m3 sweep at P <= 256 (spec 12); cold starts from the 2026-12-25 bge-m3 run")}
+    for k in ks:
+        out[f"embed-bge-m3-k{k}"] = _build_with_pooled_nonblocking(meas, 512, k, fold_mode, ob)
     return out
 
 
@@ -390,12 +430,20 @@ def main(argv=None) -> int:
     ap.add_argument("--measured-dir", default=str(ROOT / "data" / "measured"))
     ap.add_argument("--out", default=str(OUT_PATH))
     ap.add_argument("--fold-overhead", choices=["auto", "always", "never"], default="auto")
+    ap.add_argument("--embed-ext", action="store_true", help="candidate embed-bge-m3-k1/2/4/8 tables from --ext-measured (spec 12); --out defaults to data/v2/profiles_embed_ext.json")
+    ap.add_argument("--ext-measured", default=str(EMBED_EXT_PATH), help="--embed-ext: the bge-m3 sweep file")
     ap.add_argument("--inrun", metavar="MEASURED_JSON", help="rebuild rerank-std from this B1.8a measurement file")
     ap.add_argument("--sweep", metavar="PROFILES_JSON", default=str(OUT_PATH),
                     help="--inrun: the profiles file read (rerank-std's pre-rebuild sweep table); "
                          "--out gets it rebuilt")
     ap.add_argument("--probe", default=str(REARM_PROBE_PATH), help="--inrun: the re-arm probe file (provenance)")
     a = ap.parse_args(argv)
+    if a.embed_ext:
+        dest = Path(a.out) if a.out != str(OUT_PATH) else EMBED_EXT_OUT  # never the default profiles file
+        out = build_embed_ext(Path(a.measured_dir), Path(a.ext_measured), fold_mode=a.fold_overhead)
+        dest.write_text(json.dumps(out, indent=1) + "\n")
+        print(f"wrote {dest}: {[k for k in out if k != '_meta']}")
+        return 0
     if a.inrun:
         out = build_inrun(Path(a.inrun), Path(a.sweep), Path(a.probe))
         Path(a.out).write_text(json.dumps(out, indent=1) + "\n")

@@ -130,13 +130,19 @@ def sweep_budget_s(remaining_s: float) -> float:
     return min(remaining_s - BOOT_S, S.SWEEP_TIMEOUT_S - S.SWEEP_SAFETY_S)
 
 
-EMBED_MAX_P = 64  # embedder: one 512-token passage per call, so P = B <= 32 (64 for headroom)
+# Embedder: k passages per request, so P = B x k with k in EMBED_K_VALUES and B <= 32, i.e. P <= 256. The 2026-12-25 run
+# (data/measured/bge-m3.json) swept P <= 64 here (and only the rerankers' B x k points on the other containers);
+# the bge-m3 extension (spec 12) sweeps P <= 256 on every container.
+EMBED_MAX_P = 256
+EMBED_K_VALUES = (1, 2, 4, 8)
 
 
 def sweep_grids(model: str, dense: bool, keys_only: bool = False) -> dict[int, list[int]]:
     """tokens -> pairs-per-forward grid for one container."""
     if S.MODELS[model]["kind"] == "embedder":
-        return {512: [p for p in p_grid(keys_only=keys_only) if p <= EMBED_MAX_P]}
+        if keys_only:  # the embedder's own table points: B x k for every key B and k in EMBED_K_VALUES
+            return {512: sorted({b * k for b in S.BATCH_KEYS for k in EMBED_K_VALUES if b * k <= EMBED_MAX_P})}
+        return {512: [p for p in p_grid() if p <= EMBED_MAX_P]}
     return {t: p_grid(dense=dense and t == S.DENSE_TOKENS, keys_only=keys_only) for t in S.TOKENS}
 
 
@@ -277,6 +283,17 @@ def build_plan(
         plan.items.append(Item("o3", "T4", S.PRIMARY_MODEL, region="us-east"))
         plan.items.append(Item("sweep", "T4", S.PRIMARY_MODEL, 1, region="us-east"))
     return plan
+
+
+EMBED_EXT_MODEL = "bge-m3"
+EMBED_EXT_DIR = "bge_m3_ext"  # under data/measured/; the 2026-12-25 data/measured/bge-m3.json is never written
+
+
+def embed_ext_plan() -> Plan:
+    """Spec 12: only the bge-m3 sweep, on the default GPUs with the 2026-12-25 container counts (T4, L4, A10 3; L40S,
+    A100-40GB 5). No O3, cold start or validation: the overhead and cold starts of the 2026-12-25 run stay valid."""
+    return Plan("embed-ext", [Item("sweep", g, EMBED_EXT_MODEL, S.CONTAINERS_BY_GPU.get(g, S.CONTAINERS_DEFAULT))
+                              for g in S.DEFAULT_GPUS])
 
 
 def pilot_plan(pin_overhead: str = "") -> Plan:
