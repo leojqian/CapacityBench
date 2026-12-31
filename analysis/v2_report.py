@@ -1801,16 +1801,32 @@ def cluster_design_problems(task_ids, slots: dict[str, int], full_set: bool) -> 
     return probs
 
 
-def v2_cluster_map(slots_path, tasks, tasks_path) -> tuple[dict[str, int], dict[str, str], bool]:
+def slot_replicates(slots_path, tasks_path) -> int:
+    """R for the v2b cell map: generate_v2.REPLICATES for v2 task content (the scored set); otherwise the log's
+    own, 1 + the highest replicate (slot_index - 400) // 48 of its accepted rows (a dev log, such as dev10's at
+    R = 4), never below REPLICATES."""
+    from capacitybench import generate_v2 as g2
+
+    if is_v2_tasks(tasks_path):
+        return g2.REPLICATES
+    reps = [(int(r["slot_index"]) - g2.V2B_SLOT_BASE) // g2.N_CELLS + 1
+            for r in (json.loads(ln) for ln in Path(slots_path).read_text().splitlines() if ln.strip())
+            if r.get("accepted")]
+    return max([g2.REPLICATES, *reps])
+
+
+def v2_cluster_map(slots_path, tasks, tasks_path, replicates=None) -> tuple[dict[str, int], dict[str, str], bool]:
     """(cell map, task -> cluster, full_set). The cell map is the v2b design's, (slot_index - 400) % 48, so cells
-    j and j + 24 never merge; its rows must lie in [400, 400 + 48 R). For v2 task content the log must pass
+    j and j + 24 never merge; its rows must lie in [400, 400 + 48 R), R = `replicates` (default
+    generate_v2.REPLICATES; `slot_replicates` gives a dev log's). For v2 task content the log must pass
     `cluster_design_problems` (empty cells are allowed); full_set means --tasks is the whole committed scored set.
     Refusals are SystemExit."""
     from capacitybench import generate_v2 as g2
     from capacitybench import slots as S
 
     try:
-        sl = S.load_slots(slots_path, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS, replicates=g2.REPLICATES)
+        sl = S.load_slots(slots_path, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS,
+                          replicates=g2.REPLICATES if replicates is None else replicates)
     except ValueError as e:
         raise SystemExit(f"refusing --slots: {e}")
     clusters = {t: S.cluster_of(t, sl) for t in tasks}

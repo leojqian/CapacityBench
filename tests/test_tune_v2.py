@@ -294,6 +294,8 @@ def test_s10_rerun(tmp_path, monkeypatch):
         f.write(json.dumps(dict(task_id="dev10-a1", step="error", accepted=False, error="X: y")) + "\n")
     with pytest.raises(SystemExit, match="confirm"):
         tune.run_round(10, "x", root=root, rerun=True, confirm=True)
+    (root / "results/v2/tuning/rounds.jsonl").write_text(
+        json.dumps(dict(round=10, namespace="dev10", replicates=4, subsecond=None)) + "\n")
     row = tune.run_round(10, "fix", root=root, rerun=True, replicates=4)
     assert (row["namespace"], row["seed"]) == ("dev10b", 1011) == (got["ns"].pop(), got["seed"])
     assert row["rerun"] is True
@@ -316,3 +318,27 @@ def test_s10_missing_profile(tmp_path, monkeypatch):
     assert "n" not in got  # nothing drawn
     tune.run_round(14, "x", root=root, profiles="data/v2/profiles_v2b.json", profile_set=("rerank-std",))
     assert got["n"] == 24
+
+
+def test_s10_fix1_rerun_repeats_dev10_settings(tmp_path, monkeypatch):
+    """Fix round 1: --rerun refuses, writing nothing, unless replicates, subsecond, profiles and profile_set equal
+    dev10's row in rounds.jsonl; a matching rerun proceeds."""
+    root = _root(tmp_path)
+    got = {}
+    _stub_round(monkeypatch, got)
+    tdir = root / "results/v2/tuning"
+    log = tdir / "dev10" / "generation_log.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text(json.dumps(dict(task_id="dev10-a1", step="error", accepted=False)) + "\n")
+    with pytest.raises(SystemExit, match="rounds.jsonl"):
+        tune.run_round(10, "x", root=root, rerun=True, replicates=4)  # no dev10 row
+    rounds = tdir / "rounds.jsonl"
+    rounds.write_text(json.dumps(dict(round=10, namespace="dev10", replicates=4, subsecond=None)) + "\n")
+    before = rounds.read_bytes()
+    for kw in (dict(), dict(replicates=3), dict(replicates=4, profile_set=("rerank-std",)),
+               dict(replicates=4, profiles="data/v2/profiles.json")):
+        with pytest.raises(SystemExit, match="dev10's settings"):
+            tune.run_round(10, "x", root=root, rerun=True, **kw)
+    assert "n" not in got and rounds.read_bytes() == before and not (tdir / "dev10b").exists()
+    row = tune.run_round(10, "fix", root=root, rerun=True, replicates=4)
+    assert row["namespace"] == "dev10b" and row["replicates"] == 4

@@ -145,3 +145,32 @@ def test_s10_cli_on_oracle_answers(solved_task, tmp_path):
     assert "## Arm identity" in txt and "## Arm latency-L40S-x1.1" in txt and ra.DISCLOSURE in txt
     with pytest.raises(SystemExit):
         ra.main(["--answers", "a", "--slots", "s", "--arms", "latency-L40S-x1.1"])  # identity must come first
+
+
+def test_s10_fix1_r4_log_and_registered_family(solved_task, tmp_path, monkeypatch):
+    """Fix round 1: a dev10 log at R = 4 (slot indices up to 591) is mapped, and in LOGS mode only the
+    registered family (baselines and `# REGISTERED:` models) enters the arms."""
+    t = solved_task
+    (tmp_path / "tasks.jsonl").write_text(t.model_dump_json() + "\n")
+    (tmp_path / "log.jsonl").write_text(json.dumps(dict(task_id=t.task_id, slot_index=400 + 3 * 48 + 5, attempt=0,
+                                                        accepted=True)) + "\n")
+    (tmp_path / "models.txt").write_text("# REGISTERED: prim/a\nprim/a\nsec/b\n")
+    (tmp_path / "logs").mkdir()
+    rec = dict(mode="oneshot", task_id=t.task_id, epoch=1, answer=_answer(t.oracle.config), errored=False)
+    records = [dict(rec, model="prim/a"), dict(rec, model="sec/b")]
+    monkeypatch.setattr(ra.V, "require_v2_logs", lambda *a, **k: False)
+    monkeypatch.setattr(ra.V, "admit_v2", lambda recs, *a, **k: (list(recs), []))
+    import _logs
+    monkeypatch.setattr(_logs, "load_samples", lambda d: records)
+    seen = {}
+
+    def fake_run_arm(arm, tasks, recs, base, clusters, *a, **k):
+        seen.update(models={r["model"] for r in recs}, clusters=clusters)
+        return dict(arm=arm), [], {"oneshot": {}, "loadtest": {}}
+
+    monkeypatch.setattr(ra, "run_arm", fake_run_arm)
+    monkeypatch.setattr(ra.V, "_write", lambda *a, **k: None)
+    assert ra.main([str(tmp_path / "logs"), "--tasks", str(tmp_path / "tasks.jsonl"), "--slots",
+                    str(tmp_path / "log.jsonl"), "--models-file", str(tmp_path / "models.txt"), "--arms", "identity",
+                    "--out", str(tmp_path / "out")]) == 0
+    assert seen["models"] == {"prim/a"} and seen["clusters"] == {t.task_id: "s5"}

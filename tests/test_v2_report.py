@@ -1263,3 +1263,14 @@ def test_s10_byte_identical_57742bb(tierc_main_fixture, tmp_path, monkeypatch, r
                                            ROOT / "data/v2/tasks.jsonl")
     assert full and set(Counter(clusters.values()).values()) == {2} and len(set(clusters.values())) == 48
     assert v2.cluster_design_problems(cids, sl, full_set=True) == []
+
+
+def test_s10_fix1_slot_replicates(tmp_path, pin_r):
+    """R for the cell map: the log's own for a dev task file (dev10 at R = 4), REPLICATES for the scored set,
+    never below REPLICATES."""
+    log = tmp_path / "log.jsonl"
+    log.write_text(json.dumps(dict(task_id="a", slot_index=591, accepted=True)) + "\n"
+                   + json.dumps(dict(task_id="b", slot_index=999, accepted=False)) + "\n")
+    assert v2.slot_replicates(log, tmp_path / "dev.jsonl") == 4
+    log.write_text(json.dumps(dict(task_id="a", slot_index=401, accepted=True)) + "\n")
+    assert v2.slot_replicates(log, tmp_path / "dev.jsonl") == 2

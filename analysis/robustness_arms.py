@@ -236,13 +236,17 @@ def main(argv=None) -> int:
     if bad or arms[0] != "identity":
         ap.error(f"arms must be among {arm_names()} with identity first; got {arms}")
     tasks = {t.task_id: t for t in gen.read_jsonl(a.tasks)}
-    _sl, clusters, _full = V.v2_cluster_map(a.slots, tasks, a.tasks)
+    _sl, clusters, _full = V.v2_cluster_map(a.slots, tasks, a.tasks,  # a dev10 log is at R = 4
+                                            replicates=V.slot_replicates(a.slots, a.tasks))
     if a.logs:
         from _logs import load_samples
 
         V.require_v2_logs([a.logs], a.tasks, 0, a.allow_extra_log, a.models_file)
         records, _adm = V.admit_v2(load_samples(a.logs), sorted(tasks), 0, V.is_v2_tasks(a.tasks))
         records = [r for r in records if r["task_id"] in tasks]
+        # the registered family only, as v2_report.main: secondary models stay out of the arms
+        models = V.load_models_file(a.models_file or V._ROOT / V.V2_MODELS_FILE)
+        records, _secondary = V.split_family(records, models["registered"])
     else:
         records = load_answers(a.answers, tasks)
     brows: list[dict] = []

@@ -29,7 +29,8 @@ B, SEED = 2000, 0
 
 def scored_set_gate(tasks_path, baselines_path, slots_path) -> dict:
     tasks = {t.task_id: t for t in gen.read_jsonl(tasks_path)}
-    sl, clusters, _full = V.v2_cluster_map(slots_path, tasks, tasks_path)
+    sl, clusters, _full = V.v2_cluster_map(slots_path, tasks, tasks_path,  # a dev10 log is at R = 4
+                                           replicates=V.slot_replicates(slots_path, tasks_path))
     with open(baselines_path, newline="") as f:
         rows = V.filter_baseline_delta([r for r in csv.DictReader(f) if r["task_id"] in tasks], V._delta_star())
     base = V.baseline_records(rows)

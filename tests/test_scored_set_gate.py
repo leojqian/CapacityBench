@@ -69,3 +69,15 @@ def test_s10_f3_cli_deterministic(gate_inputs, capsys):
     out = json.loads((d / "a.json").read_text())
     assert out["gamma"] == sg.scored_set_gate(d / "tasks.jsonl", d / "b.csv", d / "log.jsonl")["gamma"]
     assert "Gamma =" in capsys.readouterr().out
+
+
+def test_s10_fix1_r4_log(gate_inputs):
+    """Fix round 1: a dev10 log at R = 4 (slot indices up to 591) is mapped; the cells are unchanged."""
+    d, _tasks, _rows = gate_inputs
+    want = sg.scored_set_gate(d / "tasks.jsonl", d / "b.csv", d / "log.jsonl")
+    rows = [json.loads(ln) for ln in (d / "log.jsonl").read_text().splitlines()]
+    for r in rows:
+        r["slot_index"] += 2 * 48  # replicates 2 and 3 of the same cells
+    (d / "log4.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    got = sg.scored_set_gate(d / "tasks.jsonl", d / "b.csv", d / "log4.jsonl")
+    assert got["n_cells"] == 6 and got["gamma"] == want["gamma"] and got["lines"] == want["lines"]
