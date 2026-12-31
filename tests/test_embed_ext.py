@@ -255,3 +255,27 @@ def test_meta_records_the_actual_file_and_its_sha256(tmp_path):
     assert m["source_dir"] == str(ext) and m["source_sha256"] == hashlib.sha256(ext.read_bytes()).hexdigest()
     shown = bp.build_embed_ext(ROOT / "data" / "measured", OLD, ks=(1,))["_meta"]
     assert shown["source_dir"] == "data/measured/bge-m3.json" and shown["source_sha256"] == hashlib.sha256(OLD.read_bytes()).hexdigest()
+
+
+def test_session_stamp_is_written_before_the_run_and_a_resume_appends(monkeypatch, tmp_path):
+    import datetime as dt
+
+    seen = _capture_run_plan(monkeypatch, tmp_path)
+    path = tmp_path / P.EMBED_EXT_DIR / "session.json"
+    clock = iter([dt.datetime(2027, 1, 1, 3, 4, 5, tzinfo=dt.timezone.utc), dt.datetime(2027, 1, 1, 9, 0, 0, tzinfo=dt.timezone.utc)])
+    monkeypatch.setattr(run_plan, "_utcnow", lambda: next(clock))
+    stamped_at_launch = []
+    real = runner.run_plan
+    monkeypatch.setattr(runner, "run_plan", lambda *a, **k: (stamped_at_launch.append(json.loads(path.read_text())), real(*a, **k))[1])
+    assert run_plan.main(["--embed-ext", "--budget-usd", "6.5"]) == 0
+    first = {"started_utc": "2027-01-01T03:04:05Z", "mode": "embed-ext", "resume": False}
+    assert stamped_at_launch == [[first]] and json.loads(path.read_text()) == [first]  # on disk before the first modal command
+    assert run_plan.main(["--embed-ext", "--budget-usd", "6.5", "--resume"]) == 0
+    assert json.loads(path.read_text()) == [first, {"started_utc": "2027-01-01T09:00:00Z", "mode": "embed-ext", "resume": True}]
+    assert seen  # the fake runner ran both times
+
+
+def test_a_dry_run_writes_no_stamp(monkeypatch, tmp_path):
+    _capture_run_plan(monkeypatch, tmp_path)
+    assert run_plan.main(["--embed-ext", "--budget-usd", "6.5", "--dry-run"]) == 0
+    assert not (tmp_path / P.EMBED_EXT_DIR / "session.json").exists()

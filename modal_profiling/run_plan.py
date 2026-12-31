@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from modal_profiling import plan as P
 from modal_profiling import runner
@@ -129,9 +130,24 @@ def main(argv=None) -> int:
         return 0
     kw = dict(out_dir=out_dir, ledger=runner.LEDGER_PATH, profiles_path=profiles_path, seed_from=runner.MEASURED_DIR) if own_dir else \
         dict(out_dir=out_dir, ledger=runner.LEDGER_PATH, profiles_path=profiles_path) if a.embed_ext else {}
+    if a.embed_ext:
+        _stamp_embed_ext(out_dir, a.resume)
     spent = runner.run_plan(plan, a.budget_usd, teardown=not a.no_teardown, resume=a.resume and not a.embed_ext, **kw)
     print(f"reported spend ${spent:.2f}")
     return 0
+
+
+def _stamp_embed_ext(out_dir, resume: bool) -> None:
+    """Before the first modal command: append this session's UTC start to <out_dir>/session.json, a list of
+    {"started_utc": "<ISO-8601 Z>", "mode": "embed-ext", "resume": bool}. Spec 10 compares it with S10's push time
+    (profile_modal's sweep entrypoint stamps no session id, and runner.ledger_add writes only session, usd and date)."""
+    path = Path(out_dir) / "session.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = json.loads(path.read_text()) if path.exists() else []
+    rows.append({"started_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"), "mode": "embed-ext", "resume": bool(resume)})
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(rows, indent=1) + "\n")
+    os.replace(tmp, path)
 
 
 def _embed_ext_missing(items, out_dir) -> list:
