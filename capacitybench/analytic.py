@@ -172,26 +172,19 @@ def _live_fraction(r: float, cs: float, sd: float) -> tuple[float, float]:
 def _on_demand(task: TaskSpec, c: Config, n: int) -> tuple[float, float, float]:
     """(billed container-s, cold container-s, live containers at peak) under the autoscaler's on-demand
     starts. Per segment and per container slot j = 1..max: slots j <= min are always live; slot j is
-    triggered by an arrival that finds the autoscaler target ceil(outstanding/B) + buffer >= j
-    (outstanding ~ Poisson(lam (wait + s)/1000)) or, once started, all j-1 lower slots occupied (LIFO
-    keeps it in use). Live fraction from `_live_fraction`. Rate rises (the warm-up start and each
-    burst) whose backlog over the cold start exceeds the live pool start ceil(backlog/B) + buffer slots,
-    each billing cold + scale-down at least; a drop between segments bills scale-down tails."""
+    triggered by an arrival that finds the autoscaler target ceil(outstanding/B) + buffer >= j or, once
+    started, all j-1 lower slots busy (LIFO keeps it in use); spec 09 unit I takes both from the chain
+    (`_slot_triggers`), and a slot ever starts when lam T_i ps >= 1. Live fraction from `_live_fraction`.
+    Rate rises (the warm-up start and each burst) whose backlog over the cold start exceeds the live pool
+    start ceil(backlog/B) + buffer slots, each billing cold + scale-down at least; a drop between segments
+    bills scale-down tails."""
     g, B, k, mn, buf = _gpu(task, c), c.max_batch_size, c.max_containers, c.min_containers, c.buffer_containers
     cs, sd = g.cold_start_ms / 1000.0, float(c.scaledown_window_s)
-    w_eff = _eff_wait(task, c)
     mu_full = 1000.0 * B / interp_latency(g, B)
     segs = _segments(task.traffic)
-    trig = []  # per segment: (dur, lam, scale-trigger prob per slot, use-trigger prob per slot)
-    for dur, lam in segs:
-        be = _batch_at(g, c, lam / n, w_eff)
-        s = interp_latency(g, max(1, round(be)))
-        a_out = lam * (w_eff + s) / 1000.0
-        sf_out = _pois_sf(a_out, max(0, (k - buf - 1) * B))
-        sf_use = _pois_sf(a_out / be, k)
-        ps = [1.0 if j <= buf + 1 else sf_out[(j - buf - 1) * B] for j in range(1, k + 1)]
-        pu = [sf_use[j - 1] for j in range(1, k + 1)]
-        trig.append((dur, lam, ps, pu))
+    st = _slot_triggers(task, c)
+    trig = [(dur, lam, ps, pu) for dur, lam, ps, pu, _ in st]  # per segment: scale- and use-trigger prob per slot
+    Ts = [T for *_, T in st]
 
     def live(started: int) -> list[tuple[float, float]]:
         out = []
@@ -208,9 +201,9 @@ def _on_demand(task: TaskSpec, c: Config, n: int) -> tuple[float, float, float]:
         return out
 
     started = mn
-    for dur, lam, ps, _ in trig:
+    for (dur, lam, ps, _), T in zip(trig, Ts):
         for j in range(mn + 1, k + 1):
-            if lam * dur * ps[j - 1] >= 1.0:
+            if lam * T * ps[j - 1] >= 1.0:         # spec 09 unit I: triggers per trigger window T_i
                 started = max(started, j)
     L0 = live(started)
     rises = []  # (segment index or -1 for warm-up, slots started by the backlog)
@@ -343,17 +336,18 @@ _LATS: dict = {}       # (family, rho) -> (sorted latency values, cumulative wei
 _CONVS: dict = {}      # (family, rho, m) -> CDF of O^(m) on 0..m*B-1
 _SEARCH: dict = {}     # step 3 search results
 _MIX: dict = {}        # p95 of a segment mixture
+_SLOTS: dict = {}      # unit I: slot triggers per segment
 
 
 def _cache_clear() -> None:
     global _LAT_BYTES
-    for d in (_CHAINS, _FORM, _LATS, _CONVS, _SEARCH, _MIX, _POIS):
+    for d in (_CHAINS, _FORM, _LATS, _CONVS, _SEARCH, _MIX, _POIS, _SLOTS):
         d.clear()
     _LAT_BYTES = 0
 
 
 def _cache_guard() -> None:
-    if len(_CHAINS) + len(_LATS) + len(_CONVS) + len(_SEARCH) + len(_MIX) + len(_POIS) > _CACHE_CAP:
+    if len(_CHAINS) + len(_LATS) + len(_CONVS) + len(_SEARCH) + len(_MIX) + len(_POIS) + len(_SLOTS) > _CACHE_CAP:
         _cache_clear()
 
 
@@ -874,6 +868,55 @@ def _serving(task: TaskSpec, c: Config) -> list[int | None] | None:
     return out
 
 
+# ---- Spec 09 unit I (step 5): busy time and the on-demand slot triggers from the same chain.
+
+def _busy_chain(task: TaskSpec, c: Config) -> float:
+    """busy = sum_i dur_i * serving_i * U_i, U_i the chain's utilisation at lam_i / serving_i (container-s)."""
+    g, B = _gpu(task, c), c.max_batch_size
+    fam = _family(g, B, _window(task, c))
+    serving = _serving(task, c)
+    if serving is None:
+        return math.inf
+    busy = 0.0
+    for (dur, lam), m in zip(_segments_of(task.traffic)[0], serving):
+        if lam > 0:
+            busy += dur * m * _chain(fam, _round3(lam / m)).util
+    return busy
+
+
+def _slot_triggers(task: TaskSpec, c: Config) -> list[tuple[float, float, list[float], list[float], float]]:
+    """Per segment (dur, lam, ps, pu, T_i) for slots j = 1..max (step 5):
+    ps_j = P(O^(m_j) >= (j - buf - 1) B), m_j = s_{j-buf-1} from step 3, and 1 for j <= buf + 1;
+    pu_j = (1 - I_{j-1})^(j-1), all j - 1 lower slots busy (independence, as the buffer rule)."""
+    g, B, k, buf = _gpu(task, c), c.max_batch_size, c.max_containers, c.buffer_containers
+    fam = _family(g, B, _window(task, c))
+    sd = float(c.scaledown_window_s)
+    out = []
+    for dur, lam in _segments_of(task.traffic)[0]:
+        T = _trig_window(task.traffic.kind, dur, sd)
+        key = (fam, lam, T, buf, k)
+        hit = _SLOTS.get(key)
+        if hit is not None:
+            out.append((dur, lam, hit[0], hit[1], T))
+            continue
+        if lam <= 0:   # nothing outstanding: only the slots the buffer rule names trigger, and nothing is busy
+            ps = [1.0 if j <= buf + 1 else 0.0 for j in range(1, k + 1)]
+            pu = [1.0 if j == 1 else 0.0 for j in range(1, k + 1)]
+        else:
+            ps = []
+            for j in range(1, k + 1):
+                if j <= buf + 1:
+                    ps.append(1.0)
+                else:
+                    kk = j - buf - 1
+                    m = _s_k(fam, lam, T, kk, buf)
+                    ps.append(_trigger(fam, _round3(lam / m), m, kk * B))
+            pu = [1.0] + [(1.0 - _idle_share(fam, lam, j - 1)) ** (j - 1) for j in range(2, k + 1)]
+        _SLOTS[key] = (ps, pu)
+        out.append((dur, lam, ps, pu, T))
+    return out
+
+
 def _queue_p95(task: TaskSpec, c: Config) -> float:
     """Step 4 without the cold term: the nearest-rank p95 of the segments' step-3b latency mixture, weights
     lam_i dur_i; inf when a positive-rate segment is unstable or its fast chain needs N > 5,000."""
@@ -907,8 +950,6 @@ def predict_v2(task: TaskSpec, c: Config) -> Prediction:
     mean, peak = traffic_rates(task.traffic)
     H = float(task.traffic.horizon_s)
     n = _containers_needed(task, c)
-    be = effective_batch(task, c)
-    s = interp_latency(g, max(1, round(be)))      # ms per batch at the effective batch (busy time, below)
     queue = _queue_p95(task, c)                     # spec 09 unit Q: replaces Erlang C, the residual and the fill
     if math.isinf(queue):
         return Prediction(math.inf, math.inf, math.inf)
@@ -923,7 +964,7 @@ def predict_v2(task: TaskSpec, c: Config) -> Prediction:
         else:
             up = 0.0
         cold = g.cold_start_ms if up * peak / (mean * H) > 0.05 else 0.0
-    busy = mean * H * s / (1000.0 * be)
+    busy = _busy_chain(task, c)                     # spec 09 unit I: replaces mean * H * s / (1000 * b_eff)
     # buffer containers above what min and the serving containers keep live, billed while requests
     # are outstanding (~ the whole horizon when mean > 0)
     lo, hi = c.min_containers, c.max_containers

@@ -310,14 +310,23 @@
   ]
  },
  "preconditions_ok": true,
- "pred_hash_I": null,
+ "pred_hash_I": "96db27a9a144e1e43ecfb9b635132f4f83a05dcaf700c2433188ec5204a41857",
  "pred_hash_Q": "02ca3a2aa5fd7853b9280aeac86ab368e5aca35b67909a9550fca43205e00e7f",
- "sha_I": null,
+ "sha_I": "7d1c7662194866fc44fbff1d088b5da88ed7eca1003c5de6dd3db036fcdeb849",
  "sha_Q": "6d377a51578dc3fa54e5f885a4f3631320f89147616f2e0eadd5f9898095230c",
  "sha_base": "0038c79482fb5443f59bbf130a9bb5ad2d962b9108e104f4a2199e1049c17811",
  "sha_gate_script": null,
  "smoke_runs": null,
- "timing_I": null,
+ "timing_I": {
+  "analytic_sha": "7d1c7662194866fc44fbff1d088b5da88ed7eca1003c5de6dd3db036fcdeb849",
+  "base_max_s": 37.69,
+  "base_median_s": 5.9350000000000005,
+  "machine": "Darwin arm64 Apple M3 Max (14 cpus)",
+  "max_s": 134.17,
+  "median_s": 16.5,
+  "numpy": "2.4.6",
+  "python": "3.11.12"
+ },
  "timing_candidate": {
   "analytic_sha": "6d377a51578dc3fa54e5f885a4f3631320f89147616f2e0eadd5f9898095230c",
   "base_max_s": 45.72,
