@@ -331,3 +331,20 @@ def test_predict_v2_uses_the_gap_model_median(tiny_task):
     assert analytic.predict_v2(g, _cfg()) != analytic.predict_v2(no_gap, _cfg())
     h = tiny_task.model_copy(update={"handler_model": HandlerModel()})
     assert analytic.predict_v2(h, _cfg()) == analytic.predict_v2(tiny_task, _cfg())
+
+
+def test_predict_v2_cold_start_when_only_buffer_covers_need(tiny_task):
+    """Spec 08 F2 (docs/tasks/08-planner-fixes.md): a buffer container counts only while a request is outstanding
+    (AGENTS.md rule 4, sim.autoscale), so between bursts the pool falls to min_containers and each burst waits
+    through a cold start. min 0 + buffer 1 >= n = 1 must still get the cold term; min >= n must not."""
+    t = tiny_task.model_copy(update={"traffic": TrafficSpec(kind="burst", base_rps=0.5, peak_rps=30.0, horizon_s=120,
+                                                            bursts=[(30, 40)])})
+    cold = t.gpus["HAND"].cold_start_ms
+    c = _cfg(min_containers=0, buffer_containers=1, wait_ms=0)
+    assert analytic._containers_needed(t, c) == 1
+    mean, peak = analytic.traffic_rates(t.traffic)
+    assert min(cold / 1000.0, 40) * peak / (mean * t.traffic.horizon_s) > 0.05  # the cold start is over the 5% share
+    assert analytic.predict_v2(t, c).p95_ms >= cold
+    for mn in (1, 2):  # min_containers >= n: no cold term, with or without a buffer
+        for buf in (0, 1):
+            assert analytic.predict_v2(t, _cfg(min_containers=mn, buffer_containers=buf, wait_ms=0)).p95_ms < cold
