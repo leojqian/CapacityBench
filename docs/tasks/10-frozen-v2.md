@@ -6,6 +6,10 @@
 
 The rev 5 review (`docs/research/spec10/spec10-review-rev5.md`) found 0 Critical, 4 Important and 14 Minor issues. The controller ruled on the four Important ones (cited as "controller ruling, rev 5"). All 18 are addressed here, and none is rejected.
 
+**PR #17 `/code-review` fixes (controller rulings, 2026-12-31).** Outside the rule block; the `RULE-EXPECT` and `RULE-CONSTANTS` lines and the block are unchanged.
+- **The run logs are written.** The appendix's spec 12 lines 39 and 44 now run `mkdir -p data/measured/bge_m3_ext && set -o pipefail && <run_plan command> 2>&1 | tee <log>`. Without `mkdir -p`, `tee` cannot open the log on a fresh `task-12-data` branch, and without `pipefail` the pipe hides run_plan's exit status. Tested in bash and zsh with a stub: the log is written, and an exit of 7 propagates.
+- **A short API outage is not a chain stop.** `fetch_activity` tries 6 times, with backoff 2, 4, 8, 16 and 32 s, then raises `ApiUnavailable`; the CLI exits 3 with one line and writes nothing. Step 1b, AC-2b and AC-24 rerun on exit 3, at most 3 times; a fourth exit 3 is a chain stop. The block's "a failed API call is retried" covers this, so the block is unchanged.
+
 **Rev 6.4 (controller rulings on the rev 6.3 review, 2026-12-31; the last spec round).** The rev 6.3 review found 1 Important and 4 Minor issues, all accepted. The `RULE-EXPECT` and `RULE-CONSTANTS` lines are unchanged.
 - **Important 1, a missing ledger read as no spend** (inside the block). `runner.ledger_session_total` returns 0.0 when the file does not exist (runner.py:50-51), so rev 6.3's test failed open.
   - Now the ledger must exist and be readable: a JSON object whose `sessions` is a list. A missing or unreadable ledger is a chain stop, checked before `ledger_session_total` is called.
@@ -576,7 +580,7 @@ This spec uses `dev10` (seed 1010) and, only under the step 3 remedy, `dev10b` (
      - the `s10_anchor` record;
      - the properties for X;
      - `choose_replicates(cell_fill)`.
-   - **Its CLI** takes the inputs listed in the block, plus `--choice <out json> --profiles-out <out json>`. On a chain stop it exits 2 and writes nothing. Its output is deterministic, apart from `s10_anchor.push_record` (a live API response).
+   - **Its CLI** takes the inputs listed in the block, plus `--choice <out json> --profiles-out <out json>`. On a chain stop it exits 2 and writes nothing. Each activity listing (`v2-integrate` and `task-12-data`) is tried 6 times, with backoff 2, 4, 8, 16 and 32 s; if every attempt fails, the CLI exits 3 with a one-line message and writes nothing. Exit 3 is not a chain stop (step 1b). Its output is deterministic, apart from `s10_anchor.push_record` (a live API response).
    - **`tests/test_profile_settings.py`** uses no `conftest.py` fixture. It finds the repo as `Path(capacitybench.__file__).resolve().parents[1]`, so a copy of the file run from elsewhere still works (AC-24). It parses `RULE-CONSTANTS` and `RULE-EXPECT` from `docs/tasks/10-frozen-v2.md`. Its tests are:
      - `test_s10_rule_constants`: the code's constants equal `RULE-CONSTANTS`.
      - `test_s10_rule_expect[<profile>-<stage>]`, one case per `RULE-EXPECT` line: the code, run on `profiles_rebuilt.json` and `data/measured/`, reproduces every field of the line, including `need` and `minp`.
@@ -587,7 +591,7 @@ This spec uses `dev10` (seed 1010) and, only under the step 3 remedy, `dev10b` (
      - `test_s10_infeasible_n1`: an infeasible GPU is ignored by N1.
      - `test_s10_clamped_batch1`: a clamped batch-1 table fails N5.
      - `test_s10_fails_definition`: `fails=` after a successful removal, and with two GPUs to remove.
-     - `test_s10_anchor_fallback`: on synthetic files in spec 12's formats and a stubbed listing, each of (a)–(d) forces the fallback, and a clean anchor does not. Its cases for (c): `session.json` missing, an empty list, an element without `started_utc`, and a resume element earlier than t_S10. Its spend-booked cases, with a positive ledger total under N (`embed-ext-s1`) or a `task-12-data` event, plus a $0 row under N that counts as not booked: a missing or unreadable ledger gives exit 2 and no output; a missing sweep file, candidates file or `session.json` each gives exit 2 and no output, never the fallback. Without spend booked, a missing sweep file gives `sweep data missing`. (d) gives exit 2. The order (a), (d), (b), (c) is checked, and so is a candidate with no table (`fails=N2,N5`).
+     - `test_s10_anchor_fallback`: on synthetic files in spec 12's formats and a stubbed listing, each of (a)–(d) forces the fallback, and a clean anchor does not. Its cases for (c): `session.json` missing, an empty list, an element without `started_utc`, and a resume element earlier than t_S10. Its spend-booked cases, with a positive ledger total under N (`embed-ext-s1`) or a `task-12-data` event, plus a $0 row under N that counts as not booked: a missing or unreadable ledger gives exit 2 and no output; a missing sweep file, candidates file or `session.json` each gives exit 2 and no output, never the fallback. Without spend booked, a missing sweep file gives `sweep data missing`. (d) gives exit 2. The order (a), (d), (b), (c) is checked, and so is a candidate with no table (`fails=N2,N5`). With the sleep stubbed: a listing that fails 5 times and then succeeds returns its events; one that always fails raises `ApiUnavailable`, and the CLI exits 3 with no output.
      - `test_s10_rebuild_check`: with `build_embed_ext` stubbed, an equal rebuild passes, a differing entry stops, and `_meta` is ignored.
      - `test_s10_choose_replicates`: the replicate rule, at the boundary 2.
    - **Commits:** `docs(v2b): spec 10 and its decision rule` and `feat(v2b): profile settings rule`.
@@ -596,10 +600,11 @@ This spec uses `dev10` (seed 1010) and, only under the step 3 remedy, `dev10b` (
    - **1a. Check the prerequisites.** AC-0 passes, and the S10 subset of AC-1 passes at the branch head.
    - **1b. The choice.** Run `env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD $PY analysis/profile_settings.py --rebuilt data/v2/profiles_rebuilt.json --ext data/v2/profiles_embed_ext.json --ext-source data/measured/bge_m3_ext/bge-m3.json --measured-dir data/measured --spend-ledger data/measured/spend_ledger.json --s10 $S10 --choice results/v2/profile_choice.json --profiles-out data/v2/profiles_v2b.json`.
      - **Exit 2** is a chain stop: there is no commit, and the owner decides.
+     - **Exit 3** means the GitHub activity API failed on all 6 attempts. Rerun the same command, at most 3 times; if it still exits 3, that is a chain stop. This is the block's "a failed API call is retried". The same holds for the S10-tree run below. Only exit 2, an S10-tree run that still cannot complete after that, or a differing output is a chain stop.
      - **Then S10's tree, every time:**
        - `git worktree remove --force $T/s10 2>/dev/null; git worktree prune; rm -rf $T/s10; git worktree add --detach $T/s10 $S10`;
        - `env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$T/s10 $PY $T/s10/analysis/profile_settings.py --rebuilt $PWD/data/v2/profiles_rebuilt.json --ext $PWD/data/v2/profiles_embed_ext.json --ext-source $PWD/data/measured/bge_m3_ext/bge-m3.json --measured-dir $PWD/data/measured --spend-ledger $PWD/data/measured/spend_ledger.json --s10 $S10 --choice $T/c_s10.json --profiles-out $T/p_s10.json`;
-       - if it cannot complete, or its `chosen`, `settings` or `candidates` differ from the HEAD run's, that is a chain stop;
+       - if it cannot complete (exit 3 is first rerun, at most 3 times, as above), or its `chosen`, `settings` or `candidates` differ from the HEAD run's, that is a chain stop;
        - otherwise, store its `chosen`, `settings` and `candidates` under `s10_code_output` in `profile_choice.json`;
        - `git worktree remove --force $T/s10`.
      - **Then commit** as `data(v2b): profile choice <X>`.
@@ -871,7 +876,7 @@ Expected: `True`.
 ( test -n "$S10" || exit 1; rm -f $T/c.json $T/p.json
 $E $PY analysis/profile_settings.py --rebuilt data/v2/profiles_rebuilt.json --ext data/v2/profiles_embed_ext.json --ext-source data/measured/bge_m3_ext/bge-m3.json --measured-dir data/measured --spend-ledger data/measured/spend_ledger.json --s10 $S10 --choice $T/c.json --profiles-out $T/p.json && cmp $T/p.json data/v2/profiles_v2b.json && $E $PY -c "import json;a=json.load(open('$T/c.json'));b=json.load(open('results/v2/profile_choice.json'));[d['s10_anchor'].pop('push_record') for d in (a,b)];b.pop('s10_code_output',None);print(a==b)" )
 ```
-Expected: no `cmp` output; `True`. Only the raw API response is excluded. The decoded push time and the fallback reason are compared.
+Expected: no `cmp` output; `True`. Only the raw API response is excluded. The decoded push time and the fallback reason are compared. If the CLI exits 3 (the activity API failed on all 6 attempts), rerun the AC, at most 3 times; a fourth exit 3 fails it.
 
 **AC-2c. `profiles_rebuilt.json` is untouched, and the generator reads `profiles_v2b.json`.**
 ```
@@ -1156,7 +1161,7 @@ EOF
 Expected:
 - `rule-same`; `ancestor`; `code-at-s10`;
 - `code-same`: `profile_settings.py` is byte-identical at S10, FRZ and HEAD;
-- `s10-tree True True`: S10's tree completed on HEAD's data, and its `chosen`, `settings` and `candidates` equal both `profile_choice.json`'s and the stored `s10_code_output`. A failed run prints nothing, which fails;
+- `s10-tree True True`: S10's tree completed on HEAD's data, and its `chosen`, `settings` and `candidates` equal both `profile_choice.json`'s and the stored `s10_code_output`. A failed run prints nothing, which fails. If the S10-tree run exits 3 (the activity API failed on all 6 attempts), rerun the AC, at most 3 times; a fourth exit 3 fails it;
 - `s10-tests-pass`, in every case;
 - `True True True True True True`. The sixth value: `session.json` is non-empty whenever the ledger total under N is positive. If the anchor failed:
   - the first two values show which field failed (container IDs, session stamp);
@@ -1253,7 +1258,7 @@ New:
 > If the sweep stops early, the controller runs `python -m modal_profiling.run_plan --embed-ext --budget-usd 6.5 --resume` once, within this budget. Whatever exists after that is final.
 
 New:
-> After the first run, the controller runs `python -m modal_profiling.run_plan --embed-ext --budget-usd 6.5 --resume` once, within this budget, if and only if `run_plan._embed_ext_missing(plan.embed_ext_plan().items, Path("data/measured/bge_m3_ext"))` is non-empty (some GPU has fewer stored non-aborted containers than planned), and not otherwise. Its output goes to `data/measured/bge_m3_ext/run_log_2.txt` (`2>&1 | tee`). The first run and the resume run to completion; a run that raises or is interrupted after anything is booked stops spec 10's chain. If the budget guard or the cap refuses the resume, spec 10's chain stops and the owner decides. Any other failure before anything is booked is retried with the same command, at most 3 times, after renaming the failed attempt's log to `run_log_<n>_retry<k>.txt` (k = 1, 2, 3); if it still fails, spec 10's chain stops. Whatever exists after that is final. Spec 10's AC-0b accepts only a `session.json` with 1 plain run and no GPU short, or with a plain run followed by 1 resume.
+> After the first run, the controller runs `python -m modal_profiling.run_plan --embed-ext --budget-usd 6.5 --resume` once, within this budget, if and only if `run_plan._embed_ext_missing(plan.embed_ext_plan().items, Path("data/measured/bge_m3_ext"))` is non-empty (some GPU has fewer stored non-aborted containers than planned), and not otherwise. It is run as `mkdir -p data/measured/bge_m3_ext && set -o pipefail && python -m modal_profiling.run_plan --embed-ext --budget-usd 6.5 --resume 2>&1 | tee data/measured/bge_m3_ext/run_log_2.txt` (bash or zsh; `pipefail` keeps run_plan's exit status, and `mkdir -p` lets `tee` open the log). The first run and the resume run to completion; a run that raises or is interrupted after anything is booked stops spec 10's chain. If the budget guard or the cap refuses the resume, spec 10's chain stops and the owner decides. Any other failure before anything is booked is retried with the same command, at most 3 times, after renaming the failed attempt's log to `run_log_<n>_retry<k>.txt` (k = 1, 2, 3); if it still fails, spec 10's chain stops. Whatever exists after that is final. Spec 10's AC-0b accepts only a `session.json` with 1 plain run and no GPU short, or with a plain run followed by 1 resume.
 
 The rest of that bullet is unchanged.
 
@@ -1261,4 +1266,4 @@ The rest of that bullet is unchanged.
 > - The command the controller runs, once, after review and after the gate: `python -m modal_profiling.run_plan --embed-ext --budget-usd 6.5`, then `bash scripts/modal_teardown.sh && modal app list`.
 
 New:
-> - The command the controller runs, once, on `task-12-data`, after review and after the gate: `python -m modal_profiling.run_plan --embed-ext --budget-usd 6.5 2>&1 | tee data/measured/bge_m3_ext/run_log_1.txt`, then `bash scripts/modal_teardown.sh && modal app list`.
+> - The command the controller runs, once, on `task-12-data`, after review and after the gate: `mkdir -p data/measured/bge_m3_ext && set -o pipefail && python -m modal_profiling.run_plan --embed-ext --budget-usd 6.5 2>&1 | tee data/measured/bge_m3_ext/run_log_1.txt` (bash or zsh), then `bash scripts/modal_teardown.sh && modal app list`.
