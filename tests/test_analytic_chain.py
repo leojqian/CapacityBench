@@ -329,3 +329,51 @@ def test_unstable_fast_chain_gives_inf(tiny_task, monkeypatch):
     monkeypatch.setattr(analytic, "_chain", chain)
     assert analytic._queue_p95(t, c) == math.inf
     assert analytic.predict_v2(t, c).p95_ms == math.inf
+
+
+def test_step3b_windowed_fill_rate_and_own_service(hand_gpu):
+    # windowed k = 2: the forming phase fills at lam_f = k r (step 3b's rate rule), and the request's own batch runs
+    # at the real s: an idle-phase arrival whose batch closes at the window with b requests sees W + s(b)
+    analytic._cache_clear()
+    B, W, k = 16, 50.0, 2
+    fam = _fam(hand_gpu, B, W)
+    r = analytic._round3(24.0 / k)
+    v, cum = analytic._pooled(fam, k, r)
+    ff = analytic._fast_family(fam, k)
+    fB = analytic._form_tables(ff, k * r)[2]
+    for q0 in range(1, B):
+        assert fB[q0] == pytest.approx(min(W, 1000.0 * (B - q0) / (k * r)), rel=1e-12)
+    # the smallest latency: a forming phase's last offset, (f - v) = W 0.5/24, plus the request's batch of 1 at the
+    # real s(1) (service-phase values add a residual > 0 to an own batch of at least s(1))
+    assert v[0] == pytest.approx(W * 0.5 / 24 + interp_latency(hand_gpu, 1), rel=1e-12)
+    assert math.isclose(cum[-1], 1.0)
+
+
+def test_step3b_change2_residual_and_elapsed_offsets(hand_gpu, monkeypatch):
+    # change 2 directly: in the service phase of batch b, J's means are lam_f u_j with u_j = s(b)(1 - p_j^(1/k)), and
+    # K's means at m = 0 are lam_f r_j with r_j = s(b)(1 - (1 - p_j)^(1/k)), p_j = (j + 0.5)/24, s the real table
+    analytic._cache_clear()
+    k = 3
+    fam = _fam(hand_gpu)
+    r = analytic._round3(9.0 / k)
+    ff = analytic._fast_family(fam, k)
+    analytic._chain(ff, k * r)                            # the chain first, so only _latency's draws are recorded
+    seen = []
+    real = analytic._pois_rows
+
+    def rec(a):
+        seen.append(np.array(a, dtype=float))
+        return real(a)
+
+    monkeypatch.setattr(analytic, "_pois_rows", rec)
+    v, cum = analytic._pooled(fam, k, r)
+    lam = k * r / 1000.0
+    s1 = interp_latency(hand_gpu, 1)
+    p = (np.arange(24) + 0.5) / 24
+    u = s1 * (1.0 - p ** (1.0 / k))
+    res = s1 * (1.0 - (1.0 - p) ** (1.0 / k))
+    j_means, k_means = seen[0], seen[1].reshape(24, -1)   # batch b = 1 comes first (low load: it has weight)
+    assert np.allclose(j_means, lam * u, rtol=1e-13, atol=0)
+    assert np.allclose(k_means[:, 0], lam * res, rtol=1e-13, atol=0)
+    # the smallest service-phase latency: the first residual plus the request's own batch of 1 at the real s(1)
+    assert v[0] == s1 and v[1] == pytest.approx(res[0] + s1, rel=1e-12)
