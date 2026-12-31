@@ -261,7 +261,7 @@ def predict_v2(task: TaskSpec, c: Config) -> Prediction:
     resid = s * (1.0 - 0.05 / p_busy) * max(0.0, 1.0 - w / s) if p_busy > 0.05 else 0.0
     fill = 0.0 if (b == 1 or peak <= 0) else min(w, 1000.0 * (b - 1) * n / peak)
     cold = 0.0
-    if mean > 0 and c.min_containers + c.buffer_containers < n:
+    if mean > 0 and c.min_containers < n:  # spec 08 F2: buffer containers count only while a request is outstanding (AGENTS.md rule 4)
         cs = g.cold_start_ms / 1000.0
         if task.traffic.kind == "burst":       # each burst is a scale-up
             up = sum(min(cs, d) for _, d in task.traffic.bursts)
