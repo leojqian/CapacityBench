@@ -62,7 +62,10 @@ def test_default_dry_run_sets_no_extension_grid(capsys, monkeypatch, tmp_path):
 
 
 def test_grids_reach_256_on_every_container_and_container_0_is_the_full_grid(monkeypatch):
-    monkeypatch.setenv(P.EMBED_EXT_ENV, "1")  # what run_plan --embed-ext gives the sweep entrypoint
+    import sys
+
+    monkeypatch.setenv(P.EMBED_EXT_ENV, "1")  # what run_plan --embed-ext gives the sweep entrypoint, with its --out-dir
+    monkeypatch.setattr(sys, "argv", ["modal", "run", "profile_modal.py::sweep", "--out-dir", str(runner.MEASURED_DIR / P.EMBED_EXT_DIR)])
     full = P.sweep_grids("bge-m3", dense=False)[512]
     keys = P.sweep_grids("bge-m3", dense=False, keys_only=True)[512]
     assert full == P.sweep_grids("bge-m3", dense=False, ext=True)[512] and keys == P.sweep_grids("bge-m3", False, True, ext=True)[512]
@@ -265,14 +268,19 @@ def test_session_stamp_is_written_before_the_run_and_a_resume_appends(monkeypatc
     clock = iter([dt.datetime(2027, 1, 1, 3, 4, 5, tzinfo=dt.timezone.utc), dt.datetime(2027, 1, 1, 9, 0, 0, tzinfo=dt.timezone.utc)])
     monkeypatch.setattr(run_plan, "_utcnow", lambda: next(clock))
     stamped_at_launch = []
-    real = runner.run_plan
-    monkeypatch.setattr(runner, "run_plan", lambda *a, **k: (stamped_at_launch.append(json.loads(path.read_text())), real(*a, **k))[1])
+
+    def booking(plan, budget, **kw):  # as a real run: the stamp is on disk first, and money is booked
+        stamped_at_launch.append(json.loads(path.read_text()))
+        runner.ledger_add(plan.name, 0.25, tmp_path / "spend_ledger.json")
+        return 0.25
+
+    monkeypatch.setattr(runner, "run_plan", booking)
     assert run_plan.main(["--embed-ext", "--budget-usd", "6.5"]) == 0
     first = {"started_utc": "2027-01-01T03:04:05Z", "mode": "embed-ext", "resume": False}
     assert stamped_at_launch == [[first]] and json.loads(path.read_text()) == [first]  # on disk before the first modal command
     assert run_plan.main(["--embed-ext", "--budget-usd", "6.5", "--resume"]) == 0
     assert json.loads(path.read_text()) == [first, {"started_utc": "2027-01-01T09:00:00Z", "mode": "embed-ext", "resume": True}]
-    assert seen  # the fake runner ran both times
+    assert len(stamped_at_launch) == 2  # the fake runner ran both times
 
 
 def test_a_dry_run_writes_no_stamp(monkeypatch, tmp_path):
@@ -329,6 +337,7 @@ def test_a_stray_embed_ext_variable_is_refused_and_ignored_for_other_out_dirs(mo
 
     seen = _capture_run_plan(monkeypatch, tmp_path)
     monkeypatch.setenv(P.EMBED_EXT_ENV, "1")
+    assert not P.embed_ext_active()  # no --out-dir in argv (the entrypoint would default to data/measured): ignored
     for flags in ([], ["--dry-run"], ["--pilot", "--dry-run"]):  # a plain run: refused before any work
         with pytest.raises(SystemExit):
             run_plan.main(["--budget-usd", "15", "--session", "1", *flags])
@@ -361,7 +370,7 @@ def test_a_second_run_without_resume_is_refused(monkeypatch, tmp_path, capsys):
         assert run_plan.main(["--embed-ext", "--budget-usd", "6.5", "--dry-run"]) == 0  # a dry run is not a purchase
         assert run_plan.main(["--embed-ext", "--budget-usd", "6.5", "--resume"]) == 0 and seen  # resume is allowed
         seen.clear()
-        (d / name).unlink()
+        (d / name).unlink(missing_ok=True)
     assert run_plan.main(["--embed-ext", "--budget-usd", "6.5"]) == 0 and seen  # nothing stored: the first run
 
 
@@ -394,3 +403,50 @@ def test_ac12_command_counts_the_containers_the_builder_keeps(tmp_path):
     ext.write_text(json.dumps(empty))
     assert _run_ac12(ext) == "{'T4': (1, 0, 0)}"  # an empty points dict does not crash
     assert _run_ac12(OLD) == "{'T4': (3, 0, 50), 'L4': (3, 0, 50), 'A10': (3, 0, 50), 'L40S': (5, 0, 50), 'A100-40GB': (5, 0, 50)}"
+
+
+def _stamps(tmp_path):
+    p = tmp_path / P.EMBED_EXT_DIR / "session.json"
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def test_a_refusal_before_any_booking_leaves_no_stamp(monkeypatch, tmp_path):
+    _capture_run_plan(monkeypatch, tmp_path)
+
+    def refuse(plan, budget, **kw):
+        raise RuntimeError("preflight: an app is still live")
+
+    monkeypatch.setattr(runner, "run_plan", refuse)
+    with pytest.raises(RuntimeError):
+        run_plan.main(["--embed-ext", "--budget-usd", "6.5"])
+    assert _stamps(tmp_path) is None and not (tmp_path / P.EMBED_EXT_DIR / "session.json").exists()
+    monkeypatch.setattr(runner, "run_plan", lambda plan, budget, **kw: (runner.ledger_add(plan.name, 0.1, tmp_path / "spend_ledger.json"), 0.1)[1])
+    assert run_plan.main(["--embed-ext", "--budget-usd", "6.5"]) == 0  # the next plain run is allowed
+    assert len(_stamps(tmp_path)) == 1
+    # a refusal that returns normally with nothing booked (no item fits) is not a start either
+    (tmp_path / P.EMBED_EXT_DIR / "session.json").unlink()
+    monkeypatch.setattr(runner, "run_plan", lambda plan, budget, **kw: 0.0)
+    assert run_plan.main(["--embed-ext", "--budget-usd", "6.5"]) == 0 and _stamps(tmp_path) is None
+
+
+def test_a_booked_partial_run_that_raises_keeps_its_stamp_and_a_failed_resume_loses_only_its_own(monkeypatch, tmp_path):
+    _capture_run_plan(monkeypatch, tmp_path)
+    ledger = tmp_path / "spend_ledger.json"
+
+    def partial_then_boom(plan, budget, **kw):
+        runner.ledger_add(plan.name, 0.4, ledger)  # a container was bought and booked
+        raise runner.A.AbortRule("spread too wide")
+
+    monkeypatch.setattr(runner, "run_plan", partial_then_boom)
+    with pytest.raises(runner.A.AbortRule):
+        run_plan.main(["--embed-ext", "--budget-usd", "6.5"])
+    first = _stamps(tmp_path)
+    assert len(first) == 1 and first[0]["resume"] is False  # money was booked: the stamp stays
+
+    def refuse(plan, budget, **kw):
+        raise RuntimeError("preflight")
+
+    monkeypatch.setattr(runner, "run_plan", refuse)
+    with pytest.raises(RuntimeError):
+        run_plan.main(["--embed-ext", "--budget-usd", "6.5", "--resume"])
+    assert _stamps(tmp_path) == first  # the resume's element is removed, the earlier one kept

@@ -153,12 +153,13 @@ def _argv_out_dir() -> str | None:
 
 
 def embed_ext_active() -> bool:
-    """The CB_EMBED_EXT=1 variable selects the P <= 256 grid only for a command whose out dir is the extension's: with
-    any other `--out-dir` (data/measured, the frozen 2026-12-25 file) a stray exported variable is ignored."""
+    """CB_EMBED_EXT=1 selects the P <= 256 grid only for a command that names the extension's directory as its `--out-dir`.
+    No `--out-dir` in argv (the sweep entrypoint then defaults to data/measured, the frozen 2026-12-25 file) or any other
+    one: a stray exported variable is ignored. run_plan passes ext=True itself, and its children always get `--out-dir`."""
     if os.environ.get(EMBED_EXT_ENV) != "1":
         return False
     out = _argv_out_dir()
-    return out is None or os.path.basename(os.path.normpath(out)) == EMBED_EXT_DIR
+    return out is not None and os.path.basename(os.path.normpath(out)) == EMBED_EXT_DIR
 
 
 def sweep_grids(model: str, dense: bool, keys_only: bool = False, ext: bool | None = None) -> dict[int, list[int]]:

@@ -140,24 +140,53 @@ def main(argv=None) -> int:
         return 0
     kw = dict(out_dir=out_dir, ledger=runner.LEDGER_PATH, profiles_path=profiles_path, seed_from=runner.MEASURED_DIR) if own_dir else \
         dict(out_dir=out_dir, ledger=runner.LEDGER_PATH, profiles_path=profiles_path) if a.embed_ext else {}
+    stamp = None
     if a.embed_ext:
-        _stamp_embed_ext(out_dir, a.resume)
-    spent = runner.run_plan(plan, a.budget_usd, teardown=not a.no_teardown, resume=a.resume and not a.embed_ext, **kw)
+        stamp = _stamp_embed_ext(out_dir, a.resume)
+        booked_before = runner.ledger_session_total(plan.name, runner.LEDGER_PATH)
+    try:
+        spent = runner.run_plan(plan, a.budget_usd, teardown=not a.no_teardown, resume=a.resume and not a.embed_ext, **kw)
+    except BaseException:
+        if stamp is not None and runner.ledger_session_total(plan.name, runner.LEDGER_PATH) == booked_before:
+            _unstamp_embed_ext(out_dir, stamp)  # a refusal before any money was booked is not a run
+        raise
+    if stamp is not None and runner.ledger_session_total(plan.name, runner.LEDGER_PATH) == booked_before:
+        _unstamp_embed_ext(out_dir, stamp)
     print(f"reported spend ${spent:.2f}")
     return 0
 
 
-def _stamp_embed_ext(out_dir, resume: bool) -> None:
+def _stamp_embed_ext(out_dir, resume: bool) -> dict:
     """Before the first modal command: append this session's UTC start to <out_dir>/session.json, a list of
     {"started_utc": "<ISO-8601 Z>", "mode": "embed-ext", "resume": bool}. Spec 10 compares it with S10's push time
     (profile_modal's sweep entrypoint stamps no session id, and runner.ledger_add writes only session, usd and date)."""
     path = Path(out_dir) / "session.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     rows = json.loads(path.read_text()) if path.exists() else []
-    rows.append({"started_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"), "mode": "embed-ext", "resume": bool(resume)})
+    row = {"started_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"), "mode": "embed-ext", "resume": bool(resume)}
+    _write_stamps(path, rows + [row])
+    return row
+
+
+def _write_stamps(path: Path, rows: list) -> None:
+    if not rows:  # nothing left: no file, so a plain run is allowed again
+        path.unlink(missing_ok=True)
+        return
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(rows, indent=1) + "\n")
     os.replace(tmp, path)
+
+
+def _unstamp_embed_ext(out_dir, row: dict) -> None:
+    """Remove the element this invocation added (the last equal one) when runner.run_plan booked nothing: a refusal
+    (preflight, estimate, budget) before any container ran is not a sweep start. Earlier elements stay."""
+    path = Path(out_dir) / "session.json"
+    rows = json.loads(path.read_text()) if path.exists() else []
+    for i in range(len(rows) - 1, -1, -1):
+        if rows[i] == row:
+            del rows[i]
+            break
+    _write_stamps(path, rows)
 
 
 def _embed_ext_missing(items, out_dir) -> list:
