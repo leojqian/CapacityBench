@@ -8,6 +8,8 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import NamedTuple
 
+import numpy as np
+
 from capacitybench.generate import erlang_c, reference_config, traffic_rates
 from capacitybench.schema import Config, TaskSpec, interp_latency
 from capacitybench.search import _values, config_rank
@@ -239,27 +241,588 @@ def _on_demand(task: TaskSpec, c: Config, n: int) -> tuple[float, float, float]:
     return billed, cold, Ls[ipk][0]
 
 
+# ---- Spec 09 unit Q (docs/tasks/09-planner-queue-model.md): the queue term is a bulk-service embedded Markov chain
+# per serving container (steps 1-2), fed the number of containers the autoscaler keeps serving (step 3); the p95 is
+# the nearest-rank 95th percentile of the segments' latency mixture (step 4). No fitted constants: every number below
+# is fixed in the spec.
+
+_TAIL = 1e-12        # M1: every Poisson draw is truncated where its upper tail is under this
+_MASS = 1e-9         # I10: stationary mass allowed above N/2
+_N_MAX = 5000        # I10: a chain needing more states is unstable
+_OFFSETS = 24        # step 2: offsets inside a phase, equal midpoints
+_CACHE_CAP = 400_000  # cached entries before the caches are dropped (every cached value is a pure function of its key)
+
+
+def _round3(x: float) -> float:
+    """The per-container rate as cached and judged (M2): 3 significant figures."""
+    return float(f"{x:.3g}")
+
+
+_LOGFACT = np.zeros(1)
+
+
+def _logfact(n: int) -> np.ndarray:
+    """[log k! for k in 0..n]."""
+    global _LOGFACT
+    if len(_LOGFACT) <= n:
+        m = max(n + 1, 2 * len(_LOGFACT))
+        _LOGFACT = np.concatenate([[0.0], np.cumsum(np.log(np.arange(1, m, dtype=np.float64)))])
+    return _LOGFACT[:n + 1]
+
+
+def _pois_rows(a: np.ndarray) -> np.ndarray:
+    """Truncated Poisson pmfs, one row per mean in `a` (M1): row i keeps 0..K_i, K_i the smallest k with
+    P(X > k) < 1e-12, and adds the lost mass 1 - sum(kept) to entry K_i. Zeros beyond K_i."""
+    a = np.asarray(a, dtype=np.float64)
+    amax = float(a.max()) if a.size else 0.0
+    kmax = int(amax + 20.0 * math.sqrt(amax) + 50.0)
+    k = np.arange(kmax + 1, dtype=np.float64)
+    pos = a > 0
+    with np.errstate(divide="ignore"):
+        la = np.where(pos, np.log(np.where(pos, a, 1.0)), 0.0)
+    p = np.exp(-a[:, None] + k[None, :] * la[:, None] - _logfact(kmax)[None, :])
+    p[~pos] = 0.0
+    p[~pos, 0] = 1.0
+    after = np.zeros_like(p)                       # after[:, k] = P(X > k)
+    after[:, :-1] = np.cumsum(p[:, :0:-1], axis=1)[:, ::-1]
+    K = np.argmax(after < _TAIL, axis=1)
+    p[k[None, :] > K[:, None]] = 0.0
+    rows = np.arange(len(a))
+    p[rows, K] += 1.0 - p.sum(axis=1)
+    return p[:, :int(K.max()) + 1] if a.size else p
+
+
+_POIS: dict = {}
+
+
+def _pois(a: float) -> np.ndarray:
+    """Truncated Poisson(a) pmf (M1), 0..K."""
+    r = _POIS.get(a)
+    if r is None:
+        r = _pois_rows(np.array([a]))[0]
+        r = r[:int(np.flatnonzero(r)[-1]) + 1]
+        _POIS[a] = r
+    return r
+
+
+def _forming(q0: int, B: int, W: float, lam: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Step 1's forming phase from q0 < B: (prob, f, b) per outcome, lam per ms. A_W ~ Poisson(lam W) arrivals join;
+    if q0 + A_W < B it lasts W with b = q0 + A_W, otherwise the fluid fill time min(W, (B - q0)/lam) with b = B."""
+    pa = _pois(lam * W)
+    n = min(len(pa), B - q0)
+    pr = np.empty(n + 1)
+    pr[:n] = pa[:n]
+    pr[n] = pa[n:].sum()
+    f = np.full(n + 1, W)
+    f[n] = min(W, (B - q0) / lam)
+    b = np.concatenate([q0 + np.arange(n), [B]]).astype(np.int64)
+    if pr[n] == 0.0:
+        pr, f, b = pr[:n], f[:n], b[:n]
+    return pr, f, b
+
+
+class Chain(NamedTuple):
+    """Step 1's stationary chain at one per-container rate, with step 2's outstanding count O."""
+    stable: bool
+    N: int
+    pi: np.ndarray       # stationary distribution of q, the number waiting at a completion
+    idle: float          # I: the idle phase's time share
+    util: float          # U: the service phase's time share
+    o_pmf: np.ndarray    # O seen by an arrival just before it is counted
+
+
+_UNSTABLE = Chain(False, 0, np.zeros(0), 0.0, 1.0, np.zeros(0))
+_FAMS: dict = {}       # (s(1..B), B, W) -> family id
+_FAM_S: list = []      # family id -> (s array of length B, B, W)
+_CHAINS: dict = {}     # (family, rho) -> Chain
+_FORM: dict = {}       # (family, rho) -> forming tables
+_LATS: dict = {}       # (family, rho) -> (sorted latency values, cumulative weights)
+_CONVS: dict = {}      # (family, rho, m) -> CDF of O^(m) on 0..m*B-1
+_SEARCH: dict = {}     # step 3 search results
+_MIX: dict = {}        # p95 of a segment mixture
+
+
+def _cache_clear() -> None:
+    for d in (_CHAINS, _FORM, _LATS, _CONVS, _SEARCH, _MIX, _POIS):
+        d.clear()
+
+
+def _cache_guard() -> None:
+    if len(_CHAINS) + len(_LATS) + len(_CONVS) + len(_SEARCH) + len(_MIX) + len(_POIS) > _CACHE_CAP:
+        _cache_clear()
+
+
+def _window(task: TaskSpec, c: Config) -> float:
+    """The chain's window: W_e when windowed (wait_ms > 0 and B > 1), else 0 (a batch executes at once)."""
+    return _eff_wait(task, c) if (c.wait_ms > 0 and c.max_batch_size > 1) else 0.0
+
+
+def _family(g, B: int, W: float) -> int:
+    S = tuple(interp_latency(g, b) for b in range(1, B + 1))
+    key = (S, B, float(W))
+    f = _FAMS.get(key)
+    if f is None:
+        f = _FAMS[key] = len(_FAM_S)
+        _FAM_S.append((np.array(S), B, float(W)))
+    return f
+
+
+def _form_tables(fam: int, rho: float):
+    """Per q0 in 1..B-1 (windowed only): outcome probabilities Pb[q0, b] (b = 1..B, index b-1), the fill
+    probability, the fill time fB, and E[f], E[d]."""
+    key = (fam, rho)
+    r = _FORM.get(key)
+    if r is None:
+        S, B, W = _FAM_S[fam]
+        lam = rho / 1000.0
+        Pb = np.zeros((B, B))
+        fill = np.zeros(B)
+        fB = np.zeros(B)
+        for q0 in range(1, B):
+            pr, f, b = _forming(q0, B, W, lam)
+            Pb[q0, b - 1] = pr
+            fB[q0] = min(W, (B - q0) / lam)
+            fill[q0] = pr[-1] if b[-1] == B else 0.0
+        Ef = W * (Pb[:, :B - 1].sum(axis=1)) + fB * fill
+        Ed = Pb @ S
+        r = _FORM[key] = (Pb, fill, fB, Ef, Ed)
+    return r
+
+
+def _transition(fam: int, rho: float, N: int) -> np.ndarray:
+    """Step 1's transition matrix on 0..N-1; mass beyond N-1 is kept in N-1."""
+    S, B, W = _FAM_S[fam]
+    lam = rho / 1000.0
+    win = W > 0 and B > 1
+    pb = [_pois(lam * S[b - 1]) for b in range(1, B + 1)]
+    L = max(len(x) for x in pb)
+    ext = np.zeros((N, N + L + B))
+    if win:
+        Pb = _form_tables(fam, rho)[0]
+        rows = np.zeros((B, L))
+        for b in range(1, B + 1):
+            rows[:, :len(pb[b - 1])] += Pb[:, b - 1:b] * pb[b - 1]
+        for q in range(min(B, N)):
+            ext[q, :L] = rows[max(q, 1)]
+    else:
+        for q in range(min(B, N)):
+            x = pb[max(q, 1) - 1]
+            ext[q, :len(x)] = x
+    if N > B:
+        x = pb[B - 1]
+        qs = np.arange(B, N)
+        ext[qs[:, None], (qs - B)[:, None] + np.arange(len(x))[None, :]] = x[None, :]
+    ext[:, N - 1] = ext[:, N - 1:].sum(axis=1)
+    return ext[:, :N]
+
+
+def _chain(fam: int, rho: float) -> Chain:
+    """Step 1 and step 2's O at per-container rate rho (rps, already rounded)."""
+    key = (fam, rho)
+    ch = _CHAINS.get(key)
+    if ch is not None:
+        return ch
+    S, B, W = _FAM_S[fam]
+    if not (rho > 0 and rho * S[B - 1] / 1000.0 < B):
+        _CHAINS[key] = _UNSTABLE
+        return _UNSTABLE
+    N = 4 * B + 64
+    while True:
+        P = _transition(fam, rho, N)
+        A = P.T - np.eye(N)
+        A[-1, :] = 1.0
+        rhs = np.zeros(N)
+        rhs[-1] = 1.0
+        pi = np.clip(np.linalg.solve(A, rhs), 0.0, None)
+        pi /= pi.sum()
+        if pi[N // 2:].sum() < _MASS:
+            break
+        N *= 2
+        if N > _N_MAX:
+            _CHAINS[key] = _UNSTABLE
+            return _UNSTABLE
+    ch = _CHAINS[key] = _chain_summary(fam, rho, N, pi)
+    return ch
+
+
+def _phase_weights(fam: int, rho: float, N: int, pi: np.ndarray):
+    """The time weights of step 1's phases, normalised by the mean cycle: (idle, per q0 forming, omega[b-1, r]
+    service weight of batch b with r left waiting, Z) and the forming tables (None when not windowed)."""
+    S, B, W = _FAM_S[fam]
+    lam = rho / 1000.0
+    win = W > 0 and B > 1
+    qs = np.arange(N)
+    q0 = np.maximum(qs, 1)
+    pq0 = np.zeros(B)                               # state weight per q0 < B (q = 0 counts as q0 = 1)
+    if B > 1:
+        pq0[1:B] = pi[1:B]
+        pq0[1] += pi[0]
+    ft = _form_tables(fam, rho) if win else None
+    Ed = np.where(q0 >= B, S[B - 1], 0.0)
+    Ef = np.zeros(N)
+    if win:
+        Pb, fill, fB, Efq, Edq = ft
+        Ef[q0 < B] = Efq[q0[q0 < B]]
+        Ed[q0 < B] = Edq[q0[q0 < B]]
+    else:
+        Ed[q0 < B] = S[q0[q0 < B] - 1]
+    EC = Ef + Ed
+    EC[0] += 1.0 / lam
+    Z = float(pi @ EC)
+    idle = pi[0] / lam / Z
+    omega = np.zeros((B, max(N - B, 1)))            # omega[b-1, r]
+    if win:
+        omega[:B - 1, 0] = (pq0[1:] @ Pb[1:, :B - 1]) * S[:B - 1] / Z
+        omega[B - 1, 0] += float(pq0[1:] @ fill[1:]) * S[B - 1] / Z
+    else:
+        omega[:B - 1, 0] = pq0[1:] * S[:B - 1] / Z
+    omega[B - 1, :N - B] += pi[B:] * S[B - 1] / Z    # q0 = q >= B: B leave, r = q - B stay
+    if B == 1:
+        omega[0, 0] += pi[0] * S[0] / Z              # q = 0: q0 = 1 = B, r = 0
+    return idle, pq0, omega, Z, ft
+
+
+def _offset_mix(lam: float, d: float) -> np.ndarray:
+    """The mixture over the 24 midpoint offsets u of Poisson(lam u), u in (0, d)."""
+    u = (np.arange(_OFFSETS) + 0.5) * d / _OFFSETS
+    return _pois_rows(lam * u).sum(axis=0) / _OFFSETS
+
+
+def _chain_summary(fam: int, rho: float, N: int, pi: np.ndarray) -> Chain:
+    S, B, W = _FAM_S[fam]
+    lam = rho / 1000.0
+    idle, pq0, omega, Z, ft = _phase_weights(fam, rho, N, pi)
+    util = float(omega.sum())
+    parts = [(0, np.array([idle]))]
+    if ft is not None:
+        Pb, fill, fB, _, _ = ft
+        mW = _offset_mix(lam, W)
+        for q0 in range(1, B):
+            if pq0[q0] == 0.0:
+                continue
+            wn = pq0[q0] * (1.0 - fill[q0]) * W / Z
+            if wn > 0:
+                parts.append(("cap", q0, wn * mW))
+            if fill[q0] > 0:
+                parts.append(("cap", q0, pq0[q0] * fill[q0] * fB[q0] / Z * _offset_mix(lam, fB[q0])))
+    for b in range(1, B + 1):
+        om = omega[b - 1]
+        if not om.any():
+            continue
+        parts.append((b, np.convolve(om, _offset_mix(lam, S[b - 1]))))
+    L = max((p[0] if isinstance(p[0], int) else 0) + len(p[-1]) for p in parts) + B
+    o = np.zeros(L)
+    for p in parts:
+        if p[0] == "cap":
+            _, q0, x = p
+            n = len(x)
+            idx = np.minimum(q0 + np.arange(n), B - 1)
+            np.add.at(o, idx, x)
+        else:
+            sh, x = p
+            o[sh:sh + len(x)] += x
+    o = o[:int(np.flatnonzero(o)[-1]) + 1]
+    return Chain(True, N, pi, float(idle), util, o)
+
+
+def _chain_at(g, B: int, W: float, lam: float) -> Chain:
+    """The chain for GPU g (latency table as planner v2 sees it), batch B, window W (0 if not windowed), at the
+    per-container rate lam rounded to 3 significant figures."""
+    return _chain(_family(g, B, W), _round3(lam))
+
+
+def _latency(fam: int, rho: float) -> tuple[np.ndarray, np.ndarray]:
+    """Step 2's tagged-request latency distribution at a stable rho: (sorted distinct values, cumulative weights)."""
+    key = (fam, rho)
+    r = _LATS.get(key)
+    if r is not None:
+        return r
+    ch = _chain(fam, rho)
+    S, B, W = _FAM_S[fam]
+    lam = rho / 1000.0
+    win = W > 0 and B > 1
+    idle, pq0, omega, Z, ft = _phase_weights(fam, rho, ch.N, ch.pi)
+    sB = S[B - 1]
+    c = 1.0 - (np.arange(_OFFSETS) + 0.5) / _OFFSETS     # (f - v)/f at the midpoints
+    vals, wts = [], []
+    # own-batch latency h given Q_own requests (Q_own = B means >= B): G[Q-1, h], values hv
+    if win:
+        Pb, fill, fB, _, _ = ft
+        hv = np.concatenate([W + S[:B - 1], fB[1:] + sB, [sB]])
+        G = np.zeros((B, len(hv)))
+        G[:B - 1, :B - 1] = Pb[1:, :B - 1]
+        G[np.arange(B - 1), B - 1 + np.arange(B - 1)] = fill[1:]
+        G[B - 1, -1] = 1.0
+        # idle phase: the arrival opens a forming batch with q0 = 1
+        vals.append(hv)
+        wts.append(idle * G[0])
+        # forming phases: (f - v) + s(b), outcome weights P * f
+        wn = (pq0[1:, None] * Pb[1:, :B - 1]).sum(axis=0) * W / Z            # by b < B, f = W
+        vals.append((W * c[:, None] + S[None, :B - 1]).ravel())
+        wts.append(np.broadcast_to(wn[None, :] / _OFFSETS, (_OFFSETS, B - 1)).ravel())
+        wf = pq0[1:] * fill[1:] * fB[1:] / Z                                  # fill outcomes, per q0
+        vals.append((fB[None, 1:] * c[:, None] + sB).ravel())
+        wts.append(np.broadcast_to(wf[None, :] / _OFFSETS, (_OFFSETS, B - 1)).ravel())
+    else:
+        hv = S.copy()
+        G = np.eye(B)
+        vals.append(np.array([S[0]]))
+        wts.append(np.array([idle]))
+    # service phases
+    jdx = np.arange(B - 1)
+    tri = jdx[:, None] - jdx[None, :]                   # q - jj for the own-batch count Q = jj + 1 + K
+    tmask = tri >= 0
+    for b in range(1, B + 1):
+        om = omega[b - 1]
+        if not om.any():
+            continue
+        nz = int(np.flatnonzero(om)[-1]) + 1
+        om = om[:nz]
+        d = S[b - 1]
+        u = (np.arange(_OFFSETS) + 0.5) * d / _OFFSETS
+        pj = _pois_rows(lam * u)                          # [24, J]
+        T = nz + pj.shape[1] - 1
+        M = -(-T // B)
+        tdist = np.zeros((_OFFSETS, M * B))
+        for i in range(_OFFSETS):
+            tdist[i, :T] = np.convolve(om, pj[i])
+        tdist = tdist.reshape(_OFFSETS, M, B)             # [i, m, jj]
+        base = (d - u)[:, None] + np.arange(M)[None, :] * sB
+        kmean = lam * base                                # K ~ Poisson(lam (d - u + m s(B)))
+        if B > 1:
+            pk = _pois_rows(kmean.ravel())
+            if pk.shape[1] < B - 1:
+                pk = np.pad(pk, ((0, 0), (0, B - 1 - pk.shape[1])))
+            pk = pk[:, :B - 1].reshape(_OFFSETS, M, B - 1)
+            Tm = np.where(tmask, pk[..., np.clip(tri, 0, None)], 0.0)    # [i, m, q, jj]
+            Qd = np.einsum("imqj,imj->imq", Tm, tdist[..., :B - 1])
+            Qfull = tdist.sum(axis=2) - Qd.sum(axis=2)
+            Qall = np.concatenate([Qd, Qfull[..., None]], axis=2)       # [i, m, Q-1]
+        else:
+            Qall = tdist
+        hw = Qall @ G                                     # [i, m, h]
+        vals.append((base[..., None] + hv[None, None, :]).ravel())
+        wts.append((hw / _OFFSETS).ravel())
+    v = np.concatenate(vals)
+    w = np.concatenate(wts)
+    keep = w > 0
+    v, w = v[keep], w[keep]
+    o = np.argsort(v, kind="stable")
+    v, w = v[o], w[o]
+    uniq = np.empty(len(v), dtype=bool)
+    uniq[:-1] = v[1:] != v[:-1]
+    uniq[-1] = True
+    cum = np.cumsum(w)[uniq]
+    r = _LATS[key] = (v[uniq], cum / cum[-1])
+    return r
+
+
+def _latency_at(g, B: int, W: float, lam: float) -> tuple[np.ndarray, np.ndarray]:
+    return _latency(_family(g, B, W), _round3(lam))
+
+
+def _quantile95(vals: np.ndarray, cum: np.ndarray) -> float:
+    """Nearest rank: the smallest value whose cumulative weight is at least 0.95."""
+    return float(vals[min(int(np.searchsorted(cum, 0.95, side="left")), len(vals) - 1)])
+
+
+def _mix_p95(dists: list, ws: list[float]) -> float:
+    """Step 4: the nearest-rank 95th percentile of a mixture of discrete distributions (weights normalised here)."""
+    tot = float(sum(ws))
+    ws = [w / tot for w in ws]
+    qs = [_quantile95(v, c) for v, c in dists]
+    if len(dists) == 1:
+        return qs[0]
+
+    def F(x: float) -> float:
+        s = 0.0
+        for (v, c), w in zip(dists, ws):
+            i = int(np.searchsorted(v, x, side="right"))
+            if i:
+                s += w * c[i - 1]
+        return s
+
+    lo, hi = min(qs), max(qs)
+    cand = np.unique(np.concatenate([v[np.searchsorted(v, lo, "left"):np.searchsorted(v, hi, "right")]
+                                     for v, _ in dists]))
+    a, b = 0, len(cand) - 1                               # F(cand[b]) >= 0.95 always (cand[b] = hi)
+    while a < b:
+        mid = (a + b) // 2
+        if F(float(cand[mid])) >= 0.95:
+            b = mid
+        else:
+            a = mid + 1
+    return float(cand[a])
+
+
+def _trigger(fam: int, rho: float, m: int, x: int) -> float:
+    """P(O^(m) >= x): O^(m) the m-fold convolution of one container's O at rate rho; 1 when unstable. The CDF of
+    O^(m) on 0..mB-1 is cached; values at or above x in any one container already make the sum >= x."""
+    if x <= 0:
+        return 1.0
+    ch = _chain(fam, rho)
+    if not ch.stable:
+        return 1.0
+    key = (fam, rho, m)
+    cdf = _CONVS.get(key)
+    B = _FAM_S[fam][1]
+    if cdf is None:
+        L = m * B
+        base = ch.o_pmf[:L]
+        out = np.array([1.0])
+        e = m
+        while e:
+            if e & 1:
+                out = np.convolve(out, base)[:L]
+            e >>= 1
+            if e:
+                base = np.convolve(base, base)[:L]
+        cdf = _CONVS[key] = np.cumsum(out)
+    if x - 1 >= len(cdf):
+        raise ValueError(f"trigger at {x} beyond the cached range {len(cdf)}")
+    return max(0.0, 1.0 - float(cdf[x - 1]))
+
+
+def _idle_share(fam: int, lam: float, k: int) -> float:
+    """I_k: the idle-phase time share of one container at lam/k; 0 when that rate is unstable (I-7)."""
+    if k <= 0:
+        return 0.0
+    ch = _chain(fam, _round3(lam / k))
+    return ch.idle if ch.stable else 0.0
+
+
+def _trig_window(kind: str, dur: float, sd: float) -> float:
+    """T_i (N8): sd for steady and diurnal tasks, min(dur_i, sd) for every segment of a burst-kind task."""
+    return min(dur, sd) if kind == "burst" else sd
+
+
+def _s_k(fam: int, lam: float, T: float, k: int, buf: int) -> int:
+    """s_k = k + buf * [buffer in use at k]: in use if lam T (1 - I_k)^k >= 1."""
+    if buf == 0:
+        return k
+    return k + (buf if lam * T * (1.0 - _idle_share(fam, lam, k)) ** k >= 1.0 else 0)
+
+
+def _stable(fam: int, lam: float, m: int) -> bool:
+    return m > 0 and _chain(fam, _round3(lam / m)).stable
+
+
+def _search(fam: int, lam: float, T: float, buf: int, mx: int) -> int:
+    """Step 3's search: s_{k_i}, for the first k (k + buf <= max) such that lam/s_k is stable and
+    lam T P(O^(s_k) >= kB) < 1; if none qualifies, k_i = max - buf, s capped at max."""
+    key = (fam, lam, T, buf, mx)
+    r = _SEARCH.get(key)
+    if r is not None:
+        return r
+    B = _FAM_S[fam][1]
+    r = None
+    for k in range(1, mx - buf + 1):
+        s = _s_k(fam, lam, T, k, buf)
+        if _stable(fam, lam, s) and lam * T * _trigger(fam, _round3(lam / s), s, k * B) < 1.0:
+            r = s
+            break
+    if r is None:
+        k = max(mx - buf, 1)
+        r = min(mx, _s_k(fam, lam, T, k, buf))
+    _SEARCH[key] = r
+    return r
+
+
+def _cut(fam: int, lam: float, T: float, x: int, mn: int) -> int:
+    """cut_i(x): the largest c <= x such that container c is used at least once per window,
+    lam T (1 - I_{c-1})^(c-1) >= 1; min if none."""
+    for cc in range(x, 0, -1):
+        if lam * T * (1.0 - _idle_share(fam, lam, cc - 1)) ** (cc - 1) >= 1.0:
+            return cc
+    return mn
+
+
+def _serving(task: TaskSpec, c: Config) -> list[int | None] | None:
+    """Step 3: the serving count per segment of `_segments` (None for a zero-rate segment), or None when a
+    positive-rate segment is unstable at max_containers."""
+    g, B = _gpu(task, c), c.max_batch_size
+    fam = _family(g, B, _window(task, c))
+    mn, buf, mx, sd = c.min_containers, c.buffer_containers, c.max_containers, float(c.scaledown_window_s)
+    spec = task.traffic
+    cs = g.cold_start_ms / 1000.0
+    muB = 1000.0 * B / interp_latency(g, B)
+    segs = _segments(spec)
+
+    def rise_start(lam: float, L: int) -> int:
+        beta = max(0.0, lam - L * muB) * cs
+        return min(mx, max(mn, math.ceil(beta / B) + buf))
+
+    lam_w = _rate(spec, -WARMUP_S)
+    carried = rise_start(lam_w, mn) if lam_w > 0 else mn
+    hist = [(0.0, max(carried, mn))]                     # (end_s, serving before the running max); w ends at 0
+    prev_lam, L = lam_w, max(carried, mn)
+    out: list[int | None] = []
+    t0 = 0.0
+    for dur, lam in segs:
+        start, end = t0, t0 + dur
+        t0 = end
+        win = [s for e, s in hist if e > start - sd]
+        if lam <= 0:
+            carried = mn
+            out.append(None)
+            L = max([mn] + win)
+            hist.append((end, mn))
+            prev_lam = lam
+            continue
+        T = _trig_window(spec.kind, dur, sd)
+        nxt = _cut(fam, lam, T, carried, mn)
+        if lam > prev_lam:
+            nxt = max(nxt, _cut(fam, lam, T, rise_start(lam, L), mn))
+        carried = nxt
+        pre = max(_search(fam, lam, T, buf, mx), carried, mn)
+        if not _stable(fam, lam, pre):
+            pre = next((m for m in range(pre + 1, mx + 1) if _stable(fam, lam, m)), None)
+            if pre is None:
+                return None
+        hist.append((end, pre))
+        serving = max(win + [pre])
+        out.append(serving)
+        L = serving
+        prev_lam = lam
+    return out
+
+
+def _queue_p95(task: TaskSpec, c: Config) -> float:
+    """Step 4 without the cold term: the nearest-rank p95 of the segments' latency mixture, weights lam_i dur_i;
+    inf when a positive-rate segment is unstable."""
+    _cache_guard()
+    g, B = _gpu(task, c), c.max_batch_size
+    W = _window(task, c)
+    fam = _family(g, B, W)
+    serving = _serving(task, c)
+    if serving is None:
+        return math.inf
+    acc: dict[float, float] = {}
+    for (dur, lam), m in zip(_segments(task.traffic), serving):
+        if lam > 0:
+            rho = _round3(lam / m)
+            acc[rho] = acc.get(rho, 0.0) + lam * dur
+    if not acc:   # Ruling: no positive-rate segment; the lam -> 0 limit of step 2 (the idle phase's opener)
+        return W + interp_latency(g, 1)
+    key = (fam, tuple(sorted(acc.items())))
+    r = _MIX.get(key)
+    if r is None:
+        items = sorted(acc.items())
+        r = _MIX[key] = _mix_p95([_latency(fam, rho) for rho, _ in items], [w for _, w in items])
+    return r
+
+
 def predict_v2(task: TaskSpec, c: Config) -> Prediction:
-    g, b, k = _gpu(task, c), c.max_batch_size, c.max_containers
+    g = _gpu(task, c)
     mean, peak = traffic_rates(task.traffic)
     H = float(task.traffic.horizon_s)
     n = _containers_needed(task, c)
-    w = _eff_wait(task, c)
     be = effective_batch(task, c)
-    s = interp_latency(g, max(1, round(be)))      # ms per batch at the effective batch
-    mu = 1000.0 * be / s                            # rps per container at the effective batch
-    if peak > 0 and peak >= k * mu:
+    s = interp_latency(g, max(1, round(be)))      # ms per batch at the effective batch (busy time, below)
+    queue = _queue_p95(task, c)                     # spec 09 unit Q: replaces Erlang C, the residual and the fill
+    if math.isinf(queue):
         return Prediction(math.inf, math.inf, math.inf)
-    a = peak / mu
-    C = erlang_c(k, a) if peak > 0 else 0.0
-    q95 = 0.0 if C <= 0.05 else 1000.0 * math.log(C / 0.05) / (k * mu - peak)
-    od_billed, od_cold, L_peak = _on_demand(task, c, n)
-    # residual service (pass 2): an arrival that finds every live container serving waits for the batch
-    # in service; residual ~ U(0, s), so its p95 is s * (1 - 0.05 / P(busy)). Fades out as wait_ms -> s
-    # (a forming batch absorbs arrivals instead).
-    p_busy = erlang_c(max(1, min(k, round(L_peak))), peak * s / (1000.0 * be)) if peak > 0 else 0.0
-    resid = s * (1.0 - 0.05 / p_busy) * max(0.0, 1.0 - w / s) if p_busy > 0.05 else 0.0
-    fill = 0.0 if (b == 1 or peak <= 0) else min(w, 1000.0 * (b - 1) * n / peak)
+    od_billed, od_cold, _ = _on_demand(task, c, n)
     cold = 0.0
     if mean > 0 and c.min_containers < n:  # spec 08 F2: buffer containers count only while a request is outstanding (AGENTS.md rule 4)
         cs = g.cold_start_ms / 1000.0
@@ -273,14 +836,14 @@ def predict_v2(task: TaskSpec, c: Config) -> Prediction:
     busy = mean * H * s / (1000.0 * be)
     # buffer containers above what min and the serving containers keep live, billed while requests
     # are outstanding (~ the whole horizon when mean > 0)
-    lo, hi = c.min_containers, k
+    lo, hi = c.min_containers, c.max_containers
     extra = (min(max(n + c.buffer_containers, lo), hi) - min(max(n, lo), hi)) if mean > 0 else 0
     events = {"burst": len(task.traffic.bursts), "diurnal": 1, "steady": 0}[task.traffic.kind]
     billed = (max(c.min_containers * H, busy) + extra * H
               + events * c.scaledown_window_s * max(0, n - c.min_containers))
     billed = max(billed, od_billed, busy)  # pass 2: on-demand starts and keep-alive; pass-1 terms stay a floor
     idle = max(0.0, billed - busy - od_cold)
-    return Prediction(fill + s + max(q95, resid) + cold, g.price_per_s * idle, g.price_per_s * billed)
+    return Prediction(queue + cold, g.price_per_s * idle, g.price_per_s * billed)
 
 
 def ranked_v2(task: TaskSpec, margin: float) -> list[tuple[Config, Prediction]]:

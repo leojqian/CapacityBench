@@ -1,0 +1,218 @@
+"""Unit Q (docs/tasks/09-planner-queue-model.md): the bulk-service chain, its tagged latency and outstanding count,
+the serving count per segment and the p95 mixture. AC-1's list: P3 (M/D/1), stability, truncation mass, the B = 1
+reduction, the capped serving count (C1), the windowed cycle (C3) and a backlog start (HAND 150 rps: serving 8)."""
+import math
+
+import numpy as np
+import pytest
+
+from capacitybench import analytic
+from capacitybench.schema import Config, TrafficSpec, interp_latency
+
+
+def _cfg(**kw):
+    base = dict(gpu="HAND", max_batch_size=16, wait_ms=0, min_containers=1, buffer_containers=0,
+                max_containers=8, scaledown_window_s=60)
+    return Config(**{**base, **kw})
+
+
+def _steady(t, rps, **kw):
+    return t.model_copy(update={"traffic": TrafficSpec(kind="steady", base_rps=rps, horizon_s=300), **kw})
+
+
+def _mean_latency(vals, cum):
+    w = np.diff(np.concatenate([[0.0], cum]))
+    return float(np.dot(vals, w) / w.sum())
+
+
+# ---- truncation (M1, I10)
+
+@pytest.mark.parametrize("a", [1e-6, 0.03, 0.7, 3.0, 41.5, 900.0])
+def test_poisson_truncation_mass(a):
+    p = analytic._pois(a)
+    assert math.isclose(p.sum(), 1.0, abs_tol=1e-14)
+    K = len(p) - 1
+    # exact upper tail beyond index k, summed in log space far into the tail
+    def tail_after(k):
+        j = np.arange(k + 1, int(a + 60 * math.sqrt(a) + 200))
+        lg = np.array([math.lgamma(x + 1) for x in j])
+        return float(np.exp(-a + j * math.log(a) - lg).sum())
+    assert tail_after(K) < 1e-12 <= tail_after(K - 1) if K > 0 else tail_after(K) < 1e-12
+    exact_k = math.exp(-a + K * math.log(a) - math.lgamma(K + 1)) if K > 0 else math.exp(-a)
+    assert math.isclose(p[K], exact_k + tail_after(K), rel_tol=1e-9, abs_tol=1e-11)  # the lost mass sits on K (1 - sum: pmf rounding up to ~1e-12 at a = 900)
+
+
+def test_chain_truncation_mass(hand_gpu):
+    for B, W, rho in ((1, 0.0, 0.6), (16, 0.0, 0.9), (16, 50.0, 0.6), (32, 100.0, 0.8)):
+        lam = rho * 1000 * B / interp_latency(hand_gpu, B)
+        ch = analytic._chain_at(hand_gpu, B, W, lam)
+        assert ch.stable
+        assert ch.N >= 4 * B + 64 and ch.N <= 5000
+        assert math.isclose(ch.pi.sum(), 1.0, abs_tol=1e-12)
+        assert ch.pi[ch.N // 2:].sum() < 1e-9
+        assert math.isclose(ch.o_pmf.sum(), 1.0, abs_tol=1e-9)
+
+
+# ---- stability
+
+def test_stability_at_the_rounded_rate(hand_gpu):
+    mu = 1000 * 16 / interp_latency(hand_gpu, 16)         # 72.727 rps per container at full batches
+    assert analytic._chain_at(hand_gpu, 16, 0.0, 0.9 * mu).stable
+    assert not analytic._chain_at(hand_gpu, 16, 0.0, mu).stable
+    assert not analytic._chain_at(hand_gpu, 16, 0.0, 1.2 * mu).stable
+    assert not analytic._chain_at(hand_gpu, 1, 0.0, 10.0).stable   # rho = 1 at batch size 1 (s = 100 ms)
+
+
+def test_prediction_infinite_only_when_unstable_at_max(tiny_task):
+    mu = 1000 * 16 / 220
+    assert analytic.predict_v2(_steady(tiny_task, 8.2 * mu), _cfg(max_containers=8)).p95_ms == math.inf
+    assert math.isfinite(analytic.predict_v2(_steady(tiny_task, 0.9 * 8 * mu), _cfg(max_containers=8)).p95_ms)
+
+
+# ---- P3: M/D/1 (Pollaczek-Khinchine), exact result
+
+@pytest.mark.parametrize("rho", [0.3, 0.6, 0.9])
+def test_p3_mean_wait_md1(hand_gpu, rho):
+    s = interp_latency(hand_gpu, 1)
+    lam = rho * 1000 / s
+    vals, cum = analytic._latency_at(hand_gpu, 1, 0.0, lam)
+    lam_r = analytic._round3(lam)
+    pk = lam_r * s * s / (2 * 1000 * (1 - lam_r * s / 1000))
+    assert math.isclose(_mean_latency(vals, cum) - s, pk, rel_tol=0.01)
+
+
+# ---- B = 1 reduction
+
+def test_b1_chain_is_the_md1_embedded_chain(hand_gpu):
+    s = interp_latency(hand_gpu, 1)
+    lam = 0.7 * 1000 / s
+    ch = analytic._chain_at(hand_gpu, 1, 0.0, lam)
+    N = ch.N
+    p = analytic._pois(analytic._round3(lam) * s / 1000)
+    P = np.zeros((N, N))
+    for q in range(N):
+        r = max(q, 1) - 1
+        for j, pj in enumerate(p):
+            P[q, min(r + j, N - 1)] += pj
+    A = P.T - np.eye(N)
+    A[-1, :] = 1.0
+    rhs = np.zeros(N)
+    rhs[-1] = 1.0
+    pi = np.linalg.solve(A, rhs)
+    assert np.allclose(ch.pi, pi / pi.sum(), atol=1e-12)
+
+
+def test_b1_ignores_the_window_and_rearm(tiny_task):
+    r = tiny_task.model_copy(update={"rearm_ms": 61.3})
+    for t in (_steady(tiny_task, 4.0), _steady(r, 4.0)):
+        p0 = analytic.predict_v2(t, _cfg(max_batch_size=1, wait_ms=0))
+        p20 = analytic.predict_v2(t, _cfg(max_batch_size=1, wait_ms=20))
+        assert p0.p95_ms == p20.p95_ms          # the queue term; billing still reads wait_ms (unchanged base)
+    assert analytic._window(r, _cfg(max_batch_size=1, wait_ms=20)) == 0.0
+    assert analytic._window(r, _cfg(max_batch_size=4, wait_ms=20)) == 81.3
+
+
+# ---- the windowed cycle (C3)
+
+def test_forming_outcomes(hand_gpu):
+    B, W, lam = 16, 50.0, 200.0
+    pr, f, b = analytic._forming(5, B, W, lam / 1000)
+    assert math.isclose(pr.sum(), 1.0, abs_tol=1e-14)
+    fill = b == B
+    assert np.all(f[~fill] == W) and np.all(b[~fill] == 5 + np.arange((~fill).sum()))
+    assert fill.sum() == 1 and f[fill][0] == min(W, 1000 * (B - 5) / lam)
+    # a fill outcome only when the window can fill: fill time 1000 * 11 / 200 = 55 ms > W, so f = W
+    pr2, f2, b2 = analytic._forming(15, B, W, lam / 1000)
+    assert f2[b2 == B][0] == min(W, 1000 * 1 / lam) == 5.0
+
+
+def test_windowed_transition_counts_only_service_arrivals(hand_gpu):
+    B, W, lam = 16, 50.0, 30.0
+    ch = analytic._chain_at(hand_gpu, B, W, lam)
+    fam = analytic._family(hand_gpu, B, W)
+    P = analytic._transition(fam, analytic._round3(lam), ch.N)
+    lr = analytic._round3(lam) / 1000
+    pr, f, b = analytic._forming(3, B, W, lr)
+    row = np.zeros(ch.N)
+    for p_, b_ in zip(pr, b):
+        pb = analytic._pois(lr * interp_latency(hand_gpu, int(b_)))
+        row[:len(pb)] += p_ * pb
+    assert np.allclose(P[3], row, atol=1e-15)
+    assert np.allclose(P[0], P[1], atol=0)                          # an idle container's first arrival makes q0 = 1
+    pB = analytic._pois(lr * interp_latency(hand_gpu, B))
+    assert np.allclose(P[B + 7, 7:7 + len(pB)], pB, atol=0)        # q >= B: B leave, r = q - B stay
+
+
+def test_windowed_low_rate_latency_is_window_plus_one(hand_gpu):
+    vals, cum = analytic._latency_at(hand_gpu, 16, 50.0, 0.01)
+    assert analytic._quantile95(vals, cum) == 50.0 + interp_latency(hand_gpu, 1)
+    ch = analytic._chain_at(hand_gpu, 16, 50.0, 0.01)
+    assert ch.idle > 0.998 and math.isclose(ch.util, 0.01 * 100 / 1000, rel_tol=0.01)
+
+
+def test_windowed_phase_shares_sum_to_one(hand_gpu):
+    for W in (0.0, 20.0, 100.0):
+        lam = 0.6 * 1000 * 16 / interp_latency(hand_gpu, 16)
+        vals, cum = analytic._latency_at(hand_gpu, 16, W, lam)
+        assert math.isclose(cum[-1], 1.0, abs_tol=1e-9)
+        assert np.all(np.diff(vals) > 0)
+
+
+def test_mixture_p95_nearest_rank():
+    a = (np.array([1.0, 2.0]), np.array([0.5, 1.0]))
+    b = (np.array([3.0]), np.array([1.0]))
+    assert analytic._mix_p95([a, b], [0.9, 0.1]) == 3.0
+    assert analytic._mix_p95([a, b], [0.95, 0.05]) == 2.0
+    assert analytic._mix_p95([a], [1.0]) == 2.0
+
+
+# ---- the serving count (C1) and the backlog start (R-4)
+
+def test_backlog_start_hand150_serves_8(tiny_task):
+    t = _steady(tiny_task, 150.0)
+    serving = analytic._serving(t, _cfg(min_containers=1, buffer_containers=0, max_containers=8,
+                                        scaledown_window_s=60))
+    assert serving == [8]
+
+
+def test_steady_search_without_backlog(tiny_task):
+    # 60 rps on HAND: below one container's full-batch rate, so no backlog; the search needs 2 containers
+    assert analytic._serving(_steady(tiny_task, 60.0), _cfg()) == [2]
+
+
+def test_capped_serving_count(tiny_task):
+    mu = 1000 * 16 / 220
+    t = _steady(tiny_task, 0.9 * 4 * mu)
+    c = _cfg(min_containers=0, buffer_containers=1, max_containers=4)
+    serving = analytic._serving(t, c)
+    assert serving == [4]                           # no k <= max - buf qualifies: capped at max, not inf
+    assert math.isfinite(analytic.predict_v2(t, c).p95_ms)
+    assert analytic._serving(_steady(tiny_task, 1.01 * 4 * mu), c) is None
+    assert analytic.predict_v2(_steady(tiny_task, 1.01 * 4 * mu), c).p95_ms == math.inf
+
+
+def test_serving_never_above_max_and_at_least_min(tiny_task):
+    for rps in (0.5, 5.0, 60.0, 150.0, 250.0):
+        for mn, buf, mx in ((0, 0, 4), (1, 1, 8), (4, 2, 8)):
+            s = analytic._serving(_steady(tiny_task, rps), _cfg(min_containers=mn, buffer_containers=buf,
+                                                                 max_containers=mx))
+            if s is not None:
+                assert all(mn <= x <= mx for x in s)
+
+
+def test_zero_rate_segments_are_skipped(tiny_task):
+    t = tiny_task.model_copy(update={"traffic": TrafficSpec(kind="burst", base_rps=0.0, peak_rps=30.0, horizon_s=300,
+                                                            bursts=[(50, 40), (200, 30)])})
+    s = analytic._serving(t, _cfg(min_containers=0))
+    segs = analytic._segments(t.traffic)
+    assert len(s) == len(segs)
+    assert all(x is None for (d, lam), x in zip(segs, s) if lam == 0)
+    assert math.isfinite(analytic.predict_v2(t, _cfg(min_containers=0)).p95_ms)
+
+
+def test_predictions_do_not_depend_on_cache_state(tiny_task):
+    t = _steady(tiny_task, 60.0)
+    cs = list(tiny_task.space.enumerate(tiny_task.gpus))
+    first = [analytic.predict_v2(t, c) for c in cs]
+    analytic._cache_clear()
+    assert [analytic.predict_v2(t, c) for c in reversed(cs)] == first[::-1]
