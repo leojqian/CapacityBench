@@ -336,8 +336,11 @@ def run_preconditions(root: Path, workers: int, n_seeds: int = 20) -> dict:
 
 
 def counted_runs(lines: list[dict]) -> list[dict]:
-    """The precondition runs that count toward the limit: lines with "revision" >= 7 (revision 5's do not)."""
-    return [r for r in lines if r.get("kind") == "preconditions" and r.get("revision", 0) >= PRECOND_REVISION]
+    """The precondition runs that count toward the limit: lines with "revision" >= 7 (revision 5's do not). A run
+    counts from its "started" line, so a killed run still counts (N6); its "completed" line is not a second run. A
+    revision-7 line without a status (written before start lines existed) is one completed run."""
+    return [r for r in lines if r.get("kind") == "preconditions" and r.get("revision", 0) >= PRECOND_REVISION
+            and r.get("status", "started") == "started"]
 
 
 def preconditions_main(a) -> int:
@@ -345,12 +348,12 @@ def preconditions_main(a) -> int:
     runs = counted_runs(_log_lines("preconditions"))
     if len(runs) >= MAX_PRECOND_RUNS:
         raise SystemExit(f"{len(runs)} precondition runs already logged; the stopping rule allows {MAX_PRECOND_RUNS}")
+    head = {"kind": "preconditions", "revision": PRECOND_REVISION, "run": len(runs) + 1,
+            "commit": _git(REPO, "rev-parse", "HEAD"), "analytic_sha": _sha(REPO / "capacitybench/analytic.py")}
+    _append_log({**head, "status": "started", "utc": _utc()})       # counted before anything is computed (M-1)
     t0 = time.perf_counter()
     res = run_preconditions(REPO, a.workers)
-    rec = {"kind": "preconditions", "revision": PRECOND_REVISION, "run": len(runs) + 1, "utc": _utc(),
-           "commit": _git(REPO, "rev-parse", "HEAD"),
-           "analytic_sha": _sha(REPO / "capacitybench/analytic.py"), "wall_s": round(time.perf_counter() - t0, 1),
-           **res}
+    rec = {**head, "status": "completed", "utc": _utc(), "wall_s": round(time.perf_counter() - t0, 1), **res}
     _append_log(rec)
     (OUT / "preconditions.json").write_text(json.dumps(rec, indent=1, sort_keys=True) + "\n")
     for g in PRECOND_GROUPS:
@@ -633,6 +636,41 @@ def timing_met(t: dict | None) -> bool:
     return t is not None and t["median_s"] <= BUDGET_MEDIAN_S and t["max_s"] <= BUDGET_MAX_S
 
 
+def freeze_checks(freeze: dict) -> list[str]:
+    """freeze.json's timing records must be measured on the frozen code (W-7): timing_candidate's analytic_sha is
+    sha_Q, and timing_I's is sha_I when unit I is frozen. Returns the failures."""
+    out = []
+    t = freeze.get("timing_candidate")
+    if not t or t.get("analytic_sha") != freeze.get("sha_Q"):
+        out.append("timing_candidate's analytic_sha is not sha_Q")
+    if freeze.get("unit_I") == "frozen":
+        ti = freeze.get("timing_I")
+        if not ti or ti.get("analytic_sha") != freeze.get("sha_I"):
+            out.append("timing_I's analytic_sha is not sha_I")
+    return out
+
+
+def timing_ok_from(freeze: dict | None) -> bool:
+    """Criterion 4 from freeze.json: timing_candidate met the budget and was measured on sha_Q."""
+    if not freeze:
+        return False
+    t = freeze.get("timing_candidate")
+    return bool(timing_met(t) and t.get("analytic_sha") == freeze.get("sha_Q"))
+
+
+FREEZE_TIMING_KEYS = ("median_s", "max_s", "base_median_s", "base_max_s", "analytic_sha", "machine", "python", "numpy")
+
+
+def freeze_timing(rec: dict | None) -> dict | None:
+    """A timing record cut to freeze.json's schema keys (M-6); for whoever writes freeze.json."""
+    return None if rec is None else {k: rec[k] for k in FREEZE_TIMING_KEYS}
+
+
+def freeze_preconditions(rec: dict) -> dict:
+    """A precondition run's results cut to freeze.json's schema: per group, {case, pred, sim, band} (M-6)."""
+    return {g: [{k: x[k] for k in ("case", "pred", "sim", "band")} for x in rec[g]] for g in PRECOND_GROUPS}
+
+
 def hash_rule(hashes: dict, freeze: dict) -> bool:
     """Only analytic.py differs between base, Q and I; base is the pinned base, Q is sha_Q, I is sha_I; the I entry
     is present exactly when unit I is frozen (N-6)."""
@@ -696,6 +734,11 @@ def union(*lists) -> list[int]:
                 seen.add(i)
                 out.append(i)
     return out
+
+
+def is_wait0(c) -> bool:
+    """The diagnostics' "wait 0" group: not windowed in the chain's sense (B = 1 executes at once whatever its wait)."""
+    return not (c.wait_ms > 0 and c.max_batch_size > 1)
 
 
 def cell_of(src: str, task, c) -> str:
@@ -1032,7 +1075,7 @@ def run_pipeline(out_dir: Path, recipe: dict, versions: dict[str, str], base_src
                    "sim_p95": s["p95"], "sim_idle": s["idle"],
                    "sim_billed_s": s["billed_s"], "sim_busy_s": s["busy_s"], "sim_cold_s": s["cold_s"],
                    "sim_ready_by_segment": s["ready_by_segment"], "segment_s": s["segment_s"],
-                   "wait0": c.wait_ms == 0, "buffer": c.buffer_containers}
+                   "wait0": is_wait0(c), "buffer": c.buffer_containers}
             if "stop_times_s" in s:
                 row["sim_stop_times_s"] = s["stop_times_s"]
             for v, key in (("base", "pred_base"), ("Q", "pred_Q"), ("I", "pred_I")):
@@ -1240,12 +1283,15 @@ def gate_main(a) -> int:
     if fails:
         raise SystemExit("the gate refuses to run: " + "; ".join(fails))
     freeze = json.loads((OUT / "freeze.json").read_text())
+    fails = freeze_checks(freeze)
+    if fails:
+        raise SystemExit("the gate refuses to run: " + "; ".join(fails))
     fc = _freeze_commits(REPO, freeze)
     versions = {"Q": fc["Q"], **({"I": fc["I"]} if freeze["unit_I"] == "frozen" else {})}
     meta = {"freeze_commit": _git(REPO, "log", "-1", "--format=%H", "--", f"{OUT_REL}/freeze.json"),
             "started_utc": _utc()}
     d = run_pipeline(OUT, GATE, versions, fc["Q"], None, a.workers, None, None, freeze,
-                     timing_met(freeze.get("timing_candidate")), freeze["unit_I"], meta)
+                     timing_ok_from(freeze), freeze["unit_I"], meta)
     print(f"decisions: {d['decisions']}")
     return 0
 
@@ -1274,10 +1320,15 @@ def verify_main(path: str) -> int:
     d = unjson(json.loads(Path(path).read_text()))
     s = summarize(d["rows"])
     a = jsonable(s) == jsonable(d["summary"])
-    dec = decide(s, bool(d["timing_ok"]), d["unit_I"])
-    b = dec == d["decisions"]
     fz_path = REPO / OUT_REL / "freeze.json"
     freeze = json.loads(fz_path.read_text()) if fz_path.exists() else d["freeze"]
+    if freeze is not None:            # criterion 4 and the unit I state come from freeze.json, not gate.json (I-1)
+        timing_ok, unit_i = timing_ok_from(freeze), freeze["unit_I"]
+        inputs = d["timing_ok"] == timing_ok and d["unit_I"] == unit_i
+    else:                             # a smoke run: no freeze.json; its stored timing_ok is None
+        timing_ok, unit_i = False, d["unit_I"]
+        inputs = not d["timing_ok"]
+    b = inputs and decide(s, timing_ok, unit_i) == d["decisions"]
     c = freeze is not None and d["freeze"] == freeze and hash_rule(d["hashes"], freeze)
     print(f"verify: {a} {b} {c}")
     print(f"decisions: Q {d['decisions']['Q']}, I {d['decisions']['I']}")

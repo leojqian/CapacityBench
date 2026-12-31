@@ -1,6 +1,7 @@
 """Spec 09: the planner queue model check (analysis/planner_queue_check.py). AC-10: the gate's rules for edge cases
 (inf medians, cell worsening with inf, zero denominators, the random draw, the run guard), plus the sampling order,
 the decisions and --verify's recomputation."""
+import argparse
 import json
 import math
 from collections import Counter
@@ -235,7 +236,8 @@ def test_hash_rule():
 def test_verify_roundtrip(tmp_path, monkeypatch, capsys):
     rows = [_row(pq=100.0 + i, pb=90.0, sim=(95.0 + i,) * 5, iq=0.1, pi=0.12, si=True, idle=(0.11,) * 5)
             for i in range(25)] + [_row(set_="secondary", pq=INF, pb=100.0, sim=(INF,) * 5)]
-    fz = {"sha_base": q.SHA_BASE, "sha_Q": "Q" * 64, "sha_I": "I" * 64, "unit_I": "frozen"}
+    fz = {"sha_base": q.SHA_BASE, "sha_Q": "Q" * 64, "sha_I": "I" * 64, "unit_I": "frozen",
+          "timing_candidate": _timing("Q" * 64), "timing_I": _timing("I" * 64)}
     summ = q.summarize(rows)
     d = {"rows": rows, "summary": summ, "decisions": q.decide(summ, True, "frozen"), "timing_ok": True,
          "unit_I": "frozen", "freeze": fz,
@@ -250,6 +252,121 @@ def test_verify_roundtrip(tmp_path, monkeypatch, capsys):
     p.write_text(json.dumps(q.jsonable(d)))
     assert q.verify_main(str(p)) == 1
     assert capsys.readouterr().out.splitlines()[0] == "verify: True False True"
+
+
+def _timing(sha, med=10.0, mx=100.0):
+    return {"median_s": med, "max_s": mx, "base_median_s": 4.0, "base_max_s": 30.0, "analytic_sha": sha,
+            "machine": "m", "python": "3.11.12", "numpy": "2.4.6"}
+
+
+def _gate_doc(fz, timing_ok, unit_i):
+    rows = [_row(pq=100.0 + i, pb=90.0, sim=(95.0 + i,) * 5) for i in range(25)]
+    summ = q.summarize(rows)
+    return {"rows": rows, "summary": summ, "decisions": q.decide(summ, timing_ok, unit_i), "timing_ok": timing_ok,
+            "unit_I": unit_i, "freeze": fz,
+            "hashes": {"base": _hashes(q.SHA_BASE), "Q": _hashes("Q" * 64), "I": _hashes("I" * 64)}}
+
+
+def test_freeze_checks_timing_shas():
+    fz = {"sha_Q": "Q" * 64, "sha_I": "I" * 64, "unit_I": "frozen",
+          "timing_candidate": _timing("Q" * 64), "timing_I": _timing("I" * 64)}
+    assert q.freeze_checks(fz) == []
+    assert q.timing_ok_from(fz) is True
+    bad = {**fz, "timing_candidate": _timing("c" * 64)}           # e.g. revision 5's superseded timing_chain
+    assert len(q.freeze_checks(bad)) == 1 and "timing_candidate" in q.freeze_checks(bad)[0]
+    assert q.timing_ok_from(bad) is False
+    assert "timing_I" in q.freeze_checks({**fz, "timing_I": _timing("Q" * 64)})[0]
+    assert "timing_I" in q.freeze_checks({**fz, "timing_I": None})[0]
+    assert q.freeze_checks({**fz, "unit_I": "dropped_timing", "sha_I": None, "timing_I": _timing("I" * 64)}) == []
+    assert q.freeze_checks({**fz, "timing_candidate": None}) != []
+    assert q.timing_ok_from({**fz, "timing_candidate": _timing("Q" * 64, med=130.0)}) is False
+
+
+def test_gate_main_refuses_on_timing_sha(monkeypatch, tmp_path):
+    fz = {"sha_base": q.SHA_BASE, "sha_Q": "Q" * 64, "sha_I": None, "unit_I": "dropped_timing",
+          "timing_candidate": _timing("c" * 64)}
+    (tmp_path / q.OUT_REL).mkdir(parents=True)
+    (tmp_path / q.OUT_REL / "freeze.json").write_text(json.dumps(fz))
+    monkeypatch.setattr(q, "_guard_state", lambda root: (True, "a" * 64, fz, False, {}))
+    monkeypatch.setattr(q, "guard_checks", lambda *a: [])
+    monkeypatch.setattr(q, "OUT", tmp_path / q.OUT_REL)
+    with pytest.raises(SystemExit, match="timing_candidate"):
+        q.gate_main(None)
+
+
+def test_verify_recomputes_timing_ok_and_unit_i(tmp_path, monkeypatch, capsys):
+    fz = {"sha_base": q.SHA_BASE, "sha_Q": "Q" * 64, "sha_I": "I" * 64, "unit_I": "frozen",
+          "timing_candidate": _timing("Q" * 64), "timing_I": _timing("I" * 64)}
+    monkeypatch.setattr(q, "REPO", tmp_path)
+    p = tmp_path / "gate.json"
+    p.write_text(json.dumps(q.jsonable(_gate_doc(fz, True, "frozen"))))
+    assert q.verify_main(str(p)) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "verify: True True True"
+    # timing_ok edited in gate.json alone (its decisions made consistent with it): caught
+    p.write_text(json.dumps(q.jsonable(_gate_doc(fz, False, "frozen"))))
+    assert q.verify_main(str(p)) == 1
+    assert capsys.readouterr().out.splitlines()[0] == "verify: True False True"
+    # unit_I edited in gate.json alone: caught
+    p.write_text(json.dumps(q.jsonable(_gate_doc(fz, True, "absent"))))
+    assert q.verify_main(str(p)) == 1
+    assert capsys.readouterr().out.splitlines()[0] == "verify: True False True"
+    # the timing record's sha does not match sha_Q: timing_ok is False whatever gate.json says
+    fz2 = {**fz, "timing_candidate": _timing("c" * 64)}
+    p.write_text(json.dumps(q.jsonable(_gate_doc(fz2, True, "frozen"))))
+    assert q.verify_main(str(p)) == 1
+    assert capsys.readouterr().out.splitlines()[0] == "verify: True False True"
+
+
+def test_wait0_label_follows_the_chain_window():
+    mk = lambda B, w: Config(gpu="HAND", max_batch_size=B, wait_ms=w, min_containers=0, buffer_containers=0,
+                             max_containers=4, scaledown_window_s=10)
+    assert q.is_wait0(mk(1, 50)) and q.is_wait0(mk(16, 0)) and q.is_wait0(mk(1, 0))
+    assert not q.is_wait0(mk(16, 20))
+
+
+def test_counted_runs_count_started_lines():
+    # a run counts when it starts (N6: a killed run still counts); its completion line is not a second run;
+    # a revision-7 line without status (written before start lines existed) is one completed run
+    lines = [{"kind": "preconditions", "run": 1},                                       # revision 5
+             {"kind": "preconditions", "revision": 7, "run": 1, "ok": True},              # legacy counted line
+             {"kind": "preconditions", "revision": 7, "run": 2, "status": "started"},     # killed midway
+             {"kind": "preconditions", "revision": 7, "run": 3, "status": "started"},
+             {"kind": "preconditions", "revision": 7, "run": 3, "status": "completed", "ok": True}]
+    assert [r["run"] for r in q.counted_runs(lines)] == [1, 2, 3]
+
+
+def test_preconditions_main_logs_start_before_computing(monkeypatch, tmp_path):
+    log = tmp_path / "dev_log.jsonl"
+    monkeypatch.setattr(q, "DEV_LOG", log)
+    monkeypatch.setattr(q, "OUT", tmp_path)
+    monkeypatch.setattr(q, "_require_clean_analytic", lambda root: None)
+
+    def boom(root, workers):
+        assert [json.loads(x)["status"] for x in log.read_text().splitlines()] == ["started"]
+        raise KeyboardInterrupt
+    monkeypatch.setattr(q, "run_preconditions", boom)
+    with pytest.raises(KeyboardInterrupt):
+        q.preconditions_main(argparse.Namespace(workers=1))
+    assert len(q.counted_runs(q._log_lines("preconditions"))) == 1
+    res = {g: [] for g in q.PRECOND_GROUPS} | {"ok": True}
+    monkeypatch.setattr(q, "run_preconditions", lambda root, workers: res)
+    q.preconditions_main(argparse.Namespace(workers=1))
+    st = [(json.loads(x)["run"], json.loads(x)["status"]) for x in log.read_text().splitlines()]
+    assert st == [(1, "started"), (2, "started"), (2, "completed")]
+    assert len(q.counted_runs(q._log_lines("preconditions"))) == 2
+    for _ in range(1):
+        q.preconditions_main(argparse.Namespace(workers=1))
+    with pytest.raises(SystemExit, match="3 precondition runs"):
+        q.preconditions_main(argparse.Namespace(workers=1))
+
+
+def test_freeze_record_helpers():
+    pre = {"P1": [{"case": "a", "pred": 1.0, "sim": 1.1, "band": [-0.1, 0.1], "rel": -0.09, "in_band": True}],
+           "P2": [], "P4": [], "P5": [], "ok": True, "run": 1}
+    assert q.freeze_preconditions(pre) == {"P1": [{"case": "a", "pred": 1.0, "sim": 1.1, "band": [-0.1, 0.1]}],
+                                           "P2": [], "P4": [], "P5": []}
+    rec = {**_timing("Q" * 64), "per_task": [], "label": "chain", "commit": "x", "workers": 6}
+    assert q.freeze_timing(rec) == _timing("Q" * 64) and q.freeze_timing(None) is None
 
 
 def test_jsonable_refuses_nan():
