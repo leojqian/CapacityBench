@@ -1,5 +1,5 @@
 {
- "total_usd": 96.2567,
+ "total_usd": 171.1331,
  "sessions": [
   {
    "session": "pilot",
@@ -335,6 +335,356 @@
    "session": "manual-rearmprobe4-T4-bge-reranker-v2-m3",
    "usd": 0.1156,
    "date": "2026-12-28"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.6879,
+   "date": "2026-12-29"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.8369,
+   "date": "2026-12-29"
+  },
+  {
+   "session": "tierc",
+   "usd": 2.9874,
+   "date": "2026-12-29"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.9475,
+   "date": "2026-12-29"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.904,
+   "date": "2026-12-29"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.0145,
+   "date": "2026-12-29"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.189,
+   "date": "2026-12-29"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.1141,
+   "date": "2026-12-29"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.8355,
+   "date": "2026-12-29"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.1567,
+   "date": "2026-12-29"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.9345,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.3012,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.6897,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.8393,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.9873,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.9173,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.4531,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.7764,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.8384,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.7638,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.9004,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.0148,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.6899,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.8433,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.8151,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.9467,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.0167,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.848,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.0049,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 2.9874,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 2.1513,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.9006,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.0837,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.7035,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.8385,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.7778,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.0176,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.7101,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.8414,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 2.1565,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.345,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.6883,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.8426,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.0195,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.7094,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.8397,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.0165,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.6967,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.8374,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.0372,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.6945,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.8403,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.0179,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.689,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.0155,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.0164,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 1.0159,
+   "date": "2026-12-30"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.859,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.9306,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.1567,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.9261,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.99,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.9248,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.8562,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "tierc",
+   "usd": 0.9274,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "manual-echo-T4-bge-reranker-v2-m3",
+   "usd": 0.044,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "manual-echo-L4-bge-reranker-v2-m3",
+   "usd": 0.0535,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "manual-echo-A10-bge-reranker-v2-m3",
+   "usd": 0.0563,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "manual-echo-L40S-bge-reranker-v2-m3",
+   "usd": 0.2964,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "manual-echo-A100-40GB-bge-reranker-v2-m3",
+   "usd": 0.1109,
+   "date": "2026-12-31"
   }
  ]
 }
