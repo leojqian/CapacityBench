@@ -1,5 +1,5 @@
 {
- "total_usd": 170.572,
+ "total_usd": 171.1331,
  "sessions": [
   {
    "session": "pilot",
@@ -659,6 +659,31 @@
   {
    "session": "tierc",
    "usd": 0.9274,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "manual-echo-T4-bge-reranker-v2-m3",
+   "usd": 0.044,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "manual-echo-L4-bge-reranker-v2-m3",
+   "usd": 0.0535,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "manual-echo-A10-bge-reranker-v2-m3",
+   "usd": 0.0563,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "manual-echo-L40S-bge-reranker-v2-m3",
+   "usd": 0.2964,
+   "date": "2026-12-31"
+  },
+  {
+   "session": "manual-echo-A100-40GB-bge-reranker-v2-m3",
+   "usd": 0.1109,
    "date": "2026-12-31"
   }
  ]
