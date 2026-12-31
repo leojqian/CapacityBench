@@ -279,3 +279,46 @@ def test_a_dry_run_writes_no_stamp(monkeypatch, tmp_path):
     _capture_run_plan(monkeypatch, tmp_path)
     assert run_plan.main(["--embed-ext", "--budget-usd", "6.5", "--dry-run"]) == 0
     assert not (tmp_path / P.EMBED_EXT_DIR / "session.json").exists()
+
+
+def _cut(cont, cid, max_p, aborted=False):
+    c = json.loads(json.dumps(cont))
+    c["container_id"] = cid
+    c["shapes"]["512"]["points"] = {p: v for p, v in c["shapes"]["512"]["points"].items() if int(p) <= max_p}
+    return {**c, **({"aborted": True} if aborted else {})}
+
+
+def _with_containers(tmp_path, build):
+    meas, ext = _synthetic(tmp_path)
+    doc = json.loads(ext.read_text())
+    doc["gpus"]["T4"]["containers"] = build(doc["gpus"]["T4"]["containers"])
+    ext.write_text(json.dumps(doc))
+    return meas, ext
+
+
+def test_aborted_container_is_dropped_and_a_replacement_restores_the_keys(tmp_path):
+    meas, ext = _with_containers(tmp_path, lambda c: [c[0], _cut(c[1], 'dead', 128, aborted=True), c[1], c[2]])
+    out = bp.build_embed_ext(meas, ext, ks=(8,))
+    g = out["embed-bge-m3-k8"]["gpus"]["T4"]
+    assert list(g["latency_ms"]) == ["1", "2", "4", "8", "16", "32"] and g["provenance"]["max_pairs_measured"] == 256
+    assert "dead" not in g["provenance"]["container_ids"] and g["provenance"]["aborted_containers"] == []
+    assert out["_meta"]["dropped_aborted"] == {"T4": ["dead"]}
+
+
+def test_without_a_replacement_the_remaining_containers_decide(tmp_path):
+    meas, ext = _with_containers(tmp_path, lambda c: [_cut(c[0], 'ok', 128), _cut(c[1], 'dead', 64, aborted=True)])
+    out = bp.build_embed_ext(meas, ext, ks=(8,))
+    g = out["embed-bge-m3-k8"]["gpus"]["T4"]
+    assert g["provenance"]["n_containers"] == 1 and list(g["latency_ms"]) == ["1", "2", "4", "8", "16"]  # the kept one stops at 128
+    assert out["_meta"]["dropped_aborted"] == {"T4": ["dead"]}
+    doc = json.loads(ext.read_text())  # every container aborted: the GPU is skipped, not built from partial data
+    for c in doc["gpus"]["T4"]["containers"]:
+        c["aborted"] = True
+    ext.write_text(json.dumps(doc))
+    out = bp.build_embed_ext(meas, ext, ks=(8,))
+    assert "T4" not in out["embed-bge-m3-k8"]["gpus"] and "T4" in out["embed-bge-m3-k8"]["skipped_gpus"]
+    assert out["_meta"]["dropped_aborted"]["T4"] == ["ok", "dead"]
+
+
+def test_the_2026_12_25_file_has_no_aborted_container():
+    assert bp.build_embed_ext(ROOT / "data" / "measured", OLD, ks=(1,))["_meta"]["dropped_aborted"] == {}

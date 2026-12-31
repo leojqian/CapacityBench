@@ -352,7 +352,7 @@ def build_embed_ext(meas_dir: Path, ext_path: Path = EMBED_EXT_PATH, ks=EMBED_EX
     """Candidate embedder profiles `embed-bge-m3-k<k>` (512 tokens, k passages per call) from the bge-m3 sweep at P <= 256.
 
     Same code path as the shipped `embed-bge-m3`: build_profile with the same overhead (O1/O3 from the primary model's
-    file in meas_dir) and the same pooled non-blocking constant. Cold starts are not re-measured by the extension: a GPU
+    file in meas_dir) and the same pooled non-blocking constant, except that containers flagged `aborted` are dropped first (listed in `_meta`). Cold starts are not re-measured by the extension: a GPU
     with none in ext_path takes them from meas_dir/bge-m3.json (same model, revision and image).
     """
     meas = json.loads(Path(ext_path).read_text())
@@ -367,7 +367,13 @@ def build_embed_ext(meas_dir: Path, ext_path: Path = EMBED_EXT_PATH, ks=EMBED_EX
         shown = str(ext.resolve().relative_to(ROOT))
     except ValueError:
         shown = str(ext)
-    out = {"_meta": _meta(fold_mode, source_dir=shown, source_sha256=hashlib.sha256(ext.read_bytes()).hexdigest(),
+    dropped = {}
+    for gpu, gdoc in meas["gpus"].items():  # a container that hit its deadline would cap the GPU's common P: the replacement decides
+        conts = gdoc.get("containers", [])
+        if any(c.get("aborted") for c in conts):
+            dropped[gpu] = [c.get("container_id") for c in conts if c.get("aborted")]
+            gdoc["containers"] = [c for c in conts if not c.get("aborted")]
+    out = {"_meta": _meta(fold_mode, source_dir=shown, dropped_aborted=dropped, source_sha256=hashlib.sha256(ext.read_bytes()).hexdigest(),
                           extension="bge-m3 sweep at P <= 256 (spec 12); cold starts from the 2026-12-25 bge-m3 run")}
     for k in ks:
         out[f"embed-bge-m3-k{k}"] = _build_with_pooled_nonblocking(meas, 512, k, fold_mode, ob)
