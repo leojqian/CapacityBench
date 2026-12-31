@@ -8,6 +8,11 @@ The rev 5 review (`docs/research/spec10/spec10-review-rev5.md`) found 0 Critical
 
 **PR #17 `/code-review` fixes (controller rulings, 2026-12-31).** Outside the rule block; the `RULE-EXPECT` and `RULE-CONSTANTS` lines and the block are unchanged.
 - **The run logs are written.** The appendix's spec 12 lines 39 and 44 now run `mkdir -p data/measured/bge_m3_ext && set -o pipefail && <run_plan command> 2>&1 | tee <log>`. Without `mkdir -p`, `tee` cannot open the log on a fresh `task-12-data` branch, and without `pipefail` the pipe hides run_plan's exit status. Tested in bash and zsh with a stub: the log is written, and an exit of 7 propagates.
+- **Malformed spec 12 data takes the fallback under an anchor fallback.** When both spec 12 files exist, `choose` catches an `Exception` from the rebuild check, from parsing the two files, and from each candidate's evaluation, and nothing else.
+  - Under an anchor fallback, the choice is the fallback whatever the data shows, so the chain does not stop. A rebuild that raised is recorded as `provenance_rebuild_equal: false` plus `rebuild_error`. A candidate whose parsing or evaluation raised is recorded as `{"error": "<ExceptionType>: <message>", "verdict": "degenerate"}`.
+  - With no anchor fallback, any of these exceptions is a chain stop: exit 2, nothing written.
+  - The block's rebuild bullet already covers this: a rebuild that cannot run is read as an entry that differs. The block is unchanged.
+  - `test_s10_rebuild_check` adds the cases: a missing key in an entry, a raising rebuild, an unparsable file and a JSON `null`, each with and without a fallback.
 - **A short API outage is not a chain stop.** `fetch_activity` tries 6 times, with backoff 2, 4, 8, 16 and 32 s, then raises `ApiUnavailable`; the CLI exits 3 with one line and writes nothing. Step 1b, AC-2b and AC-24 rerun on exit 3, at most 3 times; a fourth exit 3 is a chain stop. The block's "a failed API call is retried" covers this, so the block is unchanged.
 
 **Rev 6.4 (controller rulings on the rev 6.3 review, 2026-12-31; the last spec round).** The rev 6.3 review found 1 Important and 4 Minor issues, all accepted. The `RULE-EXPECT` and `RULE-CONSTANTS` lines are unchanged.
@@ -397,10 +402,10 @@ RULE-EXPECT embed-bge-m3@profiles_rebuilt result exclude= fails=N3,N5 verdict=de
 - `analysis/profile_settings.py` writes the choice to `results/v2/profile_choice.json` and builds `data/v2/profiles_v2b.json` (step 1b).
 - **The keys of `profile_choice.json`** (the ACs read them):
   - `P` and `chosen`;
-  - `candidates`, with each candidate's stage records as in the `RULE-EXPECT` lines: the four rerankers and the spec 12 candidates (a missing candidate is `{"missing": true, "verdict": "degenerate"}`), never the old `embed-bge-m3`;
+  - `candidates`, with each candidate's stage records as in the `RULE-EXPECT` lines: the four rerankers and the spec 12 candidates (a missing candidate is `{"missing": true, "verdict": "degenerate"}`; under an anchor fallback, a candidate whose parsing or evaluation raised is `{"error": "<ExceptionType>: <message>", "verdict": "degenerate"}`), never the old `embed-bge-m3`;
   - `settings[p]` = {`menu`, `rate`, `exclude`, `workload`};
   - `ext_source_sha256`, `ext_sha256` and `measured_sha256` (a map from file name to sha256 for `bge-reranker-v2-m3.json`, `qwen3-reranker-0.6b.json` and `bge-m3.json`);
-  - `provenance_rebuild_equal`;
+  - `provenance_rebuild_equal`, plus `rebuild_error` = "<ExceptionType>: <message>" only when the rebuild check raised under an anchor fallback;
   - `s10_anchor` = {`s10`, `s10_push_time` (epoch seconds), `push_record`, `earliest_container_time`, `session_stamp`, `spend_booked`, `fallback`};
   - `s10_code_output`, in every case: the S10-tree run's `chosen`, `settings` and `candidates` on the same data;
   - `properties` = {`low_rate_clip`, `burst_peak`, `subsecond_share`, `tight_gpus`, `tierc_feasible`}.

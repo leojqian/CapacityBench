@@ -378,20 +378,45 @@ def choose(rebuilt: Path, ext: Path, ext_source: Path, measured_dir: Path, spend
         candidates[name] = evaluate(p, refs, _load(measured_dir / f"{p.model}.json"), drop_aborted=False)
     anchor = time_anchor(s10, ext, ext_source, events, spend_booked(spend_ledger, data_events))
     have_ext = ext.exists() and ext_source.exists()
-    rebuild_equal = None
+    rebuild_equal = rebuild_error = None
     chosen = None
+
+    def data_error(what, e):
+        # Under an anchor fallback the choice is the fallback whatever the spec 12 data shows, so an exception
+        # from it is recorded; without one it is a chain stop.
+        msg = f"{type(e).__name__}: {e}"
+        if anchor["fallback"] is None:
+            raise ChainStop(f"{what} raised {msg}: the owner decides") from e
+        return msg
+
     if have_ext:
-        rebuild_equal = rebuild_check(measured_dir, ext, ext_source)
+        try:
+            rebuild_equal = rebuild_check(measured_dir, ext, ext_source)
+        except Exception as e:
+            rebuild_equal, rebuild_error = False, data_error("the rebuild check", e)
         if not rebuild_equal and anchor["fallback"] is None:
             raise RebuildMismatch("a rebuilt embed-bge-m3-k<k> entry differs from profiles_embed_ext.json "
                                   "(or _meta.source_sha256 is not the sweep file's): the owner decides")
-        shipped, sweep = json.loads(ext.read_text()), json.loads(ext_source.read_text())
+        parse_error = None
+        try:
+            shipped, sweep = json.loads(ext.read_text()), json.loads(ext_source.read_text())
+            if not isinstance(shipped, dict):
+                raise TypeError(f"{ext.name} is a JSON {type(shipped).__name__}, not an object")
+        except Exception as e:
+            parse_error = data_error("parsing the spec 12 files", e)
         for k in EMBED_K:
             name = f"embed-bge-m3-k{k}"
+            if parse_error is not None:
+                candidates[name] = {"error": parse_error, "verdict": "degenerate"}
+                continue
             if name not in shipped:
                 candidates[name] = {"missing": True, "verdict": "degenerate"}
                 continue
-            candidates[name] = evaluate(Profile(name, ext), refs, sweep, drop_aborted=True)
+            try:
+                candidates[name] = evaluate(Profile(name, ext), refs, sweep, drop_aborted=True)
+            except Exception as e:
+                candidates[name] = {"error": data_error(f"evaluating {name}", e), "verdict": "degenerate"}
+                continue
             if chosen is None and anchor["fallback"] is None and candidates[name]["verdict"] == "non-degenerate":
                 chosen = name
     if chosen is None:
@@ -411,6 +436,8 @@ def choose(rebuilt: Path, ext: Path, ext_source: Path, measured_dir: Path, spend
         "s10_anchor": anchor,
         "properties": {},
     }
+    if rebuild_error is not None:
+        choice["rebuild_error"] = rebuild_error
     props = {p: properties(Profile(p, src[p]), sett[p]) for p in P}
     for key in ("low_rate_clip", "burst_peak", "subsecond_share", "tight_gpus", "tierc_feasible"):
         choice["properties"][key] = {p: props[p][key] for p in P}

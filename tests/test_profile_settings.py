@@ -500,6 +500,47 @@ def test_s10_rebuild_check(tmp_path, monkeypatch):
     meta = {**shipped["_meta"], "source_sha256": "0" * 64}  # source_sha256 must be the sweep file's
     f["ext"].write_text(json.dumps({**shipped, "_meta": meta}))
     assert PS.rebuild_check(f["meas"], f["ext"], f["src"]) is False
+    # malformed spec 12 data: under an anchor fallback it is recorded and the fallback is taken; without one, exit 2
+    monkeypatch.undo()  # the real build_embed_ext again
+    clean_dir, late_dir = tmp_path / "bad_clean", tmp_path / "bad_late"
+    clean_dir.mkdir(), late_dir.mkdir()
+    clean, late = _spec12(clean_dir), _spec12(late_dir, t_s=PUSH - 600)  # late: (b) container time
+    for g in (clean, late):
+        doc = json.loads(g["ext"].read_text())
+        del doc["embed-bge-m3-k2"]["provenance"]  # a missing key
+        g["ext"].write_text(json.dumps(doc))
+
+    def run(g, ext=None):
+        rc, wrote = _cli(PS, monkeypatch, tmp_path, g, ledger, ext=ext)
+        c = json.loads((tmp_path / "out" / "c.json").read_text()) if wrote else None
+        return rc, wrote, c
+
+    rc, wrote, c = run(late)
+    assert (rc, wrote) == (0, True) and c["chosen"] == "rerank-qwen3-deep"
+    assert c["s10_anchor"]["fallback"] == "container time" and c["provenance_rebuild_equal"] is False
+    assert c["candidates"]["embed-bge-m3-k2"] == {"error": "KeyError: 'provenance'", "verdict": "degenerate"}
+    assert c["candidates"]["embed-bge-m3-k1"]["stages"]  # the readable candidates are still evaluated
+    assert run(clean)[:2] == (2, False)  # no fallback: the rebuild differs, a chain stop
+    shipped_bad = json.loads(clean["ext"].read_text())
+    monkeypatch.setattr(PS.build_profiles, "build_embed_ext", lambda meas_dir, ext_path: shipped_bad)
+    assert run(clean)[:2] == (2, False)  # rebuild equal, the evaluation raises: a chain stop
+
+    def boom(meas_dir, ext_path):
+        raise ValueError("bad sweep")
+    monkeypatch.setattr(PS.build_profiles, "build_embed_ext", boom)
+    rc, wrote, c = run(late)
+    assert (rc, wrote) == (0, True) and c["provenance_rebuild_equal"] is False and c["chosen"] == "rerank-qwen3-deep"
+    assert c["rebuild_error"] == "ValueError: bad sweep"
+    assert run(clean)[:2] == (2, False)  # the rebuild raises without a fallback: a chain stop
+    unparsable = late_dir / "unparsable.json"
+    unparsable.write_text("{not json")
+    rc, wrote, c = run(late, ext=unparsable)
+    assert (rc, wrote) == (0, True) and c["provenance_rebuild_equal"] is False and c["chosen"] == "rerank-qwen3-deep"
+    assert all(c["candidates"][f"embed-bge-m3-k{k}"]["error"].startswith("JSONDecodeError: ") for k in PS.EMBED_K)
+    unparsable.write_text("null")
+    rc, wrote, c = run(late, ext=unparsable)
+    assert (rc, wrote) == (0, True) and c["chosen"] == "rerank-qwen3-deep"
+    assert c["candidates"]["embed-bge-m3-k1"]["error"] == "TypeError: unparsable.json is a JSON NoneType, not an object"
 
 
 def test_s10_choose_replicates():
