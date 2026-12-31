@@ -7,6 +7,7 @@ One request = one query + k passages, so a batch of B requests is B*k pairs per 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import statistics
@@ -316,7 +317,7 @@ def _build_with_pooled_nonblocking(meas: dict, tokens: int, k: int, fold_mode: s
     return out
 
 
-def _meta(fold_mode: str, **extra) -> dict:
+def _meta(fold_mode: str, **extra) -> dict:  # extra may replace source_dir
     return {
         "built": time.strftime("%Y-%m-%d"),
         "price_formula": "GPU list + 2 cores x 0.0000131 + 8 GiB x 0.00000222 per second",
@@ -361,7 +362,13 @@ def build_embed_ext(meas_dir: Path, ext_path: Path = EMBED_EXT_PATH, ks=EMBED_EX
         if not gdoc.get("cold_starts"):
             gdoc["cold_starts"] = old_gpus.get(gpu, {}).get("cold_starts", [])
     ob = _overhead_by_gpu(meas_dir)
-    out = {"_meta": _meta(fold_mode, extension="bge-m3 sweep at P <= 256 (spec 12); cold starts from the 2026-12-25 bge-m3 run")}
+    ext = Path(ext_path)
+    try:  # the actual file, repo-relative when inside the repo (no local absolute path in a committed file)
+        shown = str(ext.resolve().relative_to(ROOT))
+    except ValueError:
+        shown = str(ext)
+    out = {"_meta": _meta(fold_mode, source_dir=shown, source_sha256=hashlib.sha256(ext.read_bytes()).hexdigest(),
+                          extension="bge-m3 sweep at P <= 256 (spec 12); cold starts from the 2026-12-25 bge-m3 run")}
     for k in ks:
         out[f"embed-bge-m3-k{k}"] = _build_with_pooled_nonblocking(meas, 512, k, fold_mode, ob)
     return out

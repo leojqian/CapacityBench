@@ -53,6 +53,9 @@ def main(argv=None) -> int:
         mode += ["--no-teardown"] * a.no_teardown  # the teardown is part of the guard
         if mode:
             ap.error(f"--embed-ext runs alone: drop {' '.join(mode)}")
+        if a.session not in (0, 1):  # one session only: the whole plan is under the $15 session cap
+            ap.error(f"--embed-ext is a single session: drop --session {a.session} (it defaults to 1)")
+        a.session = 1
         os.environ[P.EMBED_EXT_ENV] = "1"  # the sweep child processes read the larger grid from it
     if a.tierc:
         mode = [f for f, on in (("--b18a", a.b18a), ("--topup", a.topup), ("--resume", a.resume),
@@ -99,6 +102,7 @@ def main(argv=None) -> int:
     elif own_dir:  # own files: the tracked baseline measurements and profiles stay untouched; the ledger stays shared
         out_dir = runner.MEASURED_DIR / S.REGION_EXP_DIR
         profiles_path = out_dir / "profiles_measured.json"
+    full_plan = plan
     if a.resume:
         runner.seed_out_dir(out_dir) if own_dir and not a.embed_ext else None
         plan, prior = runner.resume_plan(plan, out_dir, runner.LEDGER_PATH)
@@ -107,6 +111,16 @@ def main(argv=None) -> int:
         reserve = sum(S.SWEEP_OVERRUN_RESERVE_S * P.price_per_s(i.gpu, i.region_mult) for i in plan.items if i.kind == "sweep")
         print(f"minimum --budget-usd to run all of it: ${prior + plan.cost_usd():.2f} (estimate) "
               f"or ${prior + plan.cost_usd() + reserve:.2f} with the sweep-overrun reserve")
+    if a.embed_ext and a.resume:
+        # resume_plan skips a GPU only when it holds the planned count; a partly finished GPU would re-buy all of its
+        # containers (the sweep appends `--containers` new ones). Ask for the missing ones only, and take the session's
+        # earlier spend off the budget here, because run_plan (resume=False) starts a fresh session total.
+        plan = P.Plan(plan.name, _embed_ext_missing(full_plan.items, out_dir))
+        a.budget_usd, prior = a.budget_usd - prior, 0.0
+        print(f"embed-ext resume: {[(i.gpu, i.count) for i in plan.items]} containers to run (${plan.cost_usd():.2f}); "
+              f"budget left ${a.budget_usd:.2f}")
+        if not plan.items:
+            return 0
     P.BudgetGuard(a.budget_usd, runner.ledger_total() - prior, session_spent_usd=prior).check_estimate(plan)
     if a.dry_run:
         for c in runner.combo_commands(plan, a.budget_usd, profiles_path, out_dir, runner.LEDGER_PATH if own_dir or a.embed_ext else None):
@@ -115,9 +129,25 @@ def main(argv=None) -> int:
         return 0
     kw = dict(out_dir=out_dir, ledger=runner.LEDGER_PATH, profiles_path=profiles_path, seed_from=runner.MEASURED_DIR) if own_dir else \
         dict(out_dir=out_dir, ledger=runner.LEDGER_PATH, profiles_path=profiles_path) if a.embed_ext else {}
-    spent = runner.run_plan(plan, a.budget_usd, teardown=not a.no_teardown, resume=a.resume, **kw)
+    spent = runner.run_plan(plan, a.budget_usd, teardown=not a.no_teardown, resume=a.resume and not a.embed_ext, **kw)
     print(f"reported spend ${spent:.2f}")
     return 0
+
+
+def _embed_ext_missing(items, out_dir) -> list:
+    """The embed-ext sweeps still to run: planned containers minus those stored without `aborted` (an aborted container is
+    replaced), per GPU. The sweep numbers its containers from 0 each time, so the first resumed container runs the full
+    grid again (a superset of what any container needs); the builder uses only the P every container measured."""
+    import dataclasses
+
+    path = runner.measurement_path(P.EMBED_EXT_MODEL, out_dir)
+    gpus = json.loads(path.read_text()).get("gpus", {}) if path.exists() else {}
+    out = []
+    for it in items:
+        have = sum(not c.get("aborted") for c in gpus.get(it.gpu, {}).get("containers", []))
+        if it.count - have > 0:
+            out.append(dataclasses.replace(it, count=it.count - have))
+    return out
 
 
 # every mode or plan flag that --b18a refuses (--resume and --no-teardown are refused above; --dry-run applies)

@@ -183,3 +183,75 @@ def test_builder_cli_never_writes_the_default_profiles_file(tmp_path, monkeypatc
     monkeypatch.setattr(bp, "EMBED_EXT_OUT", tmp_path / "default_out.json")
     assert bp.main(["--embed-ext", "--measured-dir", str(meas), "--ext-measured", str(ext)]) == 0
     assert (tmp_path / "default_out.json").exists()
+
+
+# ------------------------------------------------------------------ session default, refusal, partial resume, _meta
+def _capture_run_plan(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake(plan, budget, **kw):
+        seen.update(plan=plan, budget=budget, kw=kw)
+        return 0.0
+
+    monkeypatch.setattr(runner, "run_plan", fake)
+    monkeypatch.setattr(runner, "MEASURED_DIR", tmp_path)
+    monkeypatch.setattr(runner, "LEDGER_PATH", tmp_path / "spend_ledger.json")
+    return seen
+
+
+def test_embed_ext_defaults_to_its_single_session_and_refuses_another(monkeypatch, tmp_path, capsys):
+    seen = _capture_run_plan(monkeypatch, tmp_path)
+    assert run_plan.main(["--embed-ext", "--budget-usd", "6.5"]) == 0  # no --session: runs session 1, not exit 2
+    assert [i.gpu for i in seen["plan"].items] == list(S.DEFAULT_GPUS) and seen["kw"]["out_dir"] == tmp_path / P.EMBED_EXT_DIR
+    for n in ("2", "3"):
+        with pytest.raises(SystemExit):
+            run_plan.main(["--embed-ext", "--budget-usd", "6.5", "--session", n, "--dry-run"])
+    assert "single session" in capsys.readouterr().err
+
+
+def _stored(tmp_path, per_gpu):
+    """data/measured/bge_m3_ext/bge-m3.json with (n containers, n aborted) per GPU."""
+    out = tmp_path / P.EMBED_EXT_DIR
+    for gpu, (n, ab) in per_gpu.items():
+        runner.merge_measurement(runner.measurement_path("bge-m3", out), "bge-m3", gpu, "containers",
+                                 [{"container_id": f"{gpu}{i}", **({"aborted": True} if i < ab else {})} for i in range(n)])
+
+
+def test_resume_runs_only_the_missing_containers_of_a_partly_finished_gpu(monkeypatch, tmp_path, capsys):
+    seen = _capture_run_plan(monkeypatch, tmp_path)
+    _stored(tmp_path, {"T4": (2, 0), "L4": (3, 1), "A10": (3, 0), "L40S": (1, 0)})  # A10 finished; A100-40GB untouched
+    runner.ledger_add("embed-ext-s1", 0.5, tmp_path / "spend_ledger.json")
+    assert run_plan.main(["--embed-ext", "--budget-usd", "6.5", "--resume"]) == 0
+    assert {i.gpu: i.count for i in seen["plan"].items} == {"T4": 1, "L4": 1, "L40S": 4, "A100-40GB": 5}
+    assert seen["kw"]["resume"] is False and seen["budget"] == pytest.approx(6.0)  # the session's $0.50 comes off the budget
+    assert run_plan.main(["--embed-ext", "--budget-usd", "6.5", "--resume", "--dry-run"]) == 0
+    cmds = [ln for ln in capsys.readouterr().out.splitlines() if "modal run" in ln]
+    assert [c.split("--containers ")[1] for c in cmds] == ["1", "1", "4", "5"] and not any("CB_GPU=A10 " in c for c in cmds)
+
+
+def test_resume_of_a_complete_run_runs_nothing(monkeypatch, tmp_path):
+    seen = _capture_run_plan(monkeypatch, tmp_path)
+    _stored(tmp_path, {"T4": (3, 0), "L4": (3, 0), "A10": (3, 0), "L40S": (5, 0), "A100-40GB": (5, 0)})
+    assert run_plan.main(["--embed-ext", "--budget-usd", "6.5", "--resume"]) == 0 and not seen
+
+
+def test_a_resumed_full_grid_container_leaves_the_common_p_table_intact(tmp_path):
+    """The resumed run's first container sweeps the full grid again: more points on two containers, none lost."""
+    meas, ext = _synthetic(tmp_path)
+    doc = json.loads(ext.read_text())
+    conts = doc["gpus"]["T4"]["containers"]
+    full = {k: v for k, v in conts[0]["shapes"]["512"]["points"].items()}
+    conts.append({**conts[1], "container_id": "resumed", "shapes": {"512": {"points": full, "p_max": 256}}})
+    ext.write_text(json.dumps(doc))
+    g = bp.build_embed_ext(meas, ext, ks=(8,))["embed-bge-m3-k8"]["gpus"]["T4"]
+    assert list(g["latency_ms"]) == ["1", "2", "4", "8", "16", "32"] and g["provenance"]["n_containers"] == 4
+
+
+def test_meta_records_the_actual_file_and_its_sha256(tmp_path):
+    import hashlib
+
+    meas, ext = _synthetic(tmp_path)
+    m = bp.build_embed_ext(meas, ext)["_meta"]
+    assert m["source_dir"] == str(ext) and m["source_sha256"] == hashlib.sha256(ext.read_bytes()).hexdigest()
+    shown = bp.build_embed_ext(ROOT / "data" / "measured", OLD, ks=(1,))["_meta"]
+    assert shown["source_dir"] == "data/measured/bge-m3.json" and shown["source_sha256"] == hashlib.sha256(OLD.read_bytes()).hexdigest()
