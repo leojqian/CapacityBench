@@ -7,8 +7,9 @@ env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD python analysis/profile_settings.p
     --ext-source data/measured/bge_m3_ext/bge-m3.json --measured-dir data/measured \
     --spend-ledger data/measured/spend_ledger.json --s10 <S10 sha, 40 characters> \
     --choice results/v2/profile_choice.json --profiles-out data/v2/profiles_v2b.json
-A chain stop exits 2 and writes nothing. The repo is found through the capacitybench package, not this file's path:
-step 1b also runs S10's tree from its own detached worktree, with PYTHONPATH at that worktree and absolute data paths.
+A chain stop exits 2 and writes nothing. An activity API that fails on all 6 attempts exits 3 (rerun; not a chain
+stop) and writes nothing. The repo is found through the capacitybench package, not this file's path: step 1b also
+runs S10's tree from its own detached worktree, with PYTHONPATH at that worktree and absolute data paths.
 """
 from __future__ import annotations
 
@@ -64,13 +65,17 @@ V2_REF, DATA_REF = "refs/heads/v2-integrate", "refs/heads/task-12-data"
 ACTIVITY = "repos/{owner}/{repo}/activity?ref=%s&per_page=100"
 MEASURED_FILES = ("bge-reranker-v2-m3.json", "qwen3-reranker-0.6b.json", "bge-m3.json")  # read by N5 and the rebuild
 SHA = re.compile(r"[0-9a-f]{40}")
-ACTIVITY_TRIES = 3
+ACTIVITY_BACKOFF_S = (2, 4, 8, 16, 32)  # 6 attempts; no sleep after the last
 ULID = re.compile(r"ta-[0-9A-HJKMNP-TV-Z]{26}")
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 
 class ChainStop(RuntimeError):
     """A chain stop of the rule block: no tag, and the owner decides. The CLI exits 2 and writes nothing."""
+
+
+class ApiUnavailable(RuntimeError):
+    """The GitHub activity API failed on every attempt. Not a chain stop: the CLI exits 3, and the command is rerun."""
 
 
 class RebuildMismatch(ChainStop):
@@ -251,15 +256,18 @@ def session_stamps(ext_dir: Path) -> list[float | None]:
 
 
 def fetch_activity(ref: str) -> list[dict]:
-    """The complete activity listing of `ref` (gh api --paginate). A failed call is retried, never an empty listing."""
+    """The complete activity listing of `ref` (gh api --paginate). A failed call is retried, never an empty listing:
+    6 attempts with backoff 2, 4, 8, 16 and 32 s, then ApiUnavailable."""
     url = ACTIVITY % ref
-    for i in range(ACTIVITY_TRIES):
+    for wait in (*ACTIVITY_BACKOFF_S, None):
         r = subprocess.run(["gh", "api", "--paginate", url, "--jq", ".[] | tojson"], capture_output=True,
                            text=True, cwd=REPO)
         if r.returncode == 0:
             return [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
-        time.sleep(2 ** i)
-    raise RuntimeError(f"gh api {url} failed {ACTIVITY_TRIES} times: {r.stderr.strip()}")
+        if wait is not None:
+            time.sleep(wait)
+    attempts = len(ACTIVITY_BACKOFF_S) + 1
+    raise ApiUnavailable(f"gh api {url} failed {attempts} times: {(r.stderr.strip().splitlines() or [''])[-1]}")
 
 
 def spend_booked(ledger: Path, data_events: list[dict]) -> bool:
@@ -443,6 +451,9 @@ def main(argv=None) -> int:
     except ChainStop as e:
         print(f"CHAIN STOP (no tag; the owner decides): {e}", file=sys.stderr)
         return 2
+    except ApiUnavailable as e:
+        print(f"API UNAVAILABLE (not a chain stop; rerun the same command, at most 3 times): {e}", file=sys.stderr)
+        return 3
     Path(a.choice).write_text(json.dumps(choice, indent=1) + "\n")
     Path(a.profiles_out).write_text(json.dumps(profiles, indent=1) + "\n")
     print(f"P = {choice['P']}; fallback = {choice['s10_anchor']['fallback']}")

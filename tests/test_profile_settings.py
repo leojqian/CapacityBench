@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -327,7 +328,7 @@ def _cli(mod, monkeypatch, tmp_path, f, ledger, events=None, t12=(), s10=S10, ex
     return rc, any(out.iterdir())
 
 
-def test_s10_anchor_fallback(tmp_path, monkeypatch):
+def test_s10_anchor_fallback(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(PS, "fetch_activity", lambda ref: pytest.fail("network"))
     f = _spec12(tmp_path, stamps=("2027-01-01T01:00:00Z", "2027-01-01T02:00:00Z"))
     clean = PS.time_anchor(S10, f["ext"], f["src"], _events(), booked=False)
@@ -431,6 +432,35 @@ def test_s10_anchor_fallback(tmp_path, monkeypatch):
     empty.write_text(json.dumps(doc))
     rec = PS.evaluate(PS.Profile("embed-bge-m3-k1", empty), _refs(), json.loads(f["src"].read_text()), True)
     assert rec["verdict"] == "degenerate" and rec["exclude"] == [] and rec["fails"] == ["N2", "N5"] and rec["stages"] == []
+    # the activity listings: 6 attempts, backoff 2, 4, 8, 16, 32 s, no sleep after the last; then ApiUnavailable, exit 3
+    monkeypatch.undo()
+    calls, sleeps = [], []
+
+    def gh(fail_first):
+        def run(cmd, **kw):
+            calls.append(cmd)
+            ok = len(calls) > fail_first
+            return subprocess.CompletedProcess(cmd, 0 if ok else 1, stdout=json.dumps(T12[0]) + "\n" if ok else "",
+                                               stderr="" if ok else "HTTP 502")
+        monkeypatch.setattr(PS.subprocess, "run", run)
+
+    monkeypatch.setattr(PS.time, "sleep", sleeps.append)
+    gh(5)
+    assert PS.fetch_activity(PS.DATA_REF) == T12 and len(calls) == 6 and sleeps == [2, 4, 8, 16, 32]
+    assert "ref=refs/heads/task-12-data" in calls[0][3]
+    calls.clear(), sleeps.clear()
+    gh(10**6)
+    with pytest.raises(PS.ApiUnavailable):
+        PS.fetch_activity(PS.V2_REF)
+    assert len(calls) == 6 and sleeps == [2, 4, 8, 16, 32] and "ref=refs/heads/v2-integrate" in calls[0][3]
+    out = tmp_path / "api_out"
+    out.mkdir()
+    capsys.readouterr()
+    rc = PS.main(["--rebuilt", str(REBUILT), "--ext", str(f["ext"]), "--ext-source", str(f["src"]),
+                  "--measured-dir", str(MEASURED), "--spend-ledger", str(_ledger(tmp_path, False)), "--s10", S10,
+                  "--choice", str(out / "c.json"), "--profiles-out", str(out / "p.json")])
+    err = capsys.readouterr().err
+    assert rc == 3 and not any(out.iterdir()) and len(err.strip().splitlines()) == 1 and "Traceback" not in err
 
 
 def test_s10_rebuild_check(tmp_path, monkeypatch):
