@@ -677,7 +677,9 @@ def _trigger(fam: int, rho: float, m: int, x: int) -> float:
     B = _FAM_S[fam][1]
     if cdf is None:
         L = m * B
-        base = ch.o_pmf[:L]
+        base = np.zeros(L)                               # O's support can end below mB: pad with zeros
+        n = min(L, len(ch.o_pmf))
+        base[:n] = ch.o_pmf[:n]
         out = np.array([1.0])
         e = m
         while e:

@@ -216,3 +216,12 @@ def test_predictions_do_not_depend_on_cache_state(tiny_task):
     first = [analytic.predict_v2(t, c) for c in cs]
     analytic._cache_clear()
     assert [analytic.predict_v2(t, c) for c in reversed(cs)] == first[::-1]
+
+
+def test_trigger_when_o_support_ends_below_mB(hand_gpu):
+    fam = analytic._family(hand_gpu, 16, 20.0)
+    rho = 0.01                                       # windowed, 0.01 rps: the stationary tail underflows to 0
+    o = analytic._chain(fam, rho).o_pmf
+    assert len(o) < 32
+    assert analytic._trigger(fam, rho, 2, 32) == 0.0
+    assert analytic._trigger(fam, rho, 2, 1) == pytest.approx(1.0 - (o[0] ** 2), abs=1e-12)
