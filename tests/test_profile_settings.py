@@ -310,7 +310,8 @@ def _ledger(tmp_path: Path, booked: bool, usd: float = 0.25) -> Path:
 T12 = [{"ref": "refs/heads/task-12-data", "after": "d" * 40, "timestamp": "2027-01-01T03:00:00Z"}]
 
 
-def _cli(mod, monkeypatch, tmp_path, f, ledger, events=None, t12=(), s10=S10, ext=None, src=None):
+def _cli(mod, monkeypatch, tmp_path, f, ledger, events=None, t12=(), s10=S10, ext=None, src=None, measured=MEASURED,
+         rebuilt=REBUILT):
     """Run `mod`'s CLI with the activity listings stubbed: (exit code, whether any output file was written)."""
     lists = {"refs/heads/v2-integrate": _events() if events is None else events, "refs/heads/task-12-data": list(t12)}
     monkeypatch.setattr(mod, "fetch_activity", lambda ref: lists[ref])
@@ -318,8 +319,8 @@ def _cli(mod, monkeypatch, tmp_path, f, ledger, events=None, t12=(), s10=S10, ex
     out.mkdir(exist_ok=True)
     for x in out.iterdir():
         x.unlink()
-    argv = ["--rebuilt", str(REBUILT), "--ext", str(ext or f["ext"]), "--ext-source", str(src or f["src"]),
-            "--measured-dir", str(MEASURED), "--spend-ledger", str(ledger), "--s10", s10,
+    argv = ["--rebuilt", str(rebuilt), "--ext", str(ext or f["ext"]), "--ext-source", str(src or f["src"]),
+            "--measured-dir", str(measured), "--spend-ledger", str(ledger), "--s10", s10,
             "--choice", str(out / "c.json"), "--profiles-out", str(out / "p.json")]
     try:
         rc = mod.main(argv)
@@ -432,6 +433,55 @@ def test_s10_anchor_fallback(tmp_path, monkeypatch, capsys):
     empty.write_text(json.dumps(doc))
     rec = PS.evaluate(PS.Profile("embed-bge-m3-k1", empty), _refs(), json.loads(f["src"].read_text()), True)
     assert rec["verdict"] == "degenerate" and rec["exclude"] == [] and rec["fails"] == ["N2", "N5"] and rec["stages"] == []
+    # an unreadable spec 12 file (unparsable or the wrong shape) counts as missing for (a) and (c), and is recorded
+    def anchor(g, booked=False, events=None, ext=None, src=None):
+        return PS.time_anchor(S10, ext or g["ext"], src or g["src"], _events() if events is None else events, booked)
+
+    rv = files()  # the reviewer's reproduction: candidates file missing, session.json unparsable, no listing
+    (rv["dir"] / "session.json").write_text("{not json")
+    rec = PS.time_anchor("a" * 40, none, rv["src"], [], False)
+    assert rec["fallback"] == "sweep data missing" and rec["unreadable"] == [str(rv["dir"] / "session.json")]
+    assert anchor(rv)["fallback"] == "session stamp" and anchor(rv)["session_stamp"] == []  # (c)
+    with pytest.raises(PS.ChainStop):  # spend booked: a chain stop, never the fallback
+        PS.time_anchor("a" * 40, none, rv["src"], [], True)
+    with pytest.raises(PS.ChainStop):
+        anchor(rv, booked=True)
+    for text in ('{"started_utc": "2027-01-01T01:00:00Z"}', '[{"started_utc": "not a time"}]'):
+        (rv["dir"] / "session.json").write_text(text)  # the wrong shape; a stamp that does not parse
+        assert anchor(rv)["fallback"] == "session stamp", text
+    for which, text in (("src", "[1, 2]"), ("src", "{not json"), ("src", '{"gpus": []}'),
+                        ("src", '{"gpus": {"T4": {"containers": [1]}}}'), ("ext", "null"), ("ext", "{not json")):
+        g = files()
+        g[which].write_text(text)
+        rec = anchor(g, events=[])  # (a) is checked before (d)
+        assert rec["fallback"] == "sweep data missing" and rec["unreadable"] == [str(g[which])], (which, text)
+        with pytest.raises(PS.ChainStop):
+            anchor(g, booked=True)
+    assert clean["unreadable"] == [] and reason(f, src=none) == "sweep data missing"
+    # an unreadable shipped measured file or profiles_rebuilt.json is always a chain stop, even under a fallback
+    for name in ("qwen3-reranker-0.6b.json", "bge-reranker-v2-m3.json", "bge-m3.json", "profiles_rebuilt.json"):
+        for text in ("{not json", "[]"):
+            meas = tmp_path / f"meas_{name}_{len(text)}"
+            meas.mkdir()
+            for x in PS.MEASURED_FILES:
+                (meas / x).write_bytes((MEASURED / x).read_bytes())
+            rebuilt = meas / "profiles_rebuilt.json"
+            rebuilt.write_bytes(REBUILT.read_bytes())
+            (meas / name).write_text(text)
+            for kw in ({}, {"src": none}):
+                rc = _cli(mod, monkeypatch, tmp_path, f, _ledger(tmp_path, False), measured=meas, rebuilt=rebuilt, **kw)
+                assert rc == (2, False), (name, text, kw)
+    # the last-resort net in main: any other exception is one line and exit 2, never a traceback and exit 1
+    def boom(*a, **kw):
+        raise ValueError("boom")
+
+    for target in ("reference_anchors", "evaluate", "properties"):
+        with monkeypatch.context() as m:
+            m.setattr(mod, target, boom)
+            capsys.readouterr()
+            assert _cli(mod, monkeypatch, tmp_path, f, _ledger(tmp_path, False), src=none) == (2, False), target
+            err = capsys.readouterr().err
+            assert len(err.strip().splitlines()) == 1 and "Traceback" not in err and "ValueError: boom" in err
     # the activity listings: 6 attempts, backoff 2, 4, 8, 16, 32 s, no sleep after the last; then ApiUnavailable, exit 3
     monkeypatch.undo()
     calls, sleeps = [], []
@@ -510,8 +560,8 @@ def test_s10_rebuild_check(tmp_path, monkeypatch):
         del doc["embed-bge-m3-k2"]["provenance"]  # a missing key
         g["ext"].write_text(json.dumps(doc))
 
-    def run(g, ext=None):
-        rc, wrote = _cli(PS, monkeypatch, tmp_path, g, ledger, ext=ext)
+    def run(g, ext=None, led=ledger):
+        rc, wrote = _cli(PS, monkeypatch, tmp_path, g, led, ext=ext)
         c = json.loads((tmp_path / "out" / "c.json").read_text()) if wrote else None
         return rc, wrote, c
 
@@ -532,15 +582,16 @@ def test_s10_rebuild_check(tmp_path, monkeypatch):
     assert (rc, wrote) == (0, True) and c["provenance_rebuild_equal"] is False and c["chosen"] == "rerank-qwen3-deep"
     assert c["rebuild_error"] == "ValueError: bad sweep"
     assert run(clean)[:2] == (2, False)  # the rebuild raises without a fallback: a chain stop
+    # an unparsable or non-object candidates file counts as missing: with spend booked a chain stop (round 6), without
+    # it the (a) fallback, with the parse error recorded on every candidate
     unparsable = late_dir / "unparsable.json"
-    unparsable.write_text("{not json")
-    rc, wrote, c = run(late, ext=unparsable)
-    assert (rc, wrote) == (0, True) and c["provenance_rebuild_equal"] is False and c["chosen"] == "rerank-qwen3-deep"
-    assert all(c["candidates"][f"embed-bge-m3-k{k}"]["error"].startswith("JSONDecodeError: ") for k in PS.EMBED_K)
-    unparsable.write_text("null")
-    rc, wrote, c = run(late, ext=unparsable)
-    assert (rc, wrote) == (0, True) and c["chosen"] == "rerank-qwen3-deep"
-    assert c["candidates"]["embed-bge-m3-k1"]["error"] == "TypeError: unparsable.json is a JSON NoneType, not an object"
+    for text, err in (("{not json", "JSONDecodeError: "), ("null", "TypeError: unparsable.json is a JSON NoneType")):
+        unparsable.write_text(text)
+        assert run(late, ext=unparsable)[:2] == (2, False)
+        rc, wrote, c = run(late, ext=unparsable, led=_ledger(tmp_path, False))
+        assert (rc, wrote) == (0, True) and c["provenance_rebuild_equal"] is False and c["chosen"] == "rerank-qwen3-deep"
+        assert c["s10_anchor"]["fallback"] == "sweep data missing" and c["s10_anchor"]["unreadable"] == [str(unparsable)]
+        assert all(c["candidates"][f"embed-bge-m3-k{k}"]["error"].startswith(err) for k in PS.EMBED_K)
 
 
 def test_s10_choose_replicates():

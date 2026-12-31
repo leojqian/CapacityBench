@@ -70,6 +70,9 @@ ULID = re.compile(r"ta-[0-9A-HJKMNP-TV-Z]{26}")
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 
+MISSING, UNREADABLE = object(), object()  # _read_spec12 results
+
+
 class ChainStop(RuntimeError):
     """A chain stop of the rule block: no tag, and the owner decides. The CLI exits 2 and writes nothing."""
 
@@ -245,14 +248,41 @@ def ulid_time(container_id: str) -> float:
     return sum(CROCKFORD.index(ch) * 32 ** (9 - i) for i, ch in enumerate(container_id[3:13])) / 1000
 
 
+def _stamp(row) -> float | None:
+    try:
+        return _ts(row["started_utc"]) if isinstance(row, dict) and row.get("started_utc") else None
+    except (TypeError, ValueError):
+        return None
+
+
 def session_stamps(ext_dir: Path) -> list[float | None]:
     """Every element's `started_utc` in <ext_dir>/session.json as UTC epoch seconds (None for an element without
-    one); [] when the file is missing or is not a list."""
-    path = Path(ext_dir) / "session.json"
-    rows = json.loads(path.read_text()) if path.exists() else []
-    if not isinstance(rows, list):
-        return []
-    return [_ts(r["started_utc"]) if isinstance(r, dict) and r.get("started_utc") else None for r in rows]
+    one, or whose stamp does not parse); [] when the file is missing, unparsable or not a list."""
+    rows = _read_spec12(Path(ext_dir) / "session.json", lambda d: isinstance(d, list))
+    return [_stamp(r) for r in rows] if isinstance(rows, list) else []
+
+
+def _sweep_shape(doc) -> bool:
+    gpus = doc.get("gpus", {}) if isinstance(doc, dict) else None
+    return isinstance(gpus, dict) and all(
+        isinstance(g, dict) and all(isinstance(g.get(k, []), list) and all(isinstance(c, dict) for c in g.get(k, []))
+                                    for k in ("containers", "cold_starts")) for g in gpus.values())
+
+
+SPEC12_SHAPE = {"bge-m3.json": _sweep_shape, "session.json": lambda d: isinstance(d, list)}
+
+
+def _read_spec12(path: Path, shape):
+    """A spec 12 file's JSON: MISSING when it does not exist, UNREADABLE when it cannot be read or parsed or has the
+    wrong shape (an unreadable spec 12 file counts as missing for (a) and (c))."""
+    path = Path(path)
+    if not path.exists():
+        return MISSING
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return UNREADABLE
+    return doc if shape(doc) else UNREADABLE
 
 
 def fetch_activity(ref: str) -> list[dict]:
@@ -287,26 +317,35 @@ def spend_booked(ledger: Path, data_events: list[dict]) -> bool:
 
 
 def time_anchor(s10: str, ext: Path, ext_source: Path, events: list[dict], booked: bool) -> dict:
-    """The s10_anchor record, or ChainStop. With spend booked, a missing sweep file, candidates file or session.json
-    stops the chain (checked first: never the fallback). Then (a), (d), (b), (c); the first that holds decides:
-    (a) sweep data missing (fallback), (d) no S10 event (stop), (b) container time, (c) session stamp."""
+    """The s10_anchor record, or ChainStop. A spec 12 file that exists but cannot be parsed or has the wrong shape
+    counts as missing (listed in `unreadable`). With spend booked, a missing sweep file, candidates file or
+    session.json stops the chain (checked first: never the fallback). Then (a), (d), (b), (c); the first that holds
+    decides: (a) sweep data missing (fallback), (d) no S10 event (stop), (b) container time, (c) session stamp."""
     ext, ext_source = Path(ext), Path(ext_source)
     session = ext_source.parent / "session.json"
+    sweep = _read_spec12(ext_source, _sweep_shape)  # never raises: an unreadable file is UNREADABLE
+    shipped = _read_spec12(ext, lambda d: isinstance(d, dict))
+    unreadable = [_shown(x) for x, d in ((ext_source, sweep), (ext, shipped)) if d is UNREADABLE]
     if booked:
-        missing = [str(x) for x in (ext_source, ext, session) if not x.exists()]
-        if missing:
-            raise ChainStop(f"embed-ext spend was booked but {missing} is missing")
+        rows = _read_spec12(session, SPEC12_SHAPE["session.json"])
+        bad = [f"{_shown(x)} ({'unreadable' if d is UNREADABLE else 'missing'})"
+               for x, d in ((ext_source, sweep), (ext, shipped), (session, rows)) if d is MISSING or d is UNREADABLE]
+        if bad:
+            raise ChainStop(f"embed-ext spend was booked but {bad}")
     hits = sorted((_ts(e["timestamp"]), i) for i, e in enumerate(events) if e.get("after") == s10)
     push_time = hits[0][0] if hits else None
     rec = {"s10": s10, "s10_push_time": push_time, "push_record": events[hits[0][1]] if hits else None,
-           "earliest_container_time": None, "session_stamp": session_stamps(ext_source.parent),
-           "spend_booked": booked, "fallback": None}
-    if not (ext.exists() and ext_source.exists()):
+           "earliest_container_time": None, "session_stamp": None, "spend_booked": booked, "fallback": None,
+           "unreadable": unreadable}
+    a_holds = any(d is MISSING or d is UNREADABLE for d in (sweep, shipped))  # (a), checked before session.json
+    if _read_spec12(session, SPEC12_SHAPE["session.json"]) is UNREADABLE:
+        rec["unreadable"].append(_shown(session))
+    rec["session_stamp"] = session_stamps(ext_source.parent)
+    if a_holds:
         rec["fallback"] = "sweep data missing"
         return rec
     if push_time is None:
         raise ChainStop(f"the activity listing of {V2_REF} has no event with after = {s10}")
-    sweep = json.loads(ext_source.read_text())
     ids = [c.get("container_id") for g in sweep.get("gpus", {}).values()
            for c in g.get("containers", []) + g.get("cold_starts", [])]
     valid = [i for i in ids if isinstance(i, str) and ULID.fullmatch(i)]
@@ -361,7 +400,18 @@ def _shown(path: Path) -> str:
 
 
 def _load(path: Path) -> dict | None:
-    return json.loads(Path(path).read_text()) if Path(path).exists() else None
+    """A shipped measured file (None when it does not exist). One that cannot be read or parsed, or is not a JSON
+    object, is always a chain stop."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        raise ChainStop(f"the shipped file {_shown(path)} is unreadable: {type(e).__name__}: {e}") from e
+    if not isinstance(doc, dict):
+        raise ChainStop(f"the shipped file {_shown(path)} is a JSON {type(doc).__name__}, not an object")
+    return doc
 
 
 def choose(rebuilt: Path, ext: Path, ext_source: Path, measured_dir: Path, spend_ledger: Path, s10: str,
@@ -371,6 +421,10 @@ def choose(rebuilt: Path, ext: Path, ext_source: Path, measured_dir: Path, spend
     if not SHA.fullmatch(s10):
         raise ValueError(f"--s10 must be the full 40-character sha, not {s10!r}")
     rebuilt, ext, ext_source, measured_dir = map(Path, (rebuilt, ext, ext_source, measured_dir))
+    if _load(rebuilt) is None:
+        raise ChainStop(f"the shipped file {_shown(rebuilt)} is missing")
+    for f in MEASURED_FILES:  # every shipped measured file N5 and the rebuild read: unreadable is a chain stop
+        _load(measured_dir / f)
     refs = reference_anchors(rebuilt)
     candidates = {}
     for name in (*FIXED, FALLBACK):
@@ -472,17 +526,26 @@ def main(argv=None) -> int:
     ap.add_argument("--choice", required=True)
     ap.add_argument("--profiles-out", required=True)
     a = ap.parse_args(argv)
+    written = []
     try:
         choice, profiles = choose(a.rebuilt, a.ext, a.ext_source, a.measured_dir, a.spend_ledger, a.s10,
                                   fetch_activity(V2_REF), fetch_activity(DATA_REF))
-    except ChainStop as e:
-        print(f"CHAIN STOP (no tag; the owner decides): {e}", file=sys.stderr)
-        return 2
+        texts = {a.choice: json.dumps(choice, indent=1) + "\n", a.profiles_out: json.dumps(profiles, indent=1) + "\n"}
+        for path, text in texts.items():
+            written.append(Path(path))
+            Path(path).write_text(text)
     except ApiUnavailable as e:
         print(f"API UNAVAILABLE (not a chain stop; rerun the same command, at most 3 times): {e}", file=sys.stderr)
         return 3
-    Path(a.choice).write_text(json.dumps(choice, indent=1) + "\n")
-    Path(a.profiles_out).write_text(json.dumps(profiles, indent=1) + "\n")
+    except Exception as e:  # ChainStop, and the last-resort net: exit 2 and nothing written, never a traceback
+        for path in written:
+            path.unlink(missing_ok=True)
+        if isinstance(e, ChainStop):
+            print(f"CHAIN STOP (no tag; the owner decides): {e}", file=sys.stderr)
+        else:
+            print(f"CHAIN STOP (unexpected error; no tag; the owner decides): {type(e).__name__}: {e}"
+                  .replace("\n", " "), file=sys.stderr)
+        return 2
     print(f"P = {choice['P']}; fallback = {choice['s10_anchor']['fallback']}")
     return 0
 
