@@ -225,3 +225,107 @@ def test_trigger_when_o_support_ends_below_mB(hand_gpu):
     assert len(o) < 32
     assert analytic._trigger(fam, rho, 2, 32) == 0.0
     assert analytic._trigger(fam, rho, 2, 1) == pytest.approx(1.0 - (o[0] ** 2), abs=1e-12)
+
+
+# ---- step 3b: k containers sharing one queue (revision 6-8)
+
+def _fam(g, B=16, W=0.0):
+    return analytic._family(g, B, W)
+
+
+@pytest.mark.parametrize("B, W, rho", [(1, 0.0, 0.6), (16, 0.0, 0.3), (16, 50.0, 0.6), (4, 20.0, 0.9)])
+def test_step3b_k1_is_step2_bit_identical(hand_gpu, B, W, rho):
+    analytic._cache_clear()
+    fam = _fam(hand_gpu, B, W)
+    r = analytic._round3(rho * 1000 * B / interp_latency(hand_gpu, B))
+    v1, c1 = analytic._pooled(fam, 1, r)
+    analytic._cache_clear()
+    v2, c2 = analytic._latency(fam, r)
+    assert np.array_equal(v1, v2) and np.array_equal(c1, c2)
+
+
+def test_step3b_k1_prediction_is_step2(tiny_task):
+    # one container pinned: the p95 is step 2's quantile exactly
+    t = _steady(tiny_task, 30.0)
+    c = _cfg(min_containers=1, max_containers=1)
+    fam = _fam(tiny_task.gpus["HAND"])
+    assert analytic._queue_p95(t, c) == analytic._quantile95(*analytic._latency(fam, analytic._round3(30.0)))
+
+
+def test_erlang_c_known_values():
+    assert analytic._erlang_c(2, 1.0) == pytest.approx(1 / 3, rel=1e-12)
+    assert analytic._erlang_c(3, 2.0) == pytest.approx(4 / 9, rel=1e-12)
+    assert analytic._erlang_c(1, 0.4) == pytest.approx(0.4, rel=1e-12)
+    assert analytic._erlang_c(4, 4.0) == 1.0 and analytic._erlang_c(2, 2.5) == 1.0
+    # textbook: c = 5 servers at offered load 4 Erlangs, P(wait) = 0.5541
+    assert analytic._erlang_c(5, 4.0) == pytest.approx(0.554113, abs=1e-6)
+
+
+def test_p_wait_is_u_at_k1():
+    for u in (0.0, 0.1234, 0.7, 0.999):
+        assert analytic._p_wait(1, u) == u
+    assert analytic._p_wait(3, 0.4) == analytic._erlang_c(3, 3 * 0.4)
+
+
+def test_fast_chain_rate_and_table(hand_gpu):
+    analytic._cache_clear()
+    fam = _fam(hand_gpu)
+    k, r = 4, analytic._round3(60.0 / 4)
+    ff = analytic._fast_family(fam, k)
+    S, B, W = analytic._FAM_S[fam]
+    Sf, Bf, Wf = analytic._FAM_S[ff]
+    assert np.array_equal(Sf, S / k) and (Bf, Wf) == (B, W)
+    analytic._pooled(fam, k, r)
+    assert (ff, k * r) in analytic._CHAINS                 # the fast chain runs at k * round3(lam / k)
+
+
+def test_rate_rule_keys_on_k_and_round3_lam_over_k(tiny_task):
+    # 10.01 and 10.04 rps share round3(lam) = 10.0 but not round3(lam / 3) (3.34 vs 3.35): two cache entries
+    analytic._cache_clear()
+    fam = _fam(tiny_task.gpus["HAND"])
+    c = _cfg(min_containers=3, max_containers=3)
+    p = [analytic._queue_p95(_steady(tiny_task, lam), c) for lam in (10.01, 10.04)]
+    assert analytic._round3(10.01) == analytic._round3(10.04)
+    assert (fam, 3.34, 3) in analytic._LATS and (fam, 3.35, 3) in analytic._LATS
+    ff = analytic._fast_family(fam, 3)
+    assert (ff, 3 * 3.34) in analytic._CHAINS and (ff, 3 * 3.35) in analytic._CHAINS
+    assert all(math.isfinite(x) for x in p)
+
+
+def test_step3b_wait0_idle_arrivals_get_one_minus_pw(hand_gpu):
+    # wait 0: an arrival finding a free container runs alone at s(1); every other latency is larger, so the weight
+    # at s(1) is the idle weight times (1 - P_W)/(1 - U_f), and with no forming phase 1 - U_f is the idle share
+    analytic._cache_clear()
+    fam = _fam(hand_gpu)
+    k, r = 3, analytic._round3(45.0 / 3)
+    v, cum = analytic._pooled(fam, k, r)
+    ch = analytic._chain(analytic._fast_family(fam, k), k * r)
+    pw = analytic._erlang_c(k, k * ch.util)
+    assert v[0] == interp_latency(hand_gpu, 1) and v[1] > v[0]
+    assert cum[0] == pytest.approx(1.0 - pw, rel=1e-9)
+
+
+def test_pooled_below_split_at_wait0(tiny_task):
+    # sharing one queue beats an even split: the k = 4 pooled p95 is below the one-container p95 at lam / 4
+    analytic._cache_clear()
+    fam = _fam(tiny_task.gpus["HAND"])
+    r = analytic._round3(120.0 / 4)
+    assert analytic._quantile95(*analytic._pooled(fam, 4, r)) < analytic._quantile95(*analytic._latency(fam, r))
+
+
+def test_unstable_fast_chain_gives_inf(tiny_task, monkeypatch):
+    analytic._cache_clear()
+    t = _steady(tiny_task, 60.0)
+    c = _cfg(min_containers=3, max_containers=3)
+    real = analytic._chain
+    fams = set()
+
+    def chain(fam, rho):
+        if fam in fams:
+            return analytic._UNSTABLE                     # as if its truncation needed N > 5000
+        return real(fam, rho)
+
+    fams.add(analytic._fast_family(_fam(tiny_task.gpus["HAND"]), 3))
+    monkeypatch.setattr(analytic, "_chain", chain)
+    assert analytic._queue_p95(t, c) == math.inf
+    assert analytic.predict_v2(t, c).p95_ms == math.inf
