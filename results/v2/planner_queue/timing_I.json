@@ -1,617 +1,617 @@
 {
- "analytic_sha": "868a433df75ca5d05635c7b3232754b4e4de17ca346a0eaa4884abd1972f9dd1",
- "base_max_s": 27.49,
- "base_median_s": 4.27,
+ "analytic_sha": "7d1c7662194866fc44fbff1d088b5da88ed7eca1003c5de6dd3db036fcdeb849",
+ "base_max_s": 37.69,
+ "base_median_s": 5.9350000000000005,
  "base_per_task": [
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t0.8-k0-a0",
-   "wall_s": 21.85
+   "wall_s": 30.6
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-deep-t0.8-k0-a3",
-   "wall_s": 0.46
+   "wall_s": 0.5
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-std-t0.8-k0-a0",
-   "wall_s": 8.36
+   "wall_s": 11.82
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-deep-t0.8-k0-a7",
-   "wall_s": 7.24
+   "wall_s": 10.22
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-std-t1.0-k0-a16",
-   "wall_s": 2.76
+   "wall_s": 3.81
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-deep-t0.8-k0-a4",
-   "wall_s": 3.98
+   "wall_s": 5.55
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t1.0-k0-a0",
-   "wall_s": 26.09
+   "wall_s": 36.36
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-deep-t1.0-k0-a2",
-   "wall_s": 0.44
+   "wall_s": 0.65
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-std-t1.5-k0-a16",
-   "wall_s": 7.44
+   "wall_s": 10.6
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-deep-t1.0-k0-a0",
-   "wall_s": 7.44
+   "wall_s": 10.65
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-std-t1.0-k0-a1",
-   "wall_s": 3.39
+   "wall_s": 4.81
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-deep-t1.0-k0-a2",
-   "wall_s": 3.37
+   "wall_s": 4.79
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t0.6-k0-a4",
-   "wall_s": 0.48
+   "wall_s": 0.7
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-deep-t0.6-k0-a2",
-   "wall_s": 0.46
+   "wall_s": 0.66
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-std-t0.6-k0-a1",
-   "wall_s": 8.72
+   "wall_s": 11.99
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-deep-t0.8-k0-a19",
-   "wall_s": 7.53
+   "wall_s": 10.35
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-std-t0.6-k0-a4",
-   "wall_s": 2.13
+   "wall_s": 2.95
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-deep-t0.6-k0-a3",
-   "wall_s": 2.09
+   "wall_s": 2.89
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t1.5-k0-a0",
-   "wall_s": 24.7
+   "wall_s": 33.34
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-std-t1.5-k0-a5",
-   "wall_s": 8.69
+   "wall_s": 11.93
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-std-t1.5-k0-a2",
-   "wall_s": 4.06
+   "wall_s": 5.56
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-deep-t1.5-k0-a0",
-   "wall_s": 2.13
+   "wall_s": 2.92
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t0.8-k1-a0",
-   "wall_s": 16.56
+   "wall_s": 22.46
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-deep-t0.8-k1-a1",
-   "wall_s": 0.43
+   "wall_s": 0.62
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-std-t0.8-k1-a9",
-   "wall_s": 8.62
+   "wall_s": 11.51
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-deep-t0.8-k1-a0",
-   "wall_s": 7.56
+   "wall_s": 10.19
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-std-t0.8-k1-a1",
-   "wall_s": 2.05
+   "wall_s": 2.84
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-deep-t1.0-k1-a20",
-   "wall_s": 2.67
+   "wall_s": 3.58
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t1.0-k1-a1",
-   "wall_s": 0.46
+   "wall_s": 0.63
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-deep-t1.0-k1-a9",
-   "wall_s": 0.45
-  },
-  {
-   "kind": "diurnal",
-   "n_configs": 11520,
-   "scenario": "ramp",
-   "task_id": "dev8-ramp-rerank-std-t1.0-k1-a6",
-   "wall_s": 8.88
-  },
-  {
-   "kind": "diurnal",
-   "n_configs": 11520,
-   "scenario": "ramp",
-   "task_id": "dev8-ramp-rerank-deep-t1.0-k1-a1",
-   "wall_s": 7.38
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "dev8-burst-rerank-std-t1.0-k1-a4",
-   "wall_s": 4.1
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "dev8-burst-rerank-deep-t1.0-k1-a0",
-   "wall_s": 3.95
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "dev8-steady-rerank-std-t0.6-k1-a2",
-   "wall_s": 19.7
-  },
-  {
-   "kind": "steady",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "dev8-steady-rerank-deep-t0.6-k1-a0",
-   "wall_s": 0.46
-  },
-  {
-   "kind": "diurnal",
-   "n_configs": 11520,
-   "scenario": "ramp",
-   "task_id": "dev8-ramp-rerank-std-t0.6-k1-a0",
-   "wall_s": 7.47
-  },
-  {
-   "kind": "diurnal",
-   "n_configs": 11520,
-   "scenario": "ramp",
-   "task_id": "dev8-ramp-rerank-deep-t0.6-k1-a12",
-   "wall_s": 7.57
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "dev8-burst-rerank-std-t0.6-k1-a1",
-   "wall_s": 3.36
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "dev8-burst-rerank-deep-t0.6-k1-a0",
-   "wall_s": 2.12
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "dev8-steady-rerank-std-t1.5-k1-a4",
-   "wall_s": 23.76
-  },
-  {
-   "kind": "steady",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "dev8-steady-rerank-deep-t1.5-k1-a3",
-   "wall_s": 0.46
-  },
-  {
-   "kind": "diurnal",
-   "n_configs": 11520,
-   "scenario": "ramp",
-   "task_id": "dev8-ramp-rerank-deep-t1.5-k1-a1",
-   "wall_s": 7.77
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "dev8-burst-rerank-std-t1.5-k1-a10",
-   "wall_s": 2.11
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "dev8-burst-rerank-deep-t1.5-k1-a0",
-   "wall_s": 2.81
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "devg2-steady-rerank-std-t0.8-k0-a1",
-   "wall_s": 22.1
-  },
-  {
-   "kind": "diurnal",
-   "n_configs": 11520,
-   "scenario": "ramp",
-   "task_id": "devg2-ramp-rerank-std-t0.8-k0-a6",
-   "wall_s": 7.93
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "devg2-burst-rerank-std-t0.8-k0-a1",
-   "wall_s": 2.26
-  },
-  {
-   "kind": "steady",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "devg2-steady-rerank-std-t1.0-k0-a3",
-   "wall_s": 0.61
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "devg2-burst-rerank-std-t1.0-k0-a1",
-   "wall_s": 4.26
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "devg2-steady-rerank-std-t0.6-k0-a3",
-   "wall_s": 25.53
-  },
-  {
-   "kind": "diurnal",
-   "n_configs": 11520,
-   "scenario": "ramp",
-   "task_id": "devg2-ramp-rerank-std-t0.6-k0-a2",
-   "wall_s": 8.6
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "devg2-burst-rerank-std-t0.6-k0-a0",
-   "wall_s": 2.81
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "devg2-steady-rerank-std-t1.5-k0-a5",
-   "wall_s": 27.49
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "devg2-burst-rerank-std-t1.5-k0-a1",
-   "wall_s": 3.53
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "devg2-burst-rerank-std-t0.8-k1-a2",
-   "wall_s": 2.28
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "devg2-steady-rerank-std-t1.0-k1-a0",
-   "wall_s": 24.25
-  },
-  {
-   "kind": "diurnal",
-   "n_configs": 11520,
-   "scenario": "ramp",
-   "task_id": "devg2-ramp-rerank-std-t1.0-k1-a3",
-   "wall_s": 7.75
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "devg2-burst-rerank-std-t1.0-k1-a3",
-   "wall_s": 3.49
-  },
-  {
-   "kind": "steady",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "devg2-steady-rerank-std-t0.6-k1-a1",
-   "wall_s": 0.61
-  },
-  {
-   "kind": "diurnal",
-   "n_configs": 11520,
-   "scenario": "ramp",
-   "task_id": "devg2-ramp-rerank-std-t0.6-k1-a0",
-   "wall_s": 7.81
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "devg2-burst-rerank-std-t0.6-k1-a0",
-   "wall_s": 3.5
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "devg2-steady-rerank-std-t1.5-k1-a0",
-   "wall_s": 23.9
-  },
-  {
-   "kind": "diurnal",
-   "n_configs": 11520,
-   "scenario": "ramp",
-   "task_id": "devg2-ramp-rerank-std-t1.5-k1-a0",
-   "wall_s": 8.8
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "devg2-burst-rerank-std-t1.5-k1-a2",
-   "wall_s": 3.52
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "devg2-steady-rerank-std-t0.8-k2-a0",
-   "wall_s": 23.91
-  },
-  {
-   "kind": "diurnal",
-   "n_configs": 11520,
-   "scenario": "ramp",
-   "task_id": "devg2-ramp-rerank-std-t0.8-k2-a0",
-   "wall_s": 8.41
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "devg2-burst-rerank-std-t0.8-k2-a2",
-   "wall_s": 3.58
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "devg2-steady-rerank-std-t1.0-k2-a0",
-   "wall_s": 25.5
-  },
-  {
-   "kind": "burst",
-   "n_configs": 11520,
-   "scenario": "burst",
-   "task_id": "devg2-burst-rerank-std-t1.0-k2-a0",
-   "wall_s": 3.6
-  },
-  {
-   "kind": "steady",
-   "n_configs": 11520,
-   "scenario": "steady",
-   "task_id": "devg2-steady-rerank-std-t0.6-k2-a0",
    "wall_s": 0.6
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
+   "task_id": "dev8-ramp-rerank-std-t1.0-k1-a6",
+   "wall_s": 11.86
+  },
+  {
+   "kind": "diurnal",
+   "n_configs": 11520,
+   "scenario": "ramp",
+   "task_id": "dev8-ramp-rerank-deep-t1.0-k1-a1",
+   "wall_s": 9.96
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "dev8-burst-rerank-std-t1.0-k1-a4",
+   "wall_s": 5.52
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "dev8-burst-rerank-deep-t1.0-k1-a0",
+   "wall_s": 5.37
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "dev8-steady-rerank-std-t0.6-k1-a2",
+   "wall_s": 26.63
+  },
+  {
+   "kind": "steady",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "dev8-steady-rerank-deep-t0.6-k1-a0",
+   "wall_s": 0.63
+  },
+  {
+   "kind": "diurnal",
+   "n_configs": 11520,
+   "scenario": "ramp",
+   "task_id": "dev8-ramp-rerank-std-t0.6-k1-a0",
+   "wall_s": 10.29
+  },
+  {
+   "kind": "diurnal",
+   "n_configs": 11520,
+   "scenario": "ramp",
+   "task_id": "dev8-ramp-rerank-deep-t0.6-k1-a12",
+   "wall_s": 10.37
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "dev8-burst-rerank-std-t0.6-k1-a1",
+   "wall_s": 4.59
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "dev8-burst-rerank-deep-t0.6-k1-a0",
+   "wall_s": 2.96
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "dev8-steady-rerank-std-t1.5-k1-a4",
+   "wall_s": 32.23
+  },
+  {
+   "kind": "steady",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "dev8-steady-rerank-deep-t1.5-k1-a3",
+   "wall_s": 0.64
+  },
+  {
+   "kind": "diurnal",
+   "n_configs": 11520,
+   "scenario": "ramp",
+   "task_id": "dev8-ramp-rerank-deep-t1.5-k1-a1",
+   "wall_s": 10.43
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "dev8-burst-rerank-std-t1.5-k1-a10",
+   "wall_s": 2.82
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "dev8-burst-rerank-deep-t1.5-k1-a0",
+   "wall_s": 3.86
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "devg2-steady-rerank-std-t0.8-k0-a1",
+   "wall_s": 29.77
+  },
+  {
+   "kind": "diurnal",
+   "n_configs": 11520,
+   "scenario": "ramp",
+   "task_id": "devg2-ramp-rerank-std-t0.8-k0-a6",
+   "wall_s": 10.67
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "devg2-burst-rerank-std-t0.8-k0-a1",
+   "wall_s": 3.03
+  },
+  {
+   "kind": "steady",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "devg2-steady-rerank-std-t1.0-k0-a3",
+   "wall_s": 0.82
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "devg2-burst-rerank-std-t1.0-k0-a1",
+   "wall_s": 5.7
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "devg2-steady-rerank-std-t0.6-k0-a3",
+   "wall_s": 34.46
+  },
+  {
+   "kind": "diurnal",
+   "n_configs": 11520,
+   "scenario": "ramp",
+   "task_id": "devg2-ramp-rerank-std-t0.6-k0-a2",
+   "wall_s": 11.59
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "devg2-burst-rerank-std-t0.6-k0-a0",
+   "wall_s": 3.75
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "devg2-steady-rerank-std-t1.5-k0-a5",
+   "wall_s": 37.69
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "devg2-burst-rerank-std-t1.5-k0-a1",
+   "wall_s": 4.9
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "devg2-burst-rerank-std-t0.8-k1-a2",
+   "wall_s": 3.1
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "devg2-steady-rerank-std-t1.0-k1-a0",
+   "wall_s": 33.48
+  },
+  {
+   "kind": "diurnal",
+   "n_configs": 11520,
+   "scenario": "ramp",
+   "task_id": "devg2-ramp-rerank-std-t1.0-k1-a3",
+   "wall_s": 10.45
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "devg2-burst-rerank-std-t1.0-k1-a3",
+   "wall_s": 4.83
+  },
+  {
+   "kind": "steady",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "devg2-steady-rerank-std-t0.6-k1-a1",
+   "wall_s": 0.85
+  },
+  {
+   "kind": "diurnal",
+   "n_configs": 11520,
+   "scenario": "ramp",
+   "task_id": "devg2-ramp-rerank-std-t0.6-k1-a0",
+   "wall_s": 10.58
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "devg2-burst-rerank-std-t0.6-k1-a0",
+   "wall_s": 4.69
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "devg2-steady-rerank-std-t1.5-k1-a0",
+   "wall_s": 33.52
+  },
+  {
+   "kind": "diurnal",
+   "n_configs": 11520,
+   "scenario": "ramp",
+   "task_id": "devg2-ramp-rerank-std-t1.5-k1-a0",
+   "wall_s": 12.14
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "devg2-burst-rerank-std-t1.5-k1-a2",
+   "wall_s": 5.02
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "devg2-steady-rerank-std-t0.8-k2-a0",
+   "wall_s": 33.76
+  },
+  {
+   "kind": "diurnal",
+   "n_configs": 11520,
+   "scenario": "ramp",
+   "task_id": "devg2-ramp-rerank-std-t0.8-k2-a0",
+   "wall_s": 11.88
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "devg2-burst-rerank-std-t0.8-k2-a2",
+   "wall_s": 5.0
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "devg2-steady-rerank-std-t1.0-k2-a0",
+   "wall_s": 35.45
+  },
+  {
+   "kind": "burst",
+   "n_configs": 11520,
+   "scenario": "burst",
+   "task_id": "devg2-burst-rerank-std-t1.0-k2-a0",
+   "wall_s": 5.13
+  },
+  {
+   "kind": "steady",
+   "n_configs": 11520,
+   "scenario": "steady",
+   "task_id": "devg2-steady-rerank-std-t0.6-k2-a0",
+   "wall_s": 0.86
+  },
+  {
+   "kind": "diurnal",
+   "n_configs": 11520,
+   "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t0.6-k2-a3",
-   "wall_s": 8.34
+   "wall_s": 11.84
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t0.6-k2-a0",
-   "wall_s": 4.28
+   "wall_s": 6.17
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t1.5-k2-a0",
-   "wall_s": 22.12
+   "wall_s": 30.61
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t1.5-k2-a2",
-   "wall_s": 8.84
+   "wall_s": 12.39
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t1.5-k2-a2",
-   "wall_s": 3.6
+   "wall_s": 4.97
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t0.8-k3-a4",
-   "wall_s": 2.27
+   "wall_s": 3.08
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t1.0-k3-a10",
-   "wall_s": 19.18
+   "wall_s": 25.43
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t1.0-k3-a2",
-   "wall_s": 9.2
+   "wall_s": 12.57
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t1.0-k3-a2",
-   "wall_s": 3.56
+   "wall_s": 4.9
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t0.6-k3-a6",
-   "wall_s": 23.09
+   "wall_s": 28.4
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t0.6-k3-a0",
-   "wall_s": 7.89
+   "wall_s": 10.48
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t0.6-k3-a6",
-   "wall_s": 2.32
+   "wall_s": 3.22
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t1.5-k3-a0",
-   "wall_s": 27.23
+   "wall_s": 30.26
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t1.5-k3-a8",
-   "wall_s": 8.6
+   "wall_s": 10.49
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t1.5-k3-a3",
-   "wall_s": 4.2
+   "wall_s": 5.42
   }
  ],
- "commit": "8d8a2da0318f26e7483e159e725ba033fd5472b6",
+ "commit": "5627877fea746530adbb2809cf395e74e19468b7",
  "kind": "timing",
  "label": "I",
  "machine": "Darwin arm64 Apple M3 Max (14 cpus)",
- "max_s": 68.46,
- "median_s": 8.77,
+ "max_s": 134.17,
+ "median_s": 16.5,
  "met_budget": true,
  "numpy": "2.4.6",
  "per_task": [
@@ -620,606 +620,606 @@
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t0.8-k0-a0",
-   "wall_s": 20.82
+   "wall_s": 27.43
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-deep-t0.8-k0-a3",
-   "wall_s": 4.97
+   "wall_s": 7.48
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-std-t0.8-k0-a0",
-   "wall_s": 53.3
+   "wall_s": 80.57
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-deep-t0.8-k0-a7",
-   "wall_s": 38.29
+   "wall_s": 50.88
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-std-t1.0-k0-a16",
-   "wall_s": 7.11
+   "wall_s": 9.27
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-deep-t0.8-k0-a4",
-   "wall_s": 8.13
+   "wall_s": 10.37
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t1.0-k0-a0",
-   "wall_s": 21.65
+   "wall_s": 29.63
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-deep-t1.0-k0-a2",
-   "wall_s": 3.82
+   "wall_s": 5.15
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-std-t1.5-k0-a16",
-   "wall_s": 36.2
+   "wall_s": 48.78
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-deep-t1.0-k0-a0",
-   "wall_s": 41.89
+   "wall_s": 58.86
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-std-t1.0-k0-a1",
-   "wall_s": 7.93
+   "wall_s": 9.83
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-deep-t1.0-k0-a2",
-   "wall_s": 7.46
+   "wall_s": 9.67
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t0.6-k0-a4",
-   "wall_s": 4.31
+   "wall_s": 5.95
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-deep-t0.6-k0-a2",
-   "wall_s": 4.0
+   "wall_s": 5.29
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-std-t0.6-k0-a1",
-   "wall_s": 68.46
+   "wall_s": 111.8
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-deep-t0.8-k0-a19",
-   "wall_s": 37.32
+   "wall_s": 51.26
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-std-t0.6-k0-a4",
-   "wall_s": 7.2
+   "wall_s": 9.2
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-deep-t0.6-k0-a3",
-   "wall_s": 7.46
+   "wall_s": 9.43
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t1.5-k0-a0",
-   "wall_s": 22.97
+   "wall_s": 30.85
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-std-t1.5-k0-a5",
-   "wall_s": 66.37
+   "wall_s": 105.98
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-std-t1.5-k0-a2",
-   "wall_s": 7.84
+   "wall_s": 10.39
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-deep-t1.5-k0-a0",
-   "wall_s": 7.2
+   "wall_s": 9.43
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t0.8-k1-a0",
-   "wall_s": 17.61
+   "wall_s": 23.13
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-deep-t0.8-k1-a1",
-   "wall_s": 4.4
+   "wall_s": 5.62
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-std-t0.8-k1-a9",
-   "wall_s": 60.44
+   "wall_s": 94.89
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-deep-t0.8-k1-a0",
-   "wall_s": 49.34
+   "wall_s": 73.18
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-std-t0.8-k1-a1",
-   "wall_s": 7.03
+   "wall_s": 8.92
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-deep-t1.0-k1-a20",
-   "wall_s": 7.12
+   "wall_s": 9.64
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t1.0-k1-a1",
-   "wall_s": 4.1
+   "wall_s": 5.99
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-deep-t1.0-k1-a9",
-   "wall_s": 4.07
+   "wall_s": 5.45
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-std-t1.0-k1-a6",
-   "wall_s": 63.4
+   "wall_s": 105.48
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-deep-t1.0-k1-a1",
-   "wall_s": 39.27
+   "wall_s": 51.48
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-std-t1.0-k1-a4",
-   "wall_s": 8.3
+   "wall_s": 10.66
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-deep-t1.0-k1-a0",
-   "wall_s": 8.18
+   "wall_s": 10.08
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t0.6-k1-a2",
-   "wall_s": 18.75
+   "wall_s": 24.11
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-deep-t0.6-k1-a0",
-   "wall_s": 4.06
+   "wall_s": 5.39
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-std-t0.6-k1-a0",
-   "wall_s": 37.16
+   "wall_s": 50.96
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-deep-t0.6-k1-a12",
-   "wall_s": 47.5
+   "wall_s": 75.73
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-std-t0.6-k1-a1",
-   "wall_s": 8.29
+   "wall_s": 10.72
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-deep-t0.6-k1-a0",
-   "wall_s": 7.74
+   "wall_s": 10.36
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-std-t1.5-k1-a4",
-   "wall_s": 22.97
+   "wall_s": 33.37
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "dev8-steady-rerank-deep-t1.5-k1-a3",
-   "wall_s": 4.29
+   "wall_s": 6.11
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "dev8-ramp-rerank-deep-t1.5-k1-a1",
-   "wall_s": 49.64
+   "wall_s": 85.98
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-std-t1.5-k1-a10",
-   "wall_s": 7.1
+   "wall_s": 9.75
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "dev8-burst-rerank-deep-t1.5-k1-a0",
-   "wall_s": 7.65
+   "wall_s": 10.41
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t0.8-k0-a1",
-   "wall_s": 24.11
+   "wall_s": 37.22
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t0.8-k0-a6",
-   "wall_s": 41.86
+   "wall_s": 67.72
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t0.8-k0-a1",
-   "wall_s": 7.75
+   "wall_s": 11.61
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t1.0-k0-a3",
-   "wall_s": 4.75
+   "wall_s": 7.58
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t1.0-k0-a1",
-   "wall_s": 8.52
+   "wall_s": 12.62
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t0.6-k0-a3",
-   "wall_s": 21.98
+   "wall_s": 33.35
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t0.6-k0-a2",
-   "wall_s": 57.66
+   "wall_s": 120.52
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t0.6-k0-a0",
-   "wall_s": 7.8
+   "wall_s": 11.93
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t1.5-k0-a5",
-   "wall_s": 25.48
+   "wall_s": 44.27
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t1.5-k0-a1",
-   "wall_s": 7.92
+   "wall_s": 12.86
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t0.8-k1-a2",
-   "wall_s": 7.51
+   "wall_s": 12.22
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t1.0-k1-a0",
-   "wall_s": 22.03
+   "wall_s": 38.84
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t1.0-k1-a3",
-   "wall_s": 38.68
+   "wall_s": 73.93
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t1.0-k1-a3",
-   "wall_s": 8.02
+   "wall_s": 13.11
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t0.6-k1-a1",
-   "wall_s": 4.49
+   "wall_s": 8.15
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t0.6-k1-a0",
-   "wall_s": 41.59
+   "wall_s": 83.66
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t0.6-k1-a0",
-   "wall_s": 8.16
+   "wall_s": 14.26
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t1.5-k1-a0",
-   "wall_s": 21.81
+   "wall_s": 43.12
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t1.5-k1-a0",
-   "wall_s": 59.86
+   "wall_s": 134.17
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t1.5-k1-a2",
-   "wall_s": 8.03
+   "wall_s": 15.09
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t0.8-k2-a0",
-   "wall_s": 25.47
+   "wall_s": 54.49
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t0.8-k2-a0",
-   "wall_s": 53.21
+   "wall_s": 111.89
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t0.8-k2-a2",
-   "wall_s": 8.92
+   "wall_s": 16.25
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t1.0-k2-a0",
-   "wall_s": 24.04
+   "wall_s": 46.36
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t1.0-k2-a0",
-   "wall_s": 8.62
+   "wall_s": 16.75
   },
   {
    "kind": "steady",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t0.6-k2-a0",
-   "wall_s": 4.42
+   "wall_s": 9.2
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t0.6-k2-a3",
-   "wall_s": 46.17
+   "wall_s": 88.75
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t0.6-k2-a0",
-   "wall_s": 8.51
+   "wall_s": 16.02
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t1.5-k2-a0",
-   "wall_s": 21.15
+   "wall_s": 39.13
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t1.5-k2-a2",
-   "wall_s": 58.16
+   "wall_s": 117.81
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t1.5-k2-a2",
-   "wall_s": 8.39
+   "wall_s": 15.02
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t0.8-k3-a4",
-   "wall_s": 7.5
+   "wall_s": 12.93
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t1.0-k3-a10",
-   "wall_s": 18.97
+   "wall_s": 31.38
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t1.0-k3-a2",
-   "wall_s": 64.99
+   "wall_s": 116.09
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t1.0-k3-a2",
-   "wall_s": 8.13
+   "wall_s": 13.11
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t0.6-k3-a6",
-   "wall_s": 25.53
+   "wall_s": 43.72
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t0.6-k3-a0",
-   "wall_s": 36.5
+   "wall_s": 58.76
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t0.6-k3-a6",
-   "wall_s": 7.56
+   "wall_s": 12.13
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "steady",
    "task_id": "devg2-steady-rerank-std-t1.5-k3-a0",
-   "wall_s": 25.3
+   "wall_s": 42.53
   },
   {
    "kind": "diurnal",
    "n_configs": 11520,
    "scenario": "ramp",
    "task_id": "devg2-ramp-rerank-std-t1.5-k3-a8",
-   "wall_s": 51.34
+   "wall_s": 80.13
   },
   {
    "kind": "burst",
    "n_configs": 11520,
    "scenario": "burst",
    "task_id": "devg2-burst-rerank-std-t1.5-k3-a3",
-   "wall_s": 8.24
+   "wall_s": 12.65
   }
  ],
  "python": "3.11.12",
  "task_ids": null,
- "utc": "2026-12-31T05:24:58Z",
+ "utc": "2026-12-31T07:25:01Z",
  "workers": 6
 }
