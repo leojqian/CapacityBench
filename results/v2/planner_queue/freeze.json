@@ -1,6 +1,6 @@
 {
  "candidate": "chain",
- "last_sha": null,
+ "last_sha": "7d1c7662194866fc44fbff1d088b5da88ed7eca1003c5de6dd3db036fcdeb849",
  "precondition_runs": 1,
  "preconditions": {
   "P1": [
@@ -315,8 +315,11 @@
  "sha_I": "7d1c7662194866fc44fbff1d088b5da88ed7eca1003c5de6dd3db036fcdeb849",
  "sha_Q": "6d377a51578dc3fa54e5f885a4f3631320f89147616f2e0eadd5f9898095230c",
  "sha_base": "0038c79482fb5443f59bbf130a9bb5ad2d962b9108e104f4a2199e1049c17811",
- "sha_gate_script": null,
- "smoke_runs": null,
+ "sha_gate_script": {
+  "analysis/planner_queue_check.py": "fedba258437c23c66f61adf4b9e84032e0c16b427a4940bc79bf3e373e284c91",
+  "tests/test_planner_queue_check.py": "b49601e28f35f69e7c0fff8a2839140b71d3f5150b6e59b76c2211cbf8dfd603"
+ },
+ "smoke_runs": 2,
  "timing_I": {
   "analytic_sha": "7d1c7662194866fc44fbff1d088b5da88ed7eca1003c5de6dd3db036fcdeb849",
   "base_max_s": 37.69,
@@ -347,5 +350,5 @@
   "numpy": "2.4.6",
   "python": "3.11.12"
  },
- "unit_I": null
+ "unit_I": "frozen"
 }
