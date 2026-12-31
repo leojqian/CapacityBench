@@ -157,3 +157,53 @@ def test_scoring_seeds_are_fresh(tiny_task):
     assert len(s) == 5 and len(set(s)) == 5
     used = {tiny_task.dev_seed, *tiny_task.oracle_seeds, *tiny_task.heldout_seeds, *tiny_task.validation_seeds}
     assert not set(s) & used
+
+
+# ---- re-run options: --namespace, --seed, --out
+
+def _stub_main(monkeypatch, calls):
+    class _St:
+        def __init__(self, s):
+            self.slot, self.task, self.attempts = s, None, 1
+
+    class _Slot:
+        index, name, scenario, profile, tightness = 0, "s0", "sc", "rerank-std", 1
+
+    def fake_slots(replicates, namespace, profiles):
+        calls["namespace"] = namespace
+        return [_Slot()]
+
+    def fake_generate(main, reserve, seed, out, log_path, workers, sampler):
+        calls["seed"] = seed
+        calls["out"] = out
+        log_path.write_text("")
+        return {"states": [_St(main[0])]}
+
+    monkeypatch.setattr(pg.generate_v2, "main_slots_v2b", fake_slots)
+    monkeypatch.setattr(pg.generate, "generate", fake_generate)
+    monkeypatch.setattr(pg.tune_v2, "sampler_for", lambda *a, **k: None)
+
+
+def test_cli_defaults_reproduce_the_devg2_run(tmp_path, monkeypatch):
+    calls = {}
+    _stub_main(monkeypatch, calls)
+    monkeypatch.setattr(pg, "OUT", tmp_path / "default")
+    assert pg.main(["--workers", "1"]) == 0
+    assert calls["namespace"] == "devg2" and calls["seed"] == 3002
+    assert calls["out"] == tmp_path / "default" / "tasks_gap.jsonl"
+    import json
+    d = json.loads((tmp_path / "default" / "summary.json").read_text())
+    assert (d["namespace"], d["seed"]) == ("devg2", 3002)
+
+
+def test_cli_namespace_seed_out_are_threaded_through(tmp_path, monkeypatch):
+    import json
+    calls = {}
+    _stub_main(monkeypatch, calls)
+    out = tmp_path / "custom"
+    assert pg.main(["--workers", "1", "--namespace", "devg3", "--seed", "3003", "--out", str(out)]) == 0
+    assert calls["namespace"] == "devg3" and calls["seed"] == 3003
+    assert calls["out"] == out / "tasks_gap.jsonl"
+    d = json.loads((out / "summary.json").read_text())
+    assert (d["namespace"], d["seed"]) == ("devg3", 3003)
+    assert (out / "summary.md").exists()

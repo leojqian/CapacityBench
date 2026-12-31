@@ -4,7 +4,7 @@ Draws the rerank-std gap tasks on a dev namespace (devg2, seed 3002), scores thr
 planner (V0: as is; V1: + the gap's p90 - median; V2: + F_g^-1(0.686^(1/min(n, 19))) - median) on 5 fresh
 analysis-only traces per task, and applies the adoption rule fixed in the spec. Analysis only: analytic.py is
 unchanged. Never simulates held-out seeds and never reads held-out-derived fields.
-Usage: python analysis/planner_gap_check.py --workers 10 [--limit N]
+Usage: python -m analysis.planner_gap_check --workers 10 [--limit N] [--namespace NS --seed S --out DIR]
 """
 from __future__ import annotations
 
@@ -326,13 +326,14 @@ def _git_head() -> str:
                           check=True).stdout.strip()
 
 
-def draw(out_dir: Path, limit: int | None, workers: int) -> tuple[list[TaskSpec], list[dict]]:
+def draw(out_dir: Path, limit: int | None, workers: int, namespace: str = NAMESPACE,
+         seed: int = SEED) -> tuple[list[TaskSpec], list[dict]]:
     """Generate the rerank-std gap tasks; return (accepted tasks with their cell, slot records)."""
-    main = generate_v2.main_slots_v2b(replicates=REPLICATES, namespace=NAMESPACE, profiles=(PROFILE,))
+    main = generate_v2.main_slots_v2b(replicates=REPLICATES, namespace=namespace, profiles=(PROFILE,))
     if limit is not None:
         main = main[:limit]
     log = out_dir / "generation_log.jsonl"
-    res = generate.generate(main, [], seed=SEED, out=out_dir / "tasks_gap.jsonl", log_path=log, workers=workers,
+    res = generate.generate(main, [], seed=seed, out=out_dir / "tasks_gap.jsonl", log_path=log, workers=workers,
                             sampler=tune_v2.sampler_for(None, PROFILES))
     rej = defaultdict(Counter)
     for line in log.read_text().splitlines():
@@ -355,11 +356,14 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--workers", type=int, default=10)
     ap.add_argument("--limit", type=int, default=None, help="smoke run: the first N slots, written to smoke/")
+    ap.add_argument("--namespace", default=NAMESPACE, help="generation namespace (default: the devg2 run)")
+    ap.add_argument("--seed", type=int, default=SEED, help="generation seed (default: the devg2 run)")
+    ap.add_argument("--out", type=Path, default=OUT, help="output directory (default: the devg2 results)")
     a = ap.parse_args(argv)
-    out_dir = OUT / "smoke" if a.limit is not None else OUT
+    out_dir = a.out / "smoke" if a.limit is not None else a.out
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
-    tasks, slots = draw(out_dir, a.limit, a.workers)
+    tasks, slots = draw(out_dir, a.limit, a.workers, a.namespace, a.seed)
     gen_s = time.perf_counter() - t0
     for t, _ in tasks:
         _check_scope(t)
@@ -371,7 +375,7 @@ def main(argv: list[str] | None = None) -> int:
     summ = summarize(rows, slots)
     d = {"spec": "docs/tasks/07-planner-gap-check.md", "profiles": "data/v2/profiles_rebuilt.json",
          "profiles_sha256": hashlib.sha256(PROFILES.read_bytes()).hexdigest(), "git_head": _git_head(),
-         "namespace": NAMESPACE, "seed": SEED, "limit": a.limit, "workers": a.workers,
+         "namespace": a.namespace, "seed": a.seed, "limit": a.limit, "workers": a.workers,
          "planner_margin": analytic.PLANNER_MARGIN,
          "generate_wall_s": round(gen_s, 1), "wall_s": round(time.perf_counter() - t0, 1),
          "decision": summ["scoring"]["decision"] if "scoring" in summ else None,
