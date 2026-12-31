@@ -322,3 +322,75 @@ def test_without_a_replacement_the_remaining_containers_decide(tmp_path):
 
 def test_the_2026_12_25_file_has_no_aborted_container():
     assert bp.build_embed_ext(ROOT / "data" / "measured", OLD, ks=(1,))["_meta"]["dropped_aborted"] == {}
+
+
+def test_a_stray_embed_ext_variable_is_refused_and_ignored_for_other_out_dirs(monkeypatch, tmp_path, capsys):
+    import sys
+
+    seen = _capture_run_plan(monkeypatch, tmp_path)
+    monkeypatch.setenv(P.EMBED_EXT_ENV, "1")
+    for flags in ([], ["--dry-run"], ["--pilot", "--dry-run"]):  # a plain run: refused before any work
+        with pytest.raises(SystemExit):
+            run_plan.main(["--budget-usd", "15", "--session", "1", *flags])
+    assert "only --embed-ext may set it" in capsys.readouterr().err and not seen
+    # the sweep entrypoint of another out dir (data/measured, the frozen 2026-12-25 file) ignores a stray variable
+    monkeypatch.setattr(sys, "argv", ["modal", "run", "profile_modal.py::sweep", "--out-dir", str(runner.MEASURED_DIR)])
+    assert not P.embed_ext_active() and P.sweep_grids("bge-m3", False) == {512: BASE_EMBED_FULL}
+    monkeypatch.setattr(sys, "argv", ["modal", "run", "profile_modal.py::sweep", f"--out-dir={runner.MEASURED_DIR}"])
+    assert not P.embed_ext_active()
+    monkeypatch.setattr(sys, "argv", ["modal", "run", "profile_modal.py::sweep", "--out-dir", str(runner.MEASURED_DIR / P.EMBED_EXT_DIR)])
+    assert P.embed_ext_active() and max(P.sweep_grids("bge-m3", False)[512]) == 256
+
+
+def test_dry_run_commands_carry_a_warning_line(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(runner, "LEDGER_PATH", tmp_path / "spend_ledger.json")
+    assert run_plan.main(["--embed-ext", "--budget-usd", "15", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "never export it" in out and out.count("modal run") == 5
+
+
+def test_a_second_run_without_resume_is_refused(monkeypatch, tmp_path, capsys):
+    seen = _capture_run_plan(monkeypatch, tmp_path)
+    for name in ("bge-m3.json", "session.json"):
+        d = tmp_path / P.EMBED_EXT_DIR
+        d.mkdir(exist_ok=True)
+        (d / name).write_text("[]" if name == "session.json" else "{}")
+        with pytest.raises(SystemExit):
+            run_plan.main(["--embed-ext", "--budget-usd", "6.5"])
+        assert not seen and "--resume" in capsys.readouterr().err
+        assert run_plan.main(["--embed-ext", "--budget-usd", "6.5", "--dry-run"]) == 0  # a dry run is not a purchase
+        assert run_plan.main(["--embed-ext", "--budget-usd", "6.5", "--resume"]) == 0 and seen  # resume is allowed
+        seen.clear()
+        (d / name).unlink()
+    assert run_plan.main(["--embed-ext", "--budget-usd", "6.5"]) == 0 and seen  # nothing stored: the first run
+
+
+def _mk(path):
+    path.mkdir()
+    return path
+
+
+def _ac12_code():
+    import re
+
+    row = next(ln for ln in (ROOT / "docs" / "tasks" / "12-bge-m3-sweep-extension.md").read_text().splitlines() if ln.startswith("| AC-12 |"))
+    return re.search(r'\$PY -c "(.*?)"` \|', row).group(1).replace("data/measured/bge_m3_ext/bge-m3.json", "{PATH}")
+
+
+def _run_ac12(path):
+    import subprocess
+    import sys
+
+    return subprocess.run([sys.executable, "-I", "-c", _ac12_code().replace("{PATH}", str(path))], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_ac12_command_counts_the_containers_the_builder_keeps(tmp_path):
+    meas, ext = _with_containers(tmp_path, lambda c: [c[0], _cut(c[1], "dead", 128, aborted=True), c[1], c[2]])
+    assert _run_ac12(ext) == "{'T4': (3, 1, 256)}"  # the aborted container at 128 does not lower the min max-P
+    meas, ext2 = _with_containers(_mk(tmp_path / "b"), lambda c: [_cut(c[0], "ok", 128), _cut(c[1], "dead", 64, aborted=True)])
+    assert _run_ac12(ext2) == "{'T4': (1, 1, 128)}"
+    empty = json.loads(ext.read_text())
+    empty["gpus"]["T4"]["containers"] = [{"container_id": "e", "shapes": {"512": {"points": {}}}}]
+    ext.write_text(json.dumps(empty))
+    assert _run_ac12(ext) == "{'T4': (1, 0, 0)}"  # an empty points dict does not crash
+    assert _run_ac12(OLD) == "{'T4': (3, 0, 50), 'L4': (3, 0, 50), 'A10': (3, 0, 50), 'L40S': (5, 0, 50), 'A100-40GB': (5, 0, 50)}"

@@ -140,8 +140,25 @@ EMBED_K_VALUES = (1, 2, 4, 8)
 EMBED_EXT_ENV = "CB_EMBED_EXT"  # run_plan --embed-ext sets it to "1"; the sweep entrypoint (a child process) reads it
 
 
+def _argv_out_dir() -> str | None:
+    """The `--out-dir` of the running command line (a `modal run ... --out-dir X` entrypoint), if it has one."""
+    import sys
+
+    for i, a in enumerate(sys.argv):
+        if a == "--out-dir" and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+        if a.startswith("--out-dir="):
+            return a.split("=", 1)[1]
+    return None
+
+
 def embed_ext_active() -> bool:
-    return os.environ.get(EMBED_EXT_ENV) == "1"
+    """The CB_EMBED_EXT=1 variable selects the P <= 256 grid only for a command whose out dir is the extension's: with
+    any other `--out-dir` (data/measured, the frozen 2026-12-25 file) a stray exported variable is ignored."""
+    if os.environ.get(EMBED_EXT_ENV) != "1":
+        return False
+    out = _argv_out_dir()
+    return out is None or os.path.basename(os.path.normpath(out)) == EMBED_EXT_DIR
 
 
 def sweep_grids(model: str, dense: bool, keys_only: bool = False, ext: bool | None = None) -> dict[int, list[int]]:

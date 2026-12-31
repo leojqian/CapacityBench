@@ -48,6 +48,9 @@ def main(argv=None) -> int:
     ap.add_argument("--tierc", action="store_true", help="the tier (c) confirmatory run (blocked until specs.TIERC_READY; "
                     "--dry-run works before): always resumes; run again until it reports the queue empty")
     a = ap.parse_args(argv)
+    if not a.embed_ext and os.environ.get(P.EMBED_EXT_ENV):  # a stray export would put the P <= 256 grid into other runs
+        ap.error(f"{P.EMBED_EXT_ENV} is set in the environment: it selects the bge-m3 extension grid and only "
+                 f"--embed-ext may set it (for its own commands). Unset it and run again")
     if a.embed_ext:  # before the registered modes: --tierc / --b18a return from their own branches
         mode = [f"--{k}" for k in ("tierc", "b18a", "topup") if getattr(a, k)]
         mode += [f"--{k.replace('_', '-')}" for k in B18A_EXCLUSIVE if k != "session" and getattr(a, k) != ap.get_default(k)]
@@ -103,6 +106,11 @@ def main(argv=None) -> int:
     elif own_dir:  # own files: the tracked baseline measurements and profiles stay untouched; the ledger stays shared
         out_dir = runner.MEASURED_DIR / S.REGION_EXP_DIR
         profiles_path = out_dir / "profiles_measured.json"
+    if a.embed_ext and not a.resume and not a.dry_run:  # a second run would buy a whole new set on a fresh budget
+        have = [f for f in ("bge-m3.json", "session.json") if (out_dir / f).exists()]
+        if have:
+            ap.error(f"--embed-ext: {out_dir} already holds {' and '.join(have)}; run `--embed-ext --resume` (it asks only "
+                     "for the missing containers) or move the directory away on purpose")
     full_plan = plan
     if a.resume:
         runner.seed_out_dir(out_dir) if own_dir and not a.embed_ext else None
@@ -124,6 +132,8 @@ def main(argv=None) -> int:
             return 0
     P.BudgetGuard(a.budget_usd, runner.ledger_total() - prior, session_spent_usd=prior).check_estimate(plan)
     if a.dry_run:
+        if a.embed_ext:
+            print(f"# the {P.EMBED_EXT_ENV}=1 prefix belongs to these commands only: never export it (it selects the P <= 256 grid)")
         for c in runner.combo_commands(plan, a.budget_usd, profiles_path, out_dir, runner.LEDGER_PATH if own_dir or a.embed_ext else None):
             env = {**c["env"], **({P.EMBED_EXT_ENV: "1"} if a.embed_ext else {})}
             print(" ".join(f"{k}={v}" for k, v in env.items()), " ".join(c["argv"]))
