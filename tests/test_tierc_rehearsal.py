@@ -519,6 +519,32 @@ def test_rehearsal_crash_resume_and_analysis_errors(rig, case):
     assert V.STOP_KEY not in rig.doc() and rig.spent() <= S.TIERC_BUDGET_USD
 
 
+def test_rehearsal_preemption_continues_and_is_replaced_once(rig):
+    """Spec 04 on tier (c): A100-40GB pair container 1's child prints Modal's preemption line and is stopped there
+    (run_child's result, `stopped`): container_change stubs for both loads, booked at elapsed x _wall_rate (about $0
+    here) instead of its budget, the session goes on, and the container is replaced once by index 6 (first_load 0.8)."""
+    inner, key = _fake_modal(rig), (TC, "A100-40GB", 1)
+
+    def child(argv, env):
+        if (env["CB_GPU"], int(_arg(argv, "--container-index")), _arg(argv, "--variant")) == key[1:] + ("pair",):
+            rig.ran.append(key)
+            res = _done("loading\n", -9, runner.PREEMPTION_MARKER + "\n")
+            res.stopped = True
+            return res
+        return inner(argv, env)
+
+    rig.fake = child
+    per = _sessions_until_empty(rig)
+    ran = [x for s in per for x in s]
+    assert ran == _plan_order([P.tierc_item("A100-40GB", 6, 0.8)])
+    v = rig.doc()["gpus"]["A100-40GB"]["validation"]
+    pair1 = [e for e in v if (e["protocol"], e["container_index"]) == (TC, 1)]
+    assert [(e["load"], e["excluded"], e["reason"]) for e in pair1] == [(ld, True, "container_change")
+                                                                        for ld in S.VALIDATION_LOADS]
+    assert any(m.startswith("PREEMPTED tierc A100-40GB container 1") for m in rig.logs)
+    assert rig.spent() == pytest.approx(sum(_item(k).cost_usd() for k in ran if k != key), abs=CENT)
+    _assert_no_r(rig)
+
 def test_rehearsal_runtime_failures_stop(rig):
     rig.fake = _fake_modal(rig, fail={(TC, "T4", 0), (TC, "L4", 0)})
     with pytest.raises(A.AbortRule, match="failed at runtime"):

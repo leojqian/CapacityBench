@@ -2720,3 +2720,438 @@ def test_teardown_ignores_sigterm_and_sighup(tmp_path, monkeypatch):
     finally:
         for s, h in prev.items():
             signal.signal(s, h)
+
+
+# ------------------------------------------------------------------ spec 04: teardown -y and early preemption handling
+_FAKE_MODAL = r"""#!/usr/bin/env bash
+# A fake `modal` with one busy capacitybench app. Like the current Modal CLI with no terminal attached, `app stop`
+# without -y/--yes asks for confirmation, gets none and gives up (rc 1), leaving the app running.
+state="$FAKE_MODAL_DIR/state"
+echo "$*" >> "$FAKE_MODAL_DIR/calls"
+[ -f "$state" ] || echo running > "$state"
+case "$1 $2" in
+  "app list")
+    if [ "${3:-}" = "--json" ]; then
+      echo "[{\"Description\": \"capacitybench-profile-t4-x\", \"App ID\": \"ap-1\", \"State\": \"$(cat "$state")\"}]"
+    else
+      echo "ap-1  capacitybench-profile-t4-x  $(cat "$state")"
+    fi ;;
+  "app stop")
+    shift 2
+    for a in "$@"; do
+      if [ "$a" = "-y" ] || [ "$a" = "--yes" ]; then echo stopped > "$state"; exit 0; fi
+    done
+    echo "App has running containers. Stop it? [y/N]: Aborted." >&2
+    exit 1 ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+def test_teardown_stops_a_busy_app_with_yes(tmp_path):
+    """Spec 04 AC-2: modal_teardown.sh passes -y to `modal app stop`, so a fake `modal` that refuses without it (as the
+    CLI does when the app still has running containers and no terminal is attached) is stopped. Temporary HOME."""
+    import os
+
+    bin_dir, home = tmp_path / "bin", tmp_path / "home"
+    bin_dir.mkdir()
+    home.mkdir()
+    (bin_dir / "modal").write_text(_FAKE_MODAL)
+    (bin_dir / "modal").chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "MODAL"}
+    env.update(HOME=str(home), PATH=f"{bin_dir}{os.pathsep}{env['PATH']}", FAKE_MODAL_DIR=str(tmp_path))
+
+    def modal(*args):
+        return subprocess.run(["modal", *args], env=env, capture_output=True, text=True)
+
+    assert modal("app", "stop", "ap-1").returncode == 1  # the fake refuses without -y
+    with pytest.raises(A.AbortRule, match="still running"):
+        A.check_apps_stopped(modal("app", "list", "--json").stdout)
+    td = subprocess.run(["bash", str(ROOT / "scripts" / "modal_teardown.sh")], env=env, capture_output=True,
+                        text=True, cwd=tmp_path)
+    assert td.returncode == 0, td.stderr
+    assert "app stop -y ap-1" in (tmp_path / "calls").read_text().splitlines()
+    A.check_apps_stopped(modal("app", "list", "--json").stdout)  # the runner's own check now passes
+
+
+_T4_APP = f"capacitybench-profile-t4-{S.PRIMARY_MODEL}"
+# Modal's line, verbatim from a tier (c) child log: the marker starts a longer line
+_MODAL_PREEMPTED = ("Container terminated due to preemption. Your Function will be restarted with the same input. "
+                    "For more details, see https://modal.com/docs/guide/preemption")
+_CHILD_PREEMPTED = ("import sys, time\nprint('loading model', flush=True)\n"
+                    f"print({_MODAL_PREEMPTED!r}, file=sys.stderr, flush=True)\ntime.sleep(60)\n")
+_PIDFILE = "import os\nopen(os.environ['CB_TEST_PIDFILE'], 'w').write(str(os.getpid()))\nprint('started', flush=True)\n"
+_CHILD_HANGS = _PIDFILE + "import time\ntime.sleep(60)\n"
+_CHILD_CTRL_C = _PIDFILE + "import signal, time\nos.kill(os.getppid(), signal.SIGINT)\ntime.sleep(60)\n"
+
+
+def _preempt_fake(tmp_path, ran, calls, child=None, timeout=None, advance=None, mode=None, store=False):
+    """_b18a_fake, except T4 container 0: a real child process (`child`, a Python script run by runner.run_child with
+    the runner's own arguments; `timeout` replaces its wall limit) or, without `child`, run_child's result when it
+    stopped the child at Modal's preemption line (`advance` moves the test clock first; `store`: the container's
+    records were stored before the line). The listing holds the item's app (ap-1), live until `modal app stop -y ap-1`
+    or the teardown script, plus other live capacitybench apps that must never be stopped: another GPU's (ap-l4) and
+    one whose name only starts with the item's (ap-t4x). `mode`: "stop_rc" (`app stop` returns 1), "still_live" (it
+    returns 0 but the app stays up), "list_timeout" / "not_list" (the second listing times out / is not a list)."""
+    ok, app, lists = _b18a_fake(tmp_path, ran), {"state": "ephemeral", "others": "ephemeral"}, []
+
+    def run(argv, env=None, **kw):
+        calls.append((list(argv), kw))
+        if argv[0] == "bash":  # the teardown script stops everything
+            app["state"] = app["others"] = "stopped"
+        if argv[:4] == ["modal", "app", "list", "--json"]:
+            lists.append(1)
+            if len(lists) == 2 and mode == "list_timeout":
+                raise subprocess.TimeoutExpired(argv, kw["timeout"])
+            if len(lists) == 2 and mode == "not_list":
+                return _Done("null")
+            return _Done(json.dumps([{"Description": _T4_APP, "App ID": "ap-old", "State": "stopped"},
+                                     {"Description": _T4_APP, "App ID": "ap-1", "State": app["state"]},
+                                     {"Description": f"capacitybench-profile-l4-{S.PRIMARY_MODEL}", "App ID": "ap-l4",
+                                      "State": app["others"]},
+                                     {"Description": f"{_T4_APP}-x", "App ID": "ap-t4x", "State": app["others"]},
+                                     {"Description": "someone-else", "App ID": "ap-2", "State": "deployed"}]))
+        if argv[:3] == ["modal", "app", "stop"]:
+            if mode == "stop_rc":
+                return _Done("", 1, "Aborted.")
+            if argv[3:] == ["-y", "ap-1"] and mode != "still_live":
+                app["state"] = "stopped"
+            return _Done("")
+        if argv[:2] == ["modal", "run"] and env["CB_GPU"] == "T4" and \
+                argv[argv.index("--container-index") + 1] == "0":
+            ran.append(("T4", 0))
+            if child is not None:
+                return runner.run_child([sys.executable, "-c", child], env=env,
+                                        **{**kw, **({"timeout": timeout} if timeout else {})})
+            if advance:
+                advance()
+            if store:
+                runner.merge_measurement(runner.measurement_path(S.PRIMARY_MODEL, tmp_path), S.PRIMARY_MODEL, "T4",
+                                         "validation", _b18a_rec("T4", 0))
+            res = _Done("loading model\n", -9, _MODAL_PREEMPTED + "\n")
+            res.stopped = True
+            return res
+        return ok(argv, env=env, **kw)
+    return run
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_preemption_stops_the_child_early_and_the_session_continues(tmp_path, monkeypatch):
+    """Spec 04 AC-3: a registered item's child that prints `Container terminated due to preemption` is stopped at that
+    line (not at the wall limit), its app is stopped with `modal app stop -y`, the item is excluded as
+    container_change, and the session goes on to the next item and the replacement (replace once)."""
+    import time
+
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2})))
+    ran, calls = [], []
+    t0 = time.monotonic()
+    _run_plan(plan, 15.0, _preempt_fake(tmp_path, ran, calls, child=_CHILD_PREEMPTED), tmp_path)
+    assert time.monotonic() - t0 < 30  # the child sleeps 60 s after the line; the wall limit is far longer
+    assert ran == [("T4", 0), ("T4", 1), ("T4", 2)]  # container 0's replacement: index planned k + 0
+    doc = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())
+    stub = [e for e in doc["gpus"]["T4"]["validation"] if e["container_index"] == 0]
+    assert [(e["load"], e["excluded"], e["reason"]) for e in stub] == \
+        [(ld, True, "container_change") for ld in S.VALIDATION_LOADS]
+    assert [a for a, _ in calls if a[:3] == ["modal", "app", "stop"]] == [["modal", "app", "stop", "-y", "ap-1"]]
+    assert all(kw.get("stop_on") == runner.PREEMPTION_MARKER for a, kw in calls if a[:2] == ["modal", "run"])
+    # the stop's list, stop and confirming list each have a timeout; the teardown's own app check is as before
+    assert [kw.get("timeout") for a, kw in calls if a[:3] in (["modal", "app", "list"], ["modal", "app", "stop"])] == \
+        [runner.PREFLIGHT_TIMEOUT_S] * 3 + [None]
+    logs = [p.read_text() for p in (tmp_path / "logs").glob("*-validate-T4-*.log")]
+    hit = [t for t in logs if runner.PREEMPTION_MARKER in t]
+    assert len(logs) == 3 and len(hit) == 1
+    assert "stopped on preemption" in hit[0] and "loading model" in hit[0] and "--- stderr" in hit[0]
+    # an item that is not registered is not watched for the line: its child runs as before
+    seen = []
+    _run_plan(P.Plan("one", [P.Item("cold", "T4", S.PRIMARY_MODEL, 3)]), 1.0,
+              lambda argv, **kw: seen.append(kw) or _fake()(argv, **kw), tmp_path)
+    assert seen and not any("stop_on" in kw for kw in seen)
+
+
+@pytest.mark.usefixtures("b18a_ready")
+@pytest.mark.parametrize("elapsed_s", [100.0, 1e7])
+def test_preemption_booking_is_elapsed_times_rate_never_above_the_budget(tmp_path, monkeypatch, elapsed_s):
+    """Spec 04 AC-4: the early stop books min(budget_i, elapsed_s x _wall_rate(it)), not the child's reported cost and
+    never more than the item's budget; the other items book what they report (0.10 each)."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    now = [1000.0]
+    monkeypatch.setattr(runner.time, "monotonic", lambda: now[0])
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2})))
+    ran, calls = [], []
+
+    def advance():
+        now[0] += elapsed_s
+
+    _run_plan(plan, 15.0, _preempt_fake(tmp_path, ran, calls, advance=advance), tmp_path)
+    assert ran == [("T4", 0), ("T4", 1), ("T4", 2)]
+    argv = next(a for a, _ in calls if a[:2] == ["modal", "run"])
+    budget_i = float(argv[argv.index("--budget-usd") + 1])
+    rate = runner._wall_rate(plan.items[0])
+    want = min(budget_i, elapsed_s * rate)
+    assert want == (elapsed_s * rate if elapsed_s < 1000 else budget_i) and (elapsed_s * rate < budget_i) == \
+        (elapsed_s < 1000)  # both branches of the min are exercised
+    led = json.loads((tmp_path / "spend_ledger.json").read_text())["sessions"]
+    rows = [x["usd"] for x in led if x["session"] == plan.name]
+    assert rows[0] == pytest.approx(want, abs=1e-4) and rows[0] <= budget_i  # the ledger stores 4 decimals
+    assert runner.ledger_session_total(plan.name, tmp_path / "spend_ledger.json") == pytest.approx(want + 0.20, abs=1e-4)
+
+
+@pytest.mark.usefixtures("b18a_ready")
+@pytest.mark.parametrize("child, exc", [(_CHILD_HANGS, subprocess.TimeoutExpired), (_CHILD_CTRL_C, KeyboardInterrupt)],
+                         ids=["timeout", "ctrl_c"])
+def test_wall_limit_and_interrupt_of_a_watched_child_book_the_full_budget_and_end_the_session(tmp_path, monkeypatch,
+                                                                                               child, exc):
+    """Spec 04 AC-5: a registered item's child, now read as it runs, still behaves as before on the wall limit and on
+    Ctrl-C: the child is killed, the item's full budget is booked, the log is written as today (the timeout keeps the
+    output so far), and the exception ends the session (no next item)."""
+    import os
+
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    monkeypatch.setenv("CB_TEST_PIDFILE", str(tmp_path / "child.pid"))
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2})))
+    ran, calls = [], []
+    with pytest.raises(exc):
+        _run_plan(plan, 15.0, _preempt_fake(tmp_path, ran, calls, child=child, timeout=1.0), tmp_path)
+    assert ran == [("T4", 0)]
+    argv = next(a for a, _ in calls if a[:2] == ["modal", "run"])
+    budget_i = float(argv[argv.index("--budget-usd") + 1])
+    assert runner.ledger_session_total(plan.name, tmp_path / "spend_ledger.json") == pytest.approx(budget_i)
+    (log,) = [p.read_text() for p in (tmp_path / "logs").glob("*-validate-T4-*.log")]
+    assert log.startswith(f"[{exc.__name__}]") and ("started" in log) == (exc is subprocess.TimeoutExpired)
+    pid = int((tmp_path / "child.pid").read_text())
+    with pytest.raises(ProcessLookupError):  # killed and reaped
+        os.kill(pid, 0)
+    assert not [a for a, _ in calls if a[:3] == ["modal", "app", "stop"]]  # only the teardown, as today
+    assert calls[-2][0][0] == "bash" and calls[-1][0][:4] == ["modal", "app", "list", "--json"]
+
+
+def test_run_child_returns_like_subprocess_run_without_the_stop_line():
+    """runner.run_child with stop_on: a child that never prints a line starting with the marker runs to its end and
+    returns its rc, stdout and stderr as subprocess.run does; a line that only contains the marker does not stop it."""
+    code = ("import sys\nprint('out')\nprint('note: " + runner.PREEMPTION_MARKER + " elsewhere')\n"
+            "print('err', file=sys.stderr)\nsys.exit(3)\n")
+    res = runner.run_child([sys.executable, "-c", code], capture_output=True, text=True, timeout=30,
+                           stop_on=runner.PREEMPTION_MARKER)
+    assert (res.returncode, res.stderr, res.stopped) == (3, "err\n", False)
+    assert res.stdout == f"out\nnote: {runner.PREEMPTION_MARKER} elsewhere\n"
+
+
+def test_run_child_is_not_stopped_by_the_phrase_mid_line():
+    """Spec 04 fix round 1: only a line that starts with the marker (Modal's real line) stops the child; a line that
+    merely contains the phrase after other text runs on to the child's own end."""
+    code = ("import time\nprint('note: " + runner.PREEMPTION_MARKER + "', flush=True)\ntime.sleep(1)\n"
+            "print('done', flush=True)\n")
+    res = runner.run_child([sys.executable, "-c", code], capture_output=True, text=True, timeout=30,
+                           stop_on=runner.PREEMPTION_MARKER)
+    assert (res.returncode, res.stopped) == (0, False)
+    assert res.stdout == f"note: {runner.PREEMPTION_MARKER}\ndone\n"
+
+
+@pytest.mark.usefixtures("b18a_ready")
+@pytest.mark.parametrize("mode", ["stop_rc", "still_live", "list_timeout", "not_list"])
+def test_preemption_app_stop_that_fails_or_is_unconfirmed_ends_the_session(tmp_path, monkeypatch, mode):
+    """Spec 04 fix round 2 (I1): when the item's app cannot be stopped (`app stop -y` fails) or its stop cannot be
+    confirmed (it is still listed live, or the re-listing times out or is not a list of apps), the session ends with
+    AbortRule before the next item; the item's booking and its container_change exclusion are already recorded."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    now = [1000.0]
+    monkeypatch.setattr(runner.time, "monotonic", lambda: now[0])
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2})))
+    ran, calls, msgs = [], [], []
+
+    def advance():
+        now[0] += 100.0
+
+    with pytest.raises(A.AbortRule, match="preemption stop"):
+        runner.run_plan(plan, 15.0, run=_preempt_fake(tmp_path, ran, calls, advance=advance, mode=mode),
+                        log=msgs.append, out_dir=tmp_path)
+    assert ran == [("T4", 0)]  # no next item
+    doc = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())
+    assert [(e["load"], e["reason"]) for e in doc["gpus"]["T4"]["validation"]] == \
+        [(ld, "container_change") for ld in S.VALIDATION_LOADS]
+    rate = runner._wall_rate(plan.items[0])
+    assert runner.ledger_session_total(plan.name, tmp_path / "spend_ledger.json") == pytest.approx(100 * rate, abs=1e-4)
+    assert not any(m.startswith("PREEMPTED") for m in msgs)  # never logged as stopped
+    assert calls[-2][0][0] == "bash"  # the teardown and its app check still ran
+
+
+def test_preemption_stops_only_the_items_own_app():
+    """Spec 04 fix round 2 (M4): stop_item_app matches the item's app by its exact name: another GPU's live
+    capacitybench app, and one whose name only starts with the item's, are never stopped."""
+    calls = []
+    run = _preempt_fake(Path("."), [], calls)
+    assert runner.stop_item_app(P.b18a_item("T4", 0), run) == ["ap-1"]
+    assert [a for a, _ in calls if a[:3] == ["modal", "app", "stop"]] == [["modal", "app", "stop", "-y", "ap-1"]]
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_preemption_after_the_records_were_stored_keeps_them(tmp_path, monkeypatch):
+    """Spec 04 fix round 2 (M5): the preemption line arrives after the container stored every load: no exclusion stub,
+    its records stand (no replacement), its app is stopped, it is booked at elapsed x rate, and the session goes on."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    now = [1000.0]
+    monkeypatch.setattr(runner.time, "monotonic", lambda: now[0])
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2})))
+    ran, calls, msgs = [], [], []
+
+    def advance():
+        now[0] += 100.0
+
+    runner.run_plan(plan, 15.0, run=_preempt_fake(tmp_path, ran, calls, advance=advance, store=True),
+                    log=msgs.append, out_dir=tmp_path)
+    assert ran == [("T4", 0), ("T4", 1)]  # not excluded: no replacement
+    doc = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())
+    assert not any(e.get("excluded") for e in doc["gpus"]["T4"]["validation"])
+    assert [a for a, _ in calls if a[:3] == ["modal", "app", "stop"]] == [["modal", "app", "stop", "-y", "ap-1"]]
+    rate = runner._wall_rate(plan.items[0])
+    assert runner.ledger_session_total(plan.name, tmp_path / "spend_ledger.json") == \
+        pytest.approx(100 * rate + 0.10, abs=1e-4)
+    assert any(m.startswith("PREEMPTED") and "records were stored before" in m for m in msgs)
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_preemption_books_the_app_stop_interval_within_the_budget(tmp_path, monkeypatch):
+    """Spec 04 fix round 2 (M1, ruling): the time from the kill to the confirmed app stop is booked too, at the same
+    rate, as a second ledger row, and the item's total never passes its budget."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    now = [1000.0]
+    monkeypatch.setattr(runner.time, "monotonic", lambda: now[0])
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2})))
+    ran, calls = [], []
+    inner = _preempt_fake(tmp_path, ran, calls, advance=lambda: now.__setitem__(0, now[0] + 100.0))
+
+    def run(argv, **kw):
+        if argv[:3] == ["modal", "app", "stop"]:
+            now[0] += 30.0  # the stop takes 30 s
+        return inner(argv, **kw)
+
+    _run_plan(plan, 15.0, run, tmp_path)
+    rate = runner._wall_rate(plan.items[0])
+    rows = [x["usd"] for x in json.loads((tmp_path / "spend_ledger.json").read_text())["sessions"]]
+    assert rows[:2] == [pytest.approx(100 * rate, abs=1e-4), pytest.approx(30 * rate, abs=1e-4)]
+
+
+def test_run_child_kills_the_childs_process_group_on_the_line(tmp_path):
+    """Spec 04 fix round 2 (M6): the child runs in its own process group, and a preemption stop kills the group, so a
+    process the child started does not outlive it."""
+    import os
+    import time
+
+    pidfile = tmp_path / "grandchild.pid"
+    code = ("import subprocess, sys, time\n"
+            "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            f"open({str(pidfile)!r}, 'w').write(str(g.pid))\n"
+            f"print({_MODAL_PREEMPTED!r}, flush=True)\ntime.sleep(60)\n")
+    t0 = time.monotonic()
+    res = runner.run_child([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+                           stop_on=runner.PREEMPTION_MARKER)
+    assert res.stopped and time.monotonic() - t0 < 30
+    gpid = int(pidfile.read_text())
+    for _ in range(50):  # reaped by init once its parent is gone
+        try:
+            os.kill(gpid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("the grandchild outlived the preemption stop")
+
+
+def test_run_child_reader_never_dies_silently(monkeypatch):
+    """Spec 04 fix round 2 (M3): undecodable bytes are replaced, not fatal; a reader that fails leaves a note in that
+    stream's text (which reaches the saved log) instead of dying silently."""
+    code = "import sys\nsys.stdout.buffer.write(b'bad \\xff byte\\n')\nsys.stdout.flush()\nprint('after')\n"
+    res = runner.run_child([sys.executable, "-c", code], capture_output=True, text=True, timeout=30,
+                           stop_on=runner.PREEMPTION_MARKER)
+    assert res.returncode == 0 and res.stdout == "bad \ufffd byte\nafter\n"
+    real = subprocess.Popen
+
+    class Boom:  # a stdout whose reading fails after one line
+        def __init__(self, f):
+            self.buffer = f.buffer
+
+        def __iter__(self):
+            yield "first\n"
+            raise OSError("boom")
+
+    def popen(*a, **k):
+        proc = real(*a, **k)
+        proc.stdout = Boom(proc.stdout)
+        return proc
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen)
+    res = runner.run_child([sys.executable, "-c", "print('x')"], capture_output=True, text=True, timeout=30,
+                           stop_on=runner.PREEMPTION_MARKER)
+    assert res.stdout.startswith("first\n") and "reading the child's stdout failed: OSError('boom')" in res.stdout
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_registered_children_run_unbuffered(tmp_path, monkeypatch):
+    """Spec 04 fix round 2 (M2): a registered item's child gets PYTHONUNBUFFERED=1, so `modal run` writes the
+    preemption line when it prints it; other items' children get the environment as before."""
+    import os
+
+    monkeypatch.delenv("PYTHONUNBUFFERED", raising=False)
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    seen, ok = [], _b18a_fake(tmp_path, [])
+
+    def run(argv, env=None, **kw):
+        if argv[:2] == ["modal", "run"]:
+            seen.append((argv[2].split("::")[1], env.get("PYTHONUNBUFFERED")))
+        return ok(argv, env=env, **kw)
+
+    _run_plan(P.b18a_plan(str(_power_json(tmp_path, {"T4": 1}))), 15.0, run, tmp_path)
+    _run_plan(P.Plan("one", [P.Item("cold", "T4", S.PRIMARY_MODEL, 3)]), 1.0,
+              lambda argv, env=None, **kw: (seen.append(("cold", env.get("PYTHONUNBUFFERED")))
+                                            if argv[:2] == ["modal", "run"] else None) or _fake()(argv, **kw),
+              tmp_path / "cold")
+    assert seen == [("validate", "1"), ("cold", None)] and "PYTHONUNBUFFERED" not in os.environ
+
+
+def _budget_of_first_run(calls):
+    argv = next(a for a in calls if a[:2] == ["modal", "run"])
+    return float(argv[argv.index("--budget-usd") + 1])
+
+
+@pytest.mark.parametrize("rc", [1, 0])
+def test_unknown_cost_books_the_items_worst_case_budget(tmp_path, rc):
+    """Spec 04 item 3: a child that printed no CB_COST_USD line (it died before its final print, or exited 0 without
+    it) is charged and booked its item's worst case budget_i, as the wall-limit branch does, not the plan's estimate."""
+    calls = []
+    plan = P.Plan("one", [P.Item("cold", "T4", S.PRIMARY_MODEL, 3)])
+    if rc:
+        with pytest.raises(RuntimeError, match="failed"):
+            _run_plan(plan, 1.0, _fake(cost="", modal_rc=rc, modal_err="boom", calls=calls), tmp_path)
+    else:
+        _run_plan(plan, 1.0, _fake(cost="", calls=calls), tmp_path)
+    budget_i = _budget_of_first_run(calls)
+    assert budget_i > plan.items[0].cost_usd()  # the worst case, above the estimate booked before
+    assert runner.ledger_session_total(plan.name, tmp_path / "spend_ledger.json") == pytest.approx(budget_i, abs=1e-4)
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_unknown_cost_of_a_failed_registered_child_books_its_budget(tmp_path, monkeypatch):
+    """Spec 04 item 3: a registered child that reached a GPU and then failed without a CB_COST_USD line is excluded as
+    before (did_not_start, replaced once) and books its budget_i; a child that printed its cost books that cost."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2})))
+    ran, calls = [], []
+    ok = _b18a_fake(tmp_path, ran)
+
+    def run(argv, env=None, **kw):
+        calls.append(list(argv))
+        if argv[:2] == ["modal", "run"] and argv[argv.index("--container-index") + 1] == "0":
+            ran.append(("T4", 0))
+            return _Done("", 1, S.B18A_PROBE_MARKER + " us-west\nboom\n")  # died before its final print
+        return ok(argv, env=env, **kw)
+
+    _run_plan(plan, 15.0, run, tmp_path)
+    assert ran == [("T4", 0), ("T4", 1), ("T4", 2)]
+    doc = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())
+    assert {e["reason"] for e in doc["gpus"]["T4"]["validation"] if e["container_index"] == 0} == {"did_not_start"}
+    rows = [x["usd"] for x in json.loads((tmp_path / "spend_ledger.json").read_text())["sessions"]
+            if x["session"] == plan.name]
+    assert rows[0] == pytest.approx(_budget_of_first_run(calls), abs=1e-4)
+    assert runner.ledger_session_total(plan.name, tmp_path / "spend_ledger.json") == \
+        pytest.approx(_budget_of_first_run(calls) + 0.20, abs=1e-4)
