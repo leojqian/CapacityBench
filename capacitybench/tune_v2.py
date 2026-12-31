@@ -13,6 +13,11 @@ data/v2/subsecond_fit.json); the row records the arm.
 
 `--profiles PATH --profile-set A,B` (development readings only; plan 2026-12-25 Task 5) draws from PATH instead of
 data/v2/profiles.json, on the cells of the given profiles (12 per profile, 2 replicates each); the row records both.
+Every profile of the set must be in the file actually used, the default one included.
+
+`--replicates N` (spec 10) draws N replicates of every cell (default generate_v2.REPLICATES); the row records it and
+the number of error attempts in the generation log. `--rerun` (spec 10 step 3, allowed once) re-runs round 10 as
+`dev10b` (seed 1011), only if `dev10`'s generation log has an error attempt.
 """
 from __future__ import annotations
 
@@ -90,19 +95,37 @@ def _rows(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+RERUN_ROUND, RERUN_SPEC = 10, ("dev10b", 1011)  # spec 10 step 3: the one re-run after an error attempt in dev10
+
+
+def _error_attempts(log_path: Path) -> int:
+    return sum(r.get("step") == "error" for r in _rows(log_path))
+
+
 def run_round(n: int, note: str, confirm: bool = False, workers: int | None = None, root: Path = REPO,
               subsecond: str | None = None, profiles: str | None = None,
-              profile_set: tuple[str, ...] | None = None) -> dict:
+              profile_set: tuple[str, ...] | None = None, replicates: int | None = None,
+              rerun: bool = False) -> dict:
     root = Path(root)
     pset = tuple(profile_set) if profile_set is not None else g2.PROFILES_V2
-    if profiles is not None:
-        if Path(profiles).is_absolute():  # the row records a path relative to the repo root, never a local one
-            profiles = str(Path(profiles).resolve().relative_to(root.resolve()))
-        have = {k for k in json.loads((root / profiles).read_text()) if not k.startswith("_")}
-        if not set(pset) <= have:
-            raise SystemExit(f"profiles {sorted(set(pset) - have)} are not in {profiles}")
+    replicates = g2.REPLICATES if replicates is None else replicates
+    if profiles is not None and Path(profiles).is_absolute():  # the row records a path relative to the repo root
+        profiles = str(Path(profiles).resolve().relative_to(root.resolve()))
+    used = profiles or str(Path("data") / "v2" / "profiles.json")
+    have = {k for k in json.loads((root / used).read_text()) if not k.startswith("_")}
+    if not set(pset) <= have:
+        raise SystemExit(f"profiles {sorted(set(pset) - have)} are not in {used}")
     sampler = sampler_for(subsecond, None if profiles is None else root / profiles)
     ns, seed = round_spec(n, confirm)
+    if rerun:
+        if n != RERUN_ROUND or confirm:
+            raise SystemExit(f"--rerun is only for round {RERUN_ROUND}, without --confirm")
+        log = root / TUNING_DIR / f"dev{RERUN_ROUND}" / "generation_log.jsonl"
+        if not log.exists():
+            raise SystemExit(f"--rerun needs {log.relative_to(root)} (the dev{RERUN_ROUND} reading)")
+        if _error_attempts(log) == 0:
+            raise SystemExit(f"--rerun is allowed only after an error attempt in dev{RERUN_ROUND}; its log has none")
+        ns, seed = RERUN_SPEC
     if ns == SCORED_NAMESPACE:
         raise SystemExit(f"refusing namespace {ns!r}: it is the scored namespace")
     rounds_path = root / TUNING_DIR / "rounds.jsonl"
@@ -127,21 +150,24 @@ def run_round(n: int, note: str, confirm: bool = False, workers: int | None = No
     out_dir.mkdir(parents=True, exist_ok=True)
     workers = workers or os.cpu_count() or 1
     t0 = time.perf_counter()
-    gen.generate(g2.main_slots_v2b(namespace=ns, profiles=pset), [], seed=seed, out=out_dir / "tasks.jsonl", workers=workers,
-                 log_path=out_dir / "generation_log.jsonl", sampler=sampler)
+    gen.generate(g2.main_slots_v2b(replicates=replicates, namespace=ns, profiles=pset), [], seed=seed,
+                 out=out_dir / "tasks.jsonl", workers=workers, log_path=out_dir / "generation_log.jsonl", sampler=sampler)
     gen_s = time.perf_counter() - t0
     check_lines: list[str] = []
     # the recorded path is relative to the repo root, never an absolute local path
     rc = gen.check(out_dir / "tasks.jsonl", echo=lambda ln: check_lines.append(ln.replace(f"{root}/", "")))
     # constant_loco (a shortcut-family member of Gamma) needs the cell map of this round's generation log.
     slots = load_slots(out_dir / "generation_log.jsonl", base=g2.V2B_SLOT_BASE, n_slots=len(g2.cells(pset)),
-                       replicates=g2.REPLICATES)
+                       replicates=replicates)
     metrics = sd.set_metrics(gen.read_jsonl(out_dir / "tasks.jsonl"), check_rc=rc, workers=workers, slots=slots)
     verdict = sd.r5_verdict(metrics)
     row = {"round": n, "namespace": ns, "seed": seed, "confirm": confirm, "fingerprint": fp,
            "git_head": _git_head(root), "note": note, "subsecond": subsecond, "metrics": metrics,
            "verdict": verdict, "all_pass": all(verdict.values()), "wall_s": round(time.perf_counter() - t0, 1),
-           "generate_wall_s": round(gen_s, 1), "workers": workers}
+           "generate_wall_s": round(gen_s, 1), "workers": workers, "replicates": replicates,
+           "error_attempts": _error_attempts(out_dir / "generation_log.jsonl")}
+    if rerun:
+        row["rerun"] = True
     if profiles is not None or profile_set is not None:
         row.update(profiles=profiles, profile_set=list(pset))
     (out_dir / "diagnostics.json").write_text(json.dumps(
@@ -164,10 +190,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--profiles", default=None,
                     help="profiles file relative to the repo (default data/v2/profiles.json); development readings")
     ap.add_argument("--profile-set", default=None, help="comma-separated profiles to draw (default generate_v2.PROFILES_V2)")
+    ap.add_argument("--replicates", type=int, default=None, help="replicates per cell (default generate_v2.REPLICATES)")
+    ap.add_argument("--rerun", action="store_true",
+                    help="round 10 only, once: re-run as dev10b (seed 1011) after an error attempt in dev10")
     a = ap.parse_args(argv)
     pset = tuple(a.profile_set.split(",")) if a.profile_set else None
     row = run_round(a.round, a.note, confirm=a.confirm, workers=a.workers, subsecond=a.subsecond,
-                    profiles=a.profiles, profile_set=pset)
+                    profiles=a.profiles, profile_set=pset, replicates=a.replicates, rerun=a.rerun)
     print("\n".join(sd._table(row["metrics"], row["verdict"])))
     print(f"{row['namespace']}: all_pass={row['all_pass']} wall_s={row['wall_s']}", file=sys.stderr)
     return 0 if row["all_pass"] else 1

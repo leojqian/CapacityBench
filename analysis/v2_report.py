@@ -164,6 +164,12 @@ def headroom_rows(records: list[dict]) -> list[dict]:
     return rows
 
 
+def stability_ks(n_cells: int) -> tuple[int, ...]:
+    """KS, plus G (the number of non-empty cells; V7 runs at k = G) at the end when it is not already in KS, so
+    the draws behind the KS values are unchanged."""
+    return KS if n_cells in KS else (*KS, n_cells)
+
+
 def stability_rows(records: list[dict], ks=KS) -> list[dict]:
     llm = [r for r in records if not r["model"].startswith("baseline:")]
     rows = []
@@ -494,7 +500,8 @@ def kendall_tau(x: np.ndarray, y: np.ndarray) -> float:
 
 def split_half_tau(task_scores: dict[str, dict[str, float]], clusters: dict[str, str], draws: int = 1000,
                    seed: int = report.SEED) -> tuple[float, float, float]:
-    """Kendall tau between the model orderings of two random halves of the clusters: mean and 2.5/97.5."""
+    """Kendall tau between the model orderings of two random halves of the clusters (floor(G/2) against
+    ceil(G/2)): mean and 2.5/97.5."""
     models, labels, C = _score_matrix(task_scores, clusters)
     G = len(labels)
     if len(models) < 2 or G < 2:
@@ -503,8 +510,8 @@ def split_half_tau(task_scores: dict[str, dict[str, float]], clusters: dict[str,
     taus = []
     for _ in range(draws):
         perm = rng.permutation(G)
-        h = G // 2
-        taus.append(kendall_tau(C[perm[:h]].mean(axis=0), C[perm[h:2 * h]].mean(axis=0)))
+        h = G // 2  # floor(G/2) cells against ceil(G/2) (spec 10: unequal cells; identical for an even G)
+        taus.append(kendall_tau(C[perm[:h]].mean(axis=0), C[perm[h:]].mean(axis=0)))
     return float(np.mean(taus)), float(np.percentile(taus, 2.5)), float(np.percentile(taus, 97.5))
 
 
@@ -1337,10 +1344,12 @@ def build_headlines(records: list[dict], base_records: list[dict], slack_rows: l
     L.append(v6_line(headroom_rows(llm)))
 
     # V7: descriptive stability plus slot-bootstrap ranks and split-half tau
-    stab = stability_rows(llm)
+    # G: the non-empty cells of the --tasks set (spec 10), the same for every subset of it
+    n_cells = len(set(clusters.values())) if clusters else len({r["task_id"] for r in llm})
+    stab = stability_rows(llm, ks=stability_ks(n_cells))
     tables["stability"] = stab
-    sk = [s for s in stab if s["k"] == g2.N_CELLS]
-    L.append(f"V7 ranking_stability at k={g2.N_CELLS} (descriptive): "
+    sk = [s for s in stab if s["k"] == n_cells]
+    L.append(f"V7 ranking_stability at k={n_cells} (descriptive): "
              + (", ".join(f"{s['mode']}={s['stability']:.3f}" for s in sk) if sk else "n/a (no v2 logs)"))
     for mode in sorted({r["mode"] for r in llm}):
         ts = {m: report.task_means(llm, m, mode, "score") for m in sorted({r["model"] for r in llm if r["mode"] == mode})}
@@ -1724,9 +1733,10 @@ def admit(records: list[dict], rows: list[dict]) -> list[dict]:
 
 
 def subset_ids_v2(generation_log=None) -> list[str]:
-    """The prompt-variant subset (prereg section 6.2): 24 accepted replicate-0 tasks, in cell order. Order the 12
-    (traffic shape, profile) pairs lexicographically; pair index i keeps its tightness levels {0.6, 1.0} when i is
-    even and {0.8, 1.5} when i is odd, so each level appears 6 times and every pair twice. The cell and replicate
+    """The prompt-variant subset (prereg section 6.2, as edited by spec 10): one accepted task per selected non-empty
+    cell, at most 24, in cell order. Order the 12 (traffic shape, profile) pairs lexicographically; pair index i
+    keeps its tightness levels {0.6, 1.0} when i is even and {0.8, 1.5} when i is odd. In each selected cell the
+    lowest accepted replicate is taken; a selected cell with no accepted task stays empty. The cell and replicate
     come from the slot index: cell (slot_index - 400) % 48, replicate (slot_index - 400) // 48. An accepted row
     below slot index 400 is from another design and raises ValueError."""
     from capacitybench import generate_v2 as g2
@@ -1735,7 +1745,7 @@ def subset_ids_v2(generation_log=None) -> list[str]:
     cells = g2.cells()
     pairs = sorted({(shape, profile) for shape, profile, _t in cells})
     want = {pair: ({0.6, 1.0} if i % 2 == 0 else {0.8, 1.5}) for i, pair in enumerate(pairs)}
-    keep = []
+    keep: dict[int, tuple[int, str]] = {}  # cell -> (replicate, task id)
     for r in (json.loads(ln) for ln in path.read_text().splitlines() if ln.strip()):
         if not r.get("accepted"):
             continue
@@ -1743,12 +1753,11 @@ def subset_ids_v2(generation_log=None) -> list[str]:
         if k < 0:
             raise ValueError(f"{path}: accepted row {r['task_id']!r} has slot_index {r['slot_index']} < "
                              f"{g2.V2B_SLOT_BASE}; this log is from another design")
-        shape, profile, tight = cells[k % g2.N_CELLS]
-        if k // g2.N_CELLS == 0 and tight in want[(shape, profile)]:
-            keep.append((k, r["task_id"]))
-    if len(keep) != 24:
-        raise ValueError(f"{path}: the variant subset must be 24 tasks (section 6.2 rule); found {len(keep)}")
-    return [t for _k, t in sorted(keep)]
+        j, rep = k % g2.N_CELLS, k // g2.N_CELLS
+        shape, profile, tight = cells[j]
+        if tight in want[(shape, profile)] and (j not in keep or rep < keep[j][0]):
+            keep[j] = (rep, r["task_id"])
+    return [keep[j][1] for j in sorted(keep)]
 
 
 def admission_task_ids(task_ids, variant: int, v2_content: bool) -> list[str]:
@@ -1769,8 +1778,9 @@ def admit_v2(records: list[dict], task_ids, variant: int, v2_content: bool, epoc
     return admit(records, rows), rows
 
 def cluster_design_problems(task_ids, slots: dict[str, int], full_set: bool) -> list[str]:
-    """For v2 task content: every task must be in the generation log (never its own cluster); the full scored set
-    must be exactly 96 tasks in 48 clusters (cells) of 2 (generate_v2.N_CELLS x generate_v2.REPLICATES)."""
+    """For v2 task content: every task must be in the generation log (never its own cluster); in the full scored set
+    every non-empty cell (cluster) holds 1 to R tasks (generate_v2.REPLICATES), and empty cells are allowed
+    (spec 10: the draw as it falls)."""
     from capacitybench import generate_v2 as g2
     from capacitybench import slots as S
 
@@ -1785,16 +1795,17 @@ def cluster_design_problems(task_ids, slots: dict[str, int], full_set: bool) -> 
         for t in ids:
             c = S.cluster_of(t, slots)
             sizes[c] = sizes.get(c, 0) + 1
-        if len(ids) != n_cells * reps or len(sizes) != n_cells or set(sizes.values()) != {reps}:
-            probs.append(f"the scored set must be {n_cells * reps} tasks in {n_cells} clusters of {reps} tasks each; "
-                         f"found {len(ids)} tasks in {len(sizes)} clusters of sizes {sorted(set(sizes.values()))}")
+        if len(sizes) > n_cells or any(not 1 <= v <= reps for v in sizes.values()):
+            probs.append(f"the scored set must hold 1 to {reps} tasks in each non-empty cell of at most {n_cells} "
+                         f"cells; found {len(ids)} tasks in {len(sizes)} clusters of sizes {sorted(set(sizes.values()))}")
     return probs
 
 
 def v2_cluster_map(slots_path, tasks, tasks_path) -> tuple[dict[str, int], dict[str, str], bool]:
     """(cell map, task -> cluster, full_set). The cell map is the v2b design's, (slot_index - 400) % 48, so cells
-    j and j + 24 never merge. For v2 task content the log must cover all 48 cells (full set or subset) and pass
-    `cluster_design_problems`; full_set means --tasks is the whole committed scored set. Refusals are SystemExit."""
+    j and j + 24 never merge; its rows must lie in [400, 400 + 48 R). For v2 task content the log must pass
+    `cluster_design_problems` (empty cells are allowed); full_set means --tasks is the whole committed scored set.
+    Refusals are SystemExit."""
     from capacitybench import generate_v2 as g2
     from capacitybench import slots as S
 
@@ -1808,9 +1819,6 @@ def v2_cluster_map(slots_path, tasks, tasks_path) -> tuple[dict[str, int], dict[
         committed = set(_task_lines(_ROOT / V2_TASKS_DIR / "tasks.jsonl"))
         full_set = set(tasks) == committed
         probs = cluster_design_problems(tasks, sl, full_set=full_set)
-        if len(set(sl.values())) != g2.N_CELLS:
-            probs.insert(0, f"the generation log (--slots) must cover all {g2.N_CELLS} cells; it covers "
-                            f"{len(set(sl.values()))}")
         if probs:
             raise SystemExit("refusing: the v2 cluster design does not hold:\n  " + "\n  ".join(probs))
     return sl, clusters, full_set
@@ -2634,7 +2642,8 @@ def main(argv=None) -> int:
                                    "infra_error_rate", "admitted", "reason"], adm)
     _write(out / "secondary_models.csv", SECONDARY_COLS, secondary_rows(sec_records, base, clusters))
     _write(out / "headroom.csv", ["model", "oneshot", "loadtest", "gain", "headroom_gain", "n_tasks"], headroom_rows(records))
-    _write(out / "stability.csv", ["mode", "k", "stability"], stability_rows(records))
+    _write(out / "stability.csv", ["mode", "k", "stability"],
+           stability_rows(records, ks=stability_ks(len(set(clusters.values())))))
     _write(out / "dev_percentile.csv", ["model", "mode", "task_id", "epoch", "passed", "dev_lt", "dev_eq", "dev_midrank"],
            dev_percentile_rows(records + base, tasks))
     srows = slack.slack_rows(records, tasks, a.workers)

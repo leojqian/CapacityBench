@@ -299,7 +299,8 @@ def test_main_loads_the_v2b_cell_map(tmp_path, monkeypatch):
     monkeypatch.setattr(search, "read_jsonl", lambda p: iter(()))
     with pytest.raises(SystemExit):
         search.main(["--tasks", "x.jsonl", "--slots", "log.jsonl", "--out", str(tmp_path / "o.csv")])
-    assert seen == dict(base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS, replicates=g2.REPLICATES) == dict(base=400, n_slots=48, replicates=2)
+    assert seen == dict(base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS, replicates=g2.REPLICATES)
+    assert (g2.V2B_SLOT_BASE, g2.N_CELLS) == (400, 48) and g2.REPLICATES in (2, 3)  # R from data/v2/replicates.json
 
 
 # ---- shortcut-family members (prereg 3.1 F1): reference_rule and template_probe_long

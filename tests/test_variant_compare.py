@@ -14,6 +14,14 @@ vc = importlib.util.module_from_spec(_spec)
 sys.modules["variant_compare"] = vc
 _spec.loader.exec_module(vc)
 
+@pytest.fixture
+def pin_r(monkeypatch):
+    """REPLICATES pinned to 2, whatever data/v2/replicates.json says."""
+    from capacitybench import generate_v2 as g2
+
+    monkeypatch.setattr(g2, "REPLICATES", 2)
+
+
 def _v2b_log(path, accepted=range(400, 496)):
     """A synthetic v2b generation log: one accepted row per slot index (plus a rejected attempt before each)."""
     rows = []
@@ -35,11 +43,15 @@ def test_subset_is_24_tasks_in_24_distinct_cells_by_the_balanced_rule(tmp_path):
     assert len({sl[t] for t in ids}) == 24 and all(sl[t] == int(t[1:].split("-")[0]) - 400 for t in ids)
 
 
-def test_main_refuses_a_subset_that_is_not_24_cells(tmp_path):
-    log = _v2b_log(tmp_path / "log.jsonl", accepted=[i for i in range(400, 496) if i != 400])  # cell 0, rep 0 missing
-    with pytest.raises(SystemExit) as e:
-        vc.main([str(tmp_path), "--variant-logs", f"1={tmp_path}", "--slots", str(log), "--out", str(tmp_path / "o")])
-    assert "must be 24 tasks" in str(e.value.code)
+def test_subset_takes_the_lowest_replicate_and_leaves_an_empty_cell_empty(tmp_path, pin_r):
+    """Spec 10: one task per selected non-empty cell (at most 24); a missing replicate 0 is replaced by replicate 1."""
+    full = vc.subset_ids(_v2b_log(tmp_path / "full.jsonl"))
+    j = int(full[0][1:].split("-")[0]) - 400  # the first selected cell
+    log = _v2b_log(tmp_path / "log.jsonl", accepted=[i for i in range(400, 496) if i != 400 + j])
+    ids = vc.subset_ids(log)
+    assert len(ids) == 24 and ids[0] == f"x{448 + j}-a1"
+    log = _v2b_log(tmp_path / "log2.jsonl", accepted=[i for i in range(400, 496) if i not in (400 + j, 448 + j)])
+    assert vc.subset_ids(log) == full[1:]
 
 
 def _recs(model, mode, scores):
@@ -124,7 +136,7 @@ def test_tau_is_over_registered_models_only():
     assert {r["model"] for r in diffs} == {"m/a", "m/b", "m/sec"}
 
 
-def test_main_refuses_a_slot_past_the_two_v2b_replicates(tmp_path):
+def test_main_refuses_a_slot_past_the_two_v2b_replicates(tmp_path, pin_r):
     """Review finding 3: slot 496 is outside v2b's 48 cells x 2 replicates and is refused."""
     log = _v2b_log(tmp_path / "log.jsonl", accepted=[*range(400, 496), 496])
     with pytest.raises(SystemExit) as e:
