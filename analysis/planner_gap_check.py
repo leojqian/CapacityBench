@@ -312,7 +312,8 @@ def render_md(d: dict) -> str:
     L += ["## Power", "", f"n over the 20 cheapest V0-feasible configs: {s['n_distribution_top20']}", "",
           "By scenario: " + "; ".join(f"{k} {v}" for k, v in s["n_distribution_top20_by_scenario"].items()), "",
           "n at each variant's choice: " + "; ".join(f"{v} {s['n_distribution_choices'][v]}" for v in VARIANTS), "",
-          "## Slots", "", "| Slot | cell | accepted task | attempts | rejections by step |", "| --- | --- | --- | --- | --- |"]
+          "## Slots", "", "Rejection counts include speculative attempts run in parallel after the winning one, so an "
+          "accepted slot can show rejections with higher attempt numbers.", "", "| Slot | cell | accepted task | attempts | rejections by step |", "| --- | --- | --- | --- | --- |"]
     L += [f"| {x['slot']} | {x['cell']} | {x['task_id'] or 'EMPTY'} | {x['attempts']} | {x['rejections']} |"
           for x in d["slots"]]
     return "\n".join(L) + "\n"

@@ -70,6 +70,8 @@ n at each variant's choice: V0 {1: 26, 2: 13, 3: 2}; V1 {1: 26, 2: 13, 3: 2}; V2
 
 ## Slots
 
+Rejection counts include speculative attempts run in parallel after the winning one, so an accepted slot can show rejections with higher attempt numbers.
+
 | Slot | cell | accepted task | attempts | rejections by step |
 | --- | --- | --- | --- | --- |
 | devg2-steady-rerank-std-t0.8-k0 | steady-rerank-std-t0.8 | devg2-steady-rerank-std-t0.8-k0-a1 | 2 | {'validation': 1} |
