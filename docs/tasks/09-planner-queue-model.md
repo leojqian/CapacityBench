@@ -2,7 +2,7 @@
 
 **Who:** Leo and Claude (decided 2026-12-31 UTC). **Cost:** $0: CPU only, no Modal, no LLM. **Size:** two to three days.
 
-**Revision 3.** Revision 1 (c94ce1e) had an independent review: rework, with 3 critical, 12 important and 10 minor findings. Revision 2 (9b05fb3) addressed them, and its re-review approved with changes: 0 critical, 7 important (I-1 to I-7), 9 minor (N1–N9). This revision addresses those. Each fix cites its finding's label.
+**Revision 3.** Revision 1 (c94ce1e) had an independent review: rework, with 3 critical, 12 important and 10 minor findings. Revision 2 (9b05fb3) addressed them, and its re-review approved with changes: 0 critical, 7 important (I-1 to I-7), 9 minor (N1–N9). Revision 3 (2aa1d9e) addressed those; its scoped check approved with changes (2 important, R-1 and R-2; 7 minor, R-3 to R-9), and this revision 4 addresses them. Each fix cites its finding's label.
 
 Spec 08 fixed the planner's cold-start condition (F2) and deferred three flaws in `analytic.predict_v2` to this spec:
 - **F1:** the queue term is Erlang C over `max_containers` servers, but often only one container is serving, so waiting is underpredicted. A request-level M/M/k fix overpredicted 3–7×, because it ignores bulk service.
@@ -48,7 +48,7 @@ The state q is the number of requests waiting at a completion; q = 0 means the c
 1. **Idle**, only if q = 0: it lasts until the next arrival, with mean 1000/λ ms. That arrival becomes the batch's first request, so q0 = 1. Otherwise q0 = q.
 2. **Forming**, only if windowed and q0 < B. A_W ~ Poisson(λ·W_e/1000) arrivals join.
    - If q0 + A_W < B, the forming phase lasts f = W_e, and b = q0 + A_W.
-   - Otherwise it lasts f = min(W_e, 1000·(B − q0)/λ), the fluid fill time, and b = B. The fluid time is a guess; diagnostic 3 tests it.
+   - Otherwise it lasts f = min(W_e, 1000·(B − q0)/λ), the fluid fill time, and b = B. The fluid time is a guess; P2-fill tests it (R-3).
 3. **Service**: when not forming, b = min(q0, B) and f = 0. Service takes d = s(b).
 
 Next state: q' = max(q0 − b, 0) + Poisson(λ·d/1000) (N1). Only service-time arrivals queue, because a forming batch executes the instant it fills (`sim.py:401–403`).
@@ -82,7 +82,7 @@ The result of step 2 is a discrete latency distribution and a discrete O distrib
 
 ### Step 3: serving count per segment (C1, I1, I3)
 
-O^(m) is the outstanding count over m containers, each at rate λ_i/m: the m-fold convolution of step 2's O. P(O^(m) ≥ x) is taken as 1 when λ_i/m is unstable.
+O^(m) is the outstanding count over m containers, each at rate λ_i/m: the m-fold convolution of step 2's O. Below, s_k is defined for every k ≤ max − buf by the formula in the search, whether or not the search reaches k (R-5). P(O^(m) ≥ x) is taken as 1 when λ_i/m is unstable.
 
 - **Trigger window:** T_i = sd for every segment of a steady or diurnal task, and min(dur_i, sd) for every segment of a burst-kind task (N8). A container scaled up stays up for one window, so what decides whether it is kept is triggers per window, not per segment. This is a guess; diagnostic 2 tests it.
 - **Buffer in use:** with k serving containers, the buffer is in use if λ_i·T_i·(1 − I_k)^k ≥ 1. Here I_k is the idle-phase time share of one container at λ_i/k, and I_k = 0 when λ_i/k is unstable (I-7). Under most-recently-idle routing, a buffer container gets work only when all k are busy, and forming counts as busy (I1, point 5). The independence across containers is a guess. The simulator's routing departs from it both ways (I-7): at wait 0 any free container takes the next arrival, so more containers serve; under a window an arrival reaches a free container only if none is forming, so fewer do. P4 and diagnostic 2 test it.
@@ -91,12 +91,12 @@ O^(m) is the outstanding count over m containers, each at rate λ_i/m: the m-fol
   - the next container is triggered when pre-arrival O^(s_k) ≥ k·B, which is target ≥ k + buf + 1;
   - k qualifies if λ_i/s_k is stable and λ_i·T_i·P(O^(s_k) ≥ k·B) < 1.
   - k_i is the first k that qualifies. If none does, k_i = max − buf, and s is computed the same way, capped at max.
-- **Backlog starts (I-1).** The simulator's start-up and bursts bring up containers that the steady search never reaches: at HAND 150 rps it runs all 8, where the search picks 4. Rises are the warm-up start (from 0 to the first segment's rate, with min containers live) and each segment whose rate exceeds the previous one's.
-  - At a rise into segment i, the live pool before it is L = serving_{i−1} (min for the warm-up start), and μ_B = 1000·B/s(B).
-  - The backlog over the cold start is β = max(0, λ_i − L·μ_B)·cold_start_ms/1000 requests.
-  - The rise starts j_i = min(max, max(min, ceil(β/B) + buf)) containers: `_on_demand`'s rule, with μ_B from the chain's s.
-  - A started count carries into later segments while it is used. In segment i' it is cut to the largest c ≤ carried such that container c is used at least once per window, λ_{i'}·T_{i'}·(1 − I_{c−1})^{c−1} ≥ 1, with I as in the buffer rule.
-- **Floor and memory:** serving_i = max(s_{k_i}, carried backlog count, min). Then take a running maximum over the segments j with end_j > start_i − sd (M6).
+- **Backlog starts (I-1, R-2).** The simulator's start-up and bursts bring up containers that the steady search never reaches: at HAND 150 rps it runs all 8, where the search picks 4. Segments are processed in time order, after a warm-up pseudo-segment w with rate λ_w = `_rate(spec, −WARMUP_S)` (as `_on_demand` uses) and serving_w = min.
+  - μ_B = 1000·B/s(B). A segment i is a **rise** if λ_i > λ of the previous segment (for w: if λ_w > 0, from a pool of min).
+  - At a rise, the pool before it is L = serving of the previous segment, **after** its running max (for w: min). The backlog over the cold start is β = max(0, λ_i − L·μ_B)·cold_start_ms/1000 requests, and the rise starts j_i = min(max, max(min, ceil(β/B) + buf)): `_on_demand`'s rule, with μ_B from the chain's s.
+  - **Cut:** cut_i(x) = the largest c ≤ x such that container c is used at least once per window, λ_i·T_i·(1 − I_{c−1})^{c−1} ≥ 1, with I as in the buffer rule; min if none.
+  - **Carry:** carried_w = j_w (if w is a rise, else min); then carried_i = max(cut_i(carried_{i−1}), cut_i(j_i) if i is a rise). The cut applies in every segment, the rise segment included. A segment with λ_i = 0 sets carried_i = min.
+- **Floor and memory:** serving_i = max(s_{k_i}, carried_i, min). Then take a running maximum over the segments j with end_j > start_i − sd (M6). The pseudo-segment w ends at t = 0.
 - **Unstable segment:** only if λ_i/max is unstable. If serving_i is unstable but a larger count ≤ max is stable, serving_i is raised to the smallest stable count.
 - The queue for segment i is the step-1 chain at λ_i/serving_i. This even split is conservative. The researchers' tests measured +7% to +27% at 2 and 4 containers. On `capacitybench.sim`, the re-review measured +1% to +39% with 2–8 containers pinned, worst under a window, because the simulator pools containers and keeps at most one forming batch (I-1). This is where unit Q is most likely to lose a criterion-2 cell.
 
@@ -117,7 +117,7 @@ O^(m) is the outstanding count over m containers, each at rate λ_i/m: the m-fol
   - slot j's scale trigger `ps` becomes P(O^(m_j) ≥ (j − buf − 1)·B), with m_j = s_{j−buf−1} from step 3's search, in place of the Poisson(λ(w + s)/1000) count. It is 1 for j ≤ buf + 1;
   - slot j's use trigger `pu` becomes (1 − I_{j−1})^{j−1}, the chance that all j − 1 lower slots are busy, with the same independence guess as the buffer rule;
   - which slots ever start: `lam * dur * ps >= 1` becomes λ·T_i·ps ≥ 1, step 3's trigger window.
-- Everything else in `_on_demand` stays, including its rise rule, and `idle = max(0, billed − busy − cold)`.
+- Everything else in `_on_demand` stays, including its rise rule, and `idle = max(0, billed − busy − cold)`. So unit I computes rises from `_on_demand`'s own live pool, and keeps a carried container only for `_live_fraction`'s share of the time, while step 3 keeps it whole. Busy can therefore rest on more containers than billing keeps. This is a stated guess (R-6).
 
 ### The fallback, F1b
 
@@ -138,7 +138,8 @@ Today's `peak >= k * mu` test, at k = max, stays (M4).
 
 - **Base (I8):** `analytic.py` sha256 `0038c79482fb5443f59bbf130a9bb5ad2d962b9108e104f4a2199e1049c17811`, at c2b8e36. Any upstream change to `analytic.py` merged in before the PR voids the freezes, and the spec restarts at a new revision.
 - **Base worktree (I-5):** the unit Q freeze commit, with `capacitybench/analytic.py` replaced by `git show c2b8e36:capacitybench/analytic.py`. The script asserts its sha equals the pinned base and records this as `base_source` in `gate.json`. So base, Q and I differ only in `analytic.py`, whatever else was merged.
-- **Speed-ups (I-6)** are allowed before each freeze if they leave predictions bit-identical. The check: a sha256 over `predict_v2`'s outputs, as `repr` of the floats, for every config of the first steady rerank-std and the first burst rerank-deep task in `results/v2/tuning/dev8/tasks.jsonl`. It is recorded in `freeze.json` as `pred_hash` and re-checked after each speed-up.
+- **Speed-ups (I-6, R-7)** are allowed before each freeze if they leave predictions bit-identical. The check: a sha256 over `predict_v2`'s outputs, as `repr` of the floats, for every config of the first steady rerank-std and the first burst rerank-deep task in `results/v2/tuning/dev8/tasks.jsonl`. Each speed-up appends its before and after hashes to `results/v2/planner_queue/dev_log.jsonl`, which is committed. The final values go in `freeze.json` as `pred_hash_Q` and `pred_hash_I`.
+- **Smoke runs (R-8)** may run any time, and each one appends a line to `dev_log.jsonl` (time, commit, `analytic.py` sha). They are development data on tasks no gate uses.
 - **What may change before the freeze (I9):**
   - code changes that make the implementation match this text;
   - changes to the text itself, each appended to this spec as a dated `Ruling:` before the freeze and listed in the freeze commit and in the row.
@@ -153,16 +154,20 @@ Today's `peak >= k * mu` test, at k = max, stays (M4).
 Steps, in order:
 1. **Develop** against unit tests, and the preconditions within the stopping rule. Preconditions use namespace `q09dev` and synthetic tasks, never a gate task set.
 2. **Freeze unit Q.** One commit sets `analytic.py` to the unit Q version and writes `results/v2/planner_queue/freeze.json` (schema below).
-3. **Freeze unit I.** One commit on top changes `analytic.py` to the unit I version, and fills in `sha_I` and `timing_I` in `freeze.json` (I-6). If unit I misses the timing budget, unit I is dropped (`sha_I` null, `decisions.I` `"not_tested"`), and unit Q goes on. The same commit records `sha_gate_script`, the sha256 of `analysis/planner_queue_check.py` and `tests/test_planner_queue_check.py` (I-3).
-4. **Run the gate** (I7). The gate script refuses to run unless all four hold:
+3. **Freeze unit I**, only if the candidate is the chain. One commit on top changes `analytic.py` to the unit I version, and fills in `sha_I` and `timing_I` in `freeze.json` (I-6).
+4. **Close the freeze (R-1).** One commit, always made, whatever the outcome above:
+   - if unit I missed the timing budget, it reverts `analytic.py` to the unit Q version and sets `sha_I` to null and `unit_I` to `"dropped_timing"`;
+   - `unit_I` is otherwise `"frozen"`, or `"absent"` under F1b;
+   - it records `sha_gate_script`, the sha256 of `analysis/planner_queue_check.py` and `tests/test_planner_queue_check.py` (I-3), and `last_sha`, the `analytic.py` sha the gate will run on.
+5. **Run the gate** (I7). The gate script refuses to run unless all four hold:
    - the tree is clean;
-   - HEAD's `analytic.py` sha equals `freeze.json`'s last sha;
+   - HEAD's `analytic.py` sha equals `freeze.json`'s `last_sha`;
    - `sha_base` equals the pinned base;
    - `gate.json` does not exist yet;
    - the gate script and its tests match `sha_gate_script` (I-3).
 
    It records `freeze_commit` (the last commit touching `freeze.json`) and its start time in `gate.json`. That run order is enforced by this guard, not by git, and the row says so.
-5. **On a reject:** revert the rejected unit (unit I alone, or both if Q is rejected) in one follow-up commit. Keep the check script, its tests and its results.
+6. **On a reject:** revert the rejected unit (unit I alone, or both if Q is rejected) in one follow-up commit. Keep the check script, its tests and its results.
 
 **Existing tests.** An existing test that fails under the new model may change only if it encodes a value of the old formula rather than a simulator fact. Name each one, with that reason, in the freeze commit's message and in the Deviations row (spec 08 review, I6).
 
@@ -266,7 +271,8 @@ Billed, busy and cold time, predicted and simulated, are reported per cell besid
 
 ### Exposure, disclosed in the row
 
-- The author saw spec 07's and spec 08's results, their reviews' per-task analyses, the literature round's F1b numbers on devg2, and this spec's first review, which simulated synthetic tasks and `q09dev` seeds only.
+- The author saw spec 07's and spec 08's results, their reviews' per-task analyses, the literature round's F1b numbers on devg2, and this spec's reviews, which simulated synthetic tasks and `q09dev` seeds only (never the spec's own precondition case ids).
+- The backlog-start rule was added after the re-review's `q09dev` simulations at HAND 150 rps showed 8 containers serving. P4's band passes hand150 with the rule (+5%) and without it (+31%), so no precondition can fail on the rule; only diagnostic 2 tests it (R-4).
 - The confirmatory set is generated after the freeze.
 - `devg3` and seed 3003 stay unseen. They are reserved for the gap check's re-run, which comes after this spec, under its own commit.
 
@@ -281,7 +287,8 @@ Billed, busy and cold time, predicted and simulated, are reported per cell besid
 - `preconditions`: a dict holding `P1`, `P2` and `P4`. Each is a list of `{case, pred, sim, band}`, from the last run;
 - `preconditions_ok` (bool): every case is within its band (`band` is `[lo, hi]` for pred/sim − 1);
 - `timing_chain`, `timing_candidate` and `timing_I`: each `{median_s, max_s, base_median_s, base_max_s, machine, python, numpy}`, or null if it never ran;
-- `pred_hash` (string), and `sha_gate_script`: `{file: sha}`.
+- `pred_hash_Q`, `pred_hash_I` (strings, or null), `unit_I` (`"frozen"`, `"dropped_timing"` or `"absent"`), `last_sha` (string) and `sha_gate_script`: `{file: sha}`;
+- `smoke_runs` (int): the count of smoke lines in `dev_log.jsonl` at the close.
 
 `freeze.json` never holds an infinity: a precondition case with an infinite prediction or simulation fails, and is stored with `pred` or `sim` as null (N4).
 
@@ -329,7 +336,7 @@ Billed, busy and cold time, predicted and simulated, are reported per cell besid
   - the diagnostics;
   - the effect on `plan_probe`;
   - the margin and δ* left as tuned;
-  - the known guesses (fluid fill time, trigger window, buffer-in-use and backlog-carry rules, the even split's conservatism at several containers) and the OU gap;
+  - the known guesses (fluid fill time, trigger window, buffer-in-use and backlog-carry rules, the even split's conservatism at several containers, unit I's differing rise and carry, R-6) and the OU gap;
   - the exposure note.
 
   Never edit an earlier row. No absolute local paths in committed files.
@@ -344,12 +351,12 @@ In the commands:
 | ID | Check | Command | Expected |
 | --- | --- | --- | --- |
 | AC-0 | The tier (c) results are committed before the PR opens | see the commands below the table | `1` or more |
-| AC-1 | The candidate's unit tests pass: for the chain, P3 (M/D/1), stability, truncation mass, the B = 1 reduction, the capped serving count (C1) and the windowed cycle (C3); for F1b, its negative-drain and C ≤ 0.05 cases | PT `tests/test_analytic_chain.py` | 0 failed |
+| AC-1 | The candidate's unit tests pass: for the chain, P3 (M/D/1), stability, truncation mass, the B = 1 reduction, the capped serving count (C1), the windowed cycle (C3) and a backlog start (HAND 150 rps, min 1, max 8: serving 8; R-4); for F1b, its negative-drain and C ≤ 0.05 cases | PT `tests/test_analytic_chain.py` | 0 failed |
 | AC-2 | The freeze record is complete and consistent | see the commands below the table | `True True` |
 | AC-3 | `analytic.py` is the frozen version the decisions call for | see the commands below the table | `True` |
 | AC-4 | The gate ran once, on the last freeze, which was committed before the gate's results | see the commands below the table | `1`, `0`, `True`, then `ok` |
 | AC-5 | The decisions are the rules' output, recomputed from the stored per-config rows, on checkouts that differ only in `analytic.py` | `$PY analysis/planner_queue_check.py --verify results/v2/planner_queue/gate.json` | `verify: True True True`, then the decisions |
-| AC-6 | Only this task's files change | `git diff --name-only OWN` | only `docs/tasks/09-planner-queue-model.md`, `capacitybench/analytic.py`, `tests/test_analytic.py`, `tests/test_analytic_chain.py`, `analysis/planner_queue_check.py`, `tests/test_planner_queue_check.py`, `docs/v2/preregistration.md`, and paths under `results/v2/planner_queue/` and `docs/research/planner-queue-model/` |
+| AC-6 | Only this task's files change | `git diff --name-only OWN` | only `docs/tasks/09-planner-queue-model.md`, `capacitybench/analytic.py`, `tests/test_analytic.py`, `tests/test_analytic_chain.py`, `analysis/planner_queue_check.py`, `tests/test_planner_queue_check.py`, `docs/v2/preregistration.md`, and paths under `results/v2/planner_queue/` (including `dev_log.jsonl`) and `docs/research/planner-queue-model/` |
 | AC-7 | Committed task data and default prompts unchanged | `git diff --stat OWN -- data/`, and PT `tests/test_prompts_v2.py tests/test_v1_golden.py` | no output; 0 failed |
 | AC-8 | One Deviations row added, none edited, and it names the final `analytic.py` hash | see the commands below the table | `1`, `0`, `1` |
 | AC-9 | No absolute local paths in committed research notes | `grep -rn "/Users/\|/private/tmp" docs/research/planner-queue-model` | no output |
@@ -381,7 +388,8 @@ env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD $PY -c "
 import json;f=json.load(open('results/v2/planner_queue/freeze.json'));p=f['preconditions']
 cases=[x for k in ('P1','P2','P4') for x in p[k]];inb=lambda x:x['pred'] is not None and x['sim'] is not None and x['band'][0]<=x['pred']/x['sim']-1<=x['band'][1]
 t=f['timing_chain'];ok=all(map(inb,cases)) and [len(p[k]) for k in ('P1','P2','P4')]==[12,5,4] and t is not None and t['median_s']<=120 and t['max_s']<=900
-print(ok==(f['candidate']=='chain'), f['sha_base']=='0038c79482fb5443f59bbf130a9bb5ad2d962b9108e104f4a2199e1049c17811' and 1<=f['precondition_runs']<=3 and (f['sha_I'] is None)==(f['candidate']=='F1b'))"
+u={'frozen':f['sha_I'] is not None and f['candidate']=='chain' and f['last_sha']==f['sha_I'],'dropped_timing':f['sha_I'] is None and f['candidate']=='chain' and f['last_sha']==f['sha_Q'],'absent':f['sha_I'] is None and f['candidate']=='F1b' and f['last_sha']==f['sha_Q']}
+print(ok==(f['candidate']=='chain'), f['sha_base']=='0038c79482fb5443f59bbf130a9bb5ad2d962b9108e104f4a2199e1049c17811' and 1<=f['precondition_runs']<=3 and u.get(f['unit_I'],False))"
 ```
 
 AC-3:
@@ -393,8 +401,8 @@ env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD $PY -c "import json,hashlib;f=json
 AC-4:
 
 ```bash
-git log --format=%H --diff-filter=A -- results/v2/planner_queue/gate.json | wc -l
-git log --format=%H --diff-filter=D -- results/v2/planner_queue/gate.json | wc -l
+git log --format=%H --diff-filter=A -- results/v2/planner_queue/gate.json | wc -l | tr -d ' '
+git log --format=%H --diff-filter=D -- results/v2/planner_queue/gate.json | wc -l | tr -d ' '
 G=$(git log --format=%H --diff-filter=A -- results/v2/planner_queue/gate.json | tail -1)
 F=$(git log -1 --format=%H "$G^" -- results/v2/planner_queue/freeze.json)
 env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD $PY -c "import json;print(json.load(open('results/v2/planner_queue/gate.json'))['freeze_commit']=='$F')"
