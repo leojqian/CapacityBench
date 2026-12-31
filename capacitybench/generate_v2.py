@@ -227,12 +227,16 @@ def _median_gpu(gpus: dict[str, GpuOption]) -> GpuOption:
 
 
 def unit_rps(gpus: dict[str, GpuOption]) -> float:
-    """One container's throughput (rps at batch 32) on the GPU with the median batch-32 latency."""
+    """One container's throughput (rps at batch 32) on the GPU with the median batch-32 latency. Ruling (review
+    finding 3): it ignores the gap and handler models, because it is only the scale of the rate draws (RATE_ANCHORS
+    pins it for rerank-std, today the only profile with a gap model); the simulator and the acceptance screen decide."""
     return 32000.0 / _median_gpu(gpus).latency_ms[32]
 
 
 def batch1_rps(gpus: dict[str, GpuOption]) -> float:
-    """One container's batch-1 rate (rps) on the same GPU as unit_rps."""
+    """One container's batch-1 rate (rps) on the same GPU as unit_rps. Ruling (review finding 3): it ignores the gap
+    and handler models, as unit_rps does: it only scales the low-rate draws (RATE_ANCHORS pins it for rerank-std);
+    the simulator and the acceptance screen decide."""
     return 1000.0 / _median_gpu(gpus).latency_ms[1]
 
 
@@ -495,10 +499,31 @@ def _draw_realistic(rng: np.random.Generator, scenario: str, gpus: dict[str, Gpu
     raise ValueError(f"unknown scenario {scenario!r}")
 
 
+def _slot_key(task_id: str) -> str:
+    """The slot's own name (generate.Slot.name) from one attempt's task ID: the ID without `-a<attempt>`, with a
+    loosened attempt's tightness moved back to the slot's own. Slot.task_id(a) carries the tightness of level
+    a // MAX_ATTEMPTS, and a slot's levels are consecutive entries of TIGHTNESS. An ID without `-a<attempt>` is its
+    own key. ValueError for an ID that Slot.task_id cannot produce (a level past the tightest tightness)."""
+    m = re.fullmatch(r"(.*)-a(\d+)", task_id)
+    if m is None:
+        return task_id
+    base, level = m.group(1), int(m.group(2)) // gen.MAX_ATTEMPTS
+    if level == 0:
+        return base
+    tm = list(re.finditer(r"-t(\d+(?:\.\d+)?)(?=-|$)", base))
+    t = float(tm[-1].group(1)) if tm else None
+    i = gen.TIGHTNESS.index(t) - level if t in gen.TIGHTNESS else -1
+    if i < 0:
+        raise ValueError(f"{task_id}: attempt {m.group(2)} is level {level} of its slot, but its tightness is not "
+                         f"{level} levels looser than any of {gen.TIGHTNESS}")
+    return f"{base[:tm[-1].start()]}-t{gen.TIGHTNESS[i]}{base[tm[-1].end():]}"
+
+
 def slot_is_low_rate(task_id: str, params: V2Params = PARAMS) -> bool:
-    """Round 4: the low-rate branch is fixed per slot (the task ID without its `-a<attempt>` suffix), from a
-    sha256-derived uniform, so the acceptance screen cannot select the branch by rejecting attempts."""
-    u = (derive_seed(re.sub(r"-a\d+$", "", task_id), "branch", 0) - 10**9) / (9 * 10**9)
+    """Round 4: the low-rate branch is fixed per slot (`_slot_key`: the slot's own name, so a loosened attempt keeps
+    its slot's branch), from a sha256-derived uniform, so the acceptance screen cannot select the branch by rejecting
+    attempts. An unloosened attempt's key is its task ID without `-a<attempt>`, as before the finding-1 fix."""
+    u = (derive_seed(_slot_key(task_id), "branch", 0) - 10**9) / (9 * 10**9)
     return u < params.low_rate_frac
 
 
@@ -544,8 +569,12 @@ def draw_traffic_v2(rng: np.random.Generator, scenario: str, gpus: dict[str, Gpu
 
 
 def _need(task: TaskSpec, gpu: str, batch: int, min_c: int) -> float:
-    """Containers needed at the peak: max(min_c, peak / (0.7 mu)), mu = the GPU's throughput at `batch`."""
-    mu = batch * 1000.0 / interp_latency(task.gpus[gpu], batch)
+    """Containers needed at the peak: max(min_c, peak / (0.7 mu)), mu = the GPU's throughput at `batch`. With a gap
+    model, a batch takes its latency plus the gap's median_ms, as in the simulator (h(b) x m + gap). Ruling (review
+    finding 3): the handler model is ignored, since its median multiplier is exactly 1; the simulator, with both
+    models, then sets the target from the reference this sizes."""
+    gap = task.gap_model.median_ms if task.gap_model is not None else 0.0
+    mu = batch * 1000.0 / (interp_latency(task.gpus[gpu], batch) + gap)
     return max(min_c, gen.traffic_rates(task.traffic)[1] / (0.7 * mu))
 
 
@@ -568,7 +597,8 @@ def _serving(task: TaskSpec, gpu: str, batch: int, min_c: int) -> tuple[str, int
 def reference_configs_v2(task: TaskSpec) -> tuple[Config, ...]:
     """The reference family that sets targets. Index 1 is the "waiting" member that low-rate tasks use.
     Each member serves the task's peak (batch and GPU raised if the grid maximum, 32 containers, cannot) and its max_containers
-    is sized to the peak, so a target is not loose from queueing behind a saturated reference."""
+    is sized to the peak, so a target is not loose from queueing behind a saturated reference. Gap and handler models
+    enter only through `_need` (see its ruling)."""
     mid, cheap, fast = gen.mid_gpu(task), gen.cheapest_gpu(task), gen.fastest_gpu(task)
     rows = ((mid, 16, 0, 1, 0, 60), (cheap, 32, 50, 0, 1, 180), (fast, 4, 0, 2, 1, 10))
     out = []
