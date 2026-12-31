@@ -413,8 +413,7 @@ def render_md(d: dict) -> str:
 def driver_main(a) -> int:
     before_c = _git(REPO, "rev-parse", f"{BASE_COMMIT}^{{commit}}")
     after_c = _git(REPO, "rev-parse", f"{a.after}^{{commit}}")
-    if _git(REPO, "merge-base", "--is-ancestor", before_c, after_c) != "":
-        raise SystemExit("unexpected output from merge-base")
+    _git(REPO, "merge-base", "--is-ancestor", before_c, after_c)  # raises (check=True) unless before is an ancestor
     diff_files = _git(REPO, "diff", "--name-only", before_c, after_c).splitlines()
     if "capacitybench/analytic.py" not in diff_files or not set(diff_files) <= ALLOWED_DIFF:
         raise SystemExit(f"before and after differ in {diff_files}; allowed: {sorted(ALLOWED_DIFF)}")
