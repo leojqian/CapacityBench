@@ -1,10 +1,58 @@
 # 10: draw the v2b scored task set, compute its baselines and robustness arms, and tag `frozen-v2`
 
-**Revision 6.1 (2026-12-31).** Written read-only on the repo. Rev 6 was written against `cb-v2-integrate` at e559f67, with spec 12 read in `cb-t12` at 8738ef3. Rev 6.1 was written against `origin/v2-integrate` at bb6a156, which includes spec 12's PR #16; spec 12 was read there. Every number comes from the measured tables, computed in this session or by the reviews. There was no draw or simulation in any namespace. The only network reads were the public drand chain info and rounds, and the GitHub API for this repository (activity, compare, repository settings).
+**Revision 6.2 (2026-12-31).** Written read-only on the repo. Rev 6.2 adds the controller's rulings on the rev 6.1 review (`docs/research/spec10/spec10-review-rev6.md`), and the implementer's findings from building `profile_settings.py` against rev 6.1 on `task-10-spec` (42fa628). Rev 6 was written against `cb-v2-integrate` at e559f67, with spec 12 read in `cb-t12` at 8738ef3. Rev 6.1 was written against `origin/v2-integrate` at bb6a156, which includes spec 12's PR #16; spec 12 was read there. Every number comes from the measured tables, computed in this session or by the reviews. There was no draw or simulation in any namespace. The only network reads were the public drand chain info and rounds, and the GitHub API for this repository (activity, compare, repository settings).
 
 ## Changes from rev 5
 
-The rev 5 review (`spec10-review-rev5.md`) found 0 Critical, 4 Important and 14 Minor issues. The controller ruled on the four Important ones (cited as "controller ruling, rev 5"). All 18 are addressed here, and none is rejected.
+The rev 5 review (`docs/research/spec10/spec10-review-rev5.md`) found 0 Critical, 4 Important and 14 Minor issues. The controller ruled on the four Important ones (cited as "controller ruling, rev 5"). All 18 are addressed here, and none is rejected.
+
+**Rev 6.2 (controller rulings on the rev 6.1 review and on the implementer's report, 2026-12-31).** The rev 6.1 review found 3 Important and 8 Minor issues, all accepted.
+- **I1, fallback by omission** (inside the block).
+  - "Spend booked" means either of:
+    - the spend ledger (`--spend-ledger`, default `data/measured/spend_ledger.json`, as at HEAD) has a row with `session` equal to `embed-ext`;
+    - the activity log has any event on `refs/heads/task-12-data`.
+  - (a) and the missing-file part of (c) lead to the fallback only if no spend was booked.
+  - If spend was booked, the sweep file, the candidates file and `session.json` must be merged from `task-12-data`, whatever they show. A missing one stops the chain: no tag, and the owner decides. It is not a fallback.
+  - The CLI regains a ledger input, `--spend-ledger`.
+  - Updated to match: step 0's anchor description, `test_s10_anchor_fallback` (new ledger and `task-12-data` cases), AC-0b's no-data branch (no `embed-ext` ledger row and no `task-12-data` event), and AC-24 (`session.json` is non-empty whenever the ledger has an `embed-ext` row).
+- **I2, the resume is mechanical** (inside the block).
+  - After the first run, `--resume` runs once if and only if `run_plan._embed_ext_missing` is non-empty, and not otherwise.
+  - A resume refused before booking anything is recorded in a Deviations row containing "refused resume", and is not retried.
+  - AC-0b checks the shape of `session.json`. It passes on any of:
+    - 1 element, and no GPU short;
+    - 2 elements, the second with `resume: true`;
+    - 1 element, a GPU short, and a "refused resume" Deviations row.
+
+    It never passes with more than 2 elements.
+- **I3, the defect-fix escape** (inside the block).
+  - Under a defect fix, S10's `profile_settings.py` is also run on the same inputs, and its output is stored as `s10_code_output` in `profile_choice.json`.
+  - The chain stops and the owner decides in either case:
+    - S10's code completes, and its `chosen`, `settings` or any candidate's stage record differs from the fixed code's;
+    - S10's code cannot complete on the inputs. There is no automatic fallback.
+  - AC-24 re-runs S10's code and compares.
+- **The implementer's factual corrections** (inside the block).
+  - "b ranges over … a subset of {1, 2, 4, 8, 16, 32}" was false. `rerank-std`'s tables have keys 1 to at least 12, then 16 and 32. Its `A10:5` need is reproduced only with all keys; powers of two alone give `A10:6`. b now ranges over the table's own keys, whatever they are.
+  - `schema.BATCH_KEYS` does not exist; the constant is `modal_profiling.specs.BATCH_KEYS`.
+  - **The `RULE-CONSTANTS` line changes:** `batch_keys=1,2,4,8,16,32` becomes `max_batch_min=32`, the N5 threshold, which is the constant's only use in the rule. `test_s10_rule_constants` must change with it.
+  - The `RULE-EXPECT` lines are unchanged. The implementer's tests reproduce all 12 (`23 passed` at 42fa628, per its report).
+- **The implementer's semantic rulings, now in the block.** I agree with all five:
+  - the anchors (e, c) take the median over the GPUs of M that have a table;
+  - a candidate with no table at all is degenerate, with `fails=N2,N5` and no stage records;
+  - the anchor conditions are checked in the order (a), (d), (b), (c), and the first that holds decides. (d) is now a stop, under M6;
+  - a chain stop makes the CLI exit 2 and write nothing. This covers a rebuild mismatch with no fallback, and, as extended here, the I1 missing-file stop and (d);
+  - the old `embed-bge-m3@profiles_rebuilt` is not a candidate in `profile_choice.json`. Its lines are test records only.
+- **Scratch references** (controller ruling). The repo is public, so the spec cites repo paths only. The S10 PR adds `docs/research/spec10/`, holding `rule5.py` and the review files `spec10-review-rev4.md`, `-rev5.md` and `-rev6.md`.
+  - `rule5.py` as written does not run from the repo root. Its line 5 hard-codes an absolute local path (`R='/Users/…/cb-v2-integrate'`), which must not appear in a public repo either.
+  - The S10 copy changes that one line to `R=str(Path(__file__).resolve().parents[3])`, which is the repo root for `docs/research/spec10/rule5.py`. Nothing else changes. `Path` is already imported.
+  - The reader's command is then `env PYTHONDONTWRITEBYTECODE=1 "$PY" docs/research/spec10/rule5.py --keys`, run from the repo root.
+- **Minor 1.** AC-6 reads commit messages from local git first. It calls `compare` only for commits absent locally, and records an HTTP 422 separately from a 404. Both still fail.
+- **Minor 2.** AC-0b uses `git merge-base --is-ancestor $S10 $A`.
+- **Minor 3.** The S10 PR also edits spec 12's "Branch and gate". The exact edit is in the appendix "Spec 12 edit (lands in S10)", and "Branches and gates" cites it. Stale lines were refreshed.
+- **Minor 4.** Step 0 now describes N5's filter per builder.
+- **Minor 5.** `measured_sha256` covers every file N5 and the rebuild read: `bge-reranker-v2-m3.json`, `qwen3-reranker-0.6b.json` and `bge-m3.json`.
+- **Minor 6.** (d) means no tag, and the owner decides.
+- **Minor 7.** A commit-message rule is added to the seed section and steps 5–6: no commit message other than `$FRZ` may put `drand` on a line with the chain hash or with any run of 6 or more digits.
+- **Minor 8.** "Still open" now notes that the session stamp is the operator's clock, and its duplicate ULID items 1 and 6 are merged.
 
 **Rev 6.1 (controller rulings on rev 6's open items, 2026-12-31).**
 - **Session stamp.** Fallback condition (c) now refers to "the `embed-ext` session stamp defined in spec 12 ('Time stamps')".
@@ -25,7 +73,7 @@ The rev 5 review (`spec10-review-rev5.md`) found 0 Critical, 4 Important and 14 
   - those commits cannot be retrieved (404 or any other API error).
 
   The empty-listing failure stays. Tested this session: on the existing `force_push` (`will-branch`, before 48f20ca7) the compare returns 4 commits, and a non-existent sha returns HTTP 404 with exit 1.
-- **Spec 12's AC-12 partial-data clause** is being added in spec 12, so it is dropped from this spec.
+- **Spec 12's AC-12 partial-data clause** is in spec 12 (bb6a156), so it is dropped from this spec.
 
 The rest of this list is rev 6's, edited where rev 6.1 supersedes it.
 
@@ -41,7 +89,7 @@ The rest of this list is rev 6's, edited where rev 6.1 supersedes it.
     - b ranges over the table keys only, {1, 2, 4, 8, 16, 32}. `max_batch` is the largest key.
     - N5 is evaluated on the built table, and its containers are exactly those the builder of that table keeps, at the profile's `tokens_per_pair`. Rev 6.1 refines this: `build_embed_ext` drops aborted containers, while `build_profile` keeps them.
   - Every `RULE-EXPECT` line now carries the anchors, the reference, the N4 need per feasible GPU and the N5 smallest common pair count per GPU, for each stage (full menu, after removal, result).
-    - The values are the output of the reviewer's `rv10c/rule5.py --keys`, run in this session.
+    - The values are the output of the reviewer's `rule5.py --keys` (now `docs/research/spec10/rule5.py`), run in this session.
     - `tests/test_profile_settings.py` asserts every line, and also holds the same numbers as Python literals. It does not import the scratch script.
   - AC-24 adds: `git diff --quiet $S10 $FRZ -- analysis/profile_settings.py`.
     - The one escape is a disclosed defect fix. It needs a Deviations row naming the fix commit, and S10's own `tests/test_profile_settings.py` must still pass against the fixed code, which shows unchanged outputs on every `RULE-EXPECT` line.
@@ -62,8 +110,8 @@ The rest of this list is rev 6's, edited where rev 6.1 supersedes it.
     - a container-ID ULID time is not later than S10's push time;
     - the `embed-ext` session stamp defined in spec 12 is missing or not later than S10's push time (rev 6.1 wording);
     - the activity listing has no S10 push.
-  - Spec 12's gate (`git merge-base --is-ancestor "$S10" origin/v2-integrate` before the run command) is described under "Branches and gates". It is spec 12's text: its controller added it at 8738ef3.
-  - Rev 6 flagged that `run_plan --embed-ext` wrote no session start stamp. Spec 12 is adding one (rev 6.1).
+  - Spec 12's gate (`git merge-base --is-ancestor "$S10" origin/v2-integrate` before the run command) is described under "Branches and gates". It is spec 12's text: added at 8738ef3, rewritten by bb6a156 (line 38), and edited again in S10 (appendix).
+  - Rev 6 flagged that `run_plan --embed-ext` wrote no session start stamp. Spec 12 added one (`session.json`, bb6a156 line 40).
 - **Minor 1.** The rebuild check uses `build_profiles.build_embed_ext(data/measured, data/measured/bge_m3_ext/bge-m3.json)` and compares each `embed-bge-m3-k<k>` entry, not `_meta`. `profile_choice.json` also records the sha256 of `data/measured/bge-m3.json` and `data/measured/bge-reranker-v2-m3.json` (`measured_sha256`).
 - **Minor 2.** AC-19 uses `head -c "$(wc -c < $T/dev0)" $T/dev1 | cmp -s - $T/dev0`, which works with macOS `cmp`.
 - **Minor 3.** AC-0 reads `results/v2/planner_gap_check_devg3/summary.json`.
@@ -76,7 +124,7 @@ The rest of this list is rev 6's, edited where rev 6.1 supersedes it.
 - **Minor 10.** There is now an abort path (steps 3 and 6). An infrastructure abort is re-run with the same namespace and seed after its partial output is removed. It is disclosed and is not a re-draw. `--rerun`'s precondition is the error count in the round's generation log.
 - **Minor 11.** Each AC is wrapped in `( … )`, so `exit 1` leaves only the subshell.
 - **Minor 12.** AC-21 searches only the rule-10 v2 block (`awk '/\*\*v2:\*\*/,/^11\./'`). It checks that `origin/v2-integrate` resolves before the `$OWN` diff.
-- **Minor 13.** Dropped in rev 6.1: spec 12 is adding the AC-12 partial-data clause itself.
+- **Minor 13.** Dropped in rev 6.1: spec 12 has the AC-12 partial-data clause itself (bb6a156).
 - **Minor 14.** `DRW` greps `'^data(v2b): scored set drawn once'`.
 - **Vacuity pass.** Every AC was re-read for a pass on missing input. Each one that writes into `$T` now removes its outputs first: a stale `$T/b.json` could otherwise pass AC-6's drand check. The guards are listed after the ACs.
 
@@ -130,17 +178,22 @@ The block between the markers is the decision rule. It is byte-identical from S1
 
 **The code.** `analysis/profile_settings.py` implements this block, and `tests/test_profile_settings.py` checks it. Both are merged in S10, with this block.
 - From S10 to the freeze, the code changes only by a defect fix. That fix is disclosed in a Deviations row naming its commit, and S10's own test file still passes against the fixed code, which shows unchanged outputs on every `RULE-EXPECT` line.
+- **Under a defect fix,** S10's `profile_settings.py` is also run on the same inputs, and its output is stored as `s10_code_output` in `profile_choice.json`. The chain stops and the owner decides if either holds:
+  - S10's code completes, and its `chosen`, `settings` or any candidate's stage record differs from the fixed code's;
+  - S10's code cannot complete on the inputs. There is no automatic fallback.
 - S10's test file passes at HEAD in every case (AC-24).
+- **A chain stop,** wherever this block names one, means no tag, and the owner decides. When the code detects it, the CLI exits 2 and writes nothing.
 
 **Inputs** (CLI flags):
 - `--rebuilt data/v2/profiles_rebuilt.json`;
 - `--ext data/v2/profiles_embed_ext.json`;
 - `--ext-source data/measured/bge_m3_ext/bge-m3.json`;
 - `--measured-dir data/measured`;
-- `--s10 <S10 sha>`.
+- `--spend-ledger data/measured/spend_ledger.json` (the default);
+- `--s10 <S10 sha>` (the full 40-character sha).
 
 **Definitions.**
-- **Batch sizes.** For GPU g, b ranges over the keys of g's `latency_ms` table only, a subset of {1, 2, 4, 8, 16, 32}. There is no interpolation between keys. `max_batch` is the largest key.
+- **Batch sizes.** For GPU g, b ranges over the keys of g's own `latency_ms` table, whatever they are. On the shipped tables, `rerank-std` has keys 1 to at least 12, then 16 and 32; the other profiles have 1, 2, 4, 8, 16 and 32, or a prefix of them. There is no interpolation between keys. `max_batch` is the largest key.
 - **Batch time.** t_g(b) = `latency_ms[b]` + the gap model's `median_ms` (0 for a profile without one), as `sim.py` and `generate_v2._need` count it.
 - **Overhead and target.** nb = `generate_v2.nonblocking_overhead_ms(profile, path)`. The simulated target is T = menu value − nb.
 - **Service rate.** μ_g(b) = 1000·b / t_g(b).
@@ -151,7 +204,7 @@ The block between the markers is the decision rule. It is byte-identical from S1
   - rates: `float(Decimal(str(x)).quantize(Decimal("0.1"), ROUND_HALF_UP))`.
 
 **Settings rule** (for a profile on GPU menu M):
-1. **Anchors.** e = median over M of t_g(1) + nb. c = median over M of max_b μ_g(b). The median of an even count is the mean of the middle two.
+1. **Anchors.** e = median of t_g(1) + nb, and c = median of max_b μ_g(b), each over the GPUs of M that have a table. The median of an even count is the mean of the middle two.
 2. **Reference.** Of `rerank-std` and `rerank-deep` (on their full five-GPU menus), the one whose e is nearer on a log scale. A tie goes to `rerank-std`.
 3. **Workload label.** `f"k={k_per_request} x {tokens_per_pair} tokens"`, from the profile's `provenance`.
 4. **p95 menu.** The reference's menu × e / e_ref, each value rounded to 50 ms.
@@ -164,7 +217,7 @@ The block between the markers is the decision rule. It is byte-identical from S1
 - **N4, `max_containers` matters.** At the middle menu value and the top rate hi, each feasible GPU has a need of ⌈hi / (0.7 · μ_g(b_max(g, T)))⌉. N4 holds if some feasible GPU needs more than 4, and some needs at most 32.
 - **N5, the full grid with a measured batch-1 point.** Every GPU in M meets three conditions:
   - it has a table;
-  - its `max_batch` is ≥ 32;
+  - its `max_batch` is ≥ 32 (`max_batch_min`);
   - its batch-1 point is measured, not clamped. The measured containers `conts` are exactly the ones the builder of that table keeps for that GPU: those with at least one measured point at any token shape. For a spec 12 candidate (`build_profiles.build_embed_ext`), containers flagged `aborted` are dropped. For a profile from `--rebuilt` (`build_profiles.build_profile`), they are kept. The smallest pair count in `build_profiles.aggregate_curve(conts, provenance.tokens_per_pair)` must be ≤ `provenance.k_per_request`.
 
   The measured file is `<measured-dir>/<provenance.model>.json` for a profile from `--rebuilt`, and `--ext-source` for a spec 12 candidate. A missing file, GPU or token shape fails N5 for that GPU.
@@ -173,31 +226,45 @@ The block between the markers is the decision rule. It is byte-identical from S1
 - A GPU that fails N2 or N5 is removed from that profile's menu. This includes a GPU missing from the candidate (listed in `skipped_gpus`, or never reached by the sweep).
 - If exactly one GPU is to be removed, the anchors and settings are recomputed on the remaining GPUs and N1–N5 are checked again. If none or more than one is to be removed, there is no removal.
 - A profile is degenerate if it needs more than one GPU removed, or if it fails any criterion after the removal attempt.
+- A candidate with no table on any GPU is degenerate, with `fails=N2,N5` and no stage records.
 - **`fails=`** is the sorted set of criteria that fail after the one-step removal attempt. That is, on the reduced menu if one GPU was removed, and otherwise on the full menu. It is empty for a non-degenerate profile.
 - An excluded GPU is recorded as `exclude_gpus`. Tables are never edited.
 
 **The fourth profile.**
 - **The time anchor comes first.**
-  - **S10's push time** t_S10 is the earliest `timestamp` among the repository activity events on `refs/heads/v2-integrate` whose `after` is S10. The listing is `gh api --paginate "repos/{owner}/{repo}/activity?ref=refs/heads/v2-integrate&per_page=100"`.
-  - The fourth profile is the fallback, whatever the tables show, if any of these holds when step 1b runs:
-    - (a) `data/measured/bge_m3_ext/bge-m3.json` or `data/v2/profiles_embed_ext.json` is missing;
-    - (b) the sweep file lists no container, or any `container_id` among the `containers` and `cold_starts` of its GPUs does not match `ta-` followed by 26 Crockford base-32 characters, or its first 10 characters, read as a ULID millisecond UTC time, are not later than t_S10;
-    - (c) the `embed-ext` session stamp defined in spec 12 ('Time stamps') fails. That stamp is `started_utc` of every element of `data/measured/bge_m3_ext/session.json`. (c) is met if that file is missing or holds no element, or if any element's `started_utc` is missing or not later than t_S10;
-    - (d) a complete activity listing has no S10 event. A failed API call is retried; it is not a missing event.
-  - The reason is recorded as `s10_anchor.fallback`: one of `sweep data missing`, `container time`, `session stamp`, `no S10 event`, or `null`.
+  - **S10's push time** t_S10 is the earliest `timestamp` among the repository activity events on `refs/heads/v2-integrate` whose `after` is S10. The listing is `gh api --paginate "repos/{owner}/{repo}/activity?ref=refs/heads/v2-integrate&per_page=100"`. A failed API call is retried; it is not a missing event.
+  - **Spend booked** means either of these holds:
+    - the spend ledger (`--spend-ledger`, as at HEAD) has a `sessions` row with `session` equal to `embed-ext`;
+    - the activity listing for `refs/heads/task-12-data` has any event.
+  - **If spend was booked,** the sweep file, the candidates file and `data/measured/bge_m3_ext/session.json` must all be merged from `task-12-data`, whatever they show. If any of them is missing, that is a chain stop, not a fallback.
+  - **The conditions are checked in the order (a), (d), (b), (c).** The first that holds decides.
+    - (a) `data/measured/bge_m3_ext/bge-m3.json` or `data/v2/profiles_embed_ext.json` is missing. With no spend booked, this is the fallback, with reason `sweep data missing`. With spend booked, it is a chain stop.
+    - (d) A complete activity listing has no S10 event. This is a chain stop.
+    - (b) The fallback, with reason `container time`, if either holds:
+      - the sweep file lists no `container_id` among the `containers` and `cold_starts` of its GPUs;
+      - any such ID does not match `ta-` followed by 26 Crockford base-32 characters, or its first 10 characters, read as a ULID millisecond UTC time, are not later than t_S10.
+    - (c) The `embed-ext` session stamp defined in spec 12 ("Time stamps") fails. That stamp is `started_utc` of every element of `data/measured/bge_m3_ext/session.json`.
+      - If the file is missing, a chain stop with spend booked, and the fallback with reason `session stamp` without.
+      - If the file holds no element, or any element's `started_utc` is missing or not later than t_S10, the fallback with reason `session stamp`.
+  - The reason is recorded as `s10_anchor.fallback`: `sweep data missing`, `container time`, `session stamp`, or `null`. Whether spend was booked is recorded as `s10_anchor.spend_booked`.
 - **Then the tables.**
   - Among spec 12's candidates `embed-bge-m3-k1`, `-k2`, `-k4` and `-k8` (`data/v2/profiles_embed_ext.json`), take the smallest k that is non-degenerate. It becomes the fourth profile, named `embed-bge-m3-k<k>`, with workload label `k=<k> x 512 tokens`.
   - A candidate missing from the file fails.
   - If no candidate passes, the fourth profile is the fallback.
+  - The old `embed-bge-m3` of `profiles_rebuilt.json` is not a candidate. Its `RULE-EXPECT` lines are test records only, and it does not appear in `profile_choice.json`'s `candidates`.
 - **The fallback** is `rerank-qwen3-deep` with T4 removed (non-degenerate by its `RULE-EXPECT` lines).
 - The choice is made on the tables only, before `dev10`.
 
 **Partial spec 12 data.**
-- If spec 12's sweep stops early, the controller runs `run_plan --embed-ext --resume` once, within spec 12's budget. Whatever exists after that is final, and the rule is applied to it.
+- **The resume is mechanical.** After the first run, `run_plan --embed-ext --resume` runs once, within spec 12's budget, if and only if `run_plan._embed_ext_missing(plan.embed_ext_plan().items, Path("data/measured/bge_m3_ext"))` is non-empty: some GPU has fewer stored non-aborted containers than planned. It runs in that case and not otherwise.
+  - A resume refused before booking anything (its `session.json` element removed) is recorded in a Deviations row containing "refused resume", and is not retried.
+  - Whatever exists after that is final, and the rule is applied to it.
 - **The rebuild check.** It runs whenever both spec 12 files exist.
   - `build_profiles.build_embed_ext(Path(measured_dir), Path(ext_source))` is called. Each `embed-bge-m3-k<k>` entry of its result, after a JSON round trip, must equal the same entry of `profiles_embed_ext.json`. `_meta` is not compared as a whole, but `profiles_embed_ext.json`'s `_meta.source_sha256` must equal the sha256 of the sweep file.
-  - If an entry differs and no anchor fallback (a)–(d) applies, the chain stops and the owner decides. Under an anchor fallback the result is recorded and does not stop the chain.
-  - Recorded in `profile_choice.json`: the sha256 of the sweep file, of `profiles_embed_ext.json`, and of `<measured-dir>/bge-m3.json` and `<measured-dir>/bge-reranker-v2-m3.json`.
+  - If an entry differs and no anchor fallback applies, that is a chain stop. Under an anchor fallback the result is recorded (`provenance_rebuild_equal: false`) and does not stop the chain.
+  - Recorded in `profile_choice.json`:
+    - the sha256 of the sweep file and of `profiles_embed_ext.json`;
+    - `measured_sha256`: the sha256 of every file N5 and the rebuild read, namely `<measured-dir>/bge-reranker-v2-m3.json`, `qwen3-reranker-0.6b.json` and `bge-m3.json`.
 
 **The replicate rule** (applied at the freeze to the last development reading's generation log).
 - f̂_c = (accepted tasks in cell c) ÷ 4.
@@ -208,7 +275,7 @@ The block between the markers is the decision rule. It is byte-identical from S1
 - 0.7: the generator's own `_need` utilisation (generate_v2.py:571-578).
 - 4 and 32: the smallest and largest `max_containers` grid values (`V2_MAX_CONTAINERS`).
 - 9 and 90: the top of `ONOFF_PEAK_RPS` and `PARAMS.rate_cap_rps`.
-- 1, 2, 4, 8, 16, 32: `schema.BATCH_KEYS`, the keys `curve_to_table` writes.
+- 32 in N5 (`max_batch_min`): the largest of `modal_profiling.specs.BATCH_KEYS` (1, 2, 4, 8, 16, 32), which is the largest batch the grid allows.
 - 50 ms and 0.1 req/s: judgment, at the granularity of the registered menus and rate ranges.
 - 2 and 1/8 in the replicate rule: judgment.
 
@@ -219,10 +286,10 @@ The block between the markers is the decision rule. It is byte-identical from S1
 - **`minp`** gives each GPU's smallest common pair count (N5).
 - **`failing`** lists the criteria failing at that stage. For N2 and N5, the failing GPUs follow a colon, joined by `+`.
 
-The numbers are the output of `rv10c/rule5.py --keys` (reviewer's script, run 2026-12-31) on `profiles_rebuilt.json` (sha256 `ff8806a4…eaf`) and `data/measured/{bge-reranker-v2-m3,qwen3-reranker-0.6b,bge-m3}.json`.
+The numbers are the output of `docs/research/spec10/rule5.py --keys`, run 2026-12-31. That is the reviewer's independent reimplementation; the S10 copy differs only in its repo-root line. The reader's command, from the repo root, is `env PYTHONDONTWRITEBYTECODE=1 "$PY" docs/research/spec10/rule5.py --keys`. It reads `profiles_rebuilt.json` (sha256 `ff8806a4…eaf`) and `data/measured/{bge-reranker-v2-m3,qwen3-reranker-0.6b,bge-m3}.json`.
 
 ```
-RULE-CONSTANTS util=0.7 containers_min=4 containers_max=32 rate_lo_cap=9 rate_hi_cap=90 batch_keys=1,2,4,8,16,32 menu_round_ms=50 rate_round_rps=0.1 rounding=ROUND_HALF_UP embed_k=1,2,4,8 removal_max=1 empty_bound=2 fill_floor=0.125 R_allowed=2,3
+RULE-CONSTANTS util=0.7 containers_min=4 containers_max=32 rate_lo_cap=9 rate_hi_cap=90 max_batch_min=32 menu_round_ms=50 rate_round_rps=0.1 rounding=ROUND_HALF_UP embed_k=1,2,4,8 removal_max=1 empty_bound=2 fill_floor=0.125 R_allowed=2,3
 RULE-EXPECT rerank-std full M=T4,L4,A10,L40S,A100-40GB e=182.85 c=15.277 ref=rerank-std menu=200,350,500 rate=5.0,40.0 need=T4:12,L4:8,A10:5,L40S:3,A100-40GB:2 minp=T4:20,L4:20,A10:20,L40S:10,A100-40GB:10 failing=
 RULE-EXPECT rerank-std result exclude= fails= verdict=non-degenerate
 RULE-EXPECT rerank-deep full M=T4,L4,A10,L40S,A100-40GB e=459.58 c=3.036 ref=rerank-deep menu=500,750,1000 rate=2.0,10.0 need=L4:9,A10:7,L40S:3,A100-40GB:3 minp=T4:10,L4:10,A10:10,L40S:10,A100-40GB:10 failing=
@@ -244,7 +311,7 @@ RULE-EXPECT embed-bge-m3@profiles_rebuilt result exclude= fails=N3,N5 verdict=de
 - Only the menu shapes differ (1 : 1.75 : 2.5 against 1 : 1.5 : 2).
 - The rule reproduces both exactly, because their scale factor is 1.
 
-### Result on the tables that exist (computed this session with `rule5.py --keys`; the review reproduced the settings independently)
+### Result on the tables that exist (computed this session with `docs/research/spec10/rule5.py --keys`; the review reproduced the settings independently)
 
 | Candidate | M | e (ms) | c (req/s) | Ref | Menu (ms) | Rates | Fails | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -269,11 +336,12 @@ RULE-EXPECT embed-bge-m3@profiles_rebuilt result exclude= fails=N3,N5 verdict=de
 - `analysis/profile_settings.py` writes the choice to `results/v2/profile_choice.json` and builds `data/v2/profiles_v2b.json` (step 1b).
 - **The keys of `profile_choice.json`** (the ACs read them):
   - `P` and `chosen`;
-  - `candidates`, with each candidate's stage records as in the `RULE-EXPECT` lines;
+  - `candidates`, with each candidate's stage records as in the `RULE-EXPECT` lines: the four rerankers and the spec 12 candidates (a missing candidate is `{"missing": true, "verdict": "degenerate"}`), never the old `embed-bge-m3`;
   - `settings[p]` = {`menu`, `rate`, `exclude`, `workload`};
-  - `ext_source_sha256`, `ext_sha256` and `measured_sha256` (a map from file name to sha256 for `bge-m3.json` and `bge-reranker-v2-m3.json`);
+  - `ext_source_sha256`, `ext_sha256` and `measured_sha256` (a map from file name to sha256 for `bge-reranker-v2-m3.json`, `qwen3-reranker-0.6b.json` and `bge-m3.json`);
   - `provenance_rebuild_equal`;
-  - `s10_anchor` = {`s10`, `s10_push_time` (epoch seconds), `push_record`, `earliest_container_time`, `session_stamp`, `fallback`};
+  - `s10_anchor` = {`s10`, `s10_push_time` (epoch seconds), `push_record`, `earliest_container_time`, `session_stamp`, `spend_booked`, `fallback`};
+  - `s10_code_output`, only under the defect-fix escape: S10's code's own `chosen`, `settings` and `candidates` on the same inputs;
   - `properties` = {`low_rate_clip`, `burst_peak`, `subsecond_share`, `tight_gpus`, `tierc_feasible`}.
 - **The properties, stated before `dev10` and reported, never acted on.** These values are for the three fixed profiles and for `rerank-qwen3-deep`. For an embed X they are computed the same way:
   - **Low-rate clip.** The share of low-rate tops clipped up to `lo` is 0.48 for `rerank-std`, 0.43 for `rerank-deep`, 0.33 for `rerank-qwen3-std` and 0.50 for `rerank-qwen3-deep`.
@@ -368,6 +436,7 @@ The new sha256 of `v2_report.py` and of its tests replace `ab59d519…` (Addendu
 - **Choosing the round, before the freeze commit.**
   - N is the first round whose time, 1595431050 + 30·(N − 1), is at least 75 minutes after the moment the freeze commit is composed. The extra 15 minutes are margin, so that the check "at least 60 minutes after the committer time" holds.
   - The freeze commit's message names "drand round N" and the full chain hash. **It is the only commit, on any branch, whose message names a drand round** (AC-6).
+  - **The commit-message rule.** No commit message other than `$FRZ` puts `drand` on a line with the chain hash or with any run of 6 or more digits. AC-6's pattern is a line with `drand` followed by 6 or more digits, and the chain hash contains such runs (`7092123`, `289930540`, `7651336225`). The seed and draw commits therefore cite neither the chain hash nor the round.
   - The freeze commit is pushed as the branch head immediately, before anything is committed on top of it.
 - **Checks** (AC-6):
   - round time ≥ committer time + 3600 s;
@@ -391,10 +460,10 @@ The new sha256 of `v2_report.py` and of its tests replace `ab59d519…` (Addendu
   2. **The spec and the rule code (S10).** This spec (`docs/tasks/10-frozen-v2.md`, after its independent review), `analysis/profile_settings.py` and `tests/test_profile_settings.py` go on branch `task-10-spec`, from `v2-integrate`.
      - The PR gets a clean-context review and `/code-review`, and the full suite must be green.
      - It is merged into `v2-integrate` with a merge commit (`gh pr merge --merge`, or locally `git merge --no-ff`, then push). That merge commit is S10.
-  3. **Spec 12's data.** The sweep runs after S10's push, on a new branch `task-12-data` from `v2-integrate`. Its data (`data/measured/bge_m3_ext/`, `data/v2/profiles_embed_ext.json`) lands in its own PR, merged with a merge commit.
-- **Spec 12's gate.** This is spec 12's text, added by its controller at 8738ef3, line 38. Before the run command:
+  3. **Spec 12's data.** The sweep runs after S10's push, on a new branch `task-12-data` from `v2-integrate`, and the resume follows the block's mechanical rule. Its data (`data/measured/bge_m3_ext/`, `data/v2/profiles_embed_ext.json`) and the ledger rows land in their own PR, merged with a merge commit.
+- **Spec 12's gate.** This is spec 12's "Branch and gate" as edited in S10 (appendix "Spec 12 edit (lands in S10)"; at bb6a156 the gate is line 38). Before the run command:
   - `git fetch origin && git merge-base --is-ancestor "$S10" origin/v2-integrate` must succeed;
-  - the sweep's commit message names S10.
+  - the commit on `task-12-data` that adds the sweep data names S10 in its message (from the S10 edit; bb6a156 does not have this).
 
   Spec 10 does not rely on the gate alone. The time anchor in the block decides the outcome if the gate was skipped.
 - **The session stamp.** Spec 12 defines it in its "Time stamps" section: `data/measured/bge_m3_ext/session.json`, a JSON list of `{"started_utc", "mode", "resume"}` objects, one per run. It is written before the first Modal command and removed if the run booked nothing. `profile_settings.session_stamps(ext_dir)` returns every element's `started_utc` as UTC epoch seconds.
@@ -441,34 +510,39 @@ This spec uses `dev10` (seed 1010) and, only under the step 3 remedy, `dev10b` (
 
 ## Steps
 
-0. **The spec-and-rule PR (S10)**, on `task-10-spec`, from `v2-integrate` after spec 12's code PR (#16, bb6a156).
+0. **The spec-and-rule PR (S10)**, on `task-10-spec`, from `v2-integrate` after spec 12's code PR (#16, bb6a156). Besides this spec and the two files below, it adds `docs/research/spec10/` (`rule5.py`, with its repo-root line, and the review files `spec10-review-rev4.md`, `-rev5.md` and `-rev6.md`), and it edits spec 12's "Branch and gate" as in the appendix.
    - **`analysis/profile_settings.py`** implements the rule block. No spec 12 input is needed. It contains:
      - the anchors, the settings, N1–N5 and the removal, on table keys;
-     - N5's measured batch-1 point, through the builder's container filter (copied from `build_profile`) and `build_profiles.aggregate_curve`, reading `--measured-dir` or `--ext-source`;
-     - the time anchor (a)–(d). t_S10 comes from the activity listing. The session stamp is read by `session_stamps(ext_dir)`, which returns every `started_utc` in `session.json` as UTC epoch seconds;
+     - N5's measured batch-1 point, through `build_profiles.aggregate_curve` over the builder's containers. For `--rebuilt` profiles, that is `build_profile`'s filter (at least one measured point). For candidates, it is `build_embed_ext`'s drop of `aborted` containers first, then the same filter. It reads `--measured-dir` or `--ext-source`;
+     - the time anchor: "spend booked" from `--spend-ledger` and the `task-12-data` activity listing, then (a), (d), (b), (c) in that order, with the chain stops. t_S10 comes from the activity listing. The session stamp is read by `session_stamps(ext_dir)`, which returns every `started_utc` in `session.json` as UTC epoch seconds;
      - the rebuild check (entries equal, and `_meta.source_sha256` equal to the sweep file's sha256), through the real `modal_profiling.build_profiles.build_embed_ext`. It is on `v2-integrate` from spec 12's PR #16 (bb6a156). Its signature is `build_embed_ext(meas_dir, ext_path=EMBED_EXT_PATH, ks=(1, 2, 4, 8), fold_mode="auto")`. Only unit tests with synthetic data stub it;
      - the `s10_anchor` record;
      - the properties for X;
      - `choose_replicates(cell_fill)`.
-   - **Its CLI** takes the inputs listed in the block, plus `--choice <out json> --profiles-out <out json>`. Its output is deterministic, apart from `s10_anchor.push_record` (a live API response).
+   - **Its CLI** takes the inputs listed in the block, plus `--choice <out json> --profiles-out <out json>`. On a chain stop it exits 2 and writes nothing. Its output is deterministic, apart from `s10_anchor.push_record` (a live API response).
    - **`tests/test_profile_settings.py`** uses no `conftest.py` fixture. It finds the repo as `Path(capacitybench.__file__).resolve().parents[1]`, so a copy of the file run from elsewhere still works (AC-24). It parses `RULE-CONSTANTS` and `RULE-EXPECT` from `docs/tasks/10-frozen-v2.md`. Its tests are:
      - `test_s10_rule_constants`: the code's constants equal `RULE-CONSTANTS`.
      - `test_s10_rule_expect[<profile>-<stage>]`, one case per `RULE-EXPECT` line: the code, run on `profiles_rebuilt.json` and `data/measured/`, reproduces every field of the line, including `need` and `minp`.
-     - `test_s10_rule5_literals`: the same numbers held as Python literals, copied from `rule5.py --keys` output, equal both the parsed lines and the code's output. The scratch script is not imported.
+     - `test_s10_rule5_literals`: the same numbers held as Python literals, copied from `docs/research/spec10/rule5.py --keys` output, equal both the parsed lines and the code's output. `rule5.py` is not imported.
      - `test_s10_rounding`: 874.999 → 850, 875 → 900, 2.25 → 2.3 and 2.35 → 2.4.
      - `test_s10_n5_builder_containers`: for every GPU of the five profiles in `profiles_rebuilt.json`, the `build_profile` filter's container count equals `provenance.n_containers`. On a synthetic candidate with an aborted container, the candidate filter drops it, and the count equals the candidate entry's `provenance.n_containers`.
      - `test_s10_missing_gpu`: a GPU missing from a candidate fails N5.
      - `test_s10_infeasible_n1`: an infeasible GPU is ignored by N1.
      - `test_s10_clamped_batch1`: a clamped batch-1 table fails N5.
      - `test_s10_fails_definition`: `fails=` after a successful removal, and with two GPUs to remove.
-     - `test_s10_anchor_fallback`: on synthetic files in spec 12's formats and a stubbed listing, each of (a)–(d) forces the fallback, and a clean anchor does not. Its cases for (c): `session.json` missing, an empty list, an element without `started_utc`, and a resume element earlier than t_S10.
+     - `test_s10_anchor_fallback`: on synthetic files in spec 12's formats and a stubbed listing, each of (a)–(d) forces the fallback, and a clean anchor does not. Its cases for (c): `session.json` missing, an empty list, an element without `started_utc`, and a resume element earlier than t_S10. Its spend-booked cases, with an `embed-ext` ledger row or a `task-12-data` event: a missing sweep file, candidates file or `session.json` each gives exit 2 and no output, never the fallback. Without spend booked, a missing sweep file gives `sweep data missing`. (d) gives exit 2. The order (a), (d), (b), (c) is checked, and so is a candidate with no table (`fails=N2,N5`).
      - `test_s10_rebuild_check`: with `build_embed_ext` stubbed, an equal rebuild passes, a differing entry stops, and `_meta` is ignored.
      - `test_s10_choose_replicates`: the replicate rule, at the boundary 2.
    - **Commits:** `docs(v2b): spec 10 and its decision rule` and `feat(v2b): profile settings rule`.
    - **Review and merge.** Clean-context review and `/code-review`; full suite green; merged with a merge commit, then pushed. That merge is S10. Spec 12's sweep runs only after this.
 1. **The build**, on `task-10-frozen-v2`, once the prerequisites have merged.
    - **1a. Check the prerequisites.** AC-0 passes, and the S10 subset of AC-1 passes at the branch head.
-   - **1b. The choice.** Run `env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD $PY analysis/profile_settings.py --rebuilt data/v2/profiles_rebuilt.json --ext data/v2/profiles_embed_ext.json --ext-source data/measured/bge_m3_ext/bge-m3.json --measured-dir data/measured --s10 $S10 --choice results/v2/profile_choice.json --profiles-out data/v2/profiles_v2b.json`. Commit as `data(v2b): profile choice <X>`.
+   - **1b. The choice.** Run `env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD $PY analysis/profile_settings.py --rebuilt data/v2/profiles_rebuilt.json --ext data/v2/profiles_embed_ext.json --ext-source data/measured/bge_m3_ext/bge-m3.json --measured-dir data/measured --spend-ledger data/measured/spend_ledger.json --s10 $S10 --choice results/v2/profile_choice.json --profiles-out data/v2/profiles_v2b.json`. Commit as `data(v2b): profile choice <X>`.
+     - **Exit 2** is a chain stop: there is no commit, and the owner decides.
+     - **Under the defect-fix escape:**
+       - first run S10's code on the same flags: `git show $S10:analysis/profile_settings.py > $T/ps_s10.py`, then run it with `--choice $T/c_s10.json --profiles-out $T/p_s10.json`;
+       - if it cannot complete, or its `chosen`, `settings` or `candidates` differ from the fixed code's output, that is a chain stop;
+       - otherwise, store its `chosen`, `settings` and `candidates` under `s10_code_output` in `profile_choice.json`.
    - **1c. The generator and analysis code**, consuming 1b's output.
      - **`generate_v2.py`:**
        - `PROFILES_V2` = P, and the `PROFILE_SETTINGS` entries for `rerank-qwen3-std` and X, copied from `profile_choice.json` (AC-2 compares them);
@@ -535,12 +609,12 @@ This spec uses `dev10` (seed 1010) and, only under the step 3 remedy, `dev10b` (
    - Write `data/v2/replicates.json` (`cell_fill`, the expected empties at R = 2 and 3, `R`, the MDE) and the "Frozen" section of `tuning_log.md`.
    - Choose the drand round N, as in the seed section.
    - Commit as `freeze(v2b): generator frozen at <fingerprint>; R=<R>; seed drand round <N>`, with the chain hash in the body. Push immediately.
-5. **Seed.** After round N's time, fetch it from the chain-pinned endpoint (or a relay) and write `data/v2/scored_seed.json`. Commit as `seed(v2b): scored seed recorded`, a message that names no round.
+5. **Seed.** After round N's time, fetch it from the chain-pinned endpoint (or a relay) and write `data/v2/scored_seed.json`. Commit as `seed(v2b): scored seed recorded`. The message names no round and follows the commit-message rule.
 6. **Draw once.**
    - `git mv` the Amendment A files into `superseded/`.
    - Run `env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD $PY -m capacitybench.generate_v2 --scored --namespace v2b --out data/v2/tasks.jsonl --log data/v2/generation_log.jsonl --workers 14`, then `append_canary`.
    - **Infrastructure abort,** before both output files are complete: remove the uncommitted partial outputs and re-run the same command once. It is disclosed and is not a re-draw, because the seed and code are fixed and the output is deterministic. A second abort goes to the owner.
-   - Commit as `data(v2b): scored set drawn once`, before any diagnostic, and push immediately. This push ends the audit window.
+   - Commit as `data(v2b): scored set drawn once`, before any diagnostic, and push immediately. The message follows the commit-message rule. This push ends the audit window.
 7. **Hard checks.**
    - **Error attempts at the draw** (AC-8b): any error stops the chain and goes to the owner. There is no re-draw.
    - **The other checks:** `generate --check`, the cluster rule, and `verify_oracles` at n/n. The fixed remedy:
@@ -663,23 +737,46 @@ $E $PY -c "import json;d=json.load(open('results/v2/planner_gap_check_devg3/summ
 ```
 Expected: `merged`; `code-before-s10`; `devg3 3003 V0`. Run on e559f67 this session: the file gives `devg3 3003 V0`.
 
-**AC-0b. Spec 12's data came from `task-12-data`'s merge after S10, and the choice records its sha256s; or the recorded missing-data fallback.**
+**AC-0b. Spec 12's data came from `task-12-data`'s merge after S10, with a mechanical resume, and the choice records its sha256s; or no spend was booked and the missing-data fallback is recorded.**
 ```
-( test -n "$S10" || exit 1
-A=$(git log --diff-filter=A --format=%H -- data/measured/bge_m3_ext/bge-m3.json data/v2/profiles_embed_ext.json | tail -1)
-if [ -n "$A" ]; then test -n "$M12D" && git merge-base --is-ancestor $S10 $M12D && git merge-base --is-ancestor $A $M12D && ! git merge-base --is-ancestor $A $S10 && git diff --quiet $M12D HEAD -- data/measured/bge_m3_ext data/v2/profiles_embed_ext.json && echo from-task-12-data; else echo no-data-commit; fi
-$E $PY -c "
-import json,hashlib,os
-h=lambda p:hashlib.sha256(open(p,'rb').read()).hexdigest()
-c=json.load(open('results/v2/profile_choice.json'))
-S,X='data/measured/bge_m3_ext/bge-m3.json','data/v2/profiles_embed_ext.json'
-if os.path.exists(S) and os.path.exists(X):
-    print('data',c['ext_source_sha256']==h(S),c['ext_sha256']==h(X),json.load(open(X))['_meta']['source_sha256']==h(S),c['measured_sha256']=={f:h('data/measured/'+f) for f in ('bge-m3.json','bge-reranker-v2-m3.json')},c['provenance_rebuild_equal'] is True or c['s10_anchor']['fallback'] is not None,sorted(k for k in json.load(open(X)) if k!='_meta'))
+( test -n "$S10" || exit 1; rm -f $T/t12.txt
+A=$(git log --diff-filter=A --format=%H -- data/measured/bge_m3_ext/bge-m3.json data/measured/bge_m3_ext/session.json data/v2/profiles_embed_ext.json | tail -1)
+if [ -n "$A" ]; then test -n "$M12D" && git merge-base --is-ancestor $S10 $A && git merge-base --is-ancestor $A $M12D && git diff --quiet $M12D HEAD -- data/measured/bge_m3_ext data/v2/profiles_embed_ext.json && echo from-task-12-data; else echo no-data-commit; fi
+gh api --paginate "repos/{owner}/{repo}/activity?ref=refs/heads/task-12-data&per_page=100" --jq '.[] | .id' > $T/t12.txt || exit 1
+$E T12=$T/t12.txt $PY - <<'EOF'
+import json, hashlib, os
+from pathlib import Path
+h = lambda p: hashlib.sha256(open(p, 'rb').read()).hexdigest()
+c = json.load(open('results/v2/profile_choice.json'))
+S, X, J = 'data/measured/bge_m3_ext/bge-m3.json', 'data/v2/profiles_embed_ext.json', 'data/measured/bge_m3_ext/session.json'
+booked = any(r['session'] == 'embed-ext' for r in json.load(open('data/measured/spend_ledger.json'))['sessions'])
+t12 = os.path.getsize(os.environ['T12']) > 0
+M = ('bge-reranker-v2-m3.json', 'qwen3-reranker-0.6b.json', 'bge-m3.json')
+if booked or t12:
+    assert all(map(os.path.exists, (S, X, J))), 'spend booked but a spec 12 file is missing: chain stop'
+    from modal_profiling import plan as P, run_plan as RP
+    st = json.load(open(J))
+    short = RP._embed_ext_missing(P.embed_ext_plan().items, Path('data/measured/bge_m3_ext'))
+    refused = 'refused resume' in open('docs/v2/preregistration.md').read()
+    shape = isinstance(st, list) and ((len(st) == 1 and (not short or refused)) or (len(st) == 2 and st[1].get('resume') is True))
+    print('data', c['ext_source_sha256'] == h(S), c['ext_sha256'] == h(X), json.load(open(X))['_meta']['source_sha256'] == h(S),
+          c['measured_sha256'] == {f: h('data/measured/' + f) for f in M},
+          c['provenance_rebuild_equal'] is True or c['s10_anchor']['fallback'] is not None, c['s10_anchor']['spend_booked'] is True, shape,
+          sorted(k for k in json.load(open(X)) if k != '_meta'))
 else:
-    print('no-data',c['chosen']=='rerank-qwen3-deep',c['s10_anchor']['fallback']=='sweep data missing')
-" )
+    print('no-data', not any(map(os.path.exists, (S, X, J))), c['chosen'] == 'rerank-qwen3-deep',
+          c['s10_anchor']['fallback'] == 'sweep data missing', c['s10_anchor']['spend_booked'] is False)
+EOF
+)
 ```
-Expected: either `from-task-12-data` then `data True True True True True [<candidates present>]`, or `no-data-commit` then `no-data True True`. The first line means: the oldest commit adding either file is in `task-12-data`'s merge and not before S10; that merge follows S10; and the files at HEAD equal those at the merge. A missing `profile_choice.json` raises, which fails.
+Expected: either `from-task-12-data` then `data True True True True True True True [<candidates present>]`, or `no-data-commit` then `no-data True True True True`.
+- **The first line** means:
+  - the oldest commit adding any of the three spec 12 files descends from S10 (`--is-ancestor $S10 $A`), so it was made on a branch cut after S10;
+  - that commit is in `task-12-data`'s merge;
+  - the files at HEAD equal those at the merge.
+- **The data branch** runs whenever spend was booked: an `embed-ext` ledger row at HEAD, or any `task-12-data` event. It asserts that all three files exist, so a missing one fails, as the chain stop requires. Its `shape` value is the I2 check on `session.json`: 1 element and no GPU short; or 2 elements, the second with `resume: true`; or 1 element, a GPU short, and a "refused resume" Deviations row. Never more than 2.
+- **The no-data branch** requires that no spend was booked and that no spec 12 file exists.
+- A missing `profile_choice.json` or ledger raises, which fails.
 
 **AC-1. The rule code and the generator and report tests: every named test exists and passes.**
 ```
@@ -698,7 +795,7 @@ Expected: `True`.
 **AC-2b. The choice reproduces from the tables.**
 ```
 ( test -n "$S10" || exit 1; rm -f $T/c.json $T/p.json
-$E $PY analysis/profile_settings.py --rebuilt data/v2/profiles_rebuilt.json --ext data/v2/profiles_embed_ext.json --ext-source data/measured/bge_m3_ext/bge-m3.json --measured-dir data/measured --s10 $S10 --choice $T/c.json --profiles-out $T/p.json && cmp $T/p.json data/v2/profiles_v2b.json && $E $PY -c "import json;a=json.load(open('$T/c.json'));b=json.load(open('results/v2/profile_choice.json'));[d['s10_anchor'].pop('push_record') for d in (a,b)];print(a==b)" )
+$E $PY analysis/profile_settings.py --rebuilt data/v2/profiles_rebuilt.json --ext data/v2/profiles_embed_ext.json --ext-source data/measured/bge_m3_ext/bge-m3.json --measured-dir data/measured --spend-ledger data/measured/spend_ledger.json --s10 $S10 --choice $T/c.json --profiles-out $T/p.json && cmp $T/p.json data/v2/profiles_v2b.json && $E $PY -c "import json;a=json.load(open('$T/c.json'));b=json.load(open('results/v2/profile_choice.json'));[d['s10_anchor'].pop('push_record') for d in (a,b)];b.pop('s10_code_output',None);print(a==b)" )
 ```
 Expected: no `cmp` output; `True`. Only the raw API response is excluded. The decoded push time and the fallback reason are compared.
 
@@ -745,7 +842,7 @@ Expected: `same`.
 
 **AC-6. The seed comes from a future round, named and pushed in advance, with no other round named and no history rewritten.**
 ```
-( test -n "$S10" -a -n "$FRZ" -a -n "$SD" -a -n "$DRW" || exit 1
+( test -n "$S10" -a -n "$FRZ" -a -n "$SD" -a -n "$DRW" || exit 1; git fetch -q origin || exit 1
 N=$(git log -1 --format=%B $FRZ | grep -oE 'drand round [0-9]+' | head -1 | grep -oE '[0-9]+'); test -n "$N" || exit 1
 git log -1 --format=%B $FRZ | grep -q "$CH" && echo named
 CT=$(git log -1 --format=%ct $FRZ); RT=$((1595431050 + 30*(N-1))); test $RT -ge $((CT+3600)) && echo hour-ahead
@@ -766,22 +863,28 @@ tf = min(ts(e) for e in E if e['ref'] == 'refs/heads/task-10-frozen-v2' and e['a
 t1 = min(ts(e) for e in E if e['ref'] == 'refs/heads/task-10-frozen-v2' and have(e['after']) and anc(DRW, e['after']))
 W = [e for e in E if t0 < ts(e) <= t1]
 Z = '0' * 40
-def msgs(e):
-    base = S10 if e['before'] == Z else e['before']
-    out = sp.run(['gh', 'api', '--paginate', f"repos/{{owner}}/{{repo}}/compare/{base}...{e['after']}", '--jq',
-                  '.commits[] | [.sha, .commit.message] | tojson'], capture_output=True, text=True, check=True).stdout
-    return [json.loads(l) for l in out.splitlines() if l]
+def commits(base, head, local_base):
+    # Local git first; compare only for commits absent locally. Returns (error code or None, [(sha, message)]).
+    if have(local_base) and have(head):
+        out = sp.run(['git', 'log', '--format=%H%x1f%B%x1e', f'{local_base}..{head}'], capture_output=True, text=True, check=True).stdout
+        return None, [tuple(x.lstrip('\n').split('\x1f', 1)) for x in out.split('\x1e') if x.strip()]
+    r = sp.run(['gh', 'api', '--paginate', f"repos/{{owner}}/{{repo}}/compare/{base}...{head}", '--jq',
+                '.commits[] | [.sha, .commit.message] | tojson'], capture_output=True, text=True)
+    if r.returncode:
+        return ('422' if 'HTTP 422' in r.stderr else '404' if 'HTTP 404' in r.stderr else 'error'), []
+    return None, [tuple(json.loads(l)) for l in r.stdout.splitlines() if l]
 pat = re.compile(r'(?i)drand[^\n]*\d{6,}')
 hit = lambda m: bool(pat.search(m)) or m.startswith('freeze(v2b)')
-named = sorted({s for e in W if e['after'] != Z for s, m in msgs(e) if hit(m)})
-def gone(e):  # commits of the event's `before` not on v2-integrate: a superset of those it made unreachable
-    r = sp.run(['gh', 'api', '--paginate', f"repos/{{owner}}/{{repo}}/compare/v2-integrate...{e['before']}", '--jq',
-                '.commits[] | [.sha, .commit.message] | tojson'], capture_output=True, text=True)
-    return None if r.returncode else [json.loads(l) for l in r.stdout.splitlines() if l]
-rw = [{'id': e['id'], 'type': e['activity_type'], 'ref': e['ref'], 'before': e['before'], 'commits': gone(e)}
-      for e in W if e['activity_type'] in ('force_push', 'branch_deletion')]
-lost = [r['id'] for r in rw if r['commits'] is None]
-rnamed = sorted({s for r in rw for s, m in (r['commits'] or []) if hit(m) and s != FRZ})
+pushed = {e['id']: commits(S10 if e['before'] == Z else e['before'], e['after'], S10 if e['before'] == Z else e['before'])
+          for e in W if e['after'] != Z}
+named = sorted({s for err, cs in pushed.values() for s, m in cs if hit(m)})
+rw = []
+for e in W:
+    if e['activity_type'] in ('force_push', 'branch_deletion'):  # commits of `before` not on v2-integrate
+        err, cs = commits('v2-integrate', e['before'], 'origin/v2-integrate')
+        rw.append({'id': e['id'], 'type': e['activity_type'], 'ref': e['ref'], 'before': e['before'], 'error': err, 'commits': cs})
+lost = [{'id': k, 'error': err} for k, (err, cs) in pushed.items() if err] + [{'id': r['id'], 'error': r['error']} for r in rw if r['error']]
+rnamed = sorted({s for r in rw for s, m in r['commits'] if hit(m) and s != FRZ})
 v = [tf < RT, len(W) > 0 and lost == [] and rnamed == [], named == [FRZ]]
 json.dump({'t_s10_push': t0, 't_frz_push': tf, 't_draw_push': t1, 'events': W, 'named': named, 'rewrites': rw,
            'unretrievable': lost, 'rewritten_named': rnamed, 'verdict': v}, open(sys.argv[2], 'w'), indent=1)
@@ -795,7 +898,7 @@ Expected:
 - `ordered`;
 - `True True True`:
   - the freeze was pushed before the round time;
-  - the window has events, and every force-push or branch deletion in it is listed under `rewrites`, with its commits retrieved and none of them, other than `$FRZ`, naming a drand round or starting `freeze(v2b)`;
+  - the window has events, and every force-push or branch deletion in it is listed under `rewrites`, with its commits retrieved and none of them, other than `$FRZ`, naming a drand round or starting `freeze(v2b)`. Every range was read, from local git or from `compare`. `unretrievable` records each failure with its code, `422` (diff too large) apart from `404` (commit gone), and either fails. After a 422, fetching the commits locally and re-running lets the local path read them;
   - the only pushed commit naming a drand round or starting `freeze(v2b)` is `$FRZ`;
 - `True True`: the stored audit passed, and it lists the same events.
 
@@ -944,6 +1047,9 @@ git merge-base --is-ancestor $S10 $M10 && echo ancestor
 git cat-file -e $S10:analysis/profile_settings.py && git cat-file -e $S10:tests/test_profile_settings.py && echo code-at-s10
 git diff --quiet $S10 $FRZ -- analysis/profile_settings.py && echo code-same
 git show $S10:tests/test_profile_settings.py > $T/test_s10_rule.py && $PT $T/test_s10_rule.py >/dev/null && echo s10-tests-pass
+if ! git diff --quiet $S10 $FRZ -- analysis/profile_settings.py; then rm -f $T/ps_s10.py $T/c_s10.json $T/p_s10.json
+  git show $S10:analysis/profile_settings.py > $T/ps_s10.py && $E $PY $T/ps_s10.py --rebuilt data/v2/profiles_rebuilt.json --ext data/v2/profiles_embed_ext.json --ext-source data/measured/bge_m3_ext/bge-m3.json --measured-dir data/measured --spend-ledger data/measured/spend_ledger.json --s10 $S10 --choice $T/c_s10.json --profiles-out $T/p_s10.json && $E $PY -c "import json;a=json.load(open('$T/c_s10.json'));b=json.load(open('results/v2/profile_choice.json'));k=('chosen','settings','candidates');print('s10-code',all(a[x]==b[x] for x in k),all(a[x]==b['s10_code_output'][x] for x in k))"
+fi
 $E S10=$S10 $PY - <<'EOF'
 import json, os, re, sys, subprocess as sp, datetime as dt
 S10 = os.environ['S10']
@@ -963,23 +1069,26 @@ if os.path.exists(S) and os.path.exists(X):
     sj = 'data/measured/bge_m3_ext/session.json'
     st = json.load(open(sj)) if os.path.exists(sj) else []
     b = isinstance(st, list) and bool(st) and all('started_utc' in x and ts(x['started_utc']) > pt for x in st)
+sj = 'data/measured/bge_m3_ext/session.json'
+booked = any(r['session'] == 'embed-ext' for r in json.load(open('data/measured/spend_ledger.json'))['sessions'])
 print(a, b, (c['s10_anchor']['fallback'] is None) == (a and b),
-      (a and b) or c['chosen'] == 'rerank-qwen3-deep', abs(c['s10_anchor']['s10_push_time'] - pt) < 1)
+      (a and b) or c['chosen'] == 'rerank-qwen3-deep', abs(c['s10_anchor']['s10_push_time'] - pt) < 1,
+      (not booked) or (os.path.exists(sj) and bool(json.load(open(sj)))))
 EOF
 )
 ```
 Expected:
 - `rule-same`; `ancestor`; `code-at-s10`;
-- `code-same`. Under the defect-fix escape, `code-same` is absent, and a Deviations row names the fix commit;
+- `code-same`. Under the defect-fix escape, `code-same` is absent, a Deviations row names the fix commit, and the escape block prints `s10-code True True`: S10's code completed, and its `chosen`, `settings` and `candidates` equal both the fixed code's and the stored `s10_code_output`. A failed run prints nothing, which fails;
 - `s10-tests-pass`, in every case;
-- `True True True True True`. If the anchor failed:
+- `True True True True True True`. The sixth value: `session.json` is non-empty whenever the ledger has an `embed-ext` row. If the anchor failed:
   - the first two values show which field failed (container IDs, session stamp);
   - the third and fourth must still be `True`, meaning the fallback was taken and its reason recorded;
-  - the fifth must be `True`;
+  - the fifth and sixth must be `True`;
   - the outcome is disclosed.
 
 Notes:
-- An empty push list raises, which fails.
+- An empty push list raises, which fails. That is consistent with (d) being a chain stop, so a run under (d) never reaches a tag.
 - **The time fields.**
   - (a) The Modal `container_id` of every container and cold start in `data/measured/bge_m3_ext/bge-m3.json` (`ta-<ULID>`).
   - (b) the `embed-ext` session stamp defined in spec 12 ("Time stamps"): `started_utc` of every element of `data/measured/bge_m3_ext/session.json`. The AC reads it directly, not through the S10 code.
@@ -1002,12 +1111,12 @@ Each AC was re-read for a pass on missing or empty input:
 
 ## Still open
 
-1. **The ULID time anchor is an inference about Modal's ID format.** The 2026-12-25 file and the cold-start timing support it, but Modal does not document it.
-2. **`session.json` is removed when a run books nothing.** A run that fails before booking spend leaves no stamp. If the data were somehow merged without `session.json`, (c) forces the fallback, which is the intended outcome.
-3. **The extension builder drops aborted containers, but the shipped builder does not.** N5 follows whichever builder made the table, so the reranker expectations are unchanged. If a teammate later rebuilds the shipped tables with aborted containers dropped, `profiles_rebuilt.json`'s sha256 changes, and AC-2c and the tier (c) pin catch it.
-4. **GitHub activity API retention.** AC-6 and AC-24 read it live, and its retention was not confirmed. Today it reaches back to 2026-12-05. The records are also stored (`scored_seed.json`, `profile_choice.json`, `seed_audit.json`).
-5. **The rewrite check is a superset.** For a force-push or deletion, AC-6 checks every commit of `before` not on `v2-integrate`, not only those that became unreachable. It can only over-fail, and then only on a commit, other than `$FRZ`, that names a drand round or starts `freeze(v2b)`. A force-push whose old commits GitHub has pruned (404) fails AC-6. The owner then decides.
-6. **The ULID anchor** is still an inference about Modal's ID format (item 1).
+1. **The ULID time anchor is an inference about Modal's ID format.** The 2026-12-25 file and the cold-start timing support it, but Modal does not document it. It is the only server-side time evidence.
+2. **The session stamp is the operator's clock.** `run_plan` takes `started_utc` from the local clock (`_utcnow()`, run_plan.py:276), truncated to the second, and an operator can edit the file. It checks only honest ordering; the ULIDs are the server-side evidence. A run that books nothing leaves no stamp.
+3. **Spend booked but never pushed.** The I1 check sees spend through the ledger at HEAD and through `task-12-data`'s activity. A sweep run in a worktree that is neither pushed nor merged would leave neither trace. The Modal bill is outside the repo; a reviewer can compare it with the ledger.
+4. **The extension builder drops aborted containers, but the shipped builder does not.** N5 follows whichever builder made the table, so the reranker expectations are unchanged. If a teammate later rebuilds the shipped tables with aborted containers dropped, `profiles_rebuilt.json`'s sha256 changes, and AC-2c and the tier (c) pin catch it.
+5. **GitHub activity API retention.** AC-6 and AC-24 read it live, and its retention was not confirmed. Today it reaches back to 2026-12-05. The records are also stored (`scored_seed.json`, `profile_choice.json`, `seed_audit.json`).
+6. **The rewrite check is a superset.** For a force-push or deletion, AC-6 checks every commit of `before` not on `v2-integrate`, not only those that became unreachable. It can only over-fail, and then only on a commit, other than `$FRZ`, that names a drand round or starts `freeze(v2b)`. A force-push whose old commits GitHub has pruned (404), and that are absent locally, fails AC-6. The owner then decides.
 7. **No harness pilot.** AC-17 replaces it. There is no H100. The B1.9 extras and `v2s` are not needed for the tag.
 
 ## Revision history
@@ -1052,3 +1161,27 @@ Each AC was re-read for a pass on missing or empty input:
 
   Rejected then: hardening `_median_gpu` (N5 makes it unnecessary), and storing R under `results/`.
 - **Rev 2 (2026-12-31):** the owner rulings O1–O7.
+
+## Spec 12 edit (lands in S10)
+
+The S10 PR edits `docs/tasks/12-bge-m3-sweep-extension.md`, in "Branch and gate" only, as below. The line numbers are at bb6a156. Nothing else in spec 12 changes.
+
+**Line 35.** Old:
+> - Branch `task-12-bge-m3-sweep`, from `v2-integrate` (5f4351d). The controller reviews, pushes and runs the sweep; the task's code does not run Modal in tests (a fake stands in).
+
+New:
+> - Branches. The code is on `task-12-bge-m3-sweep`, from `v2-integrate` (5f4351d), merged as PR #16 (bb6a156). The sweep's data goes on a new branch `task-12-data`, from `v2-integrate` after S10 (spec 10's spec-and-rule merge). Its data and its ledger rows land in their own PR, merged with a merge commit. The commit on `task-12-data` that adds the sweep data names S10 in its message (`S10: <sha>`). The controller reviews, pushes and runs the sweep; the task's code does not run Modal in tests (a fake stands in).
+
+**Line 39.** In the bullet that starts "If the sweep stops early", replace the first two sentences. Old:
+> If the sweep stops early, the controller runs `python -m modal_profiling.run_plan --embed-ext --budget-usd 6.5 --resume` once, within this budget. Whatever exists after that is final.
+
+New:
+> After the first run, the controller runs `python -m modal_profiling.run_plan --embed-ext --budget-usd 6.5 --resume` once, within this budget, if and only if `run_plan._embed_ext_missing(plan.embed_ext_plan().items, Path("data/measured/bge_m3_ext"))` is non-empty (some GPU has fewer stored non-aborted containers than planned), and not otherwise. A resume refused before booking anything (its `session.json` element removed) is recorded in a Deviations row containing "refused resume", and is not retried. Whatever exists after that is final; spec 10 checks this (its AC-0b).
+
+The rest of that bullet is unchanged.
+
+**Line 44.** Old:
+> - The command the controller runs, once, after review and after the gate: `python -m modal_profiling.run_plan --embed-ext --budget-usd 6.5`, then `bash scripts/modal_teardown.sh && modal app list`.
+
+New:
+> - The command the controller runs, once, on `task-12-data`, after review and after the gate: `python -m modal_profiling.run_plan --embed-ext --budget-usd 6.5`, then `bash scripts/modal_teardown.sh && modal app list`.
