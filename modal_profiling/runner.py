@@ -140,6 +140,7 @@ def merge_measurement(path: Path | str, model_key: str, gpu: str, section: str, 
 
 PROFILES_PATH = ROOT / "data" / "v2" / "profiles_measured.json"
 SCHEDULE_MARKER = "CB_SCHEDULE_TIMEOUT=1"
+PREEMPTION_MARKER = "Container terminated due to preemption"  # Modal's line when it takes a GPU back (spec 04)
 GAP_FILE = "gap_probe.json"
 
 
@@ -773,7 +774,122 @@ def _tail(text: str, n: int = 600) -> str:
     return text.strip()[-n:]
 
 
-def run_plan(plan: P.Plan, budget_usd: float, run=subprocess.run, teardown=True, log=print,
+def run_child(argv, stop_on=None, **kw):
+    """subprocess.run, which run_plan uses for every child. With `stop_on` (a registered item, spec 04) the child runs
+    in its own process group, its stdout and stderr are read as they arrive (undecodable bytes replaced; a reader that
+    fails leaves a note in that stream's text), and the group is killed at the first line that starts with `stop_on`
+    (whitespace trimmed; Modal's line goes on "... preemption. Your Function will be restarted ..."); the result's
+    `stopped` is then True. On the timeout or an interruption the group is killed and the exception raised, as in
+    subprocess.run (TimeoutExpired with the output read so far)."""
+    if stop_on is None:
+        return subprocess.run(argv, **kw)
+    import signal
+    import threading
+
+    timeout = kw.pop("timeout", None)
+    kw.pop("capture_output", None)
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                         errors="replace", **kw)
+    out, err, hit = [], [], threading.Event()
+
+    def kill():  # the child and anything it started (its own session, so the terminal's Ctrl-C never reaches it)
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        p.wait()
+
+    def pump(stream, buf, name):
+        try:
+            for line in stream:
+                buf.append(line)
+                if line.strip().startswith(stop_on):
+                    hit.set()
+        except Exception as e:  # never silent: the note reaches the saved log; keep draining so the child never blocks
+            buf.append(f"\n[run_child: reading the child's {name} failed: {e!r}]\n")
+            try:
+                while stream.buffer.read(65536):
+                    pass
+            except Exception:
+                pass
+
+    pumps = [threading.Thread(target=pump, args=a, daemon=True)
+             for a in ((p.stdout, out, "stdout"), (p.stderr, err, "stderr"))]
+    try:
+        for t in pumps:
+            t.start()
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while not hit.is_set() and p.poll() is None:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            hit.wait(0.1)
+        if hit.is_set():
+            kill()
+        p.wait()
+        for t in pumps:  # killed: 5 s for what is in the pipes; exited: the output, within the wall limit
+            t.join(5 if hit.is_set() else None if deadline is None else max(0.0, deadline - time.monotonic()))
+        if not hit.is_set() and any(t.is_alive() for t in pumps):  # exited, but its pipes are still open
+            raise subprocess.TimeoutExpired(argv, timeout)
+    except BaseException as e:
+        kill()
+        for t in pumps:
+            if t.ident is not None:  # started
+                t.join(5)
+        if isinstance(e, subprocess.TimeoutExpired):
+            e.stdout, e.stderr = "".join(out), "".join(err)
+        raise
+    res = subprocess.CompletedProcess(argv, p.returncode, "".join(out), "".join(err))
+    res.stopped = hit.is_set()
+    return res
+
+
+def _item_apps_live(it: P.Item, run, what: str) -> list:
+    """Ids of the item's apps not stopped in `modal app list --json`, matched by their exact name (profile_modal.py:
+    capacitybench-profile-<gpu>-<model>), never another capacitybench app. A listing that fails, times out or is not a
+    list of apps raises AbortRule (as preflight_apps refuses one): the app's state is then unknown."""
+    name = f"capacitybench-profile-{it.gpu.lower()}-{it.model}"
+    why = f"{what}: the app of {it.gpu} {it.model} may still be running, stop it with `modal app stop -y`"
+    try:
+        lst = run(["modal", "app", "list", "--json"], capture_output=True, text=True, cwd=ROOT,
+                  timeout=PREFLIGHT_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise A.AbortRule(f"{why}: `modal app list --json` did not answer within {PREFLIGHT_TIMEOUT_S} s") from None
+    if lst.returncode != 0:
+        raise A.AbortRule(f"{why}: `modal app list --json` failed (rc={lst.returncode}): {_tail(_text(lst.stderr))}")
+    try:
+        apps = json.loads(lst.stdout or "")
+    except ValueError as e:
+        raise A.AbortRule(f"{why}: could not read `modal app list --json`: {e}") from None
+    if not isinstance(apps, list) or not all(isinstance(x, dict) for x in apps):
+        raise A.AbortRule(f"{why}: `modal app list --json` is not a list of apps")
+    return [a.get("App ID") or a.get("app_id") for a in apps
+            if (a.get("description") or a.get("Description") or a.get("name") or "") == name
+            and not any(w in str(a.get("State") or a.get("state") or "").lower() for w in ("stopped", "stopping"))]
+
+
+def stop_item_app(it: P.Item, run) -> list:
+    """`modal app stop -y` the item's live app(s) (_item_apps_live), each call within PREFLIGHT_TIMEOUT_S, then list
+    again to confirm none is still running; return the ids stopped. Any failure raises AbortRule, which ends the
+    session (its teardown and app check still run) before more GPU time is bought."""
+    ids = _item_apps_live(it, run, "preemption stop")
+    for i in ids:
+        try:
+            r = run(["modal", "app", "stop", "-y", i], capture_output=True, text=True, cwd=ROOT,
+                    timeout=PREFLIGHT_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            raise A.AbortRule(f"preemption stop: `modal app stop -y {i}` did not answer within "
+                              f"{PREFLIGHT_TIMEOUT_S} s; the app may still be running") from None
+        if r.returncode != 0:
+            raise A.AbortRule(f"preemption stop: `modal app stop -y {i}` failed (rc={r.returncode}): "
+                              f"{_tail(_text(r.stderr))}; the app may still be running")
+    left = _item_apps_live(it, run, "preemption stop check")
+    if left:
+        raise A.AbortRule(f"preemption stop: {it.gpu} {it.model} app(s) {left} still running after "
+                          "`modal app stop -y`; stop them by hand")
+    return ids
+
+
+def run_plan(plan: P.Plan, budget_usd: float, run=run_child, teardown=True, log=print,
              out_dir: Path | str = MEASURED_DIR, ledger: Path | str | None = None,
              profiles_path: Path | str | None = None, resume: bool = False, seed_from: Path | str | None = None) -> float:
     """Check the estimate, run each item, charge the reported cost, apply the abort rules.
@@ -975,9 +1091,12 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
             c = item_command(it, item_budget(it, budget_usd, guard.remaining_usd()), profiles_path, out_dir, ledger)
             log(f"run {it.kind} {it.gpu} {it.model} (budget ${c['argv'][c['argv'].index('--budget-usd') + 1]})")
             budget_i = float(c["argv"][c["argv"].index("--budget-usd") + 1])
+            t0 = time.monotonic()
             try:  # the wall limit includes queue time, so one step can never run (and bill) past its budget unnoticed
-                res = run(c["argv"], env={**os.environ, **c["env"]}, capture_output=True, text=True, cwd=ROOT,
-                          timeout=item_wall_limit_s(it, budget_i))
+                res = run(c["argv"], env={**os.environ, **c["env"], **({"PYTHONUNBUFFERED": "1"} if it.registered else {})},
+                          capture_output=True, text=True, cwd=ROOT,
+                          timeout=item_wall_limit_s(it, budget_i),
+                          **({"stop_on": PREEMPTION_MARKER} if it.registered else {}))  # spec 04: read as it runs
             except BaseException as e:  # timeout, Ctrl-C etc.: the child's spend is unknown, book the item's budget (worst case)
                 guard.charge_usd(budget_i)
                 try:
@@ -986,12 +1105,39 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
                     pass
                 save_log(out_dir, plan.name, it, f"[{type(e).__name__}] {e}\n--- stdout\n{_text(getattr(e, 'stdout', None))}\n--- stderr\n{_text(getattr(e, 'stderr', None))}")
                 raise
+            elapsed = time.monotonic() - t0
+            preempted = bool(getattr(res, "stopped", False))  # Modal took the GPU back: run_child stopped the child
             out = (res.stdout or "") + (res.stderr or "")
-            save_log(out_dir, plan.name, it, f"rc={res.returncode}\n--- stdout\n{res.stdout or ''}\n--- stderr\n{res.stderr or ''}")
-            m = COST_RE.findall(out)
-            reported = float(m[-1]) if m else it.cost_usd()  # unknown cost: book the estimate
+            if preempted:  # spec 04: wall time (queue included) to the kill, at the worst-case rate
+                reported = min(budget_i, elapsed * _wall_rate(it))
+            else:
+                m = COST_RE.findall(out)
+                reported = float(m[-1]) if m else budget_i  # unknown cost (no cost line): the worst case, as above
             guard.charge_usd(reported)  # the entrypoint already priced GPU seconds, region multiplier and CPU drivers
-            book(reported)
+            book(reported)  # before the log: nothing between the child's end and its booking can lose it
+            note = f"stopped on preemption: the line '{PREEMPTION_MARKER}' after {elapsed:.1f} s\n" if preempted else ""
+            save_log(out_dir, plan.name, it, f"rc={res.returncode}\n{note}--- stdout\n{res.stdout or ''}\n--- stderr\n{res.stderr or ''}")
+            if preempted:  # exclude it (replaced once), stop and check its app, then go on with the next item
+                done = item_done(it, out_dir)
+                if not done:
+                    record_b18a_exclusion(it, "container_change", f"stopped on preemption after {elapsed:.0f} s: "
+                                          f"{_tail(out)}", out_dir)
+                    log(f"EXCLUDED {lab}: container_change")
+                t1 = time.monotonic()
+                try:  # a stop that fails or cannot be confirmed raises AbortRule: the session ends here
+                    ids = stop_item_app(it, run)
+                finally:  # the app-stop interval, at the same rate, within the item's budget
+                    extra = min(budget_i - reported, (time.monotonic() - t1) * _wall_rate(it))
+                    if extra > 0:
+                        guard.charge_usd(extra)
+                        try:
+                            book(extra)
+                        except Exception:  # never mask the stop's error; the final booking writes what is missing
+                            pass
+                log(f"PREEMPTED {lab} after {elapsed:.0f} s: booked ${reported + max(extra, 0.0):.4f}; "
+                    f"stopped apps {ids}" + ("; its records were stored before, they stand" if done else ""))
+                if not done:
+                    continue
             if it.registered and res.returncode != 0 and not item_done(it, out_dir):  # classified by its evidence
                 detail = f"failed at runtime (rc={res.returncode}): {_tail(out)}"
                 if S.B18A_WRONG_GPU_MARKER in out:  # the probe's host is another GPU: a host property, not a failure
