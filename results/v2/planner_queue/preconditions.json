@@ -236,11 +236,11 @@
    "sim": 1372.5006681500454
   }
  ],
- "analytic_sha": "b27dd9bd6a8ebd3b5bba256f826956b6367a7f1681843b8fbb4a55def6f81de5",
- "commit": "c4069599b2c8ece81ba61e85c2d390711c82f61e",
+ "analytic_sha": "c64d8d36a91b1edd978c3b733be276a7b269c3b2fa0fa0121dbdf036e7748294",
+ "commit": "a1011b0eae2c6f17080f12a96e4f58ba63a93d59",
  "kind": "preconditions",
  "ok": true,
- "run": 1,
- "utc": "2026-12-31T04:52:18Z",
+ "run": 2,
+ "utc": "2026-12-31T05:26:05Z",
  "wall_s": 1.2
 }
