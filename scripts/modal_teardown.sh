@@ -13,6 +13,6 @@ for a in json.load(sys.stdin):
 ')
 for id in $ids; do
   echo "stopping $id"
-  "$MODAL" app stop "$id"
+  "$MODAL" app stop -y "$id"
 done
 "$MODAL" app list
