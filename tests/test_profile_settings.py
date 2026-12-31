@@ -20,6 +20,7 @@ sys.path.insert(0, str(REPO / "analysis"))
 
 import profile_settings as PS  # noqa: E402
 from modal_profiling import build_profiles as BP  # noqa: E402
+from modal_profiling import plan as P  # noqa: E402
 from modal_profiling import specs as S  # noqa: E402
 
 SPEC = REPO / "docs" / "tasks" / "10-frozen-v2.md"
@@ -291,11 +292,16 @@ def test_s10_fails_definition(tmp_path):
 
 
 # ------------------------------------------------------------------ the time anchor, the rebuild check, R
-def _ledger(tmp_path: Path, booked: bool) -> Path:
-    rows = [{"session": "pilot", "usd": 1.0, "date": "2026-12-23"}]
+LEDGER_N = P.embed_ext_plan().split(S.SESSION_CAP_USD)[0].name  # the embed-ext ledger session, by import
+
+
+def _ledger(tmp_path: Path, booked: bool, usd: float = 0.25) -> Path:
+    """A spend ledger; with `booked`, a row of `usd` under N. A row under the plan's unsplit name is never spend."""
+    rows = [{"session": "pilot", "usd": 1.0, "date": "2026-12-23"},
+            {"session": P.embed_ext_plan().name, "usd": 0.5, "date": "2027-01-01"}]
     if booked:
-        rows.append({"session": "embed-ext", "usd": 0.25, "date": "2027-01-01"})
-    path = tmp_path / f"ledger_{booked}.json"
+        rows.append({"session": LEDGER_N, "usd": usd, "date": "2027-01-01"})
+    path = tmp_path / f"ledger_{booked}_{usd}.json"
     path.write_text(json.dumps({"total_usd": sum(r["usd"] for r in rows), "sessions": rows}))
     return path
 
@@ -363,14 +369,24 @@ def test_s10_anchor_fallback(tmp_path, monkeypatch):
     with pytest.raises(PS.ChainStop):  # (d) before (b)
         reason(files(t_s=PUSH - 600), events=_events(after="c" * 40))
     assert reason(files(t_s=PUSH - 600, stamps=("2026-12-31T23:00:00Z",))) == "container time"  # (b) before (c)
-    # spend booked (an embed-ext ledger row or a task-12-data event): a missing file is a chain stop, never the fallback
+    # spend booked (a positive ledger total under N, or a task-12-data event): a missing file is a chain stop
+    assert LEDGER_N == "embed-ext-s1"
     assert PS.spend_booked(_ledger(tmp_path, True), []) and PS.spend_booked(_ledger(tmp_path, False), T12)
     assert not PS.spend_booked(_ledger(tmp_path, False), [])
+    assert not PS.spend_booked(_ledger(tmp_path, True, usd=0.0), [])  # a $0 row under N is not spend
+    unreadable = []
+    for i, text in enumerate(("{not json", json.dumps([]), json.dumps({"total_usd": 0.0}),
+                              json.dumps({"sessions": {"embed-ext-s1": 1.0}}))):
+        unreadable.append(tmp_path / f"unreadable_{i}.json")
+        unreadable[-1].write_text(text)
+    for ledger in (none, *unreadable):  # a missing or unreadable ledger is a chain stop, checked first
+        with pytest.raises(PS.ChainStop):
+            PS.spend_booked(ledger, T12)
     for g, kw in ((f, {"src": none}), (f, {"ext": none}), (files(stamps=None), {}),
                   (files(t_s=PUSH - 600, stamps=None), {})):  # session.json missing stops even when (b) holds
         with pytest.raises(PS.ChainStop):
             reason(g, booked=True, **kw)
-    # the CLI: a chain stop exits 2 and writes nothing; S10's code is run from a copy (step 1b, AC-24)
+    # the CLI: a chain stop exits 2 and writes nothing (run from a copy of the module: it finds the repo by package)
     copy = tmp_path / "ps_s10.py"
     copy.write_text((REPO / "analysis" / "profile_settings.py").read_text())
     spec = importlib.util.spec_from_file_location("ps_s10", copy)
@@ -381,6 +397,10 @@ def test_s10_anchor_fallback(tmp_path, monkeypatch):
                             (_ledger(tmp_path, True), (), {"ext": no_session["ext"], "src": no_session["src"]})):
         assert _cli(mod, monkeypatch, tmp_path, f, ledger, t12=t12, **kw) == (2, False)
     assert _cli(mod, monkeypatch, tmp_path, f, _ledger(tmp_path, False), events=_events(after="c" * 40)) == (2, False)
+    for ledger in (none, unreadable[0]):  # a missing ledger, an unreadable ledger
+        assert _cli(mod, monkeypatch, tmp_path, f, ledger) == (2, False)
+        assert _cli(mod, monkeypatch, tmp_path, f, ledger, src=none) == (2, False)  # never the (a) fallback
+    assert _cli(mod, monkeypatch, tmp_path, f, _ledger(tmp_path, True, usd=0.0), src=none) == (0, True)  # $0: fallback
     assert _cli(mod, monkeypatch, tmp_path, f, _ledger(tmp_path, False), s10=S10[:12]) == (2, False)  # full sha only
     assert _cli(mod, monkeypatch, tmp_path, f, _ledger(tmp_path, False), src=none) == (0, True)
     c = json.loads((tmp_path / "out" / "c.json").read_text())

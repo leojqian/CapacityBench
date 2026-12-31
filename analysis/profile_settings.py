@@ -7,8 +7,8 @@ env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD python analysis/profile_settings.p
     --ext-source data/measured/bge_m3_ext/bge-m3.json --measured-dir data/measured \
     --spend-ledger data/measured/spend_ledger.json --s10 <S10 sha, 40 characters> \
     --choice results/v2/profile_choice.json --profiles-out data/v2/profiles_v2b.json
-A chain stop exits 2 and writes nothing. The repo is found through the capacitybench package, not this file's path,
-so a copy of this file (S10's code under the defect-fix escape) runs from anywhere with PYTHONPATH at the repo root.
+A chain stop exits 2 and writes nothing. The repo is found through the capacitybench package, not this file's path:
+step 1b also runs S10's tree from its own detached worktree, with PYTHONPATH at that worktree and absolute data paths.
 """
 from __future__ import annotations
 
@@ -28,6 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from capacitybench import generate_v2 as g2  # noqa: E402
 from modal_profiling import build_profiles  # noqa: E402
+from modal_profiling import plan as PL  # noqa: E402
+from modal_profiling import runner  # noqa: E402
 from modal_profiling import specs as S  # noqa: E402
 
 REPO = g2.REPO
@@ -60,7 +62,6 @@ CRITERIA = ("N1", "N2", "N3", "N4", "N5")
 TIERC_ESTABLISHED = ("T4", "L4", "A10")  # tier (c): established on rerank-std (data/v2/tierc_results.json claims)
 V2_REF, DATA_REF = "refs/heads/v2-integrate", "refs/heads/task-12-data"
 ACTIVITY = "repos/{owner}/{repo}/activity?ref=%s&per_page=100"
-SPEND_SESSION = "embed-ext"  # the ledger session of run_plan --embed-ext (plan.embed_ext_plan().name)
 MEASURED_FILES = ("bge-reranker-v2-m3.json", "qwen3-reranker-0.6b.json", "bge-m3.json")  # read by N5 and the rebuild
 SHA = re.compile(r"[0-9a-f]{40}")
 ACTIVITY_TRIES = 3
@@ -262,9 +263,19 @@ def fetch_activity(ref: str) -> list[dict]:
 
 
 def spend_booked(ledger: Path, data_events: list[dict]) -> bool:
-    """An `embed-ext` row in the spend ledger's sessions, or any activity event on refs/heads/task-12-data."""
-    rows = json.loads(Path(ledger).read_text())["sessions"]
-    return any(r.get("session") == SPEND_SESSION for r in rows) or bool(data_events)
+    """A positive ledger total under N, the embed-ext session name the sweep books under
+    (plan.embed_ext_plan().split(SESSION_CAP_USD)[0].name, today embed-ext-s1), or any activity event on
+    refs/heads/task-12-data. A $0 row is not spend. A missing or unreadable ledger (not a JSON object whose `sessions`
+    is a list) is a chain stop, checked first: runner.ledger_session_total reads a missing file as $0."""
+    try:
+        doc = json.loads(Path(ledger).read_text())
+        ok = isinstance(doc, dict) and isinstance(doc.get("sessions"), list)
+        total = runner.ledger_session_total(PL.embed_ext_plan().split(S.SESSION_CAP_USD)[0].name, ledger) if ok else None
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ChainStop(f"the spend ledger {ledger} is missing or unreadable: {e!r}") from e
+    if total is None:
+        raise ChainStop(f"the spend ledger {ledger} is not a JSON object whose sessions is a list")
+    return total > 0 or bool(data_events)
 
 
 def time_anchor(s10: str, ext: Path, ext_source: Path, events: list[dict], booked: bool) -> dict:
