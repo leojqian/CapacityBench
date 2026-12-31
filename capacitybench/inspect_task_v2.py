@@ -1,27 +1,31 @@
 """v2 Inspect AI task (Amendment A, Task 13). v1 `inspect_task.py` is frozen and untouched.
 
-Reuses v1's tools, scorer, store and task loading by import; swaps in `prompts_v2.render` and a react system
-prompt that states the tools truthfully in both modes. Extra parameter: `variant` (0, 1, 2).
+Reuses v1's tools, store and task loading by import; swaps in `prompts_v2.render` and a react system
+prompt that states the tools truthfully in both modes, and a scorer that grades the agent's end-to-end p95 forecast
+less the overhead (spec 03 finding 9). Extra parameter: `variant` (0, 1, 2).
 Run through scripts/run_all.sh with TASK_FILE=capacitybench/inspect_task_v2.py.
 """
 from __future__ import annotations
 
 import json
+import math
 
 from inspect_ai import Task, task
 from inspect_ai.agent import AgentPrompt, AgentSubmit, as_solver, react
 from inspect_ai.dataset import MemoryDataset, Sample
+from inspect_ai.scorer import Score, Target, mean, scorer, stderr
+from inspect_ai.solver import TaskState
 from inspect_ai.tool import Tool, tool
 from inspect_ai.util import store
 
 from capacitybench import inspect_task as _v1
-from capacitybench.inspect_task import (  # noqa: F401  (re-exported: v2 scoring is v1 scoring)
+from capacitybench.inspect_task import (  # noqa: F401  (re-exported)
     CALLS_KEY,
+    SCORE_KEYS,
     _TASKS,
     _num,
     _spec,
     _tightness,
-    capacity_scorer,
     init_store,
     load_tasks,
     load_test,
@@ -97,6 +101,71 @@ def load_test_v2() -> Tool:
         return with_overhead(out, served_overhead_ms(spec))  # the task's own overhead, else data/v2/profiles.json
 
     return execute
+
+
+def _graded_answer(raw: str, spec) -> tuple[str, float]:
+    """The answer grade sees, and the overhead taken off it. The agent's predicted_p95_ms is end to end, like every
+    p95 it is shown, but grade compares it with the simulated p95, so it is graded less served_overhead_ms (the
+    overhead the prompt and load_test add) and p95_rel_error compares like with like (spec 03 finding 9). Only that
+    field changes, and grade reads only the answer object. The raw text and 0 when there is no overhead, no finite
+    prediction, or the answer does not parse."""
+    g = _v1._grade()
+    try:
+        ans = g.parse_answer(raw, spec)
+    except g.AnswerError:
+        return raw, 0.0
+    if ans.predicted_p95_ms is None or not math.isfinite(ans.predicted_p95_ms):
+        return raw, 0.0
+    over = served_overhead_ms(spec)
+    if not over:
+        return raw, 0.0
+    obj = g._find_answer_object(raw)
+    return json.dumps({**obj, "predicted_p95_ms": ans.predicted_p95_ms - over}), over
+
+
+@scorer(metrics={k: [mean(), stderr()] for k in SCORE_KEYS})
+def capacity_scorer():
+    """v1's capacity_scorer (its body mirrored: v1 `inspect_task.py` is frozen), except that grade sees
+    `_graded_answer`. Score.answer stays the agent's text; the metadata gains p95_overhead_ms when the prediction was
+    shifted. Without a shift the Score is v1's. Same name as v1's, so logs and analysis/report.py read it unchanged."""
+
+    async def score(state: TaskState, target: Target) -> Score:
+        spec = _spec(str(state.sample_id), (state.metadata or {}).get("tasks_path"))
+        raw = _v1._submitted_answer(state)
+        over = 0.0
+        if raw is None:
+            res = _v1._no_submission()
+        else:
+            g = _v1._grade()
+            try:
+                graded, over = _graded_answer(raw, spec)
+                res = g.grade(spec, graded)
+            except getattr(g, "TraceMismatchError", ()):
+                raise  # a trace-hash mismatch must fail loudly, never be scored
+            except Exception as e:
+                res = _v1._no_submission().model_copy(
+                    update={"error": f"grader exception: {type(e).__name__}: {e}"}
+                )
+        value = {
+            "score": float(res.score),
+            "passed": float(res.passed),
+            "efficiency": float(res.efficiency),
+            "valid": float(res.valid),
+            "overclaim": 0.0 if res.overclaim is None else float(res.overclaim),
+        }
+        meta = res.model_dump()
+        meta.update(
+            task_id=spec.task_id,
+            scenario=spec.scenario,
+            profile=spec.profile,
+            oracle_cost_usd=spec.oracle.heldout_cost_usd if spec.oracle else None,
+            predicted_pass=None if raw is None else _v1._predicted_pass(raw),
+        )
+        if over:
+            meta.update(p95_overhead_ms=over)
+        return Score(value=value, answer=raw, explanation=res.error, metadata=meta)
+
+    return score
 
 
 @task
