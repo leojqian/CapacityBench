@@ -64,10 +64,22 @@ def queueing_planner(task: TaskSpec) -> Config:
 PLANNER_MARGIN = 1.1  # tuned on v1 only (results/v2/calibration_v1.md, pass 2), frozen before any v2 model run
 
 
+def _gpu(task: TaskSpec, c: Config):
+    """c's GPU as planner v2 sees it. With a gap model, the gap's median_ms is added to every latency-table entry:
+    the simulator runs a batch for h(b) x m + gap, and interp_latency is linear, so every batch size gets it.
+    Ruling (review finding 3): the handler model is ignored, since its median multiplier is exactly 1
+    (clip(exp(sigma_log Z), lo, hi) with lo < 1 < hi); the gap's spread and stragglers are ignored too."""
+    g = task.gpus[c.gpu]
+    if task.gap_model is None:
+        return g
+    gap = task.gap_model.median_ms
+    return g.model_copy(update={"latency_ms": {b: v + gap for b, v in g.latency_ms.items()}})
+
+
 def _containers_needed(task: TaskSpec, c: Config) -> int:
     """n: containers the autoscaler brings up at peak, ceil(peak / (0.85 * full-batch rate)), in [1, max]
     (v1's `need`; the simulator's target ceil(outstanding / B) aims at full batches)."""
-    g, b = task.gpus[c.gpu], c.max_batch_size
+    g, b = _gpu(task, c), c.max_batch_size
     peak = traffic_rates(task.traffic)[1]
     if peak <= 0:
         return 1
@@ -77,8 +89,10 @@ def _containers_needed(task: TaskSpec, c: Config) -> int:
 
 def _eff_wait(task: TaskSpec, c: Config) -> float:
     """The time a non-full batch waits before it executes: wait_ms, plus the task's re-arm extra R when
-    wait_ms > 0 (`TaskSpec.rearm_ms`); wait_ms = 0 executes at once. Equals wait_ms when rearm_ms is None."""
-    return c.wait_ms + task.rearm_ms if (task.rearm_ms is not None and c.wait_ms > 0) else c.wait_ms
+    wait_ms > 0 (`TaskSpec.rearm_ms`); wait_ms = 0 executes at once. Equals wait_ms when rearm_ms is None.
+    At max_batch_size 1 every batch is full when it opens and executes at once, so R is never added (sim.open_batch)."""
+    return (c.wait_ms + task.rearm_ms if (task.rearm_ms is not None and c.wait_ms > 0 and c.max_batch_size > 1)
+            else c.wait_ms)
 
 
 def _batch_at(g, c: Config, lam_c: float, wait: float | None = None) -> float:
@@ -97,7 +111,7 @@ def _batch_at(g, c: Config, lam_c: float, wait: float | None = None) -> float:
 
 def effective_batch(task: TaskSpec, c: Config) -> float:
     """The effective batch at peak, per container: lam_c = peak / n."""
-    return _batch_at(task.gpus[c.gpu], c, traffic_rates(task.traffic)[1] / _containers_needed(task, c),
+    return _batch_at(_gpu(task, c), c, traffic_rates(task.traffic)[1] / _containers_needed(task, c),
                      _eff_wait(task, c))
 
 
@@ -161,7 +175,7 @@ def _on_demand(task: TaskSpec, c: Config, n: int) -> tuple[float, float, float]:
     keeps it in use). Live fraction from `_live_fraction`. Rate rises (the warm-up start and each
     burst) whose backlog over the cold start exceeds the live pool start ceil(backlog/B) + buffer slots,
     each billing cold + scale-down at least; a drop between segments bills scale-down tails."""
-    g, B, k, mn, buf = task.gpus[c.gpu], c.max_batch_size, c.max_containers, c.min_containers, c.buffer_containers
+    g, B, k, mn, buf = _gpu(task, c), c.max_batch_size, c.max_containers, c.min_containers, c.buffer_containers
     cs, sd = g.cold_start_ms / 1000.0, float(c.scaledown_window_s)
     w_eff = _eff_wait(task, c)
     mu_full = 1000.0 * B / interp_latency(g, B)
@@ -226,7 +240,7 @@ def _on_demand(task: TaskSpec, c: Config, n: int) -> tuple[float, float, float]:
 
 
 def predict_v2(task: TaskSpec, c: Config) -> Prediction:
-    g, b, k = task.gpus[c.gpu], c.max_batch_size, c.max_containers
+    g, b, k = _gpu(task, c), c.max_batch_size, c.max_containers
     mean, peak = traffic_rates(task.traffic)
     H = float(task.traffic.horizon_s)
     n = _containers_needed(task, c)

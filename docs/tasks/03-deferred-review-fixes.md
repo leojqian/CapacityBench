@@ -23,6 +23,9 @@ Finding 1 is the important one. The scored v2 task set is drawn with `generate_v
 | 3 | `analytic` and `generate_v2` helpers ignore the gap and handler models | `analytic.predict_v2`, `effective_batch`, `_on_demand`; `generate_v2._need`, `unit_rps`, `reference_configs_v2` | Each either uses the models or says in its docstring why it may ignore them (for example, the helper only orders candidates and the simulator decides). Your call, recorded as a `Ruling:` |
 | 7 | `analytic._eff_wait` adds the re-arm delay R whenever `wait_ms > 0`, even at `max_batch_size == 1`, where every batch is full at once and the simulator never adds R | `capacitybench/analytic.py:78-81`; compare `sim.py:317-326` | At `max_batch_size == 1`, `_eff_wait` adds no R |
 | 8 | `TaskSpec.rearm_ms` accepts -5 and NaN | `capacitybench/schema.py:240` | Negative, NaN and infinite values raise a validation error; `None` and values ≥ 0 still load |
+| 9 | For a v2 task with a non-blocking overhead, the agent is told every p95 (target and `load_test`) is end to end, so its `predicted_p95_ms` is end to end, but the v1 scorer that v2 reuses (`inspect_task.capacity_scorer` → `grade.grade`, `p95_rel_error=_rel_err(ans.predicted_p95_ms, mean_p95)`) compares it with the simulated p95, which has no overhead. Example: overhead 63.9 ms, an exact forecast of 463.9 against a simulated 400 is stored as `p95_rel_error` 0.16 instead of 0. Only the calibration metadata is skewed, never pass/fail, efficiency or score | `capacitybench/inspect_task_v2.py` (task scorer); the cause is in `grade.py:136` and `inspect_task.py:160-191`, both frozen-v1 and left untouched: committed v1 and v2 tasks look the same to `grade` (same profiles, `nonblocking_overhead_ms` None on both), so a fix there would change v1 results | The v2 task has its own scorer, named `capacity_scorer` like v1's, that grades the answer with `predicted_p95_ms` less `served_overhead_ms(spec)` (the overhead `load_test_v2` and the prompt add), so `p95_rel_error` compares like with like. `Score.answer` stays the agent's text and the metadata gains `p95_overhead_ms`; everything else is as the v1 scorer produces it. With no prediction, no overhead or an unparseable answer the Score is v1's. The v1 task's scorer is unchanged |
+
+Finding 9 was added on 2026-12-31, with the owner's approval, after `/code-review` of the `v2-integrate` branch.
 
 ## Rules
 
@@ -37,7 +40,7 @@ Finding 1 is the important one. The scored v2 task set is drawn with `generate_v
 
 | ID | Check | Command | Expected |
 | --- | --- | --- | --- |
-| AC-0 | The tier (c) results are committed before the PR opens | `git fetch -q origin && git log origin/v2-integrate --oneline --grep='tier (c) results' \| wc -l` | `1` or more |
+| AC-0 | The tier (c) results are committed before the PR opens | `git fetch -q origin && git log origin/v2-integrate --format=%s \| grep -c '^data(v2): tier (c) results'` (subject lines only: a body that mentions "tier (c) results" must not count) | `1` or more |
 | AC-1 | Finding 1 fixed: remove the `xfail` marker from the existing test, and it passes | `$PT "tests/test_generate_v2.py::test_low_rate_branch_fixed_across_loosened_attempts"` | `1 passed` |
 | AC-2 | Finding 2 | `$PT tests/test_prompts_v2.py -k handler_model` | at least 1 passed, 0 failed |
 | AC-3 | Finding 7 | `$PT tests/test_analytic.py -k "eff_wait and batch_one"` | at least 1 passed, 0 failed |
@@ -47,6 +50,7 @@ Finding 1 is the important one. The scored v2 task set is drawn with `generate_v
 | AC-7 | Default prompts unchanged | `$PT tests/test_prompts_v2.py tests/test_v1_golden.py` | all pass |
 | AC-8 | Disclosed | `git diff origin/v2-integrate -- docs/v2/preregistration.md \| grep -c '^+| '` and `grep -c 'rearm_ms' docs/thesis.md` | `1`, and `1` or more |
 | AC-9 | Full suite | `$PT` | 0 failed; name the command and the counts in the PR |
+| AC-10 | Finding 9 | `$PT tests/test_prompts_v2.py -k overhead_p95_rel_error` | at least 1 passed, 0 failed |
 
 ## Hand-back
 

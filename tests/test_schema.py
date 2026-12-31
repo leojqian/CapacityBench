@@ -47,3 +47,16 @@ def test_config_rejects_extra_keys_and_coerces_strings():
     assert c.max_batch_size == 16
     with pytest.raises(pydantic.ValidationError):
         Config.model_validate({**c.model_dump(), "region": "us"})
+
+
+def test_rearm_ms_invalid_values_rejected(tiny_task):
+    """Review finding 8 (docs/tasks/03-deferred-review-fixes.md): rearm_ms must be None or a finite value >= 0."""
+    import pydantic
+    import pytest
+
+    d = tiny_task.model_dump()
+    for bad in (-5.0, -1e-9, math.nan, math.inf, -math.inf):
+        with pytest.raises(pydantic.ValidationError, match="rearm_ms"):
+            TaskSpec.model_validate({**d, "rearm_ms": bad})
+    for ok in (None, 0.0, 61.3):
+        assert TaskSpec.model_validate({**d, "rearm_ms": ok}).rearm_ms == ok
