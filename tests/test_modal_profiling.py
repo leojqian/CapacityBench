@@ -3107,3 +3107,51 @@ def test_registered_children_run_unbuffered(tmp_path, monkeypatch):
                                             if argv[:2] == ["modal", "run"] else None) or _fake()(argv, **kw),
               tmp_path / "cold")
     assert seen == [("validate", "1"), ("cold", None)] and "PYTHONUNBUFFERED" not in os.environ
+
+
+def _budget_of_first_run(calls):
+    argv = next(a for a in calls if a[:2] == ["modal", "run"])
+    return float(argv[argv.index("--budget-usd") + 1])
+
+
+@pytest.mark.parametrize("rc", [1, 0])
+def test_unknown_cost_books_the_items_worst_case_budget(tmp_path, rc):
+    """Spec 04 item 3: a child that printed no CB_COST_USD line (it died before its final print, or exited 0 without
+    it) is charged and booked its item's worst case budget_i, as the wall-limit branch does, not the plan's estimate."""
+    calls = []
+    plan = P.Plan("one", [P.Item("cold", "T4", S.PRIMARY_MODEL, 3)])
+    if rc:
+        with pytest.raises(RuntimeError, match="failed"):
+            _run_plan(plan, 1.0, _fake(cost="", modal_rc=rc, modal_err="boom", calls=calls), tmp_path)
+    else:
+        _run_plan(plan, 1.0, _fake(cost="", calls=calls), tmp_path)
+    budget_i = _budget_of_first_run(calls)
+    assert budget_i > plan.items[0].cost_usd()  # the worst case, above the estimate booked before
+    assert runner.ledger_session_total(plan.name, tmp_path / "spend_ledger.json") == pytest.approx(budget_i, abs=1e-4)
+
+
+@pytest.mark.usefixtures("b18a_ready")
+def test_unknown_cost_of_a_failed_registered_child_books_its_budget(tmp_path, monkeypatch):
+    """Spec 04 item 3: a registered child that reached a GPU and then failed without a CB_COST_USD line is excluded as
+    before (did_not_start, replaced once) and books its budget_i; a child that printed its cost books that cost."""
+    monkeypatch.setattr(runner, "build_validation_profiles", lambda *a: None)
+    plan = P.b18a_plan(str(_power_json(tmp_path, {"T4": 2})))
+    ran, calls = [], []
+    ok = _b18a_fake(tmp_path, ran)
+
+    def run(argv, env=None, **kw):
+        calls.append(list(argv))
+        if argv[:2] == ["modal", "run"] and argv[argv.index("--container-index") + 1] == "0":
+            ran.append(("T4", 0))
+            return _Done("", 1, S.B18A_PROBE_MARKER + " us-west\nboom\n")  # died before its final print
+        return ok(argv, env=env, **kw)
+
+    _run_plan(plan, 15.0, run, tmp_path)
+    assert ran == [("T4", 0), ("T4", 1), ("T4", 2)]
+    doc = json.loads(runner.measurement_path(S.PRIMARY_MODEL, tmp_path).read_text())
+    assert {e["reason"] for e in doc["gpus"]["T4"]["validation"] if e["container_index"] == 0} == {"did_not_start"}
+    rows = [x["usd"] for x in json.loads((tmp_path / "spend_ledger.json").read_text())["sessions"]
+            if x["session"] == plan.name]
+    assert rows[0] == pytest.approx(_budget_of_first_run(calls), abs=1e-4)
+    assert runner.ledger_session_total(plan.name, tmp_path / "spend_ledger.json") == \
+        pytest.approx(_budget_of_first_run(calls) + 0.20, abs=1e-4)

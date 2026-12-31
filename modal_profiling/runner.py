@@ -1112,7 +1112,7 @@ def _run_session(plan: P.Plan, budget_usd: float, run, teardown, log, out_dir, l
                 reported = min(budget_i, elapsed * _wall_rate(it))
             else:
                 m = COST_RE.findall(out)
-                reported = float(m[-1]) if m else it.cost_usd()  # unknown cost: book the estimate
+                reported = float(m[-1]) if m else budget_i  # unknown cost (no cost line): the worst case, as above
             guard.charge_usd(reported)  # the entrypoint already priced GPU seconds, region multiplier and CPU drivers
             book(reported)  # before the log: nothing between the child's end and its booking can lose it
             note = f"stopped on preemption: the line '{PREEMPTION_MARKER}' after {elapsed:.1f} s\n" if preempted else ""

@@ -17,6 +17,7 @@ During the tier (c) test, two things cost us whole sessions and money:
    - On the line `Container terminated due to preemption`: stop the child, stop that item's Modal app with `modal app stop -y`, record the item as excluded with the existing reason `container_change` (`specs.B18A_REASONS`), and **carry on with the next item** instead of ending the session. The existing replace-once rule then applies as it does today.
    - Book `min(budget_i, elapsed_s × _wall_rate(it))` instead of the full budget. `_wall_rate` is dollars per second of wall time, and wall time includes queueing, so this stays an upper bound.
    - Anything else (the time limit, Ctrl-C) behaves exactly as today.
+3. **Unknown cost after a failed child** (added 2026-12-31 with the owner's approval, after `/code-review` of `v2-integrate`). In `runner._run_session`, a child that printed no `CB_COST_USD` line was booked at the plan's estimate (`it.cost_usd()`), while the wall-limit and Ctrl-C branch books the item's worst case `budget_i` (1.5 × estimate + 0.05) for the same unknown spend. A child that billed most of its budget and then died before its final print would book only about 2/3 of what it may have billed, so the tier (c) and total caps would read low. (It did not happen in the tier (c) run: every failed child printed its cost.) Fix: when no `CB_COST_USD` line is found, charge and book `budget_i`. A child that printed a cost line books that cost, as before.
 
 ## Branch, gate and registration
 
@@ -39,7 +40,8 @@ During the tier (c) test, two things cost us whole sessions and money:
 | AC-4 | The early stop books `min(budget, elapsed × rate)`, never more than the budget | `$PT tests/test_modal_profiling.py -k "preemption and booking"` | at least 1 passed, 0 failed |
 | AC-5 | The time limit and Ctrl-C still book the full budget and end the session | `$PT tests/test_modal_profiling.py -k "wall_limit or interrupt"` | 0 failed |
 | AC-6 | Registered | `git diff origin/v2-integrate -- docs/v2/preregistration.md \| grep -c '^+| '` | `1` |
-| AC-7 | Full suite | `$PT` | 0 failed; name the command and the counts in the PR |
+| AC-7 | Unknown cost books the worst case (item 3, added 2026-12-31) | `$PT tests/test_modal_profiling.py -k unknown_cost` | at least 1 passed, 0 failed |
+| AC-8 | Full suite | `$PT` | 0 failed; name the command and the counts in the PR |
 
 ## Hand-back
 
