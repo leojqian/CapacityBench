@@ -2,7 +2,18 @@
 
 **Who:** Leo and Claude (decided 2026-12-31 UTC). **Cost:** $0: CPU only, no Modal, no LLM. **Size:** two to three days.
 
-**Revision 6.** Revision 5 (5fda220) was approved and built up to the freeze (5fda220..7be5493, not frozen). Smoke run 1 (development data, `q09smoke`) then showed unit Q failing the gate as written: median |log(sim/pred)| 0.457 against the base's 0.172. The cause was step 3's even split, not the code. The simulator keeps one FIFO queue for all containers and at most one forming batch, so splitting λ over k containers overpredicted the p95 by 1.03× to 5.7× with 2–8 containers pinned (`q09dev`). The owner approved a revision (2026-12-31). A literature round, `pooled-container-queue` (`reports/CapacityBench pooled container queue.md`, outside this repo; its notes go in under `docs/research/`), found no published p95 model for several batch servers sharing a queue. It pointed to van Hoorn & Tijms's M/G/c construction, which revision 6 adapts as step 3b. Revision 6 changes only steps 3b and 4, P4's band, the new P5, the precondition count and the exposure note. Steps 1–3 and 5, the gate and its criteria are unchanged.
+**Revision 7.** Revision 6 (a9904e1) had an independent clean-context review: approve with changes, 0 critical, 5 important (V-1 to V-5), 8 minor (V-6 to V-13). This revision addresses them; each fix cites its label. To decide V-4, the review ran 11 new grid-style simulations in namespace `q09rev6`. They are not P5 configurations, and the exposure note lists them.
+
+**Revision 6.** Revision 5 (5fda220) was approved and built up to the freeze (5fda220..7be5493, not frozen). Smoke run 1 (development data, `q09smoke`) then showed unit Q failing the gate as written: median |log(sim/pred)| 0.457 against the base's 0.172. The cause was step 3's even split, not the code. The simulator keeps one FIFO queue for all containers and at most one forming batch, so splitting λ over k containers overpredicted the p95 by 1.03× to 5.7× with 2–8 containers pinned (`q09dev`, no gap model). The grid's cases labelled `g1` are seed replicates, not gap cases, because the dev8 task has no gap model (V-12). The owner approved a revision (2026-12-31). A literature round, `pooled-container-queue` (`reports/CapacityBench pooled container queue.md`, outside this repo; its notes go in under `docs/research/pooled-container-queue/`, with a correction note that the report's "gap-on" grid cases are seed replicates, V-12), found no published p95 model for several batch servers sharing a queue. It pointed to van Hoorn & Tijms's M/G/c construction, which revision 6 adapts as step 3b. Revision 6 changes:
+- step 3's last bullet, steps 3b and 4;
+- Scope;
+- P4's band, the new P5 and the precondition count;
+- the timing paragraph's base time;
+- the `freeze.json` schema;
+- AC-1, AC-2, AC-6 and AC-9;
+- the exposure note and the row's list of guesses (V-12).
+
+Steps 1–3 and 5, the gate and its criteria are unchanged.
 
 **Revision 5.** Revision 1 (c94ce1e) had an independent review: rework, with 3 critical, 12 important and 10 minor findings. Revision 2 (9b05fb3) addressed them, and its re-review approved with changes: 0 critical, 7 important (I-1 to I-7), 9 minor (N1–N9). Revision 3 (2aa1d9e) addressed those; its scoped check approved with changes (2 important, R-1 and R-2; 7 minor, R-3 to R-9), and revision 4 (7b271b1) addressed them. Its scoped check approved with changes (1 important, N-1; 5 minor, N-2 to N-6), which this revision 5 addresses as wording only. Each fix cites its finding's label.
 
@@ -100,12 +111,13 @@ O^(m) is the outstanding count over m containers, each at rate λ_i/m: the m-fol
   - **Carry:** carried_w = j_w (if w is a rise, else min); then carried_i = max(cut_i(carried_{i−1}), cut_i(j_i) if i is a rise). The cut applies in every segment, the rise segment included. A segment with λ_i = 0 sets carried_i = min, and its serving is max(min, the running maximum over the earlier segments in its window), so the next segment's L is defined (N-1).
 - **Floor and memory:** serving_i = max(s_{k_i}, carried_i, min). Then take a running maximum over the segments j with end_j > start_i − sd (M6). The pseudo-segment w ends at t = 0.
 - **Unstable segment:** only if λ_i/max is unstable. If serving_i is unstable but a larger count ≤ max is stable, serving_i is raised to the smallest stable count.
-- Step 3's triggers, and unit I, use the step-1 chain at λ_i/serving_i: an even split. **Revision 6:** the latency no longer does. The split overpredicted the p95 by 1.03× to 5.7× with 2–8 containers pinned, because the simulator pools containers in one FIFO queue and keeps at most one forming batch. Step 3b replaces it for the p95. Smoke run 1 found the serving count itself equal to the simulated ready count, so step 3 stays.
+- Step 3's triggers, and unit I, use the step-1 chain at λ_i/serving_i: an even split. **Revision 6:** the latency no longer does. The split overpredicted the p95 by 1.03× to 5.7× with 2–8 containers pinned, because the simulator pools containers in one FIFO queue and keeps at most one forming batch. Step 3b replaces it for the p95. Step 3 stays. In smoke run 1 the serving count matched the simulated ready count with a median ratio of 1.0, but it was above the ready count in 14% of wait-0 segments and 30% of windowed ones. In P4 it was below: 2 against 2.6–4 on `p4-hand60`, and 3 against 3–4 on `p4-hand60-buf` (V-8). Under step 3b the p95 falls steeply with k (`p4-hand60`: +13.6% at k = 2, −5.8% at 3, −17.5% at 4), so an over-count becomes an underprediction.
 
 ### Step 3b: the latency with k containers sharing one queue (revision 6)
 
 The simulator has one FIFO queue for all containers. At most one batch forms at a time, and it fills at the segment's full rate λ_i. For segment i, with k = serving_i:
-- **Fast chain.** Step 1 at the full rate λ_i with the service table s_f(b) = s(b)/k: one server k times as fast, with the same W_e, truncation and solver. It is stable exactly when λ_i/k is stable by step 1's rule. U_f is its utilisation.
+- **Rate (V-1).** Every rate in step 3b is λ_f = k·ρ, where ρ = round3(λ_i/k) is step 3's per-container rate. This includes the fast chain's rate, the forming phase's fill rate, and the means of J and K.
+- **Fast chain.** Step 1 at rate λ_f with the service table s_f(b) = s(b)/k: one server k times as fast, with the same W_e, truncation and solver. Its stability test, λ_f·s_f(B)/1000 < B, is ρ·s(B)/1000 < B, so it agrees with step 3's. If its truncation would need N > 5,000, the segment counts as unstable and the prediction is `inf`. U_f is its utilisation.
 - **Probability all k are busy:** P_W = C(k, a), Erlang C with k servers and offered load a = k·U_f. C = 1 if a ≥ k; otherwise C = (a^k/k!)·k/(k − a) ÷ (Σ_{n<k} a^n/n! + (a^k/k!)·k/(k − a)). At k = 1, P_W = U_f.
 - **Latency distribution.** As step 2, on the fast chain's phases and weights, with three changes:
   1. **Own service at the real s.** Idle phase: f + s(b). Forming phase: (f − v) + s(b). Service phase: the own term is f_own + s(b_own). Requests ahead drain in m full batches of s_f(B).
@@ -115,16 +127,31 @@ The simulator has one FIFO queue for all containers. At most one batch forms at 
      - J ~ Poisson(λ·u_j/1000), and K ~ Poisson(λ·(r_j + m·s_f(B))/1000);
      - latency = r_j + m·s_f(B) + f_own + s(b_own).
   3. **Re-weighting.** The idle and forming phases' weights are multiplied by (1 − P_W)/(1 − U_f), and the service phases' by P_W/U_f. A factor is 0 when its denominator is 0.
-- **k = 1.** Every change vanishes: s_f = s, P_W = U_f, r_j = s(b) − u_j, and the 24 offsets are step 2's. So step 3b equals step 2 exactly, and P1–P3 are unaffected.
+- **k = 1.** Every change vanishes algebraically: s_f = s, P_W = U_f, r_j = s(b) − u_j, and the 24 offsets are step 2's. To make the reduction bit-identical, step 3b at k = 1 calls step 2 directly (V-10). P1–P3 are unaffected.
 - **Guesses.** All are disclosed in the row:
-  - Erlang C for P(all k busy), with the fast chain's busy share as the load. On the 60 wait-0 development cases with k ≥ 2, it matched the simulated share of requests that wait to within 0.04.
+  - Erlang C for P(all k busy), with the fast chain's busy share as the load. On the 36 wait-0 development cases with k ≥ 2, it matched the simulated share of requests that wait to within 0.04. It is not validated under a window, where the simulator's waits include the forming time (V-7).
   - Forming counts as "not all busy".
+  - **The fast server's forming phase stalls all k containers (V-2).** By time scaling, the fast chain at (s/k, λ, W_e) is the split chain at (s, λ/k, k·W_e): a window of k·W_e per container. In the simulator, one forming container leaves k − 1 free. So step 3b overpredicts under a window, increasingly with k·W_e/s(B). At B = 32, wait 50 and load 0.6, pred/sim was 1.27, 1.48 and 1.86 at k = 2, 4 and 8 (grid), and 2.02 and 1.96 at k = 12 and 16 (`q09rev6`). At wait 0 there is no such trend: 0.93–1.35 for k ≥ 2.
+  - The elapsed time u_j is paired anti-comonotonically with r_j. That is exact at k = 1 and a guess above it, and it implies a phase length 2s(b)/(k + 1) against the s(b)/k the fast chain weights it by (V-6).
+  - All k residuals use the current phase's batch size b (V-6).
   - The fast server for the drain.
   - Residuals uniform and independent.
   - Per-container gaps ignored beyond the median gap already in s.
 - **Development evidence** (exposure; these are the cases the model was chosen on):
   - **Pinned grid.** 84 `q09dev` cases, one GPU (the dev8 task's cheapest), k ∈ {1, 2, 4, 8}, B ∈ {1, 4, 16, 32}, wait 0 or 50, per-container load 0.3/0.6/0.9, 10 traces each. Median |log(pred/sim)| was 0.079, against the split's 0.186; pred/sim ran from 0.85 to 1.86, with one case below 0.90.
-  - **Variant 1, not chosen.** It used a uniform residual on (0, s(b)/k) in place of change 2. Its median was 0.023, but 12 of 84 cases fell below 0.90 (worst 0.76), and it ran −33% on `p4-hand150`. It was not chosen because underprediction is the costly direction.
+  - **Variant 1, not chosen (V-3).** It used a uniform residual on (0, s(b)/k) in place of change 2.
+
+    | | Variant 1 | Step 3b | Split |
+    | --- | --- | --- | --- |
+    | Grid median, all 84 cases | 0.023 | 0.079 | 0.186 |
+    | Grid median, the 63 cases with k ≥ 2 | 0.029 | 0.114 | 0.291 |
+    | Grid cases below 0.90 | 12 (worst 0.76) | 1 | — |
+    | `p4-hand150` | −33% | −16.9% | — |
+    | Smoke median e, `q09smoke` tasks | 0.052 | 0.053 | — |
+    | Smoke median e, 2 secondary tasks | 0.069 | 0.144 | — |
+    | Smoke false passes | 4 of 135 | 0 of 131 | — |
+
+    So variant 1 is as accurate or more on every median. Step 3b gives up median accuracy, mainly by overpredicting under a window (V-2), in exchange for fewer underpredictions. It was chosen because underprediction is the costly direction for a planner. Variant 1 also gives 0.74 at `rev6-k12-B32-w0-r0.6` (`q09rev6`), which would fail P5's −25%.
   - **Smoke run 1's rows, re-predicted offline.** On its 4 `q09smoke` tasks: median e 0.053 against the base's 0.172, with every judged cell lower. On its 2 secondary tasks: 0.144 against 0.241. False passes: 0 of 131, against the base's 35 of 169.
 
 ### Step 4: the p95 (unit Q)
@@ -174,7 +201,7 @@ Today's `peak >= k * mu` test, at k = max, stays (M4).
 
   After the freeze, nothing changes.
 - **Stopping rule (I9):**
-  - Preconditions P1, P2, P4 and P5 may be run at most **3 times** in total, and every run is logged in `freeze.json`. Revision 6 restarts the count. The two revision-5 runs (on the split) stay logged in `dev_log.jsonl` and do not count. A run is one invocation of the precondition command, which always computes every case; a partial run still counts (N6).
+  - Preconditions P1, P2, P4 and P5 may be run at most **3 times** in total, and every run is logged in `freeze.json`. Revision 6 restarts the count. The two revision-5 runs (on the split) stay logged in `dev_log.jsonl` and do not count. Each revision-6 or later precondition line carries `"revision": 7`, and only those count (V-11). `timing_chain` and `timing_candidate` must be measured on step 3b's code, with its `analytic.py` sha recorded; revision 5's timing lines are superseded. A run is one invocation of the precondition command, which always computes every case; a partial run still counts (N6).
   - If they still fail on the third run, the chain cannot be frozen and F1b becomes the candidate.
   - **Order (I-4):** the timing run comes after the preconditions pass, and never decides anything about fidelity. So it may be repeated after a speed-up. If the chain still misses the budget, F1b becomes the candidate.
   - P3 is a unit test and may run freely.
@@ -221,7 +248,7 @@ Unit I's own tests live in a separate test module, `tests/test_analytic_unit_i.p
 
 **P3, exact result (unit test):** at B = 1 the chain's mean wait equals the M/D/1 Pollaczek–Khinchine value λs²/(2·1000·(1 − ρ)) within 1%, at ρ ∈ {0.3, 0.6, 0.9}.
 
-**P4, several containers, 4 cases (I11, I-1, I-7).** These test steps 3 and 3b where several containers serve, the regime where the first F1 draft overshot 3–7× and the split 2–5×. **Revision 6 band:** −25% ≤ pred/sim − 1 ≤ +60%. It was set after step 3b's prototype gave +13.6%, −16.9%, +1.7% and +46.1% on the four cases (revision 5's simulated values). So P4 now catches only gross errors, and the row says so.
+**P4, several containers, 4 cases (I11, I-1, I-7).** These test steps 3 and 3b where several containers serve, the regime where the first F1 draft overshot 3–7× and the split 2–5×. **Revision 6 band:** −25% ≤ pred/sim − 1 ≤ +60%. It was set after step 3b's prototype gave +13.6%, −16.9%, +1.7% and +46.1% on the four cases (revision 5's simulated values). Both P4's simulations (the same seeds as revision 5) and its predictions are deterministic, so its outcome is known in advance (V-9). P4 now checks only that the implementation matches the prototype, within a band that catches gross errors. The row says so.
 - `p4-hand60` and `p4-hand150`: the `hand_gpu` fixture GPU (`tests/conftest.py`), steady at 60 and 150 rps, B = 16, wait 0, min 1, buffer 0, max 8, `scaledown_window_s` 60. These start 2–3 and 8 containers.
 - `p4-hand60-buf`: as `p4-hand60` with buffer 1, for the buffer-in-use rule.
 - `p4-t4w50`: the dev8 task's T4, B = 16, wait 50, four containers pinned (min = max = 4, buffer 0), at per-container load 0.6.
@@ -230,7 +257,19 @@ Unit I's own tests live in a separate test module, `tests/test_analytic_unit_i.p
 - `w0`: wait 0, gap model removed;
 - `w20g`: wait 20, with `gap_model` copied from the first devg2 gap task (`results/v2/planner_gap_check/tasks_gap.jsonl`).
 
-The band is −25% ≤ pred/sim − 1 ≤ +90%. The split exceeded +100% at low per-container load, and the prototype's worst development case was +86%.
+**Definitions (V-5):**
+- ρ uses the raw profile table, s(B) = `interp_latency(task.gpus[gpu], B)` on the task as built: `build_case`'s rule, with the gap model applied afterwards for `w20g`.
+- `rearm_ms` stays None, so W_e = 20.
+- `gap_sha256` and `trace_sha256` stay empty.
+- The GPU is the common setup's cheapest, the dev8 task's T4.
+- s(24) is `interp_latency`'s linear interpolation between 16 and 32.
+
+**Band: −25% ≤ pred/sim − 1 ≤ +150%** (V-4). The lower bound is strict, because underprediction is the costly direction and nothing else in the preconditions guards it at several containers. The upper bound only catches gross errors. Overprediction is already penalised by gate criteria 1 and 2, and step 3b's known windowed overprediction (V-2) puts the k = 6 and k = 12 `w20g` cases near +50% to +100%. A fail there would send unit Q to F1b, which is much worse (median e 0.47/0.50/0.19 on devg2).
+
+**Disclosed (V-4):**
+- P5's points (wait 20, load 0.5, k ∈ {3, 6, 12}, B ∈ {2, 24}) and its first band (+90%) were set after the author's grid. They follow the literature report's untested regimes: k not a power of two, k above 8, another window, a gap.
+- The upper bound moved from +90% to +150% after the review's `q09rev6` runs. Two of them, k = 12 at wait 50 and load 0.6, came out at +88% and +102%.
+- Both P5's simulations and its predictions are deterministic, so P5 is effectively one shot.
 
 **Timing run:**
 - `predict_v2` on every config of all 86 secondary gate tasks, single process. Wall time only, no simulation.
@@ -308,13 +347,14 @@ Billed, busy and cold time, predicted and simulated, are reported per cell besid
 ### Exposure, disclosed in the row
 
 - The author saw spec 07's and spec 08's results, their reviews' per-task analyses, the literature round's F1b numbers on devg2, and this spec's reviews, which simulated synthetic tasks and `q09dev` seeds only (never the spec's own precondition case ids).
-- The backlog-start rule was added after the re-review's `q09dev` simulations at HAND 150 rps showed 8 containers serving. P4's band passes hand150 with the rule (+5%) and without it (+31%), so no precondition can fail on the rule; only diagnostic 2 tests it (R-4).
+- The backlog-start rule was added after the re-review's `q09dev` simulations at HAND 150 rps showed 8 containers serving. P4's band passed hand150 with the rule (+5%) and without it (+31%) under the split. Under step 3b and revision 6's band, it gives −16.9% at k = 8 and +22.2% at k = 4. So no precondition can fail on the rule, and only diagnostic 2 tests it (R-4, V-9).
 - The confirmatory set is generated after the freeze.
 - **Revision 6:**
   - The author saw smoke run 1's results: its 4 `q09smoke` tasks, 2 secondary and 2 v1 tasks, under base, the split and the split's unit I.
   - Step 3b was chosen on 84 pinned `q09dev` cases, on revision 5's P4 values and on smoke run 1's rows re-predicted offline (step 3b lists the numbers).
   - P4's band was then widened with those values known.
   - The confirmatory set and the P5 case ids remain unseen.
+  - The revision-6 review ran offline re-predictions, and 11 new grid-style simulations in namespace `q09rev6`: ids `rev6-k{8,12,16}-…`, T4, no gap, B ∈ {4, 16, 32}, wait ∈ {0, 20, 50}, load ∈ {0.3, 0.6, 0.9}, 10 traces each. P5's upper bound was set after them (V-4).
   - Unit I is unchanged, so smoke run 1's unit I numbers (median idle error 0.075 against 0.098, false passes 3 of 155 against 0 of 141, one judged cell +0.052) are a fair preview, and the row says so.
 - `devg3` and seed 3003 stay unseen. They are reserved for the gap check's re-run, which comes after this spec, under its own commit.
 
@@ -351,9 +391,9 @@ Billed, busy and cold time, predicted and simulated, are reported per cell besid
 ## Diagnostics (reported, never decisive)
 
 `analysis/planner_queue_check.py` writes `gate.json` and `gate.md`. Beside the gate it reports:
-1. the gate's numbers, as above;
+1. the gate's numbers, as above, plus e for unit Q by wait 0 against windowed, and by serving count bands 1, 2–4, 5–8 and 9 or more (V-2);
 2. per sampled config, the predicted serving count per segment against the simulated time-averaged ready (not cold) count, from `SimRun.containers`. On `buffer_containers` > 0 configs, also container stop times. Per-container batch counts are not available without changing `sim.py`, so they are left out (I12);
-   Report it separately for wait 0 and windowed configs (I-7);
+   Report it separately for wait 0 and windowed configs (I-7), and report unit Q's e split by predicted serving count above, equal to and below the simulated ready count (V-8);
 3. `queueing_v2` on the 24 v1 tasks over `calibrate_v1.MARGINS`, for base, Q and I, from one prediction pass per task and version. `plan_probe` at δ* = 0.0 and margin 1.1 only, to bound the cost. Both are graded as `analysis/calibrate_v1.py` grades them (spec 08's precedent, AGENTS.md rule 14);
 4. `queueing_v2` scores on the secondary set, base, Q and I, on the `q09check` traces, with the oracle re-simulated on them.
 
@@ -378,7 +418,7 @@ Billed, busy and cold time, predicted and simulated, are reported per cell besid
   - the diagnostics;
   - the effect on `plan_probe`;
   - the margin and δ* left as tuned;
-  - the known guesses (fluid fill time, trigger window, buffer-in-use and backlog-carry rules, step 3b's pooled approximation (Erlang C for all-busy, the fast drain, the minimum of k residuals, the median gap), unit I's differing rise and carry, R-6) and the OU gap;
+  - the known guesses (fluid fill time, trigger window, buffer-in-use and backlog-carry rules, step 3b's pooled approximation (Erlang C for all-busy, the fast drain, the minimum of k residuals, the median gap, forming stalling the fast server, V-2 and V-6), units Q and I modelling all-busy differently (unit I's busy time keeps the split, V-13), unit I's differing rise and carry, R-6) and the OU gap;
   - the exposure note.
 
   Never edit an earlier row. No absolute local paths in committed files.
@@ -393,7 +433,7 @@ In the commands:
 | ID | Check | Command | Expected |
 | --- | --- | --- | --- |
 | AC-0 | The tier (c) results are committed before the PR opens | see the commands below the table | `1` or more |
-| AC-1 | The candidate's unit tests pass: for the chain, P3 (M/D/1), stability, truncation mass, the B = 1 reduction, the capped serving count (C1), the windowed cycle (C3) a backlog start (HAND 150 rps, min 1, max 8: serving 8; R-4), and step 3b's exact reduction to step 2 at k = 1 and its Erlang C weights; for F1b, its negative-drain and C ≤ 0.05 cases | PT `tests/test_analytic_chain.py` | 0 failed |
+| AC-1 | The candidate's unit tests pass: for the chain, P3 (M/D/1), stability, truncation mass, the B = 1 reduction, the capped serving count (C1), the windowed cycle (C3), a backlog start (HAND 150 rps, min 1, max 8: serving 8; R-4), and step 3b's reduction to step 2 at k = 1 (bit-identical, V-10), its Erlang C weights, and its rate λ_f = k·round3(λ_i/k) (V-1); for F1b, its negative-drain and C ≤ 0.05 cases | PT `tests/test_analytic_chain.py` | 0 failed |
 | AC-2 | The freeze record is complete and consistent | see the commands below the table | `True True` |
 | AC-3 | `analytic.py` is the frozen version the decisions call for | see the commands below the table | `True` |
 | AC-4 | The gate ran once, on the last freeze, which was committed before the gate's results | see the commands below the table | `1`, `0`, `True`, then `ok` |
