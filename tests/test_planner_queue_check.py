@@ -3,6 +3,7 @@
 the decisions and --verify's recomputation."""
 import json
 import math
+from collections import Counter
 
 import numpy as np
 import pytest
@@ -262,8 +263,61 @@ def test_jsonable_refuses_nan():
 def test_precondition_case_ids():
     ids = [c["case"] for c in q.precondition_cases()]
     assert ids[:12] == [f"p1-B{B}-rho{r}" for B in (1, 4, 16, 32) for r in (0.3, 0.6, 0.9)]
-    assert ids[12:] == ["p2-w20", "p2-w50", "p2-w100", "p2-rearm", "p2-fill",
-                        "p4-hand60", "p4-hand150", "p4-hand60-buf", "p4-t4w50"]
+    assert ids[12:21] == ["p2-w20", "p2-w50", "p2-w100", "p2-rearm", "p2-fill",
+                          "p4-hand60", "p4-hand150", "p4-hand60-buf", "p4-t4w50"]
+    assert ids[21:] == [f"p5-k{k}-B{B}-{v}" for k in (3, 6, 12) for B in (2, 24) for v in ("w0", "w20g")]
+    assert len(ids) == 33 and len(set(ids)) == 33
+    groups = Counter(c["group"] for c in q.precondition_cases())
+    assert [groups[g] for g in q.PRECOND_GROUPS] == [12, 5, 4, 12]
     bands = {c["case"]: c["band"] for c in q.precondition_cases()}
     assert bands["p1-B4-rho0.6"] == [-0.10, 0.10] and bands["p1-B4-rho0.9"] == [-0.20, 0.20]
-    assert bands["p2-fill"] == [-0.15, 0.15] and bands["p4-t4w50"] == [-0.15, 0.40]
+    assert bands["p2-fill"] == [-0.15, 0.15]
+    assert all(bands[i] == [-0.25, 0.60] for i in ids[17:21])               # P4, revision 6 band
+    assert all(bands[i] == [-0.25, 1.50] for i in ids[21:])                 # P5 (V-4)
+
+
+@pytest.mark.parametrize("k, B, v", [(3, 2, "w0"), (12, 24, "w20g"), (6, 24, "w0"), (6, 2, "w20g")])
+def test_p5_build_case(k, B, v):
+    from capacitybench.schema import interp_latency
+    case = next(c for c in q.precondition_cases() if c["case"] == f"p5-k{k}-B{B}-{v}")
+    task, c = q.build_case(q.REPO, case)
+    base = next(t for t in q._read(q.REPO, q.DEV8) if t.profile == "rerank-std")
+    gap = q._read(q.REPO, q.GAP)[0]
+    assert c.gpu == "T4" == min(base.gpus, key=lambda n: (base.gpus[n].price_per_s, n))
+    assert (c.min_containers, c.max_containers, c.buffer_containers, c.max_batch_size) == (k, k, 0, B)
+    assert c.wait_ms == (20 if v == "w20g" else 0) and c.scaledown_window_s == 60
+    lam = 0.5 * 1000 * B * k / interp_latency(base.gpus["T4"], B)          # raw table, unrounded (V-5)
+    assert task.traffic.kind == "steady" and task.traffic.base_rps == lam
+    assert task.gap_model == (gap.gap_model if v == "w20g" else None)
+    assert task.rearm_ms is None and task.gap_sha256 == {} and task.trace_sha256 == {}
+
+
+def test_counted_runs_need_revision_7():
+    lines = [{"kind": "preconditions", "run": 1}, {"kind": "preconditions", "run": 2},
+             {"kind": "preconditions", "revision": 7, "run": 1}, {"kind": "timing", "revision": 7},
+             {"kind": "preconditions", "revision": 8, "run": 2}]
+    assert [r["run"] for r in q.counted_runs(lines)] == [1, 2] and len(q.counted_runs(lines[:2])) == 0
+
+
+def test_serving_band():
+    assert q.serving_band([None, 1, 1]) == "1"
+    assert q.serving_band([2, 4]) == "2-4" and q.serving_band([1, 5]) == "5-8" and q.serving_band([8]) == "5-8"
+    assert q.serving_band([3, 9]) == "9+" and q.serving_band(None) == "none" and q.serving_band([None]) == "none"
+
+
+def test_ready_relation():
+    assert q.ready_relation([4, 4], [4.0, 3.8], [10, 10]) == "equal"
+    assert q.ready_relation([4, None], [3.0, 9.0], [10, 50]) == "above"       # zero-rate segment ignored
+    assert q.ready_relation([2, 2], [2.0, 4.0], [10, 30]) == "below"           # weighted: 2 - 3.5
+    assert q.ready_relation(None, [1.0], [1.0]) is None
+
+
+def test_diag_e_groups():
+    r1 = _row(pq=100.0, pb=200.0)
+    r1.update(pred_Q_detail={"serving": [1, 3]}, wait0=True, sim_ready_by_segment=[1.0, 3.0], segment_s=[1, 1])
+    r2 = _row(pq=INF, pb=100.0)
+    r2.update(pred_Q_detail={"serving": None}, wait0=False, sim_ready_by_segment=[1.0], segment_s=[1])
+    d = q.diag_e_by_serving([r1, r2])["confirmatory"]
+    assert d["wait0/2-4"] == {"n": 1, "median_e_cand": 0.0, "median_e_base": pytest.approx(math.log(2))}
+    assert d["windowed/none"]["median_e_cand"] == INF
+    assert q.diag_e_by_ready([r1, r2])["confirmatory"] == {"equal": d["wait0/2-4"]}

@@ -2,8 +2,9 @@
 term (unit Q) and its busy / slot-trigger inputs (unit I), against the base planner.
 
 Modes (one per invocation):
-- `--preconditions`: P1, P2 and P4 on synthetic tasks, namespace `q09dev`, 20 seeds per case, pooled nearest-rank
-  p95. At most 3 runs in total (the spec's stopping rule); every run is appended to `dev_log.jsonl`.
+- `--preconditions`: P1, P2, P4 and P5 on synthetic tasks, namespace `q09dev`, 20 seeds per case, pooled nearest-rank
+  p95. At most 3 counted runs (lines with "revision" >= 7; the spec's stopping rule); every run is appended to
+  `dev_log.jsonl`.
 - `--timing LABEL`: `predict_v2` on every config of the 86 secondary tasks, one task per process, for this checkout
   and for the base (this checkout with `capacitybench/analytic.py` taken from c2b8e36). Wall time only.
 - `--pred-hash` / `--speedup BEFORE_REV`: the bit-identity check for speed-ups (sha256 over `predict_v2`'s outputs on
@@ -64,6 +65,8 @@ WORSEN_MAX = 0.05
 BAND = 0.20
 Z90 = NormalDist().inv_cdf(0.95)
 MAX_PRECOND_RUNS = 3
+PRECOND_REVISION = 7          # every precondition line from revision 7 on carries it; only those count (V-11, W-5)
+PRECOND_GROUPS = ("P1", "P2", "P4", "P5")
 BUDGET_MEDIAN_S, BUDGET_MAX_S = 120.0, 900.0
 GATE = {"namespace": "q09g", "seed": 3009, "trace_role": "q09check", "sample_role": "q09sample", "replicates": 4,
         "profiles": ("rerank-std", "rerank-deep")}
@@ -252,9 +255,14 @@ def precondition_cases() -> list[dict]:
     cases.append(dict(group="P2", case="p2-fill", gpu="fast16", B=16, wait=100, rho=0.9, band=[-0.15, 0.15]))
     for name, rps, buf in (("p4-hand60", 60.0, 0), ("p4-hand150", 150.0, 0), ("p4-hand60-buf", 60.0, 1)):
         cases.append(dict(group="P4", case=name, gpu="HAND", B=16, wait=0, rps=rps, mn=1, buf=buf, mx=8,
-                          band=[-0.15, 0.40]))
+                          band=[-0.25, 0.60]))
     cases.append(dict(group="P4", case="p4-t4w50", gpu="T4", B=16, wait=50, rho=0.6, mn=4, buf=0, mx=4,
-                      band=[-0.15, 0.40]))
+                      band=[-0.25, 0.60]))
+    for k in (3, 6, 12):                 # P5 (revision 6): k pinned, per-container load 0.5 on the raw table
+        for B in (2, 24):
+            for v, wait, gap in (("w0", 0, None), ("w20g", 20, "devg2")):
+                cases.append(dict(group="P5", case=f"p5-k{k}-B{B}-{v}", gpu=None, B=B, wait=wait, rho=0.5, mn=k,
+                                  buf=0, mx=k, gap=gap, band=[-0.25, 1.50]))
     return cases
 
 
@@ -264,7 +272,9 @@ HAND = dict(name="HAND", price_per_s=0.0002, cold_start_ms=8000, max_batch=32,
 
 def build_case(root: Path, case: dict):
     """(task, config) for a precondition case: the first rerank-std dev8 task, gap model removed, steady traffic at
-    the case's rate (horizon kept), one container pinned unless the case says otherwise; scaledown 60 s."""
+    the case's rate (horizon kept), one container pinned unless the case says otherwise; scaledown 60 s. The rate
+    uses the raw profile table; a P5 `w20g` case then gets the first devg2 gap task's gap_model (rearm_ms None,
+    shas empty)."""
     from capacitybench.schema import Config, GpuOption, TrafficSpec, interp_latency
     base = next(t for t in _read(root, DEV8) if t.profile == "rerank-std")
     upd = {"gap_model": None, "gap_sha256": {}, "rearm_ms": None, "trace_sha256": {}}
@@ -288,6 +298,8 @@ def build_case(root: Path, case: dict):
     else:
         lam = case["rho"] * 1000.0 * B / interp_latency(gpus[gname], B) * mx   # rho per pinned container
     upd["traffic"] = TrafficSpec(kind="steady", horizon_s=base.traffic.horizon_s, base_rps=lam)
+    if case.get("gap") == "devg2":
+        upd["gap_model"] = _read(root, GAP)[0].gap_model
     task = base.model_copy(update=upd)
     c = Config(gpu=gname, max_batch_size=B, wait_ms=case["wait"], min_containers=mn, buffer_containers=buf,
                max_containers=mx, scaledown_window_s=60)
@@ -309,7 +321,7 @@ def run_preconditions(root: Path, workers: int, n_seeds: int = 20) -> dict:
     jobs = [(str(root), cs, i) for cs in cases for i in range(n_seeds)]
     with ProcessPoolExecutor(max_workers=workers) as ex:
         lats = list(ex.map(_precond_sim, jobs, chunksize=4))
-    out = {"P1": [], "P2": [], "P4": []}
+    out = {g: [] for g in PRECOND_GROUPS}
     for k, cs in enumerate(cases):
         task, c = build_case(root, cs)
         pred = float(analytic.predict_v2(task, c).p95_ms)
@@ -319,23 +331,29 @@ def run_preconditions(root: Path, workers: int, n_seeds: int = 20) -> dict:
         out[cs["group"]].append({"case": cs["case"], "pred": pred if math.isfinite(pred) else None,
                                  "sim": simv if math.isfinite(simv) else None, "band": cs["band"],
                                  "rel": rel, "in_band": bool(ok_vals and cs["band"][0] <= rel <= cs["band"][1])})
-    out["ok"] = all(x["in_band"] for g in ("P1", "P2", "P4") for x in out[g])
+    out["ok"] = all(x["in_band"] for g in PRECOND_GROUPS for x in out[g])
     return out
+
+
+def counted_runs(lines: list[dict]) -> list[dict]:
+    """The precondition runs that count toward the limit: lines with "revision" >= 7 (revision 5's do not)."""
+    return [r for r in lines if r.get("kind") == "preconditions" and r.get("revision", 0) >= PRECOND_REVISION]
 
 
 def preconditions_main(a) -> int:
     _require_clean_analytic(REPO)
-    runs = _log_lines("preconditions")
+    runs = counted_runs(_log_lines("preconditions"))
     if len(runs) >= MAX_PRECOND_RUNS:
         raise SystemExit(f"{len(runs)} precondition runs already logged; the stopping rule allows {MAX_PRECOND_RUNS}")
     t0 = time.perf_counter()
     res = run_preconditions(REPO, a.workers)
-    rec = {"kind": "preconditions", "run": len(runs) + 1, "utc": _utc(), "commit": _git(REPO, "rev-parse", "HEAD"),
+    rec = {"kind": "preconditions", "revision": PRECOND_REVISION, "run": len(runs) + 1, "utc": _utc(),
+           "commit": _git(REPO, "rev-parse", "HEAD"),
            "analytic_sha": _sha(REPO / "capacitybench/analytic.py"), "wall_s": round(time.perf_counter() - t0, 1),
            **res}
     _append_log(rec)
     (OUT / "preconditions.json").write_text(json.dumps(rec, indent=1, sort_keys=True) + "\n")
-    for g in ("P1", "P2", "P4"):
+    for g in PRECOND_GROUPS:
         for x in res[g]:
             rel = "n/a" if x["rel"] is None else f"{x['rel']:+.3f}"
             print(f"{x['case']:<16} pred {x['pred']} sim {x['sim']} rel {rel} band {x['band']} "
@@ -888,6 +906,7 @@ def _sim_job(job) -> dict:
                     stops.append([round(st / 1000.0, 1) for _, _, st in run.containers if st is not None])
         if with_containers:
             rec["ready_by_segment"] = [float(np.mean(col)) for col in zip(*ready)]
+            rec["segment_s"] = [float(dur) for dur, _ in segs]
             if c.buffer_containers > 0:
                 rec["stop_times_s"] = stops
         out.append(rec)
@@ -1012,7 +1031,7 @@ def run_pipeline(out_dir: Path, recipe: dict, versions: dict[str, str], base_src
                    "in_sample_Q": i in sqs, "in_sample_I": i in sis,
                    "sim_p95": s["p95"], "sim_idle": s["idle"],
                    "sim_billed_s": s["billed_s"], "sim_busy_s": s["busy_s"], "sim_cold_s": s["cold_s"],
-                   "sim_ready_by_segment": s["ready_by_segment"],
+                   "sim_ready_by_segment": s["ready_by_segment"], "segment_s": s["segment_s"],
                    "wait0": c.wait_ms == 0, "buffer": c.buffer_containers}
             if "stop_times_s" in s:
                 row["sim_stop_times_s"] = s["stop_times_s"]
@@ -1045,7 +1064,9 @@ def run_pipeline(out_dir: Path, recipe: dict, versions: dict[str, str], base_src
          "hashes": hashes, "freeze": freeze, "timing_ok": timing_ok, "unit_I": unit_i,
          "planner_wall_s": {v: {x["task_id"]: x["wall_s"] for x in sides[v]["tasks"]} for v in sides},
          "rows": rows, "summary": summary, "decisions": decisions,
-         "diagnostics": {"serving_vs_ready": diag_serving(rows), "v1": side_v1, "queueing_v2_secondary": diag4},
+         "diagnostics": {"serving_vs_ready": diag_serving(rows), "e_by_wait_and_serving": diag_e_by_serving(rows),
+                         "e_by_serving_vs_ready": diag_e_by_ready(rows), "v1": side_v1,
+                         "queueing_v2_secondary": diag4},
          "wall_s": round(time.perf_counter() - t_start, 1), "workers": workers}
     (out_dir / "gate.json").write_text(json.dumps(jsonable(d), indent=1, sort_keys=True) + "\n")
     (out_dir / "gate.md").write_text(render_md(d))
@@ -1069,6 +1090,65 @@ def diag_serving(rows: list[dict]) -> dict:
                 n += 1
         out[name] = {"segments": n, "median_pred_over_ready": median_inf(ratios),
                      "share_pred_above_ready": (over / n) if n else None}
+    return out
+
+
+SERVING_BANDS = (("1", 1, 1), ("2-4", 2, 4), ("5-8", 5, 8), ("9+", 9, 10 ** 9))
+
+
+def serving_band(serving: list | None) -> str:
+    """Diagnostic 1's band of a config's serving count: the largest predicted serving count over its positive-rate
+    segments, in 1, 2-4, 5-8 or 9+; "none" when unit Q gave no serving count (unstable)."""
+    pos = [x for x in (serving or []) if x]
+    if not pos:
+        return "none"
+    m = max(pos)
+    return next(name for name, lo, hi in SERVING_BANDS if lo <= m <= hi)
+
+
+def ready_relation(serving: list | None, ready: list[float], durs: list[float]) -> str | None:
+    """Diagnostic 2's split: the duration-weighted mean predicted serving count over the positive-rate segments
+    against the simulated time-averaged ready count over the same segments: "above" or "below" when they differ by
+    more than 0.5 containers, else "equal". None when there is no predicted serving count."""
+    if not serving:
+        return None
+    idx = [i for i, x in enumerate(serving) if x]
+    tot = sum(durs[i] for i in idx)
+    if not idx or tot <= 0:
+        return None
+    diff = sum((serving[i] - ready[i]) * durs[i] for i in idx) / tot
+    return "above" if diff > 0.5 else "below" if diff < -0.5 else "equal"
+
+
+def _e_groups(rows: list[dict], key) -> dict:
+    g = defaultdict(list)
+    for r in rows:
+        k = key(r)
+        if k is not None:
+            g[k].append(r)
+    return {k: {"n": len(rs), "median_e_cand": median_inf(_err("Q", r, "pred_Q") for r in rs),
+                "median_e_base": median_inf(_err("Q", r, "pred_base") for r in rs)} for k, rs in sorted(g.items())}
+
+
+def diag_e_by_serving(rows: list[dict]) -> dict:
+    """Diagnostic 1 addition (V-2, W-6): unit Q's e on its sample, wait 0 against windowed, crossed with serving
+    count bands, per set."""
+    out = {}
+    for st in ("confirmatory", "secondary"):
+        rs = [r for r in rows if r["set"] == st and r.get("in_sample_Q") and r.get("pred_Q_detail")]
+        out[st] = _e_groups(rs, lambda r: f"{'wait0' if r['wait0'] else 'windowed'}/"
+                                          f"{serving_band(r['pred_Q_detail']['serving'])}")
+    return out
+
+
+def diag_e_by_ready(rows: list[dict]) -> dict:
+    """Diagnostic 2 addition (V-8): unit Q's e split by predicted serving count above, equal to and below the
+    simulated ready count, per set."""
+    out = {}
+    for st in ("confirmatory", "secondary"):
+        rs = [r for r in rows if r["set"] == st and r.get("in_sample_Q") and r.get("pred_Q_detail")]
+        out[st] = _e_groups(rs, lambda r: ready_relation(r["pred_Q_detail"]["serving"], r["sim_ready_by_segment"],
+                                                         r["segment_s"]))
     return out
 
 
@@ -1126,6 +1206,13 @@ def render_md(d: dict) -> str:
             cols += [median_inf(x[k] for x in ds) for k in ("billed_s", "busy_s", "cold_s")]
         L.append(f"| {s} | {c} | {len(rs)} | " + " | ".join(_f(x, 1) for x in cols) + " |")
     dg = d["diagnostics"]
+    for title, name in (("Diagnostic 1 addition: unit Q's e by wait and serving count band", "e_by_wait_and_serving"),
+                        ("Diagnostic 2 addition: unit Q's e by predicted serving against simulated ready",
+                         "e_by_serving_vs_ready")):
+        L += ["", f"## {title}", "", "| set | group | n | median e cand | median e base |",
+              "| --- | --- | --- | --- | --- |"]
+        L += [f"| {st} | {g} | {y['n']} | {_f(y['median_e_cand'], 4)} | {_f(y['median_e_base'], 4)} |"
+              for st, gs in dg.get(name, {}).items() for g, y in gs.items()]
     L += ["", "## Diagnostic 2: predicted serving count against simulated ready count", "",
           f"{dg['serving_vs_ready']}", "", "## Diagnostic 3: v1 tasks (calibrate_v1 grading)", "",
           "| version | " + " | ".join(f"queueing_v2 m={m}" for m in ("1.0", "1.1", "1.25", "1.5", "2.0"))
