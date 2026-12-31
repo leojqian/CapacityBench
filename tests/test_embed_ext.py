@@ -1,5 +1,6 @@
 """Spec 12: the bge-m3 sweep extension (P <= 256 on every container) and its candidate embedder tables. No Modal."""
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -14,11 +15,57 @@ ROOT = Path(__file__).resolve().parent.parent
 OLD = ROOT / "data" / "measured" / "bge-m3.json"
 REBUILT = ROOT / "data" / "v2" / "profiles_rebuilt.json"
 POW2 = [2**i for i in range(9)]  # 1..256
+# the embedder grids and the full-plan estimate at the merge base 5f4351d (the 2026-12-25 run's grids)
+BASE_EMBED_FULL = [1, 2, 4, 8, 10, 16, 20, 32, 40, 50, 64]
+BASE_EMBED_KEYS = [10, 20, 40, 50]
+BASE_FULL_PLAN_USD = 37.02396932327053
 
 
-def test_grids_reach_256_on_every_container_and_container_0_is_the_full_grid():
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    monkeypatch.delenv(P.EMBED_EXT_ENV, raising=False)
+    yield
+    os.environ.pop(P.EMBED_EXT_ENV, None)  # run_plan.main sets it for its child processes; never leak it to other tests
+
+
+def test_default_plans_keep_the_2026_12_25_embedder_grids_and_estimates():
+    assert P.EMBED_MAX_P == 64
+    assert P.sweep_grids("bge-m3", dense=False) == {512: BASE_EMBED_FULL}
+    assert P.sweep_grids("bge-m3", dense=False, keys_only=True) == {512: BASE_EMBED_KEYS}
+    assert P.build_plan().cost_usd() == pytest.approx(BASE_FULL_PLAN_USD, abs=1e-9)
+    assert P.build_plan(gpus=(*S.DEFAULT_GPUS, "H100")).cost_usd() > BASE_FULL_PLAN_USD  # --h100 adds a GPU, not a grid
+    assert P.pilot_plan().cost_usd() == pytest.approx(5.346524340651693, abs=1e-9)
+    assert not any(i.embed_ext for i in P.build_plan().items)
+    assert all(i.embed_ext for i in P.embed_ext_plan().items)
+
+
+def test_registered_plans_and_every_default_grid_equal_the_merge_base():
+    """The tier (c) and B1.8a plans, every other default plan and every model's grids are unchanged from 5f4351d (the
+    registered plan.py, run_plan.py and build_profiles.py are edited only for the extension)."""
+    base = {"tierc": 66.53513159999999, "b18a": 37.40372299999998, "full": BASE_FULL_PLAN_USD, "pilot": 5.346524340651693,
+            "h100": 51.582298086322346, "region": 0.60736963}
+    got = {"tierc": P.tierc_plan().cost_usd(), "b18a": P.b18a_plan().cost_usd(), "full": P.build_plan().cost_usd(),
+           "pilot": P.pilot_plan().cost_usd(), "h100": P.build_plan(gpus=(*S.DEFAULT_GPUS, "H100")).cost_usd(),
+           "region": P.region_exp_plan().cost_usd()}
+    assert got == pytest.approx(base, abs=1e-9)
+    for plan in (P.tierc_plan(), P.b18a_plan(), P.build_plan(), P.pilot_plan(), P.region_exp_plan()):
+        assert not any(i.embed_ext for i in plan.items)
+    assert P.sweep_grids(S.PRIMARY_MODEL, True) == P.sweep_grids(S.PRIMARY_MODEL, True, ext=True)  # rerankers ignore ext
+    for it in P.b18a_plan().items:  # item commands carry no extension variable
+        assert P.EMBED_EXT_ENV not in runner.item_command(it, 1.0)["env"]
+
+
+def test_default_dry_run_sets_no_extension_grid(capsys, monkeypatch, tmp_path):
+    monkeypatch.setattr(runner, "LEDGER_PATH", tmp_path / "spend_ledger.json")
+    assert run_plan.main(["--budget-usd", "15", "--session", "1", "--dry-run"]) == 0
+    assert P.EMBED_EXT_ENV not in capsys.readouterr().out and not P.embed_ext_active()
+
+
+def test_grids_reach_256_on_every_container_and_container_0_is_the_full_grid(monkeypatch):
+    monkeypatch.setenv(P.EMBED_EXT_ENV, "1")  # what run_plan --embed-ext gives the sweep entrypoint
     full = P.sweep_grids("bge-m3", dense=False)[512]
     keys = P.sweep_grids("bge-m3", dense=False, keys_only=True)[512]
+    assert full == P.sweep_grids("bge-m3", dense=False, ext=True)[512] and keys == P.sweep_grids("bge-m3", False, True, ext=True)[512]
     assert full == sorted(p for p in P.p_grid() if p <= 256) and max(full) == 256
     assert set(POW2) | {10, 20, 40, 50, 80, 100, 160, 200} == set(full)
     assert keys == POW2  # B x k for B in the table keys and k in 1, 2, 4, 8
@@ -46,16 +93,23 @@ def test_embed_ext_dry_run_writes_to_its_own_dir_and_never_the_old_file(capsys, 
     assert len(cmds) == 5 and all("::sweep" in c and "CB_MODEL=bge-m3" in c for c in cmds)
     assert all(f"--out-dir {runner.MEASURED_DIR / P.EMBED_EXT_DIR}" in c for c in cmds)
     assert [c.split("--containers ")[1] for c in cmds] == ["3", "3", "3", "5", "5"]
-    assert all(f"CB_LEDGER={tmp_path / 'spend_ledger.json'}" in c for c in cmds)
+    assert all(f"CB_LEDGER={tmp_path / 'spend_ledger.json'}" in c and f"{P.EMBED_EXT_ENV}=1" in c for c in cmds)
     assert OLD.read_bytes() == before
     assert P.EMBED_EXT_DIR == "bge_m3_ext"
 
 
 def test_embed_ext_runs_alone(monkeypatch, tmp_path):
     monkeypatch.setattr(runner, "LEDGER_PATH", tmp_path / "spend_ledger.json")
-    for extra in (["--pilot"], ["--gpus", "T4"], ["--no-teardown"], ["--containers", "1"]):
+    def boom(*a, **k):
+        raise AssertionError("a registered session branch ran")
+
+    for name in ("tierc_main", "b18a_main"):
+        monkeypatch.setattr(run_plan, name, boom)
+    for extra in (["--pilot"], ["--gpus", "T4"], ["--no-teardown"], ["--containers", "1"], ["--tierc"], ["--b18a"],
+                  ["--topup"], ["--b18a", "--topup"]):
         with pytest.raises(SystemExit):
             run_plan.main(["--embed-ext", "--budget-usd", "15", "--dry-run", *extra])
+        assert not P.embed_ext_active()  # a refused run leaves no extension grid behind
 
 
 def test_embed_ext_resume_skips_finished_gpus(tmp_path):
@@ -85,7 +139,7 @@ def _synthetic(tmp_path, n=3, max_p=256):
         return {"median": m, "p90": m * 1.1, "p99": m * 1.3, "iqr": m, "n": 300}
 
     def cont(i):
-        grid = [p for p in P.sweep_grids("bge-m3", False, keys_only=i > 0)[512] if p <= max_p]
+        grid = [p for p in P.sweep_grids("bge-m3", False, keys_only=i > 0, ext=True)[512] if p <= max_p]
         return {"container_id": f"c{i}", "gpu_name": "NVIDIA T4", "region": "us-east-1",
                 "shapes": {"512": {"points": {str(p): {"handler": stats(20 + 2.0 * p)} for p in grid}, "p_max": max(grid)}}}
 

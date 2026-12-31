@@ -13,7 +13,7 @@ The owner chose (2026-12-31), verbatim: **"Measure bge-m3 bigger (Recommended)"*
 
 ## What to build
 
-1. **Grid.** Embedder sweep at 512 tokens, P up to 256 on every container (`plan.EMBED_MAX_P = 256`):
+1. **Grid.** Embedder sweep at 512 tokens, P up to 256 on every container (`plan.EMBED_EXT_MAX_P = 256`, used only by `--embed-ext`; `plan.EMBED_MAX_P` stays 64 and every other plan keeps the 2026-12-25 grid, with the same estimates):
    - container 1 (full grid): every point of `plan.p_grid()` with P <= 256: 1, 2, 4, 8, 10, 16, 20, 32, 40, 50, 64, 80, 100, 128, 160, 200, 256;
    - containers 2..n (`keys_only`): the embedder's own table points, B x k for B in {1, 2, 4, 8, 16, 32} and k in {1, 2, 4, 8}: 1, 2, 4, 8, 16, 32, 64, 128, 256.
    - Unchanged: model `BAAI/bge-m3` at revision `5617a9f61b028005a4858fdac845db406aefb181`, fp16, SDPA, torch 2.6.0, transformers 4.51.3 (`specs.MODELS`, `specs.SOFTWARE`), 2 cores and 8 GiB, default region, an ascent stop at OOM or a 90 s median, 60 s cap per point, every Modal function with `timeout=`.
@@ -33,7 +33,7 @@ The owner chose (2026-12-31), verbatim: **"Measure bge-m3 bigger (Recommended)"*
 ## Branch and gate
 
 - Branch `task-12-bge-m3-sweep`, from `v2-integrate` (5f4351d). The controller reviews, pushes and runs the sweep; the task's code does not run Modal in tests (a fake stands in).
-- Not touched: `data/measured/bge-m3.json`, `data/v2/profiles_rebuilt.json`, `analysis/v2_report.py`, `modal_profiling/specs.py` (registered by hash in Addendum 5; the new constant lives in `plan.py`), and anything under `results/` for the `devg2`, `devg3` and `q09*` namespaces.
+- Not touched: `data/measured/bge-m3.json`, `data/v2/profiles_rebuilt.json`, `analysis/v2_report.py`, and anything under `results/` for the `devg2`, `devg3` and `q09*` namespaces. Registered by hash and **unchanged**: `modal_profiling/specs.py`, `runner.py`, `profile_modal.py` (Addendum 5 item 10; the new constants live in `plan.py`, and the grid reaches the sweep entrypoint through the `CB_EMBED_EXT` environment variable that only `--embed-ext` sets). Registered by hash and **edited, additively**: `modal_profiling/plan.py`, `run_plan.py` and `build_profiles.py` (Addendum 5 item 10; `build_profiles.py` also Addendum 4). Their old and new sha256 are in the Deviations row, and AC-14 shows the tier (c), B1.8a and default plans are unchanged.
 - One Deviations row in `docs/v2/preregistration.md` (append only), dated 2026-12-31, decided before dev10 and before any scored draw.
 - The command the controller runs, once, after review: `python -m modal_profiling.run_plan --embed-ext --budget-usd 6.5 --session 1`, then `bash scripts/modal_teardown.sh && modal app list`.
 
@@ -50,6 +50,7 @@ The owner chose (2026-12-31), verbatim: **"Measure bge-m3 bigger (Recommended)"*
 | AC-5 | `--embed-ext` refuses other modes; `--resume` skips finished GPUs | `$PT tests/test_embed_ext.py -k "runs_alone or resume"` | 2 passed |
 | AC-6 | The builder on the 2026-12-25 file at k = 1 reproduces the shipped `embed-bge-m3` entry exactly; at k = 8 that file reaches only B = 1, 2, 4 | `$PT tests/test_embed_ext.py -k "builder_on_the_old or old_file_cannot"` | 2 passed |
 | AC-7 | On a synthetic file with P <= 256 measured on every container, k = 1, 2, 4, 8 each give keys 1, 2, 4, 8, 16, 32 and the same non-blocking constant; one container stopping at 128 limits k = 8 to B <= 16 | `$PT tests/test_embed_ext.py -k "k8 or 128 or cli"` | 3 passed |
+| AC-14 | Default plans and the registered tier (c) and B1.8a plans equal the merge base's (grids, estimates); `--embed-ext` refuses `--tierc`, `--b18a`, `--topup` | `$PT tests/test_embed_ext.py -k "default or registered or runs_alone"` | 5 passed |
 | AC-8 | The total cap is unchanged | `grep -c '^SESSION_CAP_USD, TOTAL_CAP_USD = 15.0, 210.0' modal_profiling/specs.py` | `1` |
 | AC-9 | Registered: one Deviations row added, none edited | `git diff origin/v2-integrate -- docs/v2/preregistration.md \| grep -c '^+| '` and `... \| grep -c '^-| '` | `1` and `0` |
 | AC-10 | Frozen files untouched | `git diff --name-only origin/v2-integrate -- data/measured/bge-m3.json data/v2/profiles_rebuilt.json analysis/v2_report.py modal_profiling/specs.py` | empty |

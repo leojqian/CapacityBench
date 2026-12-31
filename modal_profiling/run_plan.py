@@ -47,6 +47,13 @@ def main(argv=None) -> int:
     ap.add_argument("--tierc", action="store_true", help="the tier (c) confirmatory run (blocked until specs.TIERC_READY; "
                     "--dry-run works before): always resumes; run again until it reports the queue empty")
     a = ap.parse_args(argv)
+    if a.embed_ext:  # before the registered modes: --tierc / --b18a return from their own branches
+        mode = [f"--{k}" for k in ("tierc", "b18a", "topup") if getattr(a, k)]
+        mode += [f"--{k.replace('_', '-')}" for k in B18A_EXCLUSIVE if k != "session" and getattr(a, k) != ap.get_default(k)]
+        mode += ["--no-teardown"] * a.no_teardown  # the teardown is part of the guard
+        if mode:
+            ap.error(f"--embed-ext runs alone: drop {' '.join(mode)}")
+        os.environ[P.EMBED_EXT_ENV] = "1"  # the sweep child processes read the larger grid from it
     if a.tierc:
         mode = [f for f, on in (("--b18a", a.b18a), ("--topup", a.topup), ("--resume", a.resume),
                                 ("--no-teardown", a.no_teardown)) if on]
@@ -65,11 +72,6 @@ def main(argv=None) -> int:
         if mode:
             ap.error(f"--b18a runs alone: drop {' '.join(mode)}")
         return b18a_main(a)
-    if a.embed_ext:
-        mode = [f"--{k.replace('_', '-')}" for k in B18A_EXCLUSIVE if k != "session" and getattr(a, k) != ap.get_default(k)]
-        mode += ["--no-teardown"] * a.no_teardown  # the teardown is part of the guard
-        if mode:
-            ap.error(f"--embed-ext runs alone: drop {' '.join(mode)}")
     gpus = tuple(a.gpus.split(",")) + (("H100",) if a.h100 else ())
     if a.declared_blocking_ms:
         os.environ["CB_DECLARED_BLOCKING_MS"] = str(a.declared_blocking_ms)
@@ -108,7 +110,8 @@ def main(argv=None) -> int:
     P.BudgetGuard(a.budget_usd, runner.ledger_total() - prior, session_spent_usd=prior).check_estimate(plan)
     if a.dry_run:
         for c in runner.combo_commands(plan, a.budget_usd, profiles_path, out_dir, runner.LEDGER_PATH if own_dir or a.embed_ext else None):
-            print(" ".join(f"{k}={v}" for k, v in c["env"].items()), " ".join(c["argv"]))
+            env = {**c["env"], **({P.EMBED_EXT_ENV: "1"} if a.embed_ext else {})}
+            print(" ".join(f"{k}={v}" for k, v in env.items()), " ".join(c["argv"]))
         return 0
     kw = dict(out_dir=out_dir, ledger=runner.LEDGER_PATH, profiles_path=profiles_path, seed_from=runner.MEASURED_DIR) if own_dir else \
         dict(out_dir=out_dir, ledger=runner.LEDGER_PATH, profiles_path=profiles_path) if a.embed_ext else {}

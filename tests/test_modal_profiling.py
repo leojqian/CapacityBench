@@ -85,7 +85,7 @@ def test_pilot_plan_t4_and_a100():
 
 def test_embedder_sweep_is_one_512_token_passage_per_call():
     g = P.sweep_grids("bge-m3", dense=False)
-    assert list(g) == [512] and max(g[512]) == P.EMBED_MAX_P == 256  # the 2026-12-25 run used P <= 64 (spec 12)
+    assert list(g) == [512] and max(g[512]) <= 64  # the default grid; the P <= 256 grid is spec 12's --embed-ext only
     assert list(P.sweep_grids(S.PRIMARY_MODEL, dense=False)) == [256, 512]
     assert len(P.sweep_grids(S.PRIMARY_MODEL, dense=False, keys_only=True)[256]) < len(P.p_grid())
 
