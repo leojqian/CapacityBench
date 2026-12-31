@@ -449,6 +449,18 @@ def test_s10_anchor_fallback(tmp_path, monkeypatch, capsys):
     for text in ('{"started_utc": "2027-01-01T01:00:00Z"}', '[{"started_utc": "not a time"}]'):
         (rv["dir"] / "session.json").write_text(text)  # the wrong shape; a stamp that does not parse
         assert anchor(rv)["fallback"] == "session stamp", text
+    for stamp in (1798765200, ["2027-01-01T01:00:00Z"], {"utc": "2027-01-01T01:00:00Z"}, True):
+        # a started_utc that is not a string does not parse: (c), exit 0, never a chain stop
+        (rv["dir"] / "session.json").write_text(json.dumps([{"started_utc": stamp, "mode": "embed-ext", "resume": False}]))
+        assert anchor(rv)["fallback"] == "session stamp" and anchor(rv)["session_stamp"] == [None], stamp
+        assert _cli(mod, monkeypatch, tmp_path, rv, _ledger(tmp_path, False)) == (0, True), stamp
+        c = json.loads((tmp_path / "out" / "c.json").read_text())
+        assert c["s10_anchor"]["fallback"] == "session stamp" and c["chosen"] == "rerank-qwen3-deep", stamp
+    meta = json.loads(rv["ext"].read_text())
+    for bad_meta in ("not an object", ["source_sha256"], None):  # a _meta that is not an object: the rebuild differs
+        rv["ext"].write_text(json.dumps({**meta, "_meta": bad_meta}))
+        assert PS.rebuild_check(rv["meas"], rv["ext"], rv["src"]) is False, bad_meta
+    rv["ext"].write_text(json.dumps(meta))
     for which, text in (("src", "[1, 2]"), ("src", "{not json"), ("src", '{"gpus": []}'),
                         ("src", '{"gpus": {"T4": {"containers": [1]}}}'), ("ext", "null"), ("ext", "{not json")):
         g = files()

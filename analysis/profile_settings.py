@@ -249,8 +249,11 @@ def ulid_time(container_id: str) -> float:
 
 
 def _stamp(row) -> float | None:
+    """A session.json element's started_utc in epoch seconds; None unless it is a string that parses."""
+    if not (isinstance(row, dict) and isinstance(row.get("started_utc"), str)):
+        return None
     try:
-        return _ts(row["started_utc"]) if isinstance(row, dict) and row.get("started_utc") else None
+        return _ts(row["started_utc"])
     except (TypeError, ValueError):
         return None
 
@@ -368,8 +371,9 @@ def rebuild_check(measured_dir: Path, ext: Path, ext_source: Path) -> bool:
     built = json.loads(json.dumps(build_profiles.build_embed_ext(Path(measured_dir), Path(ext_source))))
     shipped = json.loads(Path(ext).read_text())
     names = sorted({n for n in built if n != "_meta"} | {n for n in shipped if n != "_meta"})
+    meta = shipped.get("_meta")
     return (all(built.get(n) == shipped.get(n) for n in names)
-            and shipped.get("_meta", {}).get("source_sha256") == _sha(ext_source))
+            and isinstance(meta, dict) and meta.get("source_sha256") == _sha(ext_source))
 
 
 # ------------------------------------------------------------------ properties (reported, never acted on)
