@@ -4,8 +4,11 @@ replicate rule. Tables are read, never edited. No Modal, no simulation, no draw.
 
 env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD python analysis/profile_settings.py \
     --rebuilt data/v2/profiles_rebuilt.json --ext data/v2/profiles_embed_ext.json \
-    --ext-source data/measured/bge_m3_ext/bge-m3.json --measured-dir data/measured --s10 <S10 sha> \
+    --ext-source data/measured/bge_m3_ext/bge-m3.json --measured-dir data/measured \
+    --spend-ledger data/measured/spend_ledger.json --s10 <S10 sha, 40 characters> \
     --choice results/v2/profile_choice.json --profiles-out data/v2/profiles_v2b.json
+A chain stop exits 2 and writes nothing. The repo is found through the capacitybench package, not this file's path,
+so a copy of this file (S10's code under the defect-fix escape) runs from anywhere with PYTHONPATH at the repo root.
 """
 from __future__ import annotations
 
@@ -34,7 +37,7 @@ UTIL = 0.7  # generate_v2._need's utilisation
 CONTAINERS_MIN, CONTAINERS_MAX = min(g2.V2_MAX_CONTAINERS), max(g2.V2_MAX_CONTAINERS)
 RATE_LO_CAP = g2.ONOFF_PEAK_RPS[1]
 RATE_HI_CAP = g2.PARAMS.rate_cap_rps
-BATCH_KEYS = S.BATCH_KEYS  # the keys curve_to_table writes
+MAX_BATCH_MIN = max(S.BATCH_KEYS)  # N5: the largest batch the grid allows
 MENU_ROUND_MS = 50
 RATE_ROUND_RPS = Decimal("0.1")
 EMBED_K = build_profiles.EMBED_EXT_KS
@@ -44,7 +47,7 @@ FILL_FLOOR = 1 / 8
 R_ALLOWED = (2, 3)
 RULE_CONSTANTS = {
     "util": UTIL, "containers_min": CONTAINERS_MIN, "containers_max": CONTAINERS_MAX, "rate_lo_cap": RATE_LO_CAP,
-    "rate_hi_cap": RATE_HI_CAP, "batch_keys": BATCH_KEYS, "menu_round_ms": MENU_ROUND_MS,
+    "rate_hi_cap": RATE_HI_CAP, "max_batch_min": MAX_BATCH_MIN, "menu_round_ms": MENU_ROUND_MS,
     "rate_round_rps": float(RATE_ROUND_RPS), "rounding": ROUND_HALF_UP, "embed_k": EMBED_K, "removal_max": REMOVAL_MAX,
     "empty_bound": EMPTY_BOUND, "fill_floor": FILL_FLOOR, "R_allowed": R_ALLOWED,
 }
@@ -55,14 +58,22 @@ FIXED = ("rerank-std", "rerank-deep", "rerank-qwen3-std")
 FALLBACK = "rerank-qwen3-deep"
 CRITERIA = ("N1", "N2", "N3", "N4", "N5")
 TIERC_ESTABLISHED = ("T4", "L4", "A10")  # tier (c): established on rerank-std (data/v2/tierc_results.json claims)
-ACTIVITY = "repos/{owner}/{repo}/activity?ref=refs/heads/v2-integrate&per_page=100"
+V2_REF, DATA_REF = "refs/heads/v2-integrate", "refs/heads/task-12-data"
+ACTIVITY = "repos/{owner}/{repo}/activity?ref=%s&per_page=100"
+SPEND_SESSION = "embed-ext"  # the ledger session of run_plan --embed-ext (plan.embed_ext_plan().name)
+MEASURED_FILES = ("bge-reranker-v2-m3.json", "qwen3-reranker-0.6b.json", "bge-m3.json")  # read by N5 and the rebuild
+SHA = re.compile(r"[0-9a-f]{40}")
 ACTIVITY_TRIES = 3
 ULID = re.compile(r"ta-[0-9A-HJKMNP-TV-Z]{26}")
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 
-class RebuildMismatch(RuntimeError):
-    """The rebuilt candidates differ from profiles_embed_ext.json and no anchor fallback applies: the chain stops."""
+class ChainStop(RuntimeError):
+    """A chain stop of the rule block: no tag, and the owner decides. The CLI exits 2 and writes nothing."""
+
+
+class RebuildMismatch(ChainStop):
+    """The rebuilt candidates differ from profiles_embed_ext.json and no anchor fallback applies."""
 
 
 # ------------------------------------------------------------------ rounding and medians
@@ -172,7 +183,7 @@ def checks(p: Profile, menu, s: dict, measured: dict | None, drop_aborted: bool)
     if not (any(v > CONTAINERS_MIN for v in need.values()) and any(v <= CONTAINERS_MAX for v in need.values())):
         failing["N4"] = []
     minp = {g: min_pairs(measured, g, p.tokens, drop_aborted) for g in menu}
-    n5 = [g for g in menu if g not in p.tables or p.max_batch(g) < max(BATCH_KEYS) or minp[g] is None or minp[g] > p.k]
+    n5 = [g for g in menu if g not in p.tables or p.max_batch(g) < MAX_BATCH_MIN or minp[g] is None or minp[g] > p.k]
     if n5:
         failing["N5"] = n5
     return {"need": need, "minp": minp, "failing": failing}
@@ -238,36 +249,50 @@ def session_stamps(ext_dir: Path) -> list[float | None]:
     return [_ts(r["started_utc"]) if isinstance(r, dict) and r.get("started_utc") else None for r in rows]
 
 
-def fetch_activity() -> list[dict]:
-    """The complete activity listing of refs/heads/v2-integrate (gh api --paginate). A failed call is retried."""
+def fetch_activity(ref: str) -> list[dict]:
+    """The complete activity listing of `ref` (gh api --paginate). A failed call is retried, never an empty listing."""
+    url = ACTIVITY % ref
     for i in range(ACTIVITY_TRIES):
-        r = subprocess.run(["gh", "api", "--paginate", ACTIVITY, "--jq", ".[] | tojson"], capture_output=True,
+        r = subprocess.run(["gh", "api", "--paginate", url, "--jq", ".[] | tojson"], capture_output=True,
                            text=True, cwd=REPO)
         if r.returncode == 0:
             return [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
         time.sleep(2 ** i)
-    raise RuntimeError(f"gh api {ACTIVITY} failed {ACTIVITY_TRIES} times: {r.stderr.strip()}")
+    raise RuntimeError(f"gh api {url} failed {ACTIVITY_TRIES} times: {r.stderr.strip()}")
 
 
-def time_anchor(s10: str, ext: Path, ext_source: Path, events: list[dict]) -> dict:
-    """The s10_anchor record. fallback: the first of (a) sweep data missing, (d) no S10 event, (b) container time,
-    (c) session stamp that holds, else None ((b) and (c) need t_S10, so (d) is checked before them)."""
+def spend_booked(ledger: Path, data_events: list[dict]) -> bool:
+    """An `embed-ext` row in the spend ledger's sessions, or any activity event on refs/heads/task-12-data."""
+    rows = json.loads(Path(ledger).read_text())["sessions"]
+    return any(r.get("session") == SPEND_SESSION for r in rows) or bool(data_events)
+
+
+def time_anchor(s10: str, ext: Path, ext_source: Path, events: list[dict], booked: bool) -> dict:
+    """The s10_anchor record, or ChainStop. With spend booked, a missing sweep file, candidates file or session.json
+    stops the chain (checked first: never the fallback). Then (a), (d), (b), (c); the first that holds decides:
+    (a) sweep data missing (fallback), (d) no S10 event (stop), (b) container time, (c) session stamp."""
     ext, ext_source = Path(ext), Path(ext_source)
+    session = ext_source.parent / "session.json"
+    if booked:
+        missing = [str(x) for x in (ext_source, ext, session) if not x.exists()]
+        if missing:
+            raise ChainStop(f"embed-ext spend was booked but {missing} is missing")
     hits = sorted((_ts(e["timestamp"]), i) for i, e in enumerate(events) if e.get("after") == s10)
     push_time = hits[0][0] if hits else None
     rec = {"s10": s10, "s10_push_time": push_time, "push_record": events[hits[0][1]] if hits else None,
-           "earliest_container_time": None, "session_stamp": session_stamps(ext_source.parent), "fallback": None}
+           "earliest_container_time": None, "session_stamp": session_stamps(ext_source.parent),
+           "spend_booked": booked, "fallback": None}
     if not (ext.exists() and ext_source.exists()):
         rec["fallback"] = "sweep data missing"
         return rec
+    if push_time is None:
+        raise ChainStop(f"the activity listing of {V2_REF} has no event with after = {s10}")
     sweep = json.loads(ext_source.read_text())
     ids = [c.get("container_id") for g in sweep.get("gpus", {}).values()
            for c in g.get("containers", []) + g.get("cold_starts", [])]
     valid = [i for i in ids if isinstance(i, str) and ULID.fullmatch(i)]
     rec["earliest_container_time"] = min(map(ulid_time, valid)) if valid else None
-    if push_time is None:
-        rec["fallback"] = "no S10 event"
-    elif not ids or len(valid) < len(ids) or rec["earliest_container_time"] <= push_time:
+    if not ids or len(valid) < len(ids) or rec["earliest_container_time"] <= push_time:
         rec["fallback"] = "container time"
     elif not rec["session_stamp"] or any(x is None or x <= push_time for x in rec["session_stamp"]):
         rec["fallback"] = "session stamp"
@@ -320,15 +345,19 @@ def _load(path: Path) -> dict | None:
     return json.loads(Path(path).read_text()) if Path(path).exists() else None
 
 
-def choose(rebuilt: Path, ext: Path, ext_source: Path, measured_dir: Path, s10: str, events: list[dict]):
-    """(profile_choice record, profiles_v2b document). Raises RebuildMismatch when the chain must stop."""
+def choose(rebuilt: Path, ext: Path, ext_source: Path, measured_dir: Path, spend_ledger: Path, s10: str,
+           events: list[dict], data_events: list[dict]):
+    """(profile_choice record, profiles_v2b document). events: the v2-integrate activity listing; data_events: the
+    task-12-data one. Raises ChainStop (RebuildMismatch included) when the chain must stop."""
+    if not SHA.fullmatch(s10):
+        raise ValueError(f"--s10 must be the full 40-character sha, not {s10!r}")
     rebuilt, ext, ext_source, measured_dir = map(Path, (rebuilt, ext, ext_source, measured_dir))
     refs = reference_anchors(rebuilt)
     candidates = {}
     for name in (*FIXED, FALLBACK):
         p = Profile(name, rebuilt)
         candidates[name] = evaluate(p, refs, _load(measured_dir / f"{p.model}.json"), drop_aborted=False)
-    anchor = time_anchor(s10, ext, ext_source, events)
+    anchor = time_anchor(s10, ext, ext_source, events, spend_booked(spend_ledger, data_events))
     have_ext = ext.exists() and ext_source.exists()
     rebuild_equal = None
     chosen = None
@@ -358,7 +387,7 @@ def choose(rebuilt: Path, ext: Path, ext_source: Path, measured_dir: Path, s10: 
         "ext_source_sha256": _sha(ext_source) if ext_source.exists() else None,
         "ext_sha256": _sha(ext) if ext.exists() else None,
         "measured_sha256": {f: (_sha(measured_dir / f) if (measured_dir / f).exists() else None)
-                            for f in ("bge-m3.json", "bge-reranker-v2-m3.json")},
+                            for f in MEASURED_FILES},
         "provenance_rebuild_equal": rebuild_equal,
         "s10_anchor": anchor,
         "properties": {},
@@ -380,20 +409,28 @@ def choose_replicates(cell_fill) -> int:
     return R_ALLOWED[0] if sum((1 - max(f, FILL_FLOOR)) ** 2 for f in cell_fill) <= EMPTY_BOUND else R_ALLOWED[1]
 
 
+def _sha_arg(x: str) -> str:
+    if not SHA.fullmatch(x):
+        raise argparse.ArgumentTypeError("the full 40-character sha")
+    return x
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rebuilt", required=True)
     ap.add_argument("--ext", required=True)
     ap.add_argument("--ext-source", required=True)
     ap.add_argument("--measured-dir", required=True)
-    ap.add_argument("--s10", required=True)
+    ap.add_argument("--spend-ledger", default=str(REPO / "data" / "measured" / "spend_ledger.json"))
+    ap.add_argument("--s10", required=True, type=_sha_arg)
     ap.add_argument("--choice", required=True)
     ap.add_argument("--profiles-out", required=True)
     a = ap.parse_args(argv)
     try:
-        choice, profiles = choose(a.rebuilt, a.ext, a.ext_source, a.measured_dir, a.s10, fetch_activity())
-    except RebuildMismatch as e:
-        print(f"STOP: {e}", file=sys.stderr)
+        choice, profiles = choose(a.rebuilt, a.ext, a.ext_source, a.measured_dir, a.spend_ledger, a.s10,
+                                  fetch_activity(V2_REF), fetch_activity(DATA_REF))
+    except ChainStop as e:
+        print(f"CHAIN STOP (no tag; the owner decides): {e}", file=sys.stderr)
         return 2
     Path(a.choice).write_text(json.dumps(choice, indent=1) + "\n")
     Path(a.profiles_out).write_text(json.dumps(profiles, indent=1) + "\n")

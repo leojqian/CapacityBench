@@ -4,6 +4,8 @@ No conftest fixture: the repo is found from the capacitybench package, so a copy
 works (spec 10 AC-24). No network call: the activity listing is always passed in, never fetched.
 """
 import functools
+import hashlib
+import importlib.util
 import json
 import re
 import sys
@@ -251,11 +253,6 @@ def test_s10_missing_gpu(tmp_path):
     assert "L4" in full["failing"]["N5"] and full["minp"]["L4"] is None
     assert full["failing"]["N5"] == ["L4"] and rec["exclude"] == ["L4"]  # the only GPU removed
     assert rec["stages"][1]["M"] == ["T4", "A10", "L40S", "A100-40GB"]
-    doc = json.loads(f["ext"].read_text())  # a candidate with no GPU at all
-    doc["embed-bge-m3-k1"]["gpus"] = {}
-    f["ext"].write_text(json.dumps(doc))
-    rec = PS.evaluate(PS.Profile("embed-bge-m3-k1", f["ext"]), _refs(), json.loads(f["src"].read_text()), True)
-    assert rec["verdict"] == "degenerate" and rec["exclude"] == [] and rec["fails"] == ["N2", "N5"]
 
 
 def test_s10_infeasible_n1(tmp_path):
@@ -294,47 +291,110 @@ def test_s10_fails_definition(tmp_path):
 
 
 # ------------------------------------------------------------------ the time anchor, the rebuild check, R
-def test_s10_anchor_fallback(tmp_path, monkeypatch):
-    monkeypatch.setattr(PS, "fetch_activity", lambda: pytest.fail("network"))
-    f = _spec12(tmp_path, stamps=("2027-01-01T01:00:00Z", "2027-01-01T02:00:00Z"))
-    clean = PS.time_anchor(S10, f["ext"], f["src"], _events())
-    assert clean["fallback"] is None and clean["s10_push_time"] == PUSH and clean["push_record"]["timestamp"] == PUSH_ISO
-    assert clean["session_stamp"] == [PUSH + 3600, PUSH + 7200]
-    assert clean["earliest_container_time"] == PUSH + 3600
+def _ledger(tmp_path: Path, booked: bool) -> Path:
+    rows = [{"session": "pilot", "usd": 1.0, "date": "2026-12-23"}]
+    if booked:
+        rows.append({"session": "embed-ext", "usd": 0.25, "date": "2027-01-01"})
+    path = tmp_path / f"ledger_{booked}.json"
+    path.write_text(json.dumps({"total_usd": sum(r["usd"] for r in rows), "sessions": rows}))
+    return path
 
-    def anchor(**kw):
-        sub = tmp_path / str(len(list(tmp_path.iterdir())))
+
+T12 = [{"ref": "refs/heads/task-12-data", "after": "d" * 40, "timestamp": "2027-01-01T03:00:00Z"}]
+
+
+def _cli(mod, monkeypatch, tmp_path, f, ledger, events=None, t12=(), s10=S10, ext=None, src=None):
+    """Run `mod`'s CLI with the activity listings stubbed: (exit code, whether any output file was written)."""
+    lists = {"refs/heads/v2-integrate": _events() if events is None else events, "refs/heads/task-12-data": list(t12)}
+    monkeypatch.setattr(mod, "fetch_activity", lambda ref: lists[ref])
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    for x in out.iterdir():
+        x.unlink()
+    argv = ["--rebuilt", str(REBUILT), "--ext", str(ext or f["ext"]), "--ext-source", str(src or f["src"]),
+            "--measured-dir", str(MEASURED), "--spend-ledger", str(ledger), "--s10", s10,
+            "--choice", str(out / "c.json"), "--profiles-out", str(out / "p.json")]
+    try:
+        rc = mod.main(argv)
+    except SystemExit as e:
+        rc = e.code
+    return rc, any(out.iterdir())
+
+
+def test_s10_anchor_fallback(tmp_path, monkeypatch):
+    monkeypatch.setattr(PS, "fetch_activity", lambda ref: pytest.fail("network"))
+    f = _spec12(tmp_path, stamps=("2027-01-01T01:00:00Z", "2027-01-01T02:00:00Z"))
+    clean = PS.time_anchor(S10, f["ext"], f["src"], _events(), booked=False)
+    assert clean["fallback"] is None and clean["s10_push_time"] == PUSH and clean["push_record"]["timestamp"] == PUSH_ISO
+    assert clean["session_stamp"] == [PUSH + 3600, PUSH + 7200] and clean["spend_booked"] is False
+    assert clean["earliest_container_time"] == PUSH + 3600
+    assert PS.time_anchor(S10, f["ext"], f["src"], _events(), booked=True)["fallback"] is None  # files present
+    none = tmp_path / "none.json"
+
+    def files(**kw):
+        sub = tmp_path / f"s{len(list(tmp_path.iterdir()))}"
         sub.mkdir()
         return _spec12(sub, **kw)
 
-    # (a) either spec 12 file missing
-    assert PS.time_anchor(S10, tmp_path / "none.json", f["src"], _events())["fallback"] == "sweep data missing"
-    assert PS.time_anchor(S10, f["ext"], tmp_path / "none.json", _events())["fallback"] == "sweep data missing"
+    def reason(g, booked=False, events=None, ext=None, src=None):
+        return PS.time_anchor(S10, ext or g["ext"], src or g["src"], _events() if events is None else events, booked)["fallback"]
+
+    # (a) without spend booked: either spec 12 file missing is the fallback
+    assert reason(f, ext=none) == reason(f, src=none) == "sweep data missing"
+    # (d) a complete listing with no S10 event: a chain stop
+    with pytest.raises(PS.ChainStop):
+        reason(f, events=_events(after="c" * 40))
     # (b) a container or cold start not later than t_S10, a malformed id, or no container
-    g = anchor(t_s=PUSH - 600)
-    assert PS.time_anchor(S10, g["ext"], g["src"], _events())["fallback"] == "container time"
+    assert reason(files(t_s=PUSH - 600)) == "container time"
     doc = json.loads(f["src"].read_text())
     doc["gpus"]["A10"]["cold_starts"][0]["container_id"] = "ta-not-a-ulid"
     bad = tmp_path / "bad" / "bge-m3.json"
     bad.parent.mkdir()
     bad.write_text(json.dumps(doc))
     (bad.parent / "session.json").write_text((f["dir"] / "session.json").read_text())
-    assert PS.time_anchor(S10, f["ext"], bad, _events())["fallback"] == "container time"
+    assert reason(f, src=bad) == "container time"
     bad.write_text(json.dumps({**doc, "gpus": {g: {"gpu": g, "containers": [], "cold_starts": []} for g in doc["gpus"]}}))
-    assert PS.time_anchor(S10, f["ext"], bad, _events())["fallback"] == "container time"
-    # (c) session.json missing, an empty list, an element without started_utc, a resume element before t_S10
+    assert reason(f, src=bad) == "container time"
+    # (c) session.json missing (no spend booked), an empty list, an element without started_utc, a resume before t_S10
     for stamps in (None, (), ("2027-01-01T01:00:00Z", None), ("2027-01-01T01:00:00Z", "2026-12-31T23:00:00Z")):
-        g = anchor(stamps=stamps)
-        assert PS.time_anchor(S10, g["ext"], g["src"], _events())["fallback"] == "session stamp", stamps
-    # (d) a complete listing with no S10 event
-    none = PS.time_anchor(S10, f["ext"], f["src"], _events(after="c" * 40))
-    assert none["fallback"] == "no S10 event" and none["s10_push_time"] is None
+        assert reason(files(stamps=stamps)) == "session stamp", stamps
+    # the order (a), (d), (b), (c): the first that holds decides
+    assert reason(f, ext=none, events=_events(after="c" * 40)) == "sweep data missing"  # (a) before (d)
+    with pytest.raises(PS.ChainStop):  # (d) before (b)
+        reason(files(t_s=PUSH - 600), events=_events(after="c" * 40))
+    assert reason(files(t_s=PUSH - 600, stamps=("2026-12-31T23:00:00Z",))) == "container time"  # (b) before (c)
+    # spend booked (an embed-ext ledger row or a task-12-data event): a missing file is a chain stop, never the fallback
+    assert PS.spend_booked(_ledger(tmp_path, True), []) and PS.spend_booked(_ledger(tmp_path, False), T12)
+    assert not PS.spend_booked(_ledger(tmp_path, False), [])
+    for g, kw in ((f, {"src": none}), (f, {"ext": none}), (files(stamps=None), {}),
+                  (files(t_s=PUSH - 600, stamps=None), {})):  # session.json missing stops even when (b) holds
+        with pytest.raises(PS.ChainStop):
+            reason(g, booked=True, **kw)
+    # the CLI: a chain stop exits 2 and writes nothing; S10's code is run from a copy (step 1b, AC-24)
+    copy = tmp_path / "ps_s10.py"
+    copy.write_text((REPO / "analysis" / "profile_settings.py").read_text())
+    spec = importlib.util.spec_from_file_location("ps_s10", copy)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    no_session = files(stamps=None)
+    for ledger, t12, kw in ((_ledger(tmp_path, True), (), {"src": none}), (_ledger(tmp_path, False), T12, {"ext": none}),
+                            (_ledger(tmp_path, True), (), {"ext": no_session["ext"], "src": no_session["src"]})):
+        assert _cli(mod, monkeypatch, tmp_path, f, ledger, t12=t12, **kw) == (2, False)
+    assert _cli(mod, monkeypatch, tmp_path, f, _ledger(tmp_path, False), events=_events(after="c" * 40)) == (2, False)
+    assert _cli(mod, monkeypatch, tmp_path, f, _ledger(tmp_path, False), s10=S10[:12]) == (2, False)  # full sha only
+    assert _cli(mod, monkeypatch, tmp_path, f, _ledger(tmp_path, False), src=none) == (0, True)
+    c = json.loads((tmp_path / "out" / "c.json").read_text())
+    assert c["s10_anchor"]["fallback"] == "sweep data missing" and c["s10_anchor"]["spend_booked"] is False
     # end to end: under a fallback the fourth profile is rerank-qwen3-deep without T4, whatever the tables show
-    choice, profiles = PS.choose(REBUILT, tmp_path / "none.json", tmp_path / "none.json", MEASURED, S10, _events())
+    choice, profiles = PS.choose(REBUILT, none, none, MEASURED, _ledger(tmp_path, False), S10, _events(), [])
     assert choice["s10_anchor"]["fallback"] == "sweep data missing" and choice["chosen"] == "rerank-qwen3-deep"
     assert choice["P"] == ["rerank-std", "rerank-deep", "rerank-qwen3-std", "rerank-qwen3-deep"]
     assert choice["settings"]["rerank-qwen3-deep"] == {"menu": [850, 1300, 1750], "rate": [1.0, 5.2], "exclude": ["T4"],
                                                       "workload": "k=50 x 512 tokens"}
+    assert set(choice["candidates"]) == {"rerank-std", "rerank-deep", "rerank-qwen3-std", "rerank-qwen3-deep"}
+    sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()  # noqa: E731
+    assert choice["measured_sha256"] == {n: sha(MEASURED / n) for n in
+                                         ("bge-reranker-v2-m3.json", "qwen3-reranker-0.6b.json", "bge-m3.json")}
     raw = json.loads(REBUILT.read_text())
     assert [k for k in profiles if k != "_meta"] == choice["P"] and all(profiles[p] == raw[p] for p in choice["P"])
     pr = choice["properties"]
@@ -344,12 +404,20 @@ def test_s10_anchor_fallback(tmp_path, monkeypatch):
     assert pr["subsecond_share"]["rerank-qwen3-deep"] == 0.0
     assert pr["tight_gpus"] == {"rerank-std": ["A10", "L40S", "A100-40GB"], "rerank-deep": ["A10", "L40S", "A100-40GB"],
                                 "rerank-qwen3-std": ["L40S", "A100-40GB"], "rerank-qwen3-deep": ["L40S", "A100-40GB"]}
+    # a candidate with no table at all: degenerate, fails=N2,N5, no stage records
+    doc = json.loads(f["ext"].read_text())
+    doc["embed-bge-m3-k1"]["gpus"] = {}
+    empty = tmp_path / "empty_ext.json"
+    empty.write_text(json.dumps(doc))
+    rec = PS.evaluate(PS.Profile("embed-bge-m3-k1", empty), _refs(), json.loads(f["src"].read_text()), True)
+    assert rec["verdict"] == "degenerate" and rec["exclude"] == [] and rec["fails"] == ["N2", "N5"] and rec["stages"] == []
 
 
 def test_s10_rebuild_check(tmp_path, monkeypatch):
-    monkeypatch.setattr(PS, "fetch_activity", lambda: pytest.fail("network"))
+    monkeypatch.setattr(PS, "fetch_activity", lambda ref: pytest.fail("network"))
     f = _spec12(tmp_path)
     shipped = json.loads(f["ext"].read_text())
+    ledger = _ledger(tmp_path, True)
     calls = []
 
     def stub(entries):
@@ -361,16 +429,23 @@ def test_s10_rebuild_check(tmp_path, monkeypatch):
     stub({**shipped, "_meta": {"anything": "else"}})  # _meta is not compared
     assert PS.rebuild_check(f["meas"], f["ext"], f["src"]) is True
     assert calls[-1] == (f["meas"], f["src"])
-    choice, _ = PS.choose(REBUILT, f["ext"], f["src"], MEASURED, S10, _events())
+    choice, _ = PS.choose(REBUILT, f["ext"], f["src"], MEASURED, ledger, S10, _events(), [])
     assert choice["provenance_rebuild_equal"] is True and choice["s10_anchor"]["fallback"] is None
     differ = json.loads(json.dumps(shipped))
     differ["embed-bge-m3-k2"]["gpus"]["T4"]["latency_ms"]["1"] += 1.0
     stub(differ)
     assert PS.rebuild_check(f["meas"], f["ext"], f["src"]) is False
     with pytest.raises(PS.RebuildMismatch):  # a differing entry stops the chain
-        PS.choose(REBUILT, f["ext"], f["src"], MEASURED, S10, _events())
-    choice, _ = PS.choose(REBUILT, f["ext"], f["src"], MEASURED, S10, _events(after="c" * 40))  # under a fallback: recorded
-    assert choice["provenance_rebuild_equal"] is False and choice["chosen"] == "rerank-qwen3-deep"
+        PS.choose(REBUILT, f["ext"], f["src"], MEASURED, ledger, S10, _events(), [])
+    assert issubclass(PS.RebuildMismatch, PS.ChainStop)
+    assert _cli(PS, monkeypatch, tmp_path, f, ledger) == (2, False)
+    late = tmp_path / "late"
+    late.mkdir()
+    g = _spec12(late, t_s=PUSH - 600)  # under an anchor fallback the mismatch is recorded, not a stop
+    stub(differ)
+    choice, _ = PS.choose(REBUILT, g["ext"], g["src"], MEASURED, ledger, S10, _events(), [])
+    assert choice["provenance_rebuild_equal"] is False and choice["s10_anchor"]["fallback"] == "container time"
+    assert choice["chosen"] == "rerank-qwen3-deep"
     stub(shipped)
     meta = {**shipped["_meta"], "source_sha256": "0" * 64}  # source_sha256 must be the sweep file's
     f["ext"].write_text(json.dumps({**shipped, "_meta": meta}))
