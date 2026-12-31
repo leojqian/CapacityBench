@@ -452,6 +452,751 @@ def speedup_main(a) -> int:
     return 0 if rec["identical"] else 1
 
 
+# ---------------------------------------------------------------- the gate's rules (pure; --verify reuses them)
+
+def median_inf(xs) -> float | None:
+    """Median with inf as +inf (an even count averages the middle two; inf if either is inf). None if empty."""
+    v = sorted(float(x) for x in xs)
+    n = len(v)
+    if n == 0:
+        return None
+    if n % 2:
+        return v[n // 2]
+    a, b = v[n // 2 - 1], v[n // 2]
+    return INF if math.isinf(a) or math.isinf(b) else (a + b) / 2.0
+
+
+def err_p95(sim_p95: list[float], pred: float) -> float:
+    """e = |log(sim / pred)|, sim the median of the simulated p95s (drops: +inf). 0 if both are infinite, +inf if one
+    is. A non-positive value (no measured request) counts as a miss: +inf."""
+    s = median_inf(sim_p95)
+    if math.isinf(s) and math.isinf(pred):
+        return 0.0
+    if math.isinf(s) or math.isinf(pred) or s <= 0 or pred <= 0:
+        return INF
+    return abs(math.log(s / pred))
+
+
+def err_idle(sim_idle: list[float], pred_idle: float, budget: float) -> float:
+    """|sim idle - pred idle| / idle budget, sim idle the median over the traces; +inf if the prediction is."""
+    s = median_inf(sim_idle)
+    if math.isinf(pred_idle) or math.isinf(s):
+        return 0.0 if math.isinf(pred_idle) and math.isinf(s) else INF
+    return abs(s - pred_idle) / budget
+
+
+def worsening(cand: float | None, base: float | None) -> float | None:
+    """Candidate median minus base median, with inf - inf = 0 and inf - finite = +inf."""
+    if cand is None or base is None:
+        return None
+    if math.isinf(cand) and math.isinf(base):
+        return 0.0
+    if math.isinf(cand):
+        return INF
+    if math.isinf(base):
+        return -INF
+    return cand - base
+
+
+def wilson(k: int, n: int, z: float = Z90) -> list[float] | None:
+    """90% Wilson score interval for k of n; None when n = 0."""
+    if n == 0:
+        return None
+    p = k / n
+    d = 1.0 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return [max(0.0, c - h), min(1.0, c + h)]
+
+
+def _rate(k: int, n: int) -> dict:
+    return {"k": k, "n": n, "rate": (k / n) if n else None, "wilson90": wilson(k, n)}
+
+
+def p95_feasible(pred: float, target: float) -> bool:
+    return MARGIN * pred <= target
+
+
+def p95_passes(sim_p95: list[float], target: float) -> bool:
+    """Meets the p95 target (sim.meets: p95 <= target) on at least 4 of 5 traces."""
+    return sum(s <= target for s in sim_p95) >= 4
+
+
+def in_band(pred: float, target: float) -> bool:
+    """The planner's own boundary band: 1.1 x its predicted p95 within +-20% of the target."""
+    return math.isfinite(pred) and abs(MARGIN * pred - target) <= BAND * target
+
+
+def fp_p95(rows: list[dict], key: str, band: bool = False) -> dict:
+    """False passes on p95 over the planner's own predicted-feasible configs (in its own band if band)."""
+    sel = [r for r in rows if p95_feasible(r[key]["p95"], r["target_p95"])
+           and (not band or in_band(r[key]["p95"], r["target_p95"]))]
+    return _rate(sum(not p95_passes(r["sim_p95"], r["target_p95"]) for r in sel), len(sel))
+
+
+def ff_p95(rows: list[dict], key: str) -> dict:
+    """False fails (reported, never judged): predicted infeasible on p95, passes p95 in simulation."""
+    sel = [r for r in rows if not p95_feasible(r[key]["p95"], r["target_p95"])]
+    return _rate(sum(p95_passes(r["sim_p95"], r["target_p95"]) for r in sel), len(sel))
+
+
+def fp_idle(rows: list[dict], key: str) -> dict:
+    """False passes on idle: predicted idle <= budget, simulated idle over budget on 2 or more of 5 traces."""
+    sel = [r for r in rows if r[key]["idle"] <= r["idle_budget"]]
+    return _rate(sum(sum(s > r["idle_budget"] for s in r["sim_idle"]) >= 2 for r in sel), len(sel))
+
+
+def crit3(cand: dict, base: dict) -> bool:
+    """'No higher', with N4's rules for undefined rates."""
+    if base["rate"] is None:
+        return True
+    if cand["rate"] is None:
+        return False
+    return cand["rate"] <= base["rate"]
+
+
+UNITS = {"Q": ("in_sample_Q", "pred_Q", "pred_base"), "I": ("in_sample_I", "pred_I", "pred_Q")}
+
+
+def _err(unit: str, r: dict, key: str) -> float:
+    if unit == "Q":
+        return err_p95(r["sim_p95"], r[key]["p95"])
+    return err_idle(r["sim_idle"], r[key]["idle"], r["idle_budget"])
+
+
+def summarize_unit(rows: list[dict], unit: str) -> dict | None:
+    """One set's numbers for one unit, from its rows. None when the unit has no rows (unit I absent)."""
+    flag, ck, bk = UNITS[unit]
+    rs = [r for r in rows if r.get(flag)]
+    if not rs:
+        return None
+    ec = [_err(unit, r, ck) for r in rs]
+    eb = [_err(unit, r, bk) for r in rs]
+    cells = {}
+    for cell in sorted({r["cell"] for r in rs}):
+        idx = [i for i, r in enumerate(rs) if r["cell"] == cell]
+        mc, mb = median_inf(ec[i] for i in idx), median_inf(eb[i] for i in idx)
+        cells[cell] = {"n": len(idx), "judged": len(idx) >= JUDGE_MIN, "median_e_cand": mc, "median_e_base": mb,
+                       "worsening": worsening(mc, mb)}
+    judged = [c["worsening"] for c in cells.values() if c["judged"]]
+    out = {"n": len(rs), "median_e_cand": median_inf(ec), "median_e_base": median_inf(eb),
+           "max_cell_worsening": max(judged) if judged else None, "cells": cells}
+    if unit == "Q":
+        out.update(fp_cand=fp_p95(rs, ck), fp_base=fp_p95(rs, bk), fp_band_cand=fp_p95(rs, ck, True),
+                   fp_band_base=fp_p95(rs, bk, True), ff_cand=ff_p95(rs, ck), ff_base=ff_p95(rs, bk))
+    else:
+        out.update(fp_cand=fp_idle(rs, ck), fp_base=fp_idle(rs, bk), fp_band_cand=None, fp_band_base=None)
+    c1 = out["median_e_cand"] is not None and out["median_e_cand"] < out["median_e_base"]
+    c2 = out["max_cell_worsening"] is None or out["max_cell_worsening"] <= WORSEN_MAX
+    c3 = crit3(out["fp_cand"], out["fp_base"]) and (unit == "I" or crit3(out["fp_band_cand"], out["fp_band_base"]))
+    out["criteria"] = {"1_median_lower": c1, "2_no_cell_worse": c2, "3_false_pass_no_higher": c3}
+    return out
+
+
+def summarize(rows: list[dict]) -> dict:
+    return {s: {u: summarize_unit([r for r in rows if r["set"] == s], u) for u in UNITS}
+            for s in ("confirmatory", "secondary")}
+
+
+def decide(summary: dict, timing_ok: bool, unit_i: str) -> dict:
+    """The adoption rules on the confirmatory set. I is not_tested exactly when Q is rejected or unit I not frozen."""
+    sq = summary["confirmatory"]["Q"]
+    q_ok = sq is not None and all(sq["criteria"].values()) and bool(timing_ok)
+    d = {"Q": "adopt" if q_ok else "reject"}
+    si = summary["confirmatory"]["I"]
+    if not q_ok or unit_i != "frozen":
+        d["I"] = "not_tested"
+    else:
+        d["I"] = "adopt" if si is not None and all(si["criteria"].values()) else "reject"
+    return d
+
+
+def timing_met(t: dict | None) -> bool:
+    return t is not None and t["median_s"] <= BUDGET_MEDIAN_S and t["max_s"] <= BUDGET_MAX_S
+
+
+def hash_rule(hashes: dict, freeze: dict) -> bool:
+    """Only analytic.py differs between base, Q and I; base is the pinned base, Q is sha_Q, I is sha_I; the I entry
+    is present exactly when unit I is frozen (N-6)."""
+    want = {"base": freeze["sha_base"], "Q": freeze["sha_Q"]}
+    if freeze["unit_I"] == "frozen":
+        want["I"] = freeze["sha_I"]
+    if set(hashes) != set(want) or freeze["sha_base"] != SHA_BASE:
+        return False
+    a = "capacitybench/analytic.py"
+    if any(hashes[v].get(a) != s for v, s in want.items()):
+        return False
+    files = set(hashes["base"])
+    if any(set(h) != files for h in hashes.values()) or files != {f"capacitybench/{m}.py" for m in HASHED}:
+        return False
+    return all(hashes[v][f] == hashes["base"][f] for v in hashes for f in files if f != a)
+
+
+# ---------------------------------------------------------------- sampling
+
+def ranked_from(task, cfgs: list, preds: np.ndarray, margin: float = MARGIN) -> list[int]:
+    """Indices of cfgs in analytic.ranked_v2's order, from stored predictions [p95, idle, cost]: predicted feasible
+    (margin x p95 <= target and idle <= budget) cheapest first, then the rest by p95, then cost; ties: grid rank."""
+    from capacitybench.search import config_rank
+    tg = task.targets
+    rank = [config_rank(task, c) for c in cfgs]
+    ok = [i for i in range(len(cfgs)) if margin * preds[i, 0] <= tg.p95_ms and preds[i, 1] <= tg.idle_budget_usd]
+    oks = set(ok)
+    rest = [i for i in range(len(cfgs)) if i not in oks]
+    ok.sort(key=lambda i: (preds[i, 2], rank[i]))
+    rest.sort(key=lambda i: (preds[i, 0], preds[i, 2], rank[i]))
+    return ok + rest
+
+
+def feasible_head(task, cfgs: list, preds: np.ndarray, k: int = HEAD_N) -> list[int]:
+    tg = task.targets
+    out = []
+    for i in ranked_from(task, cfgs, preds):
+        if not (MARGIN * preds[i, 0] <= tg.p95_ms and preds[i, 1] <= tg.idle_budget_usd):
+            break
+        out.append(i)
+    return out[:k]
+
+
+def random_draw(task, cfgs: list, role: str) -> list[int]:
+    """One generator per task, consumed in B order 1, 4, 16, 32: rng.choice(len(L_B), size=min(10, len(L_B)),
+    replace=False) over the configs with that B, in enumeration order."""
+    from capacitybench.schema import derive_seed
+    rng = np.random.default_rng(derive_seed(task.task_id, role, 0))
+    out = []
+    for B in DRAW_B:
+        L = [i for i, c in enumerate(cfgs) if c.max_batch_size == B]
+        out += [L[j] for j in rng.choice(len(L), size=min(DRAW_N, len(L)), replace=False)]
+    return out
+
+
+def union(*lists) -> list[int]:
+    seen, out = set(), []
+    for lst in lists:
+        for i in lst:
+            if i not in seen:
+                seen.add(i)
+                out.append(i)
+    return out
+
+
+def cell_of(src: str, task, c) -> str:
+    return f"{src}/{task.scenario}/{'B1' if c.max_batch_size == 1 else 'B>1'}"
+
+
+# ---------------------------------------------------------------- the run guard
+
+def guard_checks(tree_clean: bool, head_analytic_sha: str, freeze: dict | None, gate_exists: bool,
+                 script_shas: dict) -> list[str]:
+    """The five conditions under which the gate runs (N-2). Returns the failures (empty: the gate may run)."""
+    if freeze is None:
+        return ["freeze.json does not exist"]
+    out = []
+    if not tree_clean:
+        out.append("the tree is not clean")
+    if head_analytic_sha != freeze.get("last_sha"):
+        out.append("HEAD's analytic.py is not freeze.json's last_sha")
+    if freeze.get("sha_base") != SHA_BASE:
+        out.append("freeze.json's sha_base is not the pinned base")
+    if gate_exists:
+        out.append("gate.json already exists")
+    if not freeze.get("sha_gate_script") or script_shas != freeze.get("sha_gate_script"):
+        out.append("the gate script or its tests differ from sha_gate_script")
+    return out
+
+
+def _guard_state(root: Path) -> tuple:
+    fz = root / OUT_REL / "freeze.json"
+    freeze = json.loads(fz.read_text()) if fz.exists() else None
+    clean = _git(root, "status", "--porcelain") == ""
+    return (clean, _sha(root / "capacitybench/analytic.py"), freeze, (root / OUT_REL / "gate.json").exists(),
+            {f: _sha(root / f) for f in GATE_SCRIPT})
+
+
+def _freeze_commits(root: Path, freeze: dict) -> dict:
+    """The Q and I freeze commits: the oldest commits touching freeze.json whose analytic.py is sha_Q / sha_I."""
+    commits = _git(root, "log", "--reverse", "--format=%H", "--", f"{OUT_REL}/freeze.json").split()
+    out = {}
+    for c in commits:
+        content = subprocess.run(["git", "show", f"{c}:capacitybench/analytic.py"], cwd=root, capture_output=True,
+                                 check=True).stdout
+        s = _sha_bytes(content)
+        if s == freeze["sha_Q"] and "Q" not in out:
+            out["Q"] = c
+        if freeze["unit_I"] == "frozen" and s == freeze.get("sha_I") and "I" not in out:
+            out["I"] = c
+    if "Q" not in out or (freeze["unit_I"] == "frozen" and "I" not in out):
+        raise SystemExit(f"cannot find the freeze commits for {freeze['sha_Q']} / {freeze.get('sha_I')}")
+    return out
+
+
+# ---------------------------------------------------------------- sides: predictions and details in a checkout
+
+def _predict_job(job) -> dict:
+    path, task_id, out_dir = job
+    from capacitybench import analytic
+    task = next(t for t in _read_abs(path) if t.task_id == task_id)
+    clear = getattr(analytic, "_cache_clear", None)
+    if clear:
+        clear()
+    cfgs = list(task.space.enumerate(task.gpus))
+    t0 = time.perf_counter()
+    arr = np.array([[p.p95_ms, p.idle_usd, p.cost_usd] for p in (analytic.predict_v2(task, c) for c in cfgs)],
+                   dtype=np.float64)
+    wall = time.perf_counter() - t0
+    f = Path(out_dir) / f"{task_id}.npy"
+    np.save(f, arr)
+    return {"task_id": task_id, "npy": str(f), "wall_s": round(wall, 2), "n": len(cfgs)}
+
+
+def _read_abs(path: str) -> list:
+    from capacitybench.generate import read_jsonl
+    return list(read_jsonl(Path(path)))
+
+
+def _v1_job(job) -> dict:
+    """Diagnostic 3 on one v1 task: one prediction pass; queueing_v2 at every calibrate_v1 margin; plan_probe at
+    margin 1.1 and delta* (0.0); graded as calibrate_v1 grades them (search.grade_config, held-out seeds)."""
+    path, task_id = job
+    from analysis.calibrate_v1 import BUDGET, MARGINS
+    from capacitybench import analytic, search
+    task = next(t for t in _read_abs(path) if t.task_id == task_id)
+    cfgs = list(task.space.enumerate(task.gpus))
+    preds = np.array([[p.p95_ms, p.idle_usd, p.cost_usd] for p in (analytic.predict_v2(task, c) for c in cfgs)])
+    pmap = {c: analytic.Prediction(*map(float, preds[i])) for i, c in enumerate(cfgs)}
+    out = {"task_id": task_id, "queueing_v2": {}}
+    for m in MARGINS:
+        c = cfgs[ranked_from(task, cfgs, preds, m)[0]]
+        g = search.grade_config(task, c)
+        out["queueing_v2"][str(m)] = {"config": c.model_dump(), "passed": g.passed, "score": g.score}
+    real = analytic.ranked_v2
+    analytic.ranked_v2 = lambda t, mg: [(cfgs[i], pmap[cfgs[i]]) for i in ranked_from(t, cfgs, preds, mg)]
+    try:
+        hist = search.plan_probe_search(task, search.dev_probe(task), BUDGET, MARGIN)
+    finally:
+        analytic.ranked_v2 = real
+    c = search.choose(task, hist, search.DELTA_STAR)
+    g = search.grade_config(task, c)
+    out["plan_probe"] = {"config": c.model_dump(), "passed": g.passed, "score": g.score}
+    return out
+
+
+def predict_side(a) -> int:
+    root = Path(a.checkout).resolve()
+    _check_imports(root)
+    from capacitybench import search
+    if search.DELTA_STAR != 0.0:
+        raise SystemExit(f"DELTA_STAR is {search.DELTA_STAR}; the spec fixes 0.0")
+    man = json.loads(Path(a.manifest).read_text())
+    jobs = [(x["path"], x["task_id"], man["npy_dir"]) for x in man["tasks"]]
+    t0 = time.perf_counter()
+    with ProcessPoolExecutor(max_workers=a.workers) as ex:
+        res = list(ex.map(_predict_job, jobs))
+        v1 = list(ex.map(_v1_job, [(man["v1_path"], tid) for tid in man["v1_ids"]])) if man["v1_ids"] else []
+    Path(a.out).write_text(json.dumps({"checkout_commit": _git(root, "rev-parse", "HEAD"), "hashes": _hashes(root),
+                                       "tasks": res, "v1": v1, "wall_s": round(time.perf_counter() - t0, 1)}))
+    return 0
+
+
+def _detail_job(job) -> list[dict]:
+    """Per sampled config: the predicted serving count per segment (chain versions), and predicted billed, busy and
+    cold container-seconds (busy from unit I's chain when the version has it, else the base formula)."""
+    path, task_id, cfg_dicts = job
+    from capacitybench import analytic
+    from capacitybench.generate import traffic_rates
+    from capacitybench.schema import Config, interp_latency
+    task = next(t for t in _read_abs(path) if t.task_id == task_id)
+    out = []
+    for d in cfg_dicts:
+        c = Config(**d)
+        p = analytic.predict_v2(task, c)
+        rec = {"serving": analytic._serving(task, c) if hasattr(analytic, "_serving") else None}
+        if math.isfinite(p.cost_usd):
+            g = analytic._gpu(task, c)
+            n = analytic._containers_needed(task, c)
+            if hasattr(analytic, "_busy_chain"):
+                busy = analytic._busy_chain(task, c)
+            else:
+                mean = traffic_rates(task.traffic)[0]
+                be = analytic.effective_batch(task, c)
+                busy = mean * task.traffic.horizon_s * interp_latency(g, max(1, round(be))) / (1000.0 * be)
+            rec.update(billed_s=p.cost_usd / g.price_per_s, busy_s=busy, cold_s=analytic._on_demand(task, c, n)[1])
+        out.append(rec)
+    return out
+
+
+def detail_side(a) -> int:
+    root = Path(a.checkout).resolve()
+    _check_imports(root)
+    man = json.loads(Path(a.manifest).read_text())
+    jobs = [(x["path"], x["task_id"], x["configs"]) for x in man["tasks"]]
+    with ProcessPoolExecutor(max_workers=a.workers) as ex:
+        res = list(ex.map(_detail_job, jobs))
+    Path(a.out).write_text(json.dumps({"checkout_commit": _git(root, "rev-parse", "HEAD"),
+                                       "details": {x["task_id"]: r for x, r in zip(man["tasks"], res)}}))
+    return 0
+
+
+# ---------------------------------------------------------------- simulations (version-independent, driver side)
+
+def _ready_by_segment(containers, segs, H_ms: float) -> list[float]:
+    """Time-averaged ready (not cold) container count per segment [a, b) of [0, H)."""
+    out, t0 = [], 0.0
+    for dur, _ in segs:
+        a, b = t0, t0 + dur * 1000.0
+        t0 = b
+        tot = 0.0
+        for _, ready, stop in containers:
+            if ready is None:
+                continue
+            lo, hi = max(ready, a), min(H_ms if stop is None else stop, b)
+            if hi > lo:
+                tot += hi - lo
+        out.append(tot / (b - a) if b > a else 0.0)
+    return out
+
+
+def _sim_job(job) -> dict:
+    path, task_id, cfg_dicts, role, with_containers = job
+    from capacitybench import analytic, grade, sim
+    from capacitybench.schema import Config, derive_seed
+    task = next(t for t in _read_abs(path) if t.task_id == task_id)
+    seeds = [derive_seed(task.task_id, role, i) for i in range(N_TRACES)]
+    segs = analytic._segments(task.traffic)
+    H_ms = task.traffic.horizon_s * 1000.0
+    arrs = {s: grade._trace(task, s) for s in seeds}
+    for s in seeds:
+        grade._check_tables(task, s)
+    out = []
+    for d in cfg_dicts:
+        c = Config(**d)
+        rec = {k: [] for k in ("p95", "idle", "billed_s", "busy_s", "cold_s", "cost", "meets_all")}
+        ready, stops = [], []
+        for s in seeds:
+            run = sim._simulate_run(task, c, arrs[s], trace_seed=s)       # full simulation, as grade.evaluate
+            r = run.result
+            rec["p95"].append(float(r.p95_ms))
+            rec["idle"].append(float(r.idle_usd))
+            rec["billed_s"].append(float(r.billed_s))
+            rec["busy_s"].append(float(r.busy_s))
+            rec["cold_s"].append(float(r.cold_start_s))
+            rec["cost"].append(float(r.cost_usd))
+            rec["meets_all"].append(all(sim.meets(task, r).values()))
+            if with_containers:
+                ready.append(_ready_by_segment(run.containers, segs, H_ms))
+                if c.buffer_containers > 0:
+                    stops.append([round(st / 1000.0, 1) for _, _, st in run.containers if st is not None])
+        if with_containers:
+            rec["ready_by_segment"] = [float(np.mean(col)) for col in zip(*ready)]
+            if c.buffer_containers > 0:
+                rec["stop_times_s"] = stops
+        out.append(rec)
+    return out
+
+
+def _score(choice: dict, oracle: dict) -> float:
+    passed = sum(choice["meets_all"]) >= 4
+    if not passed:
+        return 0.0
+    cc, oc = float(np.mean(choice["cost"])), float(np.mean(oracle["cost"]))
+    return 1.0 if cc <= 0 else min(1.0, oc / cc)
+
+
+# ---------------------------------------------------------------- the gate pipeline
+
+def _generate(out_dir: Path, recipe: dict, limit: int | None, workers: int) -> tuple[Path, dict]:
+    from capacitybench import generate, generate_v2, tune_v2
+    main = generate_v2.main_slots_v2b(replicates=recipe["replicates"], namespace=recipe["namespace"],
+                                      profiles=tuple(recipe["profiles"]))
+    if limit is not None:
+        main = main[:limit]
+    out = out_dir / "tasks_confirmatory.jsonl"
+    t0 = time.perf_counter()
+    res = generate.generate(main, [], seed=recipe["seed"], out=out, log_path=out_dir / "generation_log.jsonl",
+                            workers=workers, sampler=tune_v2.sampler_for(None, REPO / PROFILES))
+    wall = time.perf_counter() - t0
+    by_index = {st.slot.index: st for st in res["states"]}
+    cells = defaultdict(lambda: {"slots": 0, "accepted": 0})
+    for s in main:
+        cell = f"{s.scenario}-{s.profile}-t{s.tightness}"
+        cells[cell]["slots"] += 1
+        cells[cell]["accepted"] += by_index[s.index].task is not None
+    gen = {"wall_s": round(wall, 1), "n_slots": len(main), "n_accepted": sum(v["accepted"] for v in cells.values()),
+           "acceptance_by_cell": dict(sorted(cells.items())),
+           "tasks_sha256": _sha(out)}
+    return out, gen
+
+
+def run_pipeline(out_dir: Path, recipe: dict, versions: dict[str, str], base_src: str, limit: int | None,
+                 workers: int, n_secondary: int | None, n_v1: int | None, freeze: dict | None,
+                 timing_ok: bool | None, unit_i: str, gate_meta: dict) -> dict:
+    """Generate the confirmatory set, predict with every version in its own worktree, sample, simulate, and write
+    gate.json / gate.md into out_dir. versions: {"Q": commit[, "I": commit]}; the base is base_src with the pinned
+    base analytic.py. n_secondary / n_v1: how many secondary / v1 tasks (None: all; smoke runs take a few). Every
+    simulation uses recipe["trace_role"]."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    t_start = time.perf_counter()
+    conf_path, gen = _generate(out_dir, recipe, limit, workers)
+    from capacitybench.generate import read_jsonl
+    sets = [("confirmatory", t.profile, str(conf_path), t) for t in read_jsonl(conf_path)]
+    for src, t in secondary_tasks(REPO)[:n_secondary]:
+        sets.append(("secondary", src, str(REPO / (DEV8 if src.startswith("dev8") else GAP)), t))
+    v1_ids = [t.task_id for t in _read(REPO, V1)][:n_v1]
+    tmp = Path(tempfile.mkdtemp(prefix="q09gate-"))
+    wts = {"base": tmp / "base", **{v: tmp / v for v in versions}}
+    sides, details = {}, {}
+    try:
+        base_info = make_base_worktree(wts["base"], base_src)
+        for v, c in versions.items():
+            _git(REPO, "worktree", "add", "-q", "--detach", str(wts[v]), c)
+        for v in wts:
+            (tmp / f"npy-{v}").mkdir()
+            man = {"tasks": [{"path": p, "task_id": t.task_id} for _, _, p, t in sets], "npy_dir": str(tmp / f"npy-{v}"),
+                   "v1_path": str(REPO / V1), "v1_ids": v1_ids}
+            (tmp / f"man-{v}.json").write_text(json.dumps(man))
+            print(f"[{v}] predicting in its worktree", file=sys.stderr, flush=True)
+            sides[v] = _side(wts[v], "predict", tmp / f"side-{v}.json",
+                             ["--manifest", str(tmp / f"man-{v}.json"), "--workers", str(workers)])
+        preds = {v: {x["task_id"]: np.load(x["npy"]) for x in sides[v]["tasks"]} for v in wts}
+        # samples
+        samp = {}
+        for set_name, src, path, t in sets:
+            cfgs = list(t.space.enumerate(t.gpus))
+            draw = random_draw(t, cfgs, recipe["sample_role"])
+            hb = feasible_head(t, cfgs, preds["base"][t.task_id])
+            hq = feasible_head(t, cfgs, preds["Q"][t.task_id])
+            sq = union(hb, hq, draw)
+            si = union(hq, feasible_head(t, cfgs, preds["I"][t.task_id]), draw) if "I" in preds else []
+            samp[t.task_id] = (cfgs, sq, si, union(sq, si))
+        for v in wts:
+            man = {"tasks": [{"path": p, "task_id": t.task_id,
+                              "configs": [samp[t.task_id][0][i].model_dump() for i in samp[t.task_id][3]]}
+                             for _, _, p, t in sets]}
+            (tmp / f"det-{v}.json").write_text(json.dumps(man))
+            details[v] = _side(wts[v], "detail", tmp / f"detail-{v}.json",
+                               ["--manifest", str(tmp / f"det-{v}.json"), "--workers", str(workers)])["details"]
+    finally:
+        _remove_worktrees(wts.values())
+        shutil.rmtree(tmp, ignore_errors=True)
+    hashes = {v: sides[v]["hashes"] for v in sides}
+    a = "capacitybench/analytic.py"
+    if hashes["base"][a] != SHA_BASE:
+        raise SystemExit("the base worktree's analytic.py is not the pinned base")
+    if any(hashes[v][f] != hashes["base"][f] for v in hashes for f in hashes["base"] if f != a):
+        raise SystemExit(f"the versions differ beyond analytic.py: {hashes}")
+    if any(_hashes(REPO)[f] != hashes["base"][f] for f in hashes["base"] if f != a):
+        raise SystemExit("the driver's simulator files differ from the versions'")
+    # simulations: every sampled config, plus diagnostic 4's choices and the oracle on the secondary set
+    print("simulating", file=sys.stderr, flush=True)
+    jobs, extra = [], []
+    for set_name, src, path, t in sets:
+        cfgs, _, _, allidx = samp[t.task_id]
+        jobs.append((path, t.task_id, [cfgs[i].model_dump() for i in allidx], recipe["trace_role"], True))
+        if set_name == "secondary":
+            ch = {v: cfgs[ranked_from(t, cfgs, preds[v][t.task_id])[0]] for v in preds}
+            extra.append((t, ch))
+            jobs.append((path, t.task_id, [t.oracle.config.model_dump()] + [ch[v].model_dump() for v in preds],
+                         recipe["trace_role"], False))
+    with ProcessPoolExecutor(max_workers=workers) as ex:
+        sims = list(ex.map(_sim_job, jobs))
+    rows, diag4, k = [], [], 0
+    for set_name, src, path, t in sets:
+        cfgs, sq, si, allidx = samp[t.task_id]
+        simres = sims[k]
+        k += 1
+        sqs, sis = set(sq), set(si)
+        for j, i in enumerate(allidx):
+            c, s = cfgs[i], simres[j]
+            row = {"set": set_name, "task_id": t.task_id, "config": c.model_dump(), "cell": cell_of(src, t, c),
+                   "target_p95": t.targets.p95_ms, "idle_budget": t.targets.idle_budget_usd,
+                   "in_sample_Q": i in sqs, "in_sample_I": i in sis,
+                   "sim_p95": s["p95"], "sim_idle": s["idle"],
+                   "sim_billed_s": s["billed_s"], "sim_busy_s": s["busy_s"], "sim_cold_s": s["cold_s"],
+                   "sim_ready_by_segment": s["ready_by_segment"],
+                   "wait0": c.wait_ms == 0, "buffer": c.buffer_containers}
+            if "stop_times_s" in s:
+                row["sim_stop_times_s"] = s["stop_times_s"]
+            for v, key in (("base", "pred_base"), ("Q", "pred_Q"), ("I", "pred_I")):
+                if v in preds:
+                    p = preds[v][t.task_id][i]
+                    row[key] = {"p95": float(p[0]), "idle": float(p[1])}
+                    det = details[v][t.task_id][j]
+                    row[f"{key}_detail"] = det
+                else:
+                    row[key] = None
+            rows.append(row)
+        if set_name == "secondary":
+            ch = dict(extra[len(diag4)][1])
+            o = sims[k]
+            k += 1
+            d = {"task_id": t.task_id, "src": src, "scenario": t.scenario, "oracle_passed": sum(o[0]["meets_all"]) >= 4}
+            for n_, v in enumerate(preds):
+                d[v] = {"config": ch[v].model_dump(), "passed": sum(o[1 + n_]["meets_all"]) >= 4,
+                        "score": _score(o[1 + n_], o[0])}
+            diag4.append(d)
+    summary = summarize(rows)
+    decisions = decide(summary, bool(timing_ok), unit_i)
+    side_v1 = {v: sides[v]["v1"] for v in sides}
+    d = {**gate_meta, "spec": SPEC, "recipe": {**recipe, "profiles": list(recipe["profiles"]), "limit": limit,
+                                               "generate_call": "generate_v2.main_slots_v2b + generate.generate",
+                                               "sampler": f"tune_v2.sampler_for(None, {PROFILES})"},
+         "generation": gen, "base_source": base_info, "commits": {"base": sides["base"]["checkout_commit"],
+                                                                 **{v: sides[v]["checkout_commit"] for v in versions}},
+         "hashes": hashes, "freeze": freeze, "timing_ok": timing_ok, "unit_I": unit_i,
+         "planner_wall_s": {v: {x["task_id"]: x["wall_s"] for x in sides[v]["tasks"]} for v in sides},
+         "rows": rows, "summary": summary, "decisions": decisions,
+         "diagnostics": {"serving_vs_ready": diag_serving(rows), "v1": side_v1, "queueing_v2_secondary": diag4},
+         "wall_s": round(time.perf_counter() - t_start, 1), "workers": workers}
+    (out_dir / "gate.json").write_text(json.dumps(jsonable(d), indent=1, sort_keys=True) + "\n")
+    (out_dir / "gate.md").write_text(render_md(d))
+    return d
+
+
+def diag_serving(rows: list[dict]) -> dict:
+    """Diagnostic 2: predicted serving count per segment against the simulated time-averaged ready count, for wait 0
+    and windowed configs separately (unit Q's serving; time-weighted by segment, segments with rate > 0)."""
+    out = {}
+    for name, sel in (("wait0", True), ("windowed", False)):
+        ratios, over, n = [], 0, 0
+        for r in rows:
+            if r["wait0"] != sel or not r.get("pred_Q_detail") or r["pred_Q_detail"]["serving"] is None:
+                continue
+            for pv, sv in zip(r["pred_Q_detail"]["serving"], r["sim_ready_by_segment"]):
+                if pv is None or sv <= 0:
+                    continue
+                ratios.append(pv / sv)
+                over += pv > sv
+                n += 1
+        out[name] = {"segments": n, "median_pred_over_ready": median_inf(ratios),
+                     "share_pred_above_ready": (over / n) if n else None}
+    return out
+
+
+def _f(x, nd=3):
+    if x is None:
+        return "n/a"
+    if isinstance(x, float) and math.isinf(x):
+        return "inf"
+    return f"{x:.{nd}f}" if isinstance(x, float) else str(x)
+
+
+def _fr(r: dict | None) -> str:
+    if r is None:
+        return "n/a"
+    w = r["wilson90"]
+    return f"{_f(r['rate'])} ({r['k']}/{r['n']}; 90% [{_f(w[0]) if w else 'n/a'}, {_f(w[1]) if w else 'n/a'}])"
+
+
+def render_md(d: dict) -> str:
+    L = ["# Planner queue model gate (spec 09)", "",
+         f"Freeze commit `{d.get('freeze_commit')}`; started {d.get('started_utc')}; base source {d['base_source']}.",
+         f"Commits: {d['commits']}. Timing met: {d['timing_ok']}. Unit I: {d['unit_I']}.", "",
+         f"**Decisions: Q {d['decisions']['Q']}, I {d['decisions']['I']}.**", "",
+         f"Generation: {d['generation']['n_accepted']} of {d['generation']['n_slots']} slots accepted in "
+         f"{d['generation']['wall_s']} s; recipe {d['recipe']}.", ""]
+    for s, units in d["summary"].items():
+        for u, x in units.items():
+            if x is None:
+                continue
+            what = "|log(sim/pred)| on p95" if u == "Q" else "|sim idle - pred idle| / idle budget"
+            L += [f"## {s} set, unit {u} ({what}; {x['n']} configs)", "",
+                  f"- Median error: candidate {_f(x['median_e_cand'], 4)}, base {_f(x['median_e_base'], 4)}.",
+                  f"- Largest judged cell worsening: {_f(x['max_cell_worsening'], 4)} (limit {WORSEN_MAX}).",
+                  f"- False-pass rate: candidate {_fr(x['fp_cand'])}; base {_fr(x['fp_base'])}."]
+            if u == "Q":
+                L += [f"- False-pass rate in the boundary band: candidate {_fr(x['fp_band_cand'])}; "
+                      f"base {_fr(x['fp_band_base'])}.",
+                      f"- False-fail rate (reported only): candidate {_fr(x['ff_cand'])}; base {_fr(x['ff_base'])}."]
+            L += [f"- Criteria: {x['criteria']}.", "", "| cell | n | judged | median e cand | median e base | worsening |",
+                  "| --- | --- | --- | --- | --- | --- |"]
+            L += [f"| {c} | {y['n']} | {y['judged']} | {_f(y['median_e_cand'], 4)} | {_f(y['median_e_base'], 4)} | "
+                  f"{_f(y['worsening'], 4)} |" for c, y in x["cells"].items()]
+            L.append("")
+    L += ["## Billed, busy and cold time per cell (container-seconds, medians)", "",
+          "| set | cell | n | sim billed | sim busy | sim cold | " + " | ".join(
+              f"{v} billed | {v} busy | {v} cold" for v in ("base", "Q", "I")) + " |",
+          "| --- | --- | --- | --- | --- | --- |" + " --- | --- | --- |" * 3]
+    groups = defaultdict(list)
+    for r in d["rows"]:
+        groups[(r["set"], r["cell"])].append(r)
+    for (s, c), rs in sorted(groups.items()):
+        cols = [median_inf(median_inf(r[k]) for r in rs) for k in ("sim_billed_s", "sim_busy_s", "sim_cold_s")]
+        for v in ("pred_base", "pred_Q", "pred_I"):
+            ds = [r.get(f"{v}_detail") for r in rs if r.get(f"{v}_detail") and "billed_s" in r[f"{v}_detail"]]
+            cols += [median_inf(x[k] for x in ds) for k in ("billed_s", "busy_s", "cold_s")]
+        L.append(f"| {s} | {c} | {len(rs)} | " + " | ".join(_f(x, 1) for x in cols) + " |")
+    dg = d["diagnostics"]
+    L += ["", "## Diagnostic 2: predicted serving count against simulated ready count", "",
+          f"{dg['serving_vs_ready']}", "", "## Diagnostic 3: v1 tasks (calibrate_v1 grading)", "",
+          "| version | " + " | ".join(f"queueing_v2 m={m}" for m in ("1.0", "1.1", "1.25", "1.5", "2.0"))
+          + " | plan_probe (1.1, delta* 0) |", "| --- |" + " --- |" * 6]
+    for v, rs in dg["v1"].items():
+        if not rs:
+            continue
+        cells = [f"{np.mean([r['queueing_v2'][m]['score'] for r in rs]):.4f} "
+                 f"({sum(r['queueing_v2'][m]['passed'] for r in rs)}/{len(rs)})" for m in rs[0]["queueing_v2"]]
+        pp = f"{np.mean([r['plan_probe']['score'] for r in rs]):.4f} ({sum(r['plan_probe']['passed'] for r in rs)}/{len(rs)})"
+        L.append(f"| {v} | " + " | ".join(cells) + f" | {pp} |")
+    q4 = dg["queueing_v2_secondary"]
+    if q4:
+        vs = [v for v in ("base", "Q", "I") if v in q4[0]]
+        L += ["", "## Diagnostic 4: queueing_v2 on the secondary set (q09check traces, oracle re-simulated)", "",
+              "| version | mean score | passed |", "| --- | --- | --- |"]
+        L += [f"| {v} | {np.mean([x[v]['score'] for x in q4]):.4f} | {sum(x[v]['passed'] for x in q4)}/{len(q4)} |"
+              for v in vs]
+    L += ["", "## Hashes", "", "```", json.dumps(d["hashes"], indent=1, sort_keys=True), "```"]
+    return "\n".join(L) + "\n"
+
+
+def gate_main(a) -> int:
+    fails = guard_checks(*_guard_state(REPO))
+    if fails:
+        raise SystemExit("the gate refuses to run: " + "; ".join(fails))
+    freeze = json.loads((OUT / "freeze.json").read_text())
+    fc = _freeze_commits(REPO, freeze)
+    versions = {"Q": fc["Q"], **({"I": fc["I"]} if freeze["unit_I"] == "frozen" else {})}
+    meta = {"freeze_commit": _git(REPO, "log", "-1", "--format=%H", "--", f"{OUT_REL}/freeze.json"),
+            "started_utc": _utc()}
+    d = run_pipeline(OUT, GATE, versions, fc["Q"], None, a.workers, None, None, freeze,
+                     timing_met(freeze.get("timing_candidate")), freeze["unit_I"], meta)
+    print(f"decisions: {d['decisions']}")
+    return 0
+
+
+def smoke_main(a) -> int:
+    """The gate's pipeline on N q09smoke slots with q09smokecheck traces: Q = --q (default HEAD), I = --i if given;
+    the first --extra secondary and v1 tasks only (default none); written to smoke/."""
+    q = _git(REPO, "rev-parse", f"{a.q}^{{commit}}")
+    versions = {"Q": q, **({"I": _git(REPO, "rev-parse", f"{a.i}^{{commit}}")} if a.i else {})}
+    meta = {"freeze_commit": None, "started_utc": _utc(), "smoke": a.smoke}
+    t0 = time.perf_counter()
+    d = run_pipeline(OUT / "smoke", SMOKE, versions, q, a.smoke, a.workers, a.extra, a.extra, None, None,
+                     "frozen" if a.i else "absent", meta)
+    _append_log({"kind": "smoke", "utc": _utc(), "commit": _git(REPO, "rev-parse", "HEAD"),
+                 "analytic_sha": _sha(REPO / "capacitybench/analytic.py"), "versions": versions, "n_slots": a.smoke,
+                 "n_extra": a.extra,
+                 "n_tasks": d["generation"]["n_accepted"], "wall_s": round(time.perf_counter() - t0, 1),
+                 "summary_conf_Q": {k: d["summary"]["confirmatory"]["Q"][k] for k in ("n", "median_e_cand",
+                                                                                     "median_e_base")}
+                 if d["summary"]["confirmatory"]["Q"] else None})
+    print(f"smoke decisions (not decisive): {d['decisions']}")
+    return 0
+
+
+def verify_main(path: str) -> int:
+    d = unjson(json.loads(Path(path).read_text()))
+    s = summarize(d["rows"])
+    a = jsonable(s) == jsonable(d["summary"])
+    dec = decide(s, bool(d["timing_ok"]), d["unit_I"])
+    b = dec == d["decisions"]
+    fz_path = REPO / OUT_REL / "freeze.json"
+    freeze = json.loads(fz_path.read_text()) if fz_path.exists() else d["freeze"]
+    c = freeze is not None and d["freeze"] == freeze and hash_rule(d["hashes"], freeze)
+    print(f"verify: {a} {b} {c}")
+    print(f"decisions: Q {d['decisions']['Q']}, I {d['decisions']['I']}")
+    return 0 if (a and b and c) else 1
+
+
 # ---------------------------------------------------------------- CLI
 
 def main(argv: list[str] | None = None) -> int:
@@ -461,16 +1206,24 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--timing", metavar="LABEL", choices=("chain", "candidate", "I", "dev"))
     g.add_argument("--pred-hash", action="store_true")
     g.add_argument("--speedup", metavar="BEFORE_REV")
+    g.add_argument("--smoke", type=int, metavar="N", help="the gate's pipeline on the first N q09smoke slots")
+    g.add_argument("--gate", action="store_true", help="the decisive run (refuses unless the run guard holds)")
+    g.add_argument("--verify", metavar="GATE_JSON")
     ap.add_argument("--workers", type=int, default=10)
     ap.add_argument("--task-ids", default=None, help="timing: only these secondary tasks (comma-separated); not saved")
     ap.add_argument("--no-base", action="store_true", help="timing: skip the base side")
     ap.add_argument("--note", default="")
+    ap.add_argument("--q", default="HEAD", help="smoke: the unit Q commit")
+    ap.add_argument("--i", default=None, help="smoke: the unit I commit, if any")
+    ap.add_argument("--extra", type=int, default=0, help="smoke: also the first N secondary and v1 tasks")
+    ap.add_argument("--manifest", help=argparse.SUPPRESS)
     ap.add_argument("--side", help=argparse.SUPPRESS)
     ap.add_argument("--checkout", help=argparse.SUPPRESS)
     ap.add_argument("--out", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if a.side:
-        return {"timing": timing_side, "pred_hash": pred_hash_side}[a.side](a)
+        return {"timing": timing_side, "pred_hash": pred_hash_side, "predict": predict_side,
+                "detail": detail_side}[a.side](a)
     if a.preconditions:
         return preconditions_main(a)
     if a.timing:
@@ -479,6 +1232,12 @@ def main(argv: list[str] | None = None) -> int:
         return pred_hash_main(a)
     if a.speedup:
         return speedup_main(a)
+    if a.smoke:
+        return smoke_main(a)
+    if a.gate:
+        return gate_main(a)
+    if a.verify:
+        return verify_main(a.verify)
     ap.error("choose a mode")
     return 2
 
