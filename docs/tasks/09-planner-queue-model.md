@@ -2,7 +2,7 @@
 
 **Who:** Leo and Claude (decided 2026-12-31 UTC). **Cost:** $0: CPU only, no Modal, no LLM. **Size:** two to three days.
 
-**Revision 3.** Revision 1 (c94ce1e) had an independent review: rework, with 3 critical, 12 important and 10 minor findings. Revision 2 (9b05fb3) addressed them, and its re-review approved with changes: 0 critical, 7 important (I-1 to I-7), 9 minor (N1–N9). Revision 3 (2aa1d9e) addressed those; its scoped check approved with changes (2 important, R-1 and R-2; 7 minor, R-3 to R-9), and this revision 4 addresses them. Each fix cites its finding's label.
+**Revision 5.** Revision 1 (c94ce1e) had an independent review: rework, with 3 critical, 12 important and 10 minor findings. Revision 2 (9b05fb3) addressed them, and its re-review approved with changes: 0 critical, 7 important (I-1 to I-7), 9 minor (N1–N9). Revision 3 (2aa1d9e) addressed those; its scoped check approved with changes (2 important, R-1 and R-2; 7 minor, R-3 to R-9), and revision 4 (7b271b1) addressed them. Its scoped check approved with changes (1 important, N-1; 5 minor, N-2 to N-6), which this revision 5 addresses as wording only. Each fix cites its finding's label.
 
 Spec 08 fixed the planner's cold-start condition (F2) and deferred three flaws in `analytic.predict_v2` to this spec:
 - **F1:** the queue term is Erlang C over `max_containers` servers, but often only one container is serving, so waiting is underpredicted. A request-level M/M/k fix overpredicted 3–7×, because it ignores bulk service.
@@ -91,11 +91,11 @@ O^(m) is the outstanding count over m containers, each at rate λ_i/m: the m-fol
   - the next container is triggered when pre-arrival O^(s_k) ≥ k·B, which is target ≥ k + buf + 1;
   - k qualifies if λ_i/s_k is stable and λ_i·T_i·P(O^(s_k) ≥ k·B) < 1.
   - k_i is the first k that qualifies. If none does, k_i = max − buf, and s is computed the same way, capped at max.
-- **Backlog starts (I-1, R-2).** The simulator's start-up and bursts bring up containers that the steady search never reaches: at HAND 150 rps it runs all 8, where the search picks 4. Segments are processed in time order, after a warm-up pseudo-segment w with rate λ_w = `_rate(spec, −WARMUP_S)` (as `_on_demand` uses) and serving_w = min.
+- **Backlog starts (I-1, R-2).** The simulator's start-up and bursts bring up containers that the steady search never reaches: at HAND 150 rps it runs all 8, where the search picks 4. Segments are processed in time order, after a warm-up pseudo-segment w with rate λ_w = `_rate(spec, −WARMUP_S)` (as `_on_demand` uses); serving_w = max(carried_w, min), defined below (N-1).
   - μ_B = 1000·B/s(B). A segment i is a **rise** if λ_i > λ of the previous segment (for w: if λ_w > 0, from a pool of min).
   - At a rise, the pool before it is L = serving of the previous segment, **after** its running max (for w: min). The backlog over the cold start is β = max(0, λ_i − L·μ_B)·cold_start_ms/1000 requests, and the rise starts j_i = min(max, max(min, ceil(β/B) + buf)): `_on_demand`'s rule, with μ_B from the chain's s.
   - **Cut:** cut_i(x) = the largest c ≤ x such that container c is used at least once per window, λ_i·T_i·(1 − I_{c−1})^{c−1} ≥ 1, with I as in the buffer rule; min if none.
-  - **Carry:** carried_w = j_w (if w is a rise, else min); then carried_i = max(cut_i(carried_{i−1}), cut_i(j_i) if i is a rise). The cut applies in every segment, the rise segment included. A segment with λ_i = 0 sets carried_i = min.
+  - **Carry:** carried_w = j_w (if w is a rise, else min); then carried_i = max(cut_i(carried_{i−1}), cut_i(j_i) if i is a rise). The cut applies in every segment, the rise segment included. A segment with λ_i = 0 sets carried_i = min, and its serving is max(min, the running maximum over the earlier segments in its window), so the next segment's L is defined (N-1).
 - **Floor and memory:** serving_i = max(s_{k_i}, carried_i, min). Then take a running maximum over the segments j with end_j > start_i − sd (M6). The pseudo-segment w ends at t = 0.
 - **Unstable segment:** only if λ_i/max is unstable. If serving_i is unstable but a larger count ≤ max is stable, serving_i is raised to the smallest stable count.
 - The queue for segment i is the step-1 chain at λ_i/serving_i. This even split is conservative. The researchers' tests measured +7% to +27% at 2 and 4 containers. On `capacitybench.sim`, the re-review measured +1% to +39% with 2–8 containers pinned, worst under a window, because the simulator pools containers and keeps at most one forming batch (I-1). This is where unit Q is most likely to lose a criterion-2 cell.
@@ -159,7 +159,7 @@ Steps, in order:
    - if unit I missed the timing budget, it reverts `analytic.py` to the unit Q version and sets `sha_I` to null and `unit_I` to `"dropped_timing"`;
    - `unit_I` is otherwise `"frozen"`, or `"absent"` under F1b;
    - it records `sha_gate_script`, the sha256 of `analysis/planner_queue_check.py` and `tests/test_planner_queue_check.py` (I-3), and `last_sha`, the `analytic.py` sha the gate will run on.
-5. **Run the gate** (I7). The gate script refuses to run unless all four hold:
+5. **Run the gate** (I7). The gate script refuses to run unless all five hold (N-2):
    - the tree is clean;
    - HEAD's `analytic.py` sha equals `freeze.json`'s `last_sha`;
    - `sha_base` equals the pinned base;
@@ -167,7 +167,9 @@ Steps, in order:
    - the gate script and its tests match `sha_gate_script` (I-3).
 
    It records `freeze_commit` (the last commit touching `freeze.json`) and its start time in `gate.json`. That run order is enforced by this guard, not by git, and the row says so.
-6. **On a reject:** revert the rejected unit (unit I alone, or both if Q is rejected) in one follow-up commit. Keep the check script, its tests and its results.
+6. **On a reject:** revert the rejected unit (unit I alone, or Q, and with it unit I if `unit_I` is `"frozen"`) in one follow-up commit. Keep the check script, its tests and its results. `decisions.I` is `"not_tested"` exactly when Q is rejected or `unit_I` is not `"frozen"` (N-5).
+
+Unit I's own tests live in a separate test module, `tests/test_analytic_unit_i.py`. So the close commit's revert of a timing-dropped unit I, or a reject of unit I, deletes that file with the code, and the suite stays green (N-3).
 
 **Existing tests.** An existing test that fails under the new model may change only if it encodes a value of the old formula rather than a simulator fact. Name each one, with that reason, in the freeze commit's message and in the Deviations row (spec 08 review, I6).
 
@@ -294,7 +296,7 @@ Billed, busy and cold time, predicted and simulated, are reported per cell besid
 
 **`results/v2/planner_queue/gate.json`:**
 - `freeze_commit`, `started_utc`, `recipe`, `generation` (wall time, acceptance per cell) and `base_source`;
-- `hashes`: `{base|Q|I: {file: sha}}`;
+- `hashes`: `{base|Q|I: {file: sha}}`, with the I entry omitted when `unit_I` is not `"frozen"` (N-6);
 - `timing_ok`;
 - `rows`: one object per (set, task, config), with
   - `set`, `task_id`, `config`, `cell`, `target_p95`, `idle_budget`;
@@ -356,7 +358,7 @@ In the commands:
 | AC-3 | `analytic.py` is the frozen version the decisions call for | see the commands below the table | `True` |
 | AC-4 | The gate ran once, on the last freeze, which was committed before the gate's results | see the commands below the table | `1`, `0`, `True`, then `ok` |
 | AC-5 | The decisions are the rules' output, recomputed from the stored per-config rows, on checkouts that differ only in `analytic.py` | `$PY analysis/planner_queue_check.py --verify results/v2/planner_queue/gate.json` | `verify: True True True`, then the decisions |
-| AC-6 | Only this task's files change | `git diff --name-only OWN` | only `docs/tasks/09-planner-queue-model.md`, `capacitybench/analytic.py`, `tests/test_analytic.py`, `tests/test_analytic_chain.py`, `analysis/planner_queue_check.py`, `tests/test_planner_queue_check.py`, `docs/v2/preregistration.md`, and paths under `results/v2/planner_queue/` (including `dev_log.jsonl`) and `docs/research/planner-queue-model/` |
+| AC-6 | Only this task's files change | `git diff --name-only OWN` | only `docs/tasks/09-planner-queue-model.md`, `capacitybench/analytic.py`, `tests/test_analytic.py`, `tests/test_analytic_chain.py`, `tests/test_analytic_unit_i.py`, `analysis/planner_queue_check.py`, `tests/test_planner_queue_check.py`, `docs/v2/preregistration.md`, and paths under `results/v2/planner_queue/` (including `dev_log.jsonl`) and `docs/research/planner-queue-model/` |
 | AC-7 | Committed task data and default prompts unchanged | `git diff --stat OWN -- data/`, and PT `tests/test_prompts_v2.py tests/test_v1_golden.py` | no output; 0 failed |
 | AC-8 | One Deviations row added, none edited, and it names the final `analytic.py` hash | see the commands below the table | `1`, `0`, `1` |
 | AC-9 | No absolute local paths in committed research notes | `grep -rn "/Users/\|/private/tmp" docs/research/planner-queue-model` | no output |
@@ -388,7 +390,7 @@ env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD $PY -c "
 import json;f=json.load(open('results/v2/planner_queue/freeze.json'));p=f['preconditions']
 cases=[x for k in ('P1','P2','P4') for x in p[k]];inb=lambda x:x['pred'] is not None and x['sim'] is not None and x['band'][0]<=x['pred']/x['sim']-1<=x['band'][1]
 t=f['timing_chain'];ok=all(map(inb,cases)) and [len(p[k]) for k in ('P1','P2','P4')]==[12,5,4] and t is not None and t['median_s']<=120 and t['max_s']<=900
-u={'frozen':f['sha_I'] is not None and f['candidate']=='chain' and f['last_sha']==f['sha_I'],'dropped_timing':f['sha_I'] is None and f['candidate']=='chain' and f['last_sha']==f['sha_Q'],'absent':f['sha_I'] is None and f['candidate']=='F1b' and f['last_sha']==f['sha_Q']}
+u={'frozen':f['sha_I'] is not None and f['candidate']=='chain' and f['last_sha']==f['sha_I'],'dropped_timing':f['sha_I'] is None and f['candidate']=='chain' and f['last_sha']==f['sha_Q'] and f['timing_I'] is not None and (f['timing_I']['median_s']>120 or f['timing_I']['max_s']>900),'absent':f['sha_I'] is None and f['candidate']=='F1b' and f['last_sha']==f['sha_Q']}
 print(ok==(f['candidate']=='chain'), f['sha_base']=='0038c79482fb5443f59bbf130a9bb5ad2d962b9108e104f4a2199e1049c17811' and 1<=f['precondition_runs']<=3 and u.get(f['unit_I'],False))"
 ```
 
