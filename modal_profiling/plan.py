@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 import statistics
 from dataclasses import dataclass, field
 
@@ -130,19 +131,52 @@ def sweep_budget_s(remaining_s: float) -> float:
     return min(remaining_s - BOOT_S, S.SWEEP_TIMEOUT_S - S.SWEEP_SAFETY_S)
 
 
-EMBED_MAX_P = 64  # embedder: one 512-token passage per call, so P = B <= 32 (64 for headroom)
+# Embedder: one 512-token passage per call, so P = B <= 32 (64 for headroom). The 2026-12-25 run swept this grid.
+EMBED_MAX_P = 64
+# The bge-m3 extension (spec 12, `run_plan --embed-ext`) is the only user of the larger grid: k passages per request
+# (k in EMBED_K_VALUES), so P = B x k <= 256. Every other plan keeps the default grid above, byte for byte.
+EMBED_EXT_MAX_P = 256
+EMBED_K_VALUES = (1, 2, 4, 8)
+EMBED_EXT_ENV = "CB_EMBED_EXT"  # run_plan --embed-ext sets it to "1"; the sweep entrypoint (a child process) reads it
 
 
-def sweep_grids(model: str, dense: bool, keys_only: bool = False) -> dict[int, list[int]]:
-    """tokens -> pairs-per-forward grid for one container."""
+def _argv_out_dir() -> str | None:
+    """The `--out-dir` of the running command line (a `modal run ... --out-dir X` entrypoint), if it has one."""
+    import sys
+
+    for i, a in enumerate(sys.argv):
+        if a == "--out-dir" and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+        if a.startswith("--out-dir="):
+            return a.split("=", 1)[1]
+    return None
+
+
+def embed_ext_active() -> bool:
+    """CB_EMBED_EXT=1 selects the P <= 256 grid only for a command that names the extension's directory as its `--out-dir`.
+    No `--out-dir` in argv (the sweep entrypoint then defaults to data/measured, the frozen 2026-12-25 file) or any other
+    one: a stray exported variable is ignored. run_plan passes ext=True itself, and its children always get `--out-dir`."""
+    if os.environ.get(EMBED_EXT_ENV) != "1":
+        return False
+    out = _argv_out_dir()
+    return out is not None and os.path.basename(os.path.normpath(out)) == EMBED_EXT_DIR
+
+
+def sweep_grids(model: str, dense: bool, keys_only: bool = False, ext: bool | None = None) -> dict[int, list[int]]:
+    """tokens -> pairs-per-forward grid for one container. ext (embedder only; default: the CB_EMBED_EXT env var) selects
+    the spec 12 grid: container 1 the full grid to P <= 256, the others the embedder's own table points B x k."""
     if S.MODELS[model]["kind"] == "embedder":
+        if embed_ext_active() if ext is None else ext:
+            if keys_only:
+                return {512: sorted({b * k for b in S.BATCH_KEYS for k in EMBED_K_VALUES if b * k <= EMBED_EXT_MAX_P})}
+            return {512: [p for p in p_grid() if p <= EMBED_EXT_MAX_P]}
         return {512: [p for p in p_grid(keys_only=keys_only) if p <= EMBED_MAX_P]}
     return {t: p_grid(dense=dense and t == S.DENSE_TOKENS, keys_only=keys_only) for t in S.TOKENS}
 
 
-def sweep_seconds(gpu: str, model: str, dense: bool, keys_only: bool = False) -> float:
+def sweep_seconds(gpu: str, model: str, dense: bool, keys_only: bool = False, ext: bool | None = None) -> float:
     total = BOOT_S
-    for tokens, grid in sweep_grids(model, dense, keys_only).items():
+    for tokens, grid in sweep_grids(model, dense, keys_only, ext).items():
         for p in grid:
             lat = est_latency_s(gpu, model, p, tokens)
             if lat * 1000 > S.LATENCY_CEILING_MS:
@@ -164,6 +198,7 @@ class Item:
     container_index: int | None = None  # B1.8a: the container this item runs (planned 0..k-1, replacements k + j)
     protocol: str = ""  # "B1.8a" stamps the item's records; "" = a legacy validate item (120 s phases)
     first_load: float | None = None  # tier (c): the load phase run first (counterbalanced by container index)
+    embed_ext: bool = False  # spec 12: an embedder sweep at the P <= 256 grid (plan.embed_ext_plan only)
 
     @property
     def b18a(self) -> bool:
@@ -187,7 +222,7 @@ class Item:
         if self.kind == "echo":
             return self.count * ECHO_CONTAINER_S
         if self.kind == "sweep":
-            return sum(sweep_seconds(self.gpu, self.model, self.dense and i == 0, keys_only=i > 0) for i in range(self.count))
+            return sum(sweep_seconds(self.gpu, self.model, self.dense and i == 0, keys_only=i > 0, ext=True if self.embed_ext else None) for i in range(self.count))
         if self.kind == "cold":
             return self.count * COLD_SAMPLE_BILLED_S
         if self.kind == "o3":
@@ -277,6 +312,17 @@ def build_plan(
         plan.items.append(Item("o3", "T4", S.PRIMARY_MODEL, region="us-east"))
         plan.items.append(Item("sweep", "T4", S.PRIMARY_MODEL, 1, region="us-east"))
     return plan
+
+
+EMBED_EXT_MODEL = "bge-m3"
+EMBED_EXT_DIR = "bge_m3_ext"  # under data/measured/; the 2026-12-25 data/measured/bge-m3.json is never written
+
+
+def embed_ext_plan() -> Plan:
+    """Spec 12: only the bge-m3 sweep, on the default GPUs with the 2026-12-25 container counts (T4, L4, A10 3; L40S,
+    A100-40GB 5). No O3, cold start or validation: the overhead and cold starts of the 2026-12-25 run stay valid."""
+    return Plan("embed-ext", [Item("sweep", g, EMBED_EXT_MODEL, S.CONTAINERS_BY_GPU.get(g, S.CONTAINERS_DEFAULT), embed_ext=True)
+                              for g in S.DEFAULT_GPUS])
 
 
 def pilot_plan(pin_overhead: str = "") -> Plan:
