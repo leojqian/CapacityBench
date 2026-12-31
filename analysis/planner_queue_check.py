@@ -37,7 +37,7 @@ from statistics import NormalDist
 import numpy as np
 
 REPO = Path(__file__).resolve().parent.parent
-if str(REPO) not in sys.path:
+if "--side" not in sys.argv and str(REPO) not in sys.path:   # a side imports its own checkout (PYTHONPATH)
     sys.path.insert(0, str(REPO))
 
 OUT_REL = "results/v2/planner_queue"
