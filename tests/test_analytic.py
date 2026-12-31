@@ -107,8 +107,9 @@ def test_predict_v2_wait0_low_load_batch_near_one(tiny_task):
     c = _cfg(wait_ms=0)
     assert analytic.effective_batch(tiny_task, c) == 1.0
     p = analytic.predict_v2(tiny_task, c)
-    # one live container, busy half the time: p95 = s(1) + residual s(1) * (1 - 0.05 / 0.5) (pass 2)
-    assert math.isclose(p.p95_ms, interp_latency(g, 1) * (2 - 0.05 / 0.5), rel_tol=1e-9)
+    # one container serving, busy about half the time: a request waits less than one batch-1 service (spec 09:
+    # the bulk-service chain replaced pass 2's residual formula s(1) * (2 - 0.05 / 0.5))
+    assert interp_latency(g, 1) < p.p95_ms < 2 * interp_latency(g, 1)
     assert p.p95_ms < analytic.predict(tiny_task, c).p95_ms
 
 
@@ -132,7 +133,9 @@ def test_predict_v2_bills_buffer_containers(tiny_task):
     p1 = analytic.predict_v2(tiny_task, _cfg(buffer_containers=1))
     extra = tiny_task.gpus["HAND"].price_per_s * tiny_task.traffic.horizon_s  # one buffer container, whole horizon
     assert math.isclose(p1.cost_usd - p0.cost_usd, extra, rel_tol=1e-9)
-    assert math.isclose(p1.idle_usd - p0.idle_usd, extra, rel_tol=1e-9)
+    # the buffer's time is idle except what the busy model puts on it (spec 09 unit I: busy rests on the serving
+    # count, which includes the buffer while in use; the base and unit Q's busy ignore the buffer: exactly extra)
+    assert 0.0 < p1.idle_usd - p0.idle_usd <= extra * (1 + 1e-9)
     # v1 never billed it
     assert analytic.predict(tiny_task, _cfg(buffer_containers=1)).cost_usd == analytic.predict(tiny_task, _cfg()).cost_usd
     # a buffer inside the min pool costs nothing extra
@@ -279,9 +282,8 @@ def test_residual_service_grows_with_load_and_fades_with_wait(tiny_task):
     g = tiny_task.gpus["HAND"]
     p95s = [analytic.predict_v2(_steady(tiny_task, r), _cfg(wait_ms=0)).p95_ms for r in (1.0, 2.0, 4.0)]  # batch ~1
     assert all(x > interp_latency(g, 1) for x in p95s) and p95s == sorted(p95s) and p95s[0] < p95s[-1]
-    c = _cfg(wait_ms=200)    # wait >= service time: a forming batch absorbs arrivals, no residual term
-    be = analytic.effective_batch(tiny_task, c)
-    assert analytic.predict_v2(tiny_task, c).p95_ms == c.wait_ms + interp_latency(g, round(be))
+    c = _cfg(wait_ms=200)    # a batch that cannot fill waits its whole window (spec 09: the chain replaced wait + s(b_eff))
+    assert analytic.predict_v2(tiny_task, c).p95_ms >= c.wait_ms + interp_latency(g, 1)
 
 
 def test_analytic_uses_wait_plus_rearm(tiny_task):
