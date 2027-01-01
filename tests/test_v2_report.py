@@ -1268,9 +1268,35 @@ def test_s10_byte_identical_57742bb(tierc_main_fixture, tmp_path, monkeypatch, r
 def test_s10_fix1_slot_replicates(tmp_path, pin_r):
     """R for the cell map: the log's own for a dev task file (dev10 at R = 4), REPLICATES for the scored set,
     never below REPLICATES."""
+    from capacitybench import generate_v2 as g2
+
+    s = {x.index: x for x in g2.main_slots_v2b(replicates=4, namespace="dev10")}
     log = tmp_path / "log.jsonl"
-    log.write_text(json.dumps(dict(task_id="a", slot_index=591, accepted=True)) + "\n"
+    log.write_text(json.dumps(dict(slot=s[591].name, task_id="a", slot_index=591, accepted=True)) + "\n"
                    + json.dumps(dict(task_id="b", slot_index=999, accepted=False)) + "\n")
     assert v2.slot_replicates(log, tmp_path / "dev.jsonl") == 4
-    log.write_text(json.dumps(dict(task_id="a", slot_index=401, accepted=True)) + "\n")
+    log.write_text(json.dumps(dict(slot=s[401].name, task_id="a", slot_index=401, accepted=True)) + "\n")
     assert v2.slot_replicates(log, tmp_path / "dev.jsonl") == 2
+
+
+def _design_log(path, slots):
+    path.write_text("".join(json.dumps(dict(slot=x.name, slot_index=x.index, task_id=x.task_id(0), accepted=True))
+                            + "\n" for x in slots))
+    return path
+
+
+def test_s10_fix2_slot_replicates_refuses_another_design(tmp_path, pin_r):
+    """Fix round 2: a log of another design (a 3-profile set: 36 cells, R = 3) is refused, as load_slots refused
+    it at R = 2; the dev10-shaped log (48 cells, R = 4) is accepted; a row without its slot name is refused."""
+    from capacitybench import generate_v2 as g2
+
+    dev = tmp_path / "dev.jsonl"
+    log = _design_log(tmp_path / "a.jsonl", g2.main_slots_v2b(replicates=4, namespace="dev10"))
+    assert v2.slot_replicates(log, dev) == 4
+    three = g2.main_slots_v2b(replicates=3, namespace="dev11", profiles=g2.PROFILES_V2[:3])
+    assert max(x.index for x in three) < 400 + 48 * 3  # the slot indices alone cannot tell the designs apart
+    with pytest.raises(SystemExit, match="48-cell"):
+        v2.slot_replicates(_design_log(tmp_path / "b.jsonl", three), dev)
+    log.write_text(json.dumps(dict(task_id="a", slot_index=401, accepted=True)) + "\n")
+    with pytest.raises(SystemExit, match="48-cell"):
+        v2.slot_replicates(log, dev)

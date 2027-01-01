@@ -1804,15 +1804,26 @@ def cluster_design_problems(task_ids, slots: dict[str, int], full_set: bool) -> 
 def slot_replicates(slots_path, tasks_path) -> int:
     """R for the v2b cell map: generate_v2.REPLICATES for v2 task content (the scored set); otherwise the log's
     own, 1 + the highest replicate (slot_index - 400) // 48 of its accepted rows (a dev log, such as dev10's at
-    R = 4), never below REPLICATES."""
+    R = 4), never below REPLICATES. Since R then always covers the log, every accepted row's slot name must be
+    the 48-cell design's at its slot index (`{namespace}-{scenario}-{profile}-t{tightness}-k{replicate}`): a log
+    of another design (another profile set) is refused with SystemExit, never re-clustered."""
     from capacitybench import generate_v2 as g2
 
     if is_v2_tasks(tasks_path):
         return g2.REPLICATES
-    reps = [(int(r["slot_index"]) - g2.V2B_SLOT_BASE) // g2.N_CELLS + 1
-            for r in (json.loads(ln) for ln in Path(slots_path).read_text().splitlines() if ln.strip())
-            if r.get("accepted")]
-    return max([g2.REPLICATES, *reps])
+    cells, reps = g2.cells(), [g2.REPLICATES]
+    for r in (json.loads(ln) for ln in Path(slots_path).read_text().splitlines() if ln.strip()):
+        if not r.get("accepted"):
+            continue
+        k, j = divmod(int(r["slot_index"]) - g2.V2B_SLOT_BASE, g2.N_CELLS)
+        sc, pr, t = cells[j]
+        want = f"{sc}-{pr}-t{t}-k{k}"
+        if k < 0 or not (r.get("slot") == want or str(r.get("slot", "")).endswith(f"-{want}")):
+            raise SystemExit(f"refusing --slots: {slots_path}: accepted row {r.get('task_id')!r} (slot "
+                             f"{r.get('slot')!r}, slot_index {r['slot_index']}) is not the 48-cell v2b design's "
+                             f"slot {want!r}; this log is from another design")
+        reps.append(k + 1)
+    return max(reps)
 
 
 def v2_cluster_map(slots_path, tasks, tasks_path, replicates=None) -> tuple[dict[str, int], dict[str, str], bool]:

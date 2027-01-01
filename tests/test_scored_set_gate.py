@@ -18,6 +18,15 @@ V = sg.V
 MEMBERS_CSV = ("fixed_template", "reference_rule", "template_probe", "template_probe_long")
 
 
+def _slot_name(idx: int, ns: str = "dev10", profiles=None) -> str:
+    """The generation log's slot name at slot index idx of the v2b design (48 cells unless `profiles`)."""
+    from capacitybench import generate_v2 as g2
+
+    cs = g2.cells(profiles or g2.PROFILES_V2)
+    sc, pr, t = cs[(idx - 400) % len(cs)]
+    return f"{ns}-{sc}-{pr}-t{t}-k{(idx - 400) // len(cs)}"
+
+
 @pytest.fixture
 def gate_inputs(tiny_task, tmp_path, monkeypatch):
     """12 synthetic tasks in 6 cells with task-file baselines and CSV members (not a v2 task file)."""
@@ -30,7 +39,8 @@ def gate_inputs(tiny_task, tmp_path, monkeypatch):
         b = {k: {"score": round(0.05 * ((i + j) % 7), 3)} for j, k in enumerate(("naive", "over", "heuristic"))}
         b["random"] = {"mean_score": 0.1}
         tasks.append(tiny_task.model_copy(update={"task_id": tid, "baselines": b}))
-        log.append(dict(task_id=tid, slot_index=400 + (i % 6) + 48 * (i // 6), attempt=0, accepted=True))
+        log.append(dict(slot=_slot_name(400 + (i % 6) + 48 * (i // 6)), task_id=tid,
+                        slot_index=400 + (i % 6) + 48 * (i // 6), attempt=0, accepted=True))
         for j, name in enumerate(MEMBERS_CSV):
             rows.append(dict(task_id=tid, baseline=name, rep=0, score=round(0.1 * ((i * (j + 1)) % 9), 3),
                              passed=True, valid=True, efficiency=1.0, config=""))
@@ -78,6 +88,21 @@ def test_s10_fix1_r4_log(gate_inputs):
     rows = [json.loads(ln) for ln in (d / "log.jsonl").read_text().splitlines()]
     for r in rows:
         r["slot_index"] += 2 * 48  # replicates 2 and 3 of the same cells
+        r["slot"] = _slot_name(r["slot_index"])
     (d / "log4.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     got = sg.scored_set_gate(d / "tasks.jsonl", d / "b.csv", d / "log4.jsonl")
     assert got["n_cells"] == 6 and got["gamma"] == want["gamma"] and got["lines"] == want["lines"]
+
+
+def test_s10_fix2_another_design_refused(gate_inputs):
+    """Fix round 2: the same tasks logged by a 3-profile (36-cell) R = 3 draw are refused, not re-clustered."""
+    from capacitybench import generate_v2 as g2
+
+    d, _tasks, _rows = gate_inputs
+    rows = [json.loads(ln) for ln in (d / "log.jsonl").read_text().splitlines()]
+    for i, r in enumerate(rows):
+        r["slot_index"] = 400 + (i % 6) + 36 * (i // 6)
+        r["slot"] = _slot_name(r["slot_index"], "dev11", g2.PROFILES_V2[:3])
+    (d / "log36.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    with pytest.raises(SystemExit, match="48-cell"):
+        sg.scored_set_gate(d / "tasks.jsonl", d / "b.csv", d / "log36.jsonl")

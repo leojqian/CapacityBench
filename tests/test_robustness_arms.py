@@ -22,6 +22,13 @@ from capacitybench.oracle import solve  # noqa: E402
 from capacitybench.schema import Config, GapModel, GpuOption, TrafficSpec, derive_seed  # noqa: E402
 
 
+def _slot_name(idx: int, ns: str = "dev10", profiles=None) -> str:
+    """The generation log's slot name at slot index idx of the v2b design (48 cells unless `profiles`)."""
+    cs = g2.cells(profiles or g2.PROFILES_V2)
+    sc, pr, t = cs[(idx - 400) % len(cs)]
+    return f"{ns}-{sc}-{pr}-t{t}-k{(idx - 400) // len(cs)}"
+
+
 def _answer(cfg: Config) -> str:
     return json.dumps({"config": cfg.model_dump()})
 
@@ -132,7 +139,8 @@ def test_s10_cli_on_oracle_answers(solved_task, tmp_path):
 
     t = solved_task
     (tmp_path / "tasks.jsonl").write_text(t.model_dump_json() + "\n")
-    (tmp_path / "log.jsonl").write_text(json.dumps(dict(task_id=t.task_id, slot_index=400, attempt=0, accepted=True)) + "\n")
+    (tmp_path / "log.jsonl").write_text(json.dumps(dict(slot=_slot_name(400), task_id=t.task_id, slot_index=400,
+                                                        attempt=0, accepted=True)) + "\n")
     (tmp_path / "answers.jsonl").write_text(json.dumps(dict(task_id=t.task_id, answer=_answer(t.oracle.config))) + "\n")
     out = tmp_path / "out"
     assert ra.main(["--answers", str(tmp_path / "answers.jsonl"), "--tasks", str(tmp_path / "tasks.jsonl"),
@@ -152,8 +160,8 @@ def test_s10_fix1_r4_log_and_registered_family(solved_task, tmp_path, monkeypatc
     registered family (baselines and `# REGISTERED:` models) enters the arms."""
     t = solved_task
     (tmp_path / "tasks.jsonl").write_text(t.model_dump_json() + "\n")
-    (tmp_path / "log.jsonl").write_text(json.dumps(dict(task_id=t.task_id, slot_index=400 + 3 * 48 + 5, attempt=0,
-                                                        accepted=True)) + "\n")
+    (tmp_path / "log.jsonl").write_text(json.dumps(dict(slot=_slot_name(400 + 3 * 48 + 5), task_id=t.task_id,
+                                                        slot_index=400 + 3 * 48 + 5, attempt=0, accepted=True)) + "\n")
     (tmp_path / "models.txt").write_text("# REGISTERED: prim/a\nprim/a\nsec/b\n")
     (tmp_path / "logs").mkdir()
     rec = dict(mode="oneshot", task_id=t.task_id, epoch=1, answer=_answer(t.oracle.config), errored=False)
@@ -174,3 +182,16 @@ def test_s10_fix1_r4_log_and_registered_family(solved_task, tmp_path, monkeypatc
                     str(tmp_path / "log.jsonl"), "--models-file", str(tmp_path / "models.txt"), "--arms", "identity",
                     "--out", str(tmp_path / "out")]) == 0
     assert seen["models"] == {"prim/a"} and seen["clusters"] == {t.task_id: "s5"}
+
+
+def test_s10_fix2_another_design_refused(solved_task, tmp_path):
+    """Fix round 2: a log row of a 3-profile (36-cell) draw is refused before any arm runs."""
+    t = solved_task
+    idx = 400 + 2 * 36 + 7  # replicate 2 of a 36-cell draw: inside [400, 400 + 48 * 3)
+    (tmp_path / "tasks.jsonl").write_text(t.model_dump_json() + "\n")
+    (tmp_path / "log.jsonl").write_text(json.dumps(dict(slot=_slot_name(idx, "dev11", g2.PROFILES_V2[:3]),
+                                                        task_id=t.task_id, slot_index=idx, accepted=True)) + "\n")
+    (tmp_path / "answers.jsonl").write_text(json.dumps(dict(task_id=t.task_id, answer=_answer(t.oracle.config))) + "\n")
+    with pytest.raises(SystemExit, match="48-cell"):
+        ra.main(["--answers", str(tmp_path / "answers.jsonl"), "--tasks", str(tmp_path / "tasks.jsonl"),
+                 "--slots", str(tmp_path / "log.jsonl"), "--arms", "identity", "--out", str(tmp_path / "out")])
