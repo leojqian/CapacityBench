@@ -718,3 +718,25 @@ Results:
 - **What this means.** The dev8 GPU-share and effective-GPU readings depend on an overhead known only to about ±15 ms. A point value cannot fix that; the echo probe (`plan.probe_plan("echo")`, about $1.31 per session, owner go-ahead needed) is what would narrow it or separate the GPUs.
 
 **Resolved (Task 7):** the reader note above. `prompts_v2.render` and `inspect_task_v2.load_test_v2` now raise `ValueError` for a profile that is not in `data/v2/profiles.json`, instead of returning 0.
+
+## Frozen (spec 10 step 4, 2027-01-01)
+
+The generator is frozen at the `dev10` configuration. Nothing in the code or settings changed after `dev10` (`results/v2/tuning/rounds.jsonl`, last row).
+
+- **Configuration:** fingerprint `aa80664afab82eb3da7d43692ed8765930409a592fb0127e07352a14287f6f5a`. Profiles `data/v2/profiles_v2b.json`, profile set rerank-std, rerank-deep, rerank-qwen3-std, embed-bge-m3-k8, sub-second traffic `default`. It was read at git head `6af657a`.
+- **The `dev10` reading** (seed 1010, 4 replicates, 192 slots):
+  - 162 tasks were accepted and no cell is empty. 0 error attempts, so there is no `dev10b`. `generate --check` exits 0.
+  - Γ = 0.5435 (F* = template_probe), within the 0.60 bound, so F4 does not apply. The fixed template scores 0.1964.
+  - R5 is reported only. Two lines fail: the off-template share for wait_ms is 0.0000 and for max_containers is 0.1173 (bound ≥ 0.25). The other lines pass. Under the preregistration there is no re-tune.
+- **Replicates** (`data/v2/replicates.json`):
+  - cell fill is 26 cells at 1.0, 15 at 0.75, 6 at 0.5 and 1 at 0.25;
+  - Σ_c (1 − max(f̂_c, 1/8))² = 3.0 > 2, so **R = 3** (`profile_settings.choose_replicates`);
+  - expected empty cells are 3.0 at R = 2 and 1.41 at R = 3;
+  - the MDE, reported only (`v2_report.mde(0.44, 48, R·0.844, 0.25, 0.05/3)`), is 0.176 at R = 2 and 0.156 at R = 3.
+  - The scored draw has 144 slots.
+- **Arms rehearsal** (`dev10/rehearsal/`, all 10 arms on the 162 oracle answers, exit 0):
+  - identity keeps 162 of 162;
+  - the ±10% latency arms on L40S and A100-40GB keep 138–153;
+  - the arrival arms keep 147–157, with 20 sub-second tasks changed;
+  - the +45/+90 ms arms of `sensitivity.py` read model logs only, so they first run at the scored-run analysis.
+- **Scored seed:** the drand round is named in the freeze commit (spec 10, "The scored seed").
