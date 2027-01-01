@@ -492,6 +492,13 @@ Update this table at each gate, and keep the history.
   - **The gate rule did not fire on the committed criterion.** Because the p95-boundary config disagreed on p95, A9 narrows the p95 claim anyway: simulated p95 is not presented as a prediction of real Modal p95.
   - **Ruling (recorded after the run): calibration batch latencies are 500–1,500 ms,** not the planned 200–1,500 ms, so that the p95 target comes out at 1 s or more, as A6 requires. The change is not in a commit message; A9 discloses it.
   - **Two more deviations from the plan, disclosed in A9:** the calibration task was built in its own module (`modal_calibration/calib_task.py`), not with `generate --calibration`; and the cold-start filter behind the 2,384 ms figure was chosen after seeing the data, on 2 samples. With the first guess of 3,000 ms, the failing config's simulated p95 also fails, so the one p95 disagreement depends on that choice.
+- v2 study: the `frozen-v2` scored set (spec 10, `docs/tasks/10-frozen-v2.md`), 2026-12-31 to 2027-01-01. The numbers and their sources are in `docs/v2/preregistration.md` section 9 and its Deviations rows.
+  - **Profiles, by a rule fixed before the data.** The settings rule and its code were merged at S10 (`d2ab395`) before spec 12's bge-m3 sweep started. On the tables it chose P = `rerank-std`, `rerank-deep`, `rerank-qwen3-std` (T4 excluded) and `embed-bge-m3-k8`, with no fallback.
+  - **Development reading `dev10`** (seed 1010, 4 replicates): 162 of 192 slots accepted, no empty cell, no error attempt. Γ = 0.5435 ≤ 0.60, so F4 did not apply. R5 failed two lines, the off-template shares of `wait_ms` and `max_containers`; nothing was re-tuned.
+  - **Freeze** (`174d319`): R = 3 by the registered replicate rule (3.0 > 2). **Seed:** drand round 6778586, named only in the freeze commit and published 4512 s after it; the activity-log audit passes.
+  - **Draw, once** (`ca9e660`): 129 tasks in 48 non-empty cells (37 of 3, 7 of 2, 4 of 1), 2 substitutions, sha256 `24717be8…1ac7`. Every hard check passed, including oracle verification at 129 of 129.
+  - **Gates on the scored set:** Γ = 0.5169 ≤ 0.60, so F4 does not apply, and R5 fails the same two lines as on `dev10`. 27 of 129 oracles pass fewer than 4 of 5 held-out traces (reported only, rule 14). F3 and the search baselines: TODO-BASELINES(F3 interval from scored_set_gate.json; the V3 comparator).
+  - **Deviation:** after the freeze, one commit (`232e52a`) repointed 8 test files at the superseded Amendment A set. Only paths and fixtures changed, with no assertion or expected value, but the spec allowed only `tests/test_search.py`. It is disclosed in the preregistration's row (e).
 
 **Decision rules at the gates.** The clock is wall time on 2026-12-05. Submission is due at 18:00, and we submit by 17:45.
 
@@ -671,7 +678,14 @@ Update this table at each gate, and keep the history.
 - 24 tasks give wide confidence intervals.
 - Agents get no code execution in the main modes.
 
-**v2 follow-up.** The v2 study (96 tasks in 24 slot clusters, seven models) is pre-registered in [`docs/v2/preregistration.md`](v2/preregistration.md), together with the v1 results it builds on. Its results will be reported against that document, not in this section.
+**v2 follow-up.** The v2 study (129 tasks in 48 cells, four measured profiles, seven models; the `frozen-v2` tag) is pre-registered in [`docs/v2/preregistration.md`](v2/preregistration.md), together with the v1 results it builds on. Its results will be reported against that document, not in this section. The scored set replaces the 96-task Amendment A set. Its disclosures, stated before any v2b model run (preregistration section 10):
+- only `rerank-std` has a gap model, B1.8a validation and tier (c) evidence, and tier (c) established T4, L4 and A10 on `rerank-std` only. The other profiles carry the sweep's folded, pooled overhead and `rearm_ms` 61.3, and none was validated end to end;
+- T4 is off the `rerank-qwen3-std` menu (N2/N5), so its tight targets depend on L40S and A100-40GB, which tier (c) did not validate. 75 of the 129 oracles use one of those two GPUs;
+- `embed-bge-m3-k8` comes from a separate, later sweep (spec 12) and covers all five GPUs; no fallback was taken;
+- the draw was accepted as it fell: cells hold 1 to 3 tasks, and 27 oracles pass fewer than 4 of 5 held-out traces;
+- all 15 sub-second tasks carry the realism label "stress", as predicted, and sub-second traffic is smoother than real below 1 ms;
+- R5's off-template `wait_ms` and `max_containers` lines fail, so those two knobs are weakly tested;
+- the seed came from a public drand round named in advance (preregistration section 9).
 
 **Judging criteria map:**
 
