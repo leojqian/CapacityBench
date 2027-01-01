@@ -231,7 +231,7 @@ def test_searchers_ignore_oracle_and_non_dev_seeds(tiny_task_with_oracle):
         t, analytic.PLANNER_MARGIN)
 
 
-V2_TASKS_SHA256 = "3733a7c70a2b901336c450eb56903651f7f797b9fabc6ecd9755b5538b5d7609"
+V2_TASKS_SHA256 = "24717be88c70c57c813c52175313d6ed12b26dd95c660fce641b1d23d83b1ac7"  # the v2b scored set (spec 10 step 6)
 
 
 def test_v2_task_file_pinned_and_baselines_cover_exactly_its_tasks():
@@ -243,8 +243,11 @@ def test_v2_task_file_pinned_and_baselines_cover_exactly_its_tasks():
     assert hashlib.sha256(tasks.read_bytes()).hexdigest() == V2_TASKS_SHA256
     ids = {json.loads(ln)["task_id"] for ln in tasks.read_text().splitlines() if ln.strip()}
     with open(root / "results" / "v2" / "search_baselines.csv", newline="") as f:
-        assert {r["task_id"] for r in csv.DictReader(f)} == ids
-    assert len(ids) == 96
+        rows = list(csv.DictReader(f))
+    assert {r["task_id"] for r in rows} == ids
+    assert len(ids) == 129
+    assert {r["baseline"] for r in rows} >= {"gpbo", "local", "local_rs", "plan_probe", "random", "template_probe",
+                                              "template_probe_long", "tpe", "tpe_warm"}
 
 
 # ---- v2b Task 4: template_probe (red-team B1) and the fixed-template oneshot reference
