@@ -796,6 +796,19 @@ def test_subset_ids_v2_is_the_balanced_24_task_rule(tmp_path):
     assert Counter(float(t) for _s, _p, t, _k in parsed) == {0.6: 6, 0.8: 6, 1.0: 6, 1.5: 6}
 
 
+@pytest.fixture
+def amend_a(tmp_path, monkeypatch):
+    """The Amendment A set (96 tasks, slots 200+, data/v2/superseded/) laid out as data/v2/tasks.jsonl under a temp
+    repo root that v2_report treats as the committed scored set; returns (tasks path, its ids)."""
+    root = tmp_path / "amend_a_root"
+    (root / "data/v2").mkdir(parents=True)
+    dst = root / "data/v2/tasks.jsonl"
+    dst.write_text((ROOT / "data/v2/superseded/tasks.jsonl").read_text())
+    (root / "models_v2.txt").write_text((ROOT / "models_v2.txt").read_text())
+    monkeypatch.setattr(v2, "_ROOT", root)
+    return dst, [json.loads(ln)["task_id"] for ln in dst.read_text().splitlines() if ln.strip()]
+
+
 def _COMMITTED_LINES():
     return [ln for ln in (ROOT / "data/v2/tasks.jsonl").read_text().splitlines() if ln.strip()]
 
@@ -811,16 +824,17 @@ def _v2b_log_for(ids, path, n=96):
     return path
 
 
-def test_v2_cluster_map_uses_the_48_cells_full_and_subset(tmp_path):
-    ids = _committed_ids()
+def test_v2_cluster_map_uses_the_48_cells_full_and_subset(tmp_path, amend_a):
+    tasks_path, ids = amend_a
     log = _v2b_log_for(ids, tmp_path / "log.jsonl")
     tasks = {t: None for t in ids}
-    sl, clusters, full = v2.v2_cluster_map(log, tasks, ROOT / "data/v2/tasks.jsonl")
+    sl, clusters, full = v2.v2_cluster_map(log, tasks, tasks_path)
     assert full and len(set(clusters.values())) == 48
     assert all(clusters[t] == f"s{i % 48}" for i, t in enumerate(ids))  # j and j + 24 never merge
     assert clusters[ids[0]] != clusters[ids[24]] and clusters[ids[0]] == clusters[ids[48]]
     sub = tmp_path / "sub.jsonl"
-    sub.write_text("".join(ln + "\n" for ln in (_COMMITTED_LINES()[0], _COMMITTED_LINES()[24])))
+    lines_a = tasks_path.read_text().splitlines()
+    sub.write_text("".join(ln + "\n" for ln in (lines_a[0], lines_a[24])))
     sl2, c2, full2 = v2.v2_cluster_map(log, {ids[0]: None, ids[24]: None}, sub)
     assert not full2 and c2 == {ids[0]: "s0", ids[24]: "s24"} and len(set(sl2.values())) == 48
 
@@ -838,14 +852,15 @@ def test_v2_cluster_map_accepts_a_log_without_48_cells_and_refuses_another_desig
     assert "203" in str(e.value.code)
 
 
-def test_main_on_a_v2b_log_reports_48_clusters(tmp_path, monkeypatch):
+def test_main_on_a_v2b_log_reports_48_clusters(tmp_path, monkeypatch, amend_a):
+    tasks_path, ids_a = amend_a
     import types
     monkeypatch.setattr(v2, "check_logs", lambda *a, **k: [])
     monkeypatch.setattr(v2, "load_token_rows", lambda *a, **k: [])
     monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(load_samples=lambda d, skipped_logs=None, **k: []))
-    log = _v2b_log_for(_committed_ids(), tmp_path / "log.jsonl")
+    log = _v2b_log_for(ids_a, tmp_path / "log.jsonl")
     out = tmp_path / "out"
-    assert v2.main(["logs-v2", "--slots", str(log), "--tasks", str(ROOT / "data/v2/tasks.jsonl"), "--out", str(out),
+    assert v2.main(["logs-v2", "--slots", str(log), "--tasks", str(tasks_path), "--out", str(out),
                     "--reps", "10"]) == 0
     assert "Inference unit: slot cluster (48 clusters over 96 tasks)" in (out / "report_output.txt").read_text()
 
@@ -1126,10 +1141,10 @@ def _full_records(model, mode, ids, infra_on=()):
             for t in ids for e in (1, 2, 3)]
 
 
-def test_variant0_admission_uses_the_full_run_even_for_a_subset():
+def test_variant0_admission_uses_the_full_run_even_for_a_subset(amend_a):
     """2 infra errors on subset tasks: 2/72 = 2.8% on the 24-task subset, 2/288 = 0.7% on the full run. The base
     (variant 0) is admitted on the full run in every analysis; a variant run is judged on its own subset."""
-    full = sorted(v2._task_lines(ROOT / "data/v2/tasks.jsonl"))
+    full = sorted(v2._task_lines(amend_a[0]))
     sub = full[::4]  # any 24 tasks of the run: admission does not depend on which subset
     assert len(full) == 96 and len(sub) == 24
     recs = _full_records("m/x", "oneshot", full, infra_on={(sub[0], 1), (sub[1], 1)})
@@ -1183,7 +1198,7 @@ def test_v2_cluster_map_refuses_a_slot_past_the_two_v2b_replicates(tmp_path, pin
 
 # ---------------------------------------------------------------- spec 10 step 1c: unequal cells
 
-def test_s10_unequal(tmp_path, pin_r):
+def test_s10_unequal(tmp_path, pin_r, amend_a):
     """Cells hold 1 to R tasks and empty cells are allowed; V7 runs at k = G (the non-empty cells); the split-half
     tau compares floor(G/2) against ceil(G/2) cells."""
     slots = {f"t{c}_{k}": c for c in range(40) for k in range(1 + c % 2)}  # 40 non-empty cells of 1 or 2, 8 empty
@@ -1196,16 +1211,16 @@ def test_s10_unequal(tmp_path, pin_r):
     four = dict(three, t0_extra2=1)
     assert v2.cluster_design_problems(sorted(four), four, full_set=True)
     # the full committed set with unequal cells (R = 3): replicate 2 of cell 0 holds the last task, cell 47 holds 1
-    cids = _committed_ids()
+    cids = amend_a[1]
     log = tmp_path / "log.jsonl"
     log.write_text("".join(json.dumps(dict(task_id=t, slot_index=400 + i if i < 95 else 400 + 96, attempt=0,
                                            accepted=True)) + "\n" for i, t in enumerate(cids)))
-    sl, clusters, full = v2.v2_cluster_map(log, {t: None for t in cids}, ROOT / "data/v2/tasks.jsonl")
+    sl, clusters, full = v2.v2_cluster_map(log, {t: None for t in cids}, amend_a[0])
     sizes = Counter(clusters.values())
     assert full and sizes["s0"] == 3 and sizes["s47"] == 1 and len(sizes) == 48
     pin_r(2)
     with pytest.raises(SystemExit):  # slot 496 is outside 48 x 2
-        v2.v2_cluster_map(log, {t: None for t in cids}, ROOT / "data/v2/tasks.jsonl")
+        v2.v2_cluster_map(log, {t: None for t in cids}, amend_a[0])
     # V7 at k = G
     recs = []
     for m, sc in (("p/a", 0.9), ("p/b", 0.4)):
@@ -1250,7 +1265,7 @@ tierc_main_fixture = _tierc.tierc_main_fixture
 
 
 @pytest.mark.parametrize("r", [2, 3])
-def test_s10_byte_identical_57742bb(tierc_main_fixture, tmp_path, monkeypatch, r):
+def test_s10_byte_identical_57742bb(tierc_main_fixture, tmp_path, monkeypatch, r, amend_a):
     """On a balanced 48 x 2 input the report is byte-identical to analysis/v2_report.py at 57742bb (prereg Addendum 6
     item 1, as edited by spec 10): every output of the main fixture's run matches the GOLDEN sha256s recorded at
     57742bb, at R = 2 and at R = 3; the cluster design on a balanced v2b log is accepted with the 48 cells of 2."""
@@ -1258,9 +1273,9 @@ def test_s10_byte_identical_57742bb(tierc_main_fixture, tmp_path, monkeypatch, r
 
     monkeypatch.setattr(g2, "REPLICATES", r)
     assert _tierc._outputs(tierc_main_fixture.run()) == _tierc.GOLDEN
-    cids = _committed_ids()
+    cids = amend_a[1]
     sl, clusters, full = v2.v2_cluster_map(_v2b_log_for(cids, tmp_path / "log.jsonl"), {t: None for t in cids},
-                                           ROOT / "data/v2/tasks.jsonl")
+                                           amend_a[0])
     assert full and set(Counter(clusters.values()).values()) == {2} and len(set(clusters.values())) == 48
     assert v2.cluster_design_problems(cids, sl, full_set=True) == []
 

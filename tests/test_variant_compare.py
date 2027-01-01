@@ -104,10 +104,14 @@ def test_main_writes_subset_file_and_refuses_bad_variant_spec(tmp_path):
     assert {json.loads(ln)["task_id"] for ln in lines} == set(vc.subset_ids(log))
 
 
-def test_base_admission_comes_from_the_full_run(monkeypatch):
+def test_base_admission_comes_from_the_full_run(monkeypatch, tmp_path):
     """2 infra errors on subset tasks: excluded if judged on 72 subset samples, admitted on the 288 of the run."""
     import types
-    full = sorted(vc.V._task_lines(ROOT / "data/v2/tasks.jsonl"))
+    root = tmp_path / "amend_a_root"  # the Amendment A set (96 tasks) as the committed data/v2/tasks.jsonl
+    (root / "data/v2").mkdir(parents=True)
+    (root / "data/v2/tasks.jsonl").write_text((ROOT / "data/v2/superseded/tasks.jsonl").read_text())
+    monkeypatch.setattr(vc.V, "_ROOT", root)
+    full = sorted(vc.V._task_lines(root / "data/v2/tasks.jsonl"))
     ids = full[::4]  # any 24 tasks of the run: admission does not depend on which subset
     recs = [dict(model="m/x", mode="oneshot", task_id=t, epoch=e, score=1.0, errored=False, error=None)
             for t in full for e in (1, 2, 3)]

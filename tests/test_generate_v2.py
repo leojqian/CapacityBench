@@ -989,7 +989,7 @@ def test_prompt_refuses_unknown_profile_overhead(monkeypatch):
     from capacitybench import inspect_task as it
     from capacitybench import inspect_task_v2 as it2
     from capacitybench import prompts_v2 as v2
-    t = next(iter(gen.read_jsonl(g2.REPO / "data" / "v2" / "tasks.jsonl")))
+    t = next(iter(gen.read_jsonl(g2.REPO / "data" / "v2" / "superseded" / "tasks.jsonl")))
     v2.render(t, "oneshot", 8)  # a default profile renders
     m = t.model_copy(update={"profile": "rerank-std"})
     with pytest.raises(ValueError, match="rerank-std"):
@@ -1017,7 +1017,7 @@ def test_default_profile_prompts_byte_for_byte():
     from capacitybench import inspect_task_v2 as it2
     from capacitybench import prompts_v2 as v2
     h = hashlib.sha256()
-    for path in ("data/tasks.jsonl", "data/v2/tasks.jsonl"):
+    for path in ("data/tasks.jsonl", "data/v2/superseded/tasks.jsonl"):
         for t in gen.read_jsonl(g2.REPO / path):
             for mode in ("oneshot", "loadtest"):
                 for var in v2.VARIANTS:
