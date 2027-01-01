@@ -342,3 +342,20 @@ def test_s10_fix1_rerun_repeats_dev10_settings(tmp_path, monkeypatch):
     assert "n" not in got and rounds.read_bytes() == before and not (tdir / "dev10b").exists()
     row = tune.run_round(10, "fix", root=root, rerun=True, replicates=4)
     assert row["namespace"] == "dev10b" and row["replicates"] == 4
+
+
+def test_confirm_needs_the_same_replicates(tmp_path, monkeypatch):
+    """A confirmation draw refuses a replicate count other than its round's (rows before spec 10 drew 2)."""
+    root = _root(tmp_path)
+    fp = tune.fingerprint(root, None, None, None)
+    (root / "results/v2/tuning/rounds.jsonl").write_text(
+        json.dumps(dict(round=10, namespace="dev10", fingerprint=fp, replicates=4, subsecond=None)) + "\n"
+        + json.dumps(dict(round=6, namespace="dev6", fingerprint=fp, subsecond=None)) + "\n")
+    got: dict = {}
+    _stub_round(monkeypatch, got)
+    for n, kw in ((10, dict()), (10, dict(replicates=3)), (6, dict(replicates=4))):
+        with pytest.raises(SystemExit, match="replicates"):
+            tune.run_round(n, "x", confirm=True, root=root, **kw)
+    assert not (root / "results/v2/tuning/dev10c").exists() and not (root / "results/v2/tuning/dev6c").exists()
+    assert tune.run_round(10, "c", confirm=True, root=root, replicates=4)["namespace"] == "dev10c"
+    assert tune.run_round(6, "c", confirm=True, root=root)["replicates"] == 2
