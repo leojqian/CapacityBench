@@ -17,6 +17,19 @@ Run late, after the `frozen-v2` tag and before any v2b model run, on the 129 tas
 | tasks with ceiling 0 | 0 |
 | configs audited per task (mean) | 98.4 |
 
+## Oracle re-solves (alternative-oracle noise floor)
+
+`set_diagnostics.resolve_spread`, n = 10 re-solves per task on stability seed sets 100 + 5j + i, each scored as an answer on stability set 0..4 against the registered oracle.
+
+| quantity | value |
+|---|---|
+| share of re-solves choosing a different config (mean over tasks) | 0.528 |
+| tasks whose 10 re-solves all match / all differ from the oracle | 15 / 13 |
+| noise floor: mean score of an alternative oracle | 0.731 |
+| mean of each task's worst re-solve score | 0.374 |
+| share of re-solves scoring 0 / with no passing config | 0.257 / 0.006 |
+| oracle-cost range across re-solves / registered cost, median (max) | 0.073 (0.681) |
+
 ## Chance-constrained oracle arm
 
 `set_diagnostics.chance_constrained_oracle`: the cheapest config whose Clopper-Pearson 95% lower bound on its per-trace pass probability is >= 0.8 over 30 stability traces (>= 29 passes).

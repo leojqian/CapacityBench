@@ -501,5 +501,18 @@
       ],
       "seed": 0
     }
+  },
+  "resolves": {
+    "changed_frac_mean": 0.527906976744186,
+    "cost_range_rel_max": 0.6808160143207241,
+    "cost_range_rel_median": 0.07265248928864462,
+    "infeasible_frac": 0.006201550387596899,
+    "n_resolves": 1290,
+    "n_tasks": 129,
+    "n_tasks_always_changed": 13,
+    "n_tasks_never_changed": 15,
+    "noise_floor_score_mean": 0.7313819966233515,
+    "resolve_zero_frac": 0.25736434108527134,
+    "score_min_mean": 0.3740063643990013
   }
 }
