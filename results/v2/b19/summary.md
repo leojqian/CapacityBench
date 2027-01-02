@@ -17,6 +17,18 @@ Run late, after the `frozen-v2` tag and before any v2b model run, on the 129 tas
 | tasks with ceiling 0 | 0 |
 | configs audited per task (mean) | 98.4 |
 
+## Chance-constrained oracle arm
+
+`set_diagnostics.chance_constrained_oracle`: the cheapest config whose Clopper-Pearson 95% lower bound on its per-trace pass probability is >= 0.8 over 30 stability traces (>= 29 passes).
+
+| quantity | value |
+|---|---|
+| tasks with such a config | 121 of 129 |
+| same config as the registered oracle | 47 |
+| its cost / the oracle's cost on the same traces, median (min, max) | 1.000 (0.931, 2.448) |
+| costlier than the registered oracle | 53 |
+| registered oracle itself meets the bound | 61 |
+
 ## Robustness-arm re-solve `shift45`
 
 The oracle re-solved on every task with the validation check (kept: >= 4 of 5 validation passes); the registered baselines re-graded on the kept tasks. Not a registered arm's label; report-only.

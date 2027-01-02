@@ -162,5 +162,19 @@
     "oracle_expected_mean": 0.8383812964713179,
     "oracle_p_hat_mean": 0.8777519379844961,
     "oracle_p_hat_median": 0.93
+  },
+  "cc": {
+    "cost_vs_oracle_max": 2.4483784181345465,
+    "cost_vs_oracle_mean": 1.0808451142937037,
+    "cost_vs_oracle_median": 1.0,
+    "cost_vs_oracle_min": 0.9313331078042609,
+    "k_needed": 29,
+    "n": 30,
+    "n_costlier_than_oracle": 53,
+    "n_oracle_meets_bound": 61,
+    "n_same_as_oracle": 47,
+    "n_tasks": 129,
+    "n_with_config": 121,
+    "p_min": 0.8
   }
 }
