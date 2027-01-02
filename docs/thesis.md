@@ -688,6 +688,13 @@ Update this table at each gate, and keep the history.
 - R5's off-template `wait_ms` and `max_containers` lines fail, so those two knobs are weakly tested;
 - the seed came from a public drand round named in advance (preregistration section 9).
 
+**v2 elicitation arms (exploratory; spec 13, registered 2027-01-02 before any arm runs).** The main v2 run uses one scaffold at one budget, so four exploratory arms are registered in the preregistration's Deviations table (spec 13 row (a); `docs/tasks/13-elicitation-arms.md`). None enters V2–V5, the registered model family or any multiplicity family, and none changes a frozen file:
+- **Budget curve:** load-test budgets 1, 2, 4 and 16, next to the main run's 8, for Opus 5.5 (on the 24-task prompt-variant subset) and Haiku 5.5 (on all 129 tasks), `loadtest`, 3 epochs. Every search baseline runs at each budget on CPU. `analysis/budget_curve.py` labels a series whose score still rises at the largest budget as a lower bound.
+- **Cost reporting:** dollars per sample and per pass, and a score–dollar Pareto table, for every model and arm (`analysis/cost_report.py`).
+- **Code execution:** Inspect's `python()` tool in a network-less Docker sandbox (numpy and scipy only, nothing from the repository), added to both modes, for Opus 5.5 and Haiku 5.5 on the subset. It compares systems (model plus scaffold), not models.
+- **Reasoning effort:** Opus 5.5 and gpt-6.3-astra at low and high effort, around their default of medium, on the subset in both modes. The model lines come from spec 14.
+- **Cost:** about $45–100 for the first three arms, and within the owner's approved $100–300 for the effort sweep.
+
 **Judging criteria map:**
 
 | Criterion | How CapacityBench meets it |
