@@ -29,6 +29,30 @@ Run late, after the `frozen-v2` tag and before any v2b model run, on the 129 tas
 | costlier than the registered oracle | 53 |
 | registered oracle itself meets the bound | 61 |
 
+## Seed-set bootstrap intervals on scores
+
+`set_diagnostics.score_intervals`: 5 alternative held-out-sized stability seed sets, two-way bootstrap over tasks and seed sets (2000 replicates, seed 0). No model output exists yet, so the answers are the registered search baselines and the frozen oracle config.
+
+| answers | tasks | committed held-out mean | stability-set mean [95% CI] |
+|---|---|---|---|
+| oracle | 129 | 0.791 | 0.836 [0.780, 0.884] |
+| dev_exhaustive | 129 | 0.582 | 0.616 [0.540, 0.690] |
+| template_probe | 129 | 0.517 | 0.522 [0.447, 0.597] |
+| template_probe_long | 129 | 0.492 | 0.510 [0.434, 0.583] |
+| plan_probe | 129 | 0.506 | 0.503 [0.429, 0.574] |
+| queueing_v2 | 129 | 0.347 | 0.377 [0.307, 0.448] |
+| sibling | 125 | 0.349 | 0.350 [0.277, 0.421] |
+| gpbo | 129 | 0.223 | 0.224 [0.183, 0.268] |
+| tpe_warm | 129 | 0.223 | 0.224 [0.192, 0.259] |
+| queueing | 129 | 0.185 | 0.213 [0.155, 0.274] |
+| random | 129 | 0.201 | 0.204 [0.177, 0.232] |
+| fixed_template | 129 | 0.217 | 0.203 [0.140, 0.272] |
+| tpe | 129 | 0.200 | 0.201 [0.174, 0.230] |
+| local | 129 | 0.170 | 0.183 [0.129, 0.240] |
+| constant | 129 | 0.100 | 0.122 [0.072, 0.176] |
+| local_rs | 129 | 0.095 | 0.104 [0.086, 0.123] |
+| reference_rule | 129 | 0.024 | 0.023 [0.004, 0.046] |
+
 ## Robustness-arm re-solve `shift45`
 
 The oracle re-solved on every task with the validation check (kept: >= 4 of 5 validation passes); the registered baselines re-graded on the kept tasks. Not a registered arm's label; report-only.
