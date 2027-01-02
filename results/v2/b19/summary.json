@@ -73,5 +73,81 @@
     },
     "tau_a_all": 0.85,
     "tau_a_competitors": 0.8021978021978022
+  },
+  "arm-shift45": {
+    "gaps": {
+      "plan_probe-queueing_v2": {
+        "ci95": [
+          -0.07524040053828464,
+          0.11687720246968754
+        ],
+        "diff": 0.020818400965701454,
+        "n_cells": 42
+      },
+      "template_probe-queueing_v2": {
+        "ci95": [
+          -0.10880003949424848,
+          0.1561016584013637
+        ],
+        "diff": 0.023650809453557617,
+        "n_cells": 42
+      }
+    },
+    "identity_scores": {
+      "constant": 0.10008458681644113,
+      "dev_exhaustive": 0.5817854287697541,
+      "fixed_template": 0.21731229713347497,
+      "gpbo": 0.22306166660016777,
+      "local": 0.16972647506679736,
+      "local_rs": 0.09523441562801924,
+      "plan_probe": 0.5060346615744276,
+      "queueing": 0.1847736125354011,
+      "queueing_v2": 0.34659673868863505,
+      "random": 0.20111700555424686,
+      "reference_rule": 0.0239621995789186,
+      "sibling": 0.3485972505863152,
+      "template_probe": 0.5168534864262782,
+      "template_probe_long": 0.4921411377239907,
+      "tpe": 0.1997329884825187,
+      "tpe_warm": 0.22323897040549118
+    },
+    "max_rank_shift_competitors": 4,
+    "n_cells_kept": 42,
+    "n_changed": 93,
+    "n_competitors": 14,
+    "n_gpu_changed": 41,
+    "n_infeasible": 13,
+    "n_kept": 84,
+    "n_same_as_frozen": 23,
+    "n_same_as_frozen_kept": 17,
+    "n_tasks": 129,
+    "n_weak": 32,
+    "oracle_gpus": {
+      "A10": 39,
+      "A100-40GB": 22,
+      "L4": 5,
+      "L40S": 17,
+      "T4": 1
+    },
+    "scores": {
+      "constant": 0.06675775688598984,
+      "dev_exhaustive": 0.2515690200885824,
+      "fixed_template": 0.2011669722150917,
+      "gpbo": 0.20308207377737628,
+      "local": 0.1772951000298072,
+      "local_rs": 0.0635651149653895,
+      "plan_probe": 0.25678561784639875,
+      "queueing": 0.19328368591387401,
+      "queueing_v2": 0.2549978555791509,
+      "random": 0.15934104470077406,
+      "reference_rule": 0.023209235625797877,
+      "sibling": 0.26411380095960457,
+      "template_probe": 0.2770055534262167,
+      "template_probe_long": 0.2628110522741527,
+      "tpe": 0.16021096050103592,
+      "tpe_warm": 0.1879684035942934
+    },
+    "tau_a_all": 0.7333333333333333,
+    "tau_a_competitors": 0.7142857142857143
   }
 }

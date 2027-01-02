@@ -2,6 +2,21 @@
 
 Run late, after the `frozen-v2` tag and before any v2b model run, on the 129 tasks of the task file. Report-only and **not confirmatory**: none rejects a task, changes an oracle or changes a score (preregistration B1.9). All B1.9 items use only `stability` seeds. Produced by `python analysis/b19_diagnostics.py summarize`; the per-unit records are in `raw/`.
 
+## Robustness-arm re-solve `shift45`
+
+The oracle re-solved on every task with the validation check (kept: >= 4 of 5 validation passes); the registered baselines re-graded on the kept tasks. Not a registered arm's label; report-only.
+
+| quantity | value |
+|---|---|
+| kept / infeasible / weak (validation < 4 of 5) | 84 / 13 / 32 of 129 |
+| re-solved oracle same as frozen / changed (of those with a config) | 23 / 93 |
+| re-solved oracle on another GPU | 41 |
+| kept oracles by GPU | A10 39, A100-40GB 22, L4 5, L40S 17, T4 1 |
+| Kendall tau-a vs identity, 14 competitors (all baselines) | 0.714 (0.733) |
+| largest rank shift (competitors) | 4 |
+| template_probe-queueing_v2 [95% CI, 42 cells] | +0.024 [-0.109, +0.156] |
+| plan_probe-queueing_v2 [95% CI, 42 cells] | +0.021 [-0.075, +0.117] |
+
 ## Robustness-arm re-solve `latall-x1.05`
 
 The oracle re-solved on every task with the validation check (kept: >= 4 of 5 validation passes); the registered baselines re-graded on the kept tasks. Not a registered arm's label; report-only.
