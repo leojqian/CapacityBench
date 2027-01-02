@@ -138,4 +138,41 @@ The runner refuses to start while a `cb16-*` app is live, stops its own apps at 
 
 ## Outcome
 
-_Filled in after the run._
+Run on 2027-01-02, 08:58–13:52 UTC; analysed once afterwards (`python -m analysis.check16_analysis data/measured/check16/bge-reranker-v2-m3.json --out results/v2/check16`, exit 0; measured file sha256 `ea98df97…43fb96`).
+
+**Verdict: proceed.** Both GPUs are **reliable** under the registered rule: no rule fired on either GPU. The simulator is **conservative** on both: its p95 is about 34% *above* the measured p95 (slowdown s = measured / simulated about 0.75), in every cell and on every host. By the rule's last sentence this never stops the chain; it is disclosed (prereg row (b), thesis A9).
+
+| Cell (GPU, B, load) | containers | units (UUIDs) | ratio sim/meas | slowdown s | ratio 90% interval | between-unit SD (log r) |
+|---|---|---|---|---|---|---|
+| A100-40GB B4 0.5 | 5 | 5 | 1.260 | 0.793 | [1.246, 1.275] | 0.012 |
+| A100-40GB B4 0.8 | 5 | 5 | 1.435 | 0.697 | [1.410, 1.461] | 0.018 |
+| A100-40GB B16 0.5 | 3 | 2 | 1.349 | 0.741 | none (< 3 units) | 0.005 |
+| A100-40GB B16 0.8 | 3 | 2 | 1.302 | 0.768 | none (< 3 units) | 0.015 |
+| L40S B4 0.5 | 5 | 2 | 1.291 | 0.775 | none (< 3 units) | 0.025 |
+| L40S B4 0.8 | 5 | 2 | 1.583 | 0.632 | none (< 3 units) | 0.185 |
+| L40S B16 0.5 | 5 | 3 | 1.307 | 0.765 | [1.241, 1.375] | 0.030 |
+| L40S B16 0.8 | 5 | 3 | 1.327 | 0.753 | [1.256, 1.403] | 0.033 |
+| **A100-40GB pooled** | 8 | 7 | **1.339** | **0.747** [0.740, 0.754] | [1.327, 1.352] | 0.013 |
+| **L40S pooled** | 10 | 4 | **1.344** | **0.744** [0.722, 0.767] | [1.304, 1.386] | 0.026 |
+
+Against the rule: (1) largest cell point slowdown 0.793 (A100) and 0.775 (L40S), against 1.05; (2) pooled s 0.747 and 0.744, against 1.05; (3) pooled s_hi 0.754 and 0.767, against 1.10; (4) every cell has at least 3 usable containers, and the GPUs pool 7 and 4 units (minimum 3).
+
+**Report-only.**
+- **0.860 comparison: refuted** by the registered reading. The A100 B4 load-0.8 interval [1.410, 1.461] lies above 0.860. The operating point differs (rerank-deep, W 0, against rerank-std, W 20), so this says only that tier (c)'s optimistic A100 B = 4 reading does not carry over to `rerank-deep` at W = 0.
+- **Service-time equivalent (R15 rescale):** the folded table would have to shrink to 0.890 × (A100) and 0.900 × (L40S) to centre the replay (cells 0.850–0.940).
+- **Host calibration:** each host's start-up handler times at B 1, 4 and 16 are 0.92–1.07 × the graded handler (table minus its 129.5 / 130.1 ms blocking overhead); medians 0.98–1.00 on A100 and 0.95–0.99 on L40S. *Inference (not tested here):* the GPUs run the model as fast as the table says, so the gap comes from the per-batch overhead folded into the table (129.5 ms of A100's 240.6 ms at B = 1). At these loads batches are small (mean 1.2–2.5, full-batch share at most 0.09), so that overhead is paid nearly once per request.
+- **Leave-one-unit-out:** no single unit changes the L40S verdict. On A100, removing unit `…f6bf140e0775`, which served A100 B16 c0 and c2, leaves the B16 cells with 1 container each. The verdict then reads "unreliable" through rule 4 (not enough data), not through a slowdown; every other removal keeps "reliable".
+- **The stricter "any cell's upper end above 1.05"** would not stop either GPU.
+
+**What happened during the run (operational, no change to plan items, seeds, exclusions or the statistic).**
+- **Pilot:** A100 B4 c0 was usable and booked $1.80 (estimate $1.92; limit 1.3 × = $2.50), so the plan went ahead unchanged at k = 5.
+- **One L40S at a time.** In the first hour, 4 of 6 L40S attempts waited out the 600 s schedule limit (`schedule_timeout`: L40S B16 c0, c1, c2 and L40S B4 c1). Each time, the other L40S item got its GPU as soon as the waiting app stopped. **Ruling:** the runner now keeps at most one L40S item in flight (`run_check16.PER_GPU_MAX`; commit "runner keeps at most one L40S item in flight"). The run was drained (SIGINT to the runner only: the four items in flight finished and were booked) and restarted. After that, every L40S item was scheduled at once. The four drained items' attempt lines were rebuilt in `session.json` from their logs; the ledger had booked them.
+- **A100-40GB requests served by "NVIDIA A100 80GB PCIe".** 4 A100 attempts (B16 c1, c4, c5, c6) landed on an 80 GB PCIe card and were excluded as `wrong_gpu` at the probe. Modal's GPU guide says `gpu="A100-40GB"` requests the 40 GB card specifically. Under replace-once, the A100 B16 cells end with 3 containers (c0, c2, c3).
+- **Host reuse.** Modal reused GPUs across containers. The 10 usable L40S containers ran on 4 GPUs (one GPU served 5 containers across both B), and the 8 usable A100 containers ran on 7. The pooled intervals therefore rest on 4 and 7 units, not the planned "about 10". Clustering by UUID, as registered, accounts for this.
+- **Known gap (teardown):** `scripts/modal_teardown.sh` stops only `capacitybench*` apps, so it does not stop this spec's `cb16-*` apps. It is registered by hash and was not changed; `run_check16` stops its own `cb16-*` apps, and `modal app list` was checked by hand.
+
+**Outcome per item.** 26 attempts: 18 usable (A100 B4 5, A100 B16 3, L40S B4 5, L40S B16 5) and 8 excluded (4 `schedule_timeout` on L40S, 4 `wrong_gpu` on A100 B16); every excluded planned container was replaced once. By cell: A100 B4 c0–c4; A100 B16 c0, c2, c3 (c1 and c4 excluded, and their replacements c5 and c6 excluded too); L40S B4 c0, c2–c5 (c5 replacing c1); L40S B16 c3–c7 (c5–c7 replacing c0–c2).
+
+**Money.** Booked in the ledger under `check16`: **$32.31** (planned $36.96, cap $60); the project ledger now stands at $207.38. The Modal billing report for the day shows $30.30 on `cb16-*` apps and nothing else (read at 13:53 UTC; the last hour may lag).
+
+**Teardown.** The runner stopped its own apps; `scripts/modal_teardown.sh` found no live `capacitybench*` app; `modal app list` shows no live or deployed app.
