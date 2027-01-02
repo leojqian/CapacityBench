@@ -144,10 +144,16 @@ def test_live_python_tool_runs_in_the_sandbox():
     code = "import numpy, scipy, socket\nprint(numpy.__version__, scipy.__version__)\n" \
            "try:\n    socket.create_connection(('1.1.1.1', 53), timeout=3); print('net')\nexcept OSError:\n    print('no-net')"
     # spec 13b: the fork bomb fails inside the container (the parent's own unreaped children alone reach the cap)
-    bomb = ("import os\nme = os.getpid()\ntry:\n    [os.fork() for _ in range(300)]\n    r = 'fork-unlimited'\n"
-            "except OSError as e:\n    r = 'fork-failed ' + type(e).__name__\nif os.getpid() != me:\n    os._exit(0)\n"
-            "import time\nfor _ in range(60):  # the orphaned tree drains by itself (about 5 s when measured)\n"
-            "    if int(open('/sys/fs/cgroup/pids.current').read()) < 16:\n        break\n    time.sleep(0.5)\n"
+    # spec 13b: the fork bomb fails inside the container (the parent's own unreaped children alone reach the cap).
+    # Its orphaned tree drained by itself in about 5 s on an idle host, but far slower on a loaded one, so the bomb
+    # runs in its own process group and then kills that group, to keep the test deterministic.
+    bomb = ("import os, signal, time\nos.setpgrp()\nme = os.getpid()\ntry:\n    [os.fork() for _ in range(300)]\n"
+            "    r = 'fork-unlimited'\nexcept OSError as e:\n    r = 'fork-failed ' + type(e).__name__\n"
+            "if os.getpid() != me:\n    os._exit(0)\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "for _ in range(100):\n    os.killpg(0, signal.SIGTERM)\n"
+            "    while True:\n        try:\n            if os.waitpid(-1, os.WNOHANG)[0] == 0:\n                break\n"
+            "        except ChildProcessError:\n            break\n"
+            "    if int(open('/sys/fs/cgroup/pids.current').read()) < 16:\n        break\n    time.sleep(0.3)\n"
             "print(r, 'drained', int(open('/sys/fs/cgroup/pids.current').read()) < 16)")
     check = ("import os\ntry:\n    open('/probe', 'w'); print('root-writable')\nexcept OSError:\n    print('root-read-only')\n"
              "open('/tmp/probe', 'w').write('x'); print('tmp-writable')\n"
