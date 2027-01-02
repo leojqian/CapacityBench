@@ -39,27 +39,41 @@ How the rule picked each model on 2027-01-02:
 In `models_v2.txt`, after the existing eight lines (whose text is unchanged):
 
 ```
-google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high --timeout 600
-anthropic/claude-opus-5-6 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium --timeout 600
-openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max --timeout 600
+google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high --attempt-timeout 900
+anthropic/claude-opus-5-6 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium --attempt-timeout 600
+openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max --attempt-timeout 2700
 ```
 
 For the effort sweep, two new files, neither with a `# REGISTERED:` line:
 
 ```
 # models_v2_effort_low.txt
-anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort low --timeout 600
-openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort low --timeout 600
+anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort low --attempt-timeout 600
+openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort low --attempt-timeout 900
 # models_v2_effort_high.txt
-anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high --timeout 600
-openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort high --timeout 600
+anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high --attempt-timeout 600
+openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort high --attempt-timeout 900
 ```
 
 Each flag is explicit, following the file's existing conventions:
 - `--max-tokens` is on every line.
 - `--temperature` is set wherever the provider accepts one.
 - `--reasoning-effort` is each model's documented default, or the sweep level.
-- `--timeout 600` (seconds per model call) is on every line spec 14 adds, so the committed lines match the commands of the pilots that needed it. Two pilot runs without it hung mid-stream for over 17 minutes, and the counted Gemini 4 Neon, Kimi K3.1 Pro and Opus 5.5 high pilots ran with it. The Opus 5.6, Opus 5.5 low and both Astra pilots ran without it. Their longest single call took 117 s (Astra high; the others at most 14 s), well under 600 s, so the timeout would not have changed them. It is not a generate-config field that `v2_report` compares (`GEN_FLAGS` has no `timeout`), so it cannot cause or hide a refusal. The eight `frozen-v2.1` lines, including Astra's main line, are untouched (AC-6), so they still run without a per-call timeout.
+- `--attempt-timeout N` is on every line spec 14 adds. In Inspect 0.3.295 it wraps each API attempt in a cancel scope (`anyio.move_on_after`); on expiry the attempt is abandoned with `AttemptTimeoutError` and always retried, and it does not cap total retry time [I4]. This cuts a stream that stalls inside one attempt: two pilot runs without any timeout hung mid-stream for over 17 minutes.
+  - **Why not `--timeout`, which the pilots used.** `timeout` is the total retry budget for one generate call, checked only between attempts (tenacity `stop_after_delay`) [I4]. So it does not cut a stalled attempt on the Anthropic, OpenAI or OpenAI-compatible providers, and a long run of 429 backoffs past 600 s would error the sample. Only Google's provider also uses it as the HTTP request timeout.
+  - **Disclosed difference.** The counted Neon, Kimi and Opus 5.5 high pilots ran with `--timeout 600`, not the committed flag. It never fired: had it fired, the call would have raised and its sample would have errored, and no sample errored. Their longest attempts (Neon 199 s, Kimi 182 s, Opus 5.5 high 51 s) are far below the committed attempt timeouts, so they would have run the same under them. The Opus 5.6, Opus 5.5 low and both Astra pilots ran with neither flag (longest call 117 s).
+  - **N per line.** An attempt timeout also cancels a healthy call that runs too long, and a call cancelled every time would retry forever. So N is at least twice the time of a call that uses the full `--max-tokens` at the slowest throughput seen in the pilot (calls of at least 500 output tokens), rounded up to a multiple of 300 s, minimum 600 s:
+
+    | Line | max tokens | Slowest pilot throughput | Full-budget call | N |
+    |---|---|---|---|---|
+    | Opus 5.6 | 16,000 | 81 tok/s | 197 s | 600 |
+    | Opus 5.5 low, high | 16,000 | 83, 95 tok/s | 193, 169 s | 600 |
+    | Astra low, high | 16,000 | 43 tok/s (the low pilot had no call of 500 tokens; the high pilot's rate is used) | 376 s | 900 |
+    | Gemini 4 Neon | 32,000 | 78 tok/s (its large calls ran at about 160) | 411 s | 900 |
+    | Kimi K3.1 Pro | 32,000 | 24 tok/s (its large calls ran steadily at 24–29) | 1,310 s | 2700 |
+
+    Kimi is slow enough that a flat 600 s would cut a healthy call after about 15,000 tokens and then retry it indefinitely.
+  - Neither flag is a generate-config field that `v2_report` compares (`GEN_FLAGS` has neither `timeout` nor `attempt_timeout`), so neither can cause or hide a refusal. The eight `frozen-v2.1` lines, including Astra's main line, are untouched (AC-6) and run with no per-attempt timeout.
 
 | Model | Flag | Value | Source |
 |---|---|---|---|
@@ -71,7 +85,7 @@ Each flag is explicit, following the file's existing conventions:
 | | max tokens | 16000 | As on the other Claude lines. |
 | Kimi K3.1 Pro | effort | `max` | "reasoning_effort … supports low, high, and max (default max)" [K1, K2]. |
 | | temperature, top_p | not set | "temperature=1.0, top_p=0.95, n=1, presence_penalty=0, and frequency_penalty=0 are fixed; omit them from requests" [K3]. |
-| | max tokens | 32000 | The same budget as Gemini and DeepSeek. The API's default is 131,072 [K3]. In the pilot the largest call used 5,242 (below). |
+| | max tokens | 32000 | The same budget as Gemini and DeepSeek. The API's default is 131,072 [K3]. In the pilot the largest call used 5,242 (below). **Enforced:** Inspect's `openai-api` provider sends it as `max_tokens` (it renames to `max_completion_tokens` only for gpt-5 and o-series models) [I5]. A direct request on 2027-01-02 to `kimi-k3.1-pro` with `max_tokens: 64`, effort max and a prompt asking for a 1,500-word essay returned HTTP 200, `finish_reason: length` and `completion_tokens: 64`, of which 61 were reasoning tokens. So the cap binds on all output, reasoning included; `max_completion_tokens: 64` gave the same. Inspect records `length` as stop reason `max_tokens` [I5], so the pilot's count of max-token stops would have caught a hit. |
 | Opus 5.5 sweep | effort | `low`, `high` | The Models API lists low, medium, high, xhigh and max for `claude-opus-5-5` [A3]. Every other flag is as on its registered line. |
 | Astra sweep | effort | `low`, `high` | "choose low, medium, high, xhigh, or max" [O1]. The default is medium: "When you omit effort in either API, the model defaults to medium" [O2]. |
 
@@ -183,7 +197,7 @@ Each new line ran on the registered harness, in `loadtest` mode only: `inspect e
 - **The first Opus 5.5 high run was stopped.** One generate call opened at 05:41:51 UTC with HTTP 200 and was still streaming after 20 minutes. That is longer than 16,000 tokens at the observed 20 tokens/s, so it was treated as a stalled stream and killed.
   - It was rerun with the same flags plus `--timeout 600`. `timeout` is not a field that `v2_report` checks, and the rerun finished in 80 s.
   - The stopped run wrote no usage, so its cost is bounded, not measured. Its trace shows 6 calls: 4 completed and 2 still streaming when killed. Each is capped at 16,000 output tokens, so the cost is at most about $1.
-  - Every line spec 14 adds now carries `--timeout 600`, as the counted pilots did. The `frozen-v2.1` lines do not set one; whether to add it to them is a question for the scored-run spec.
+  - Every line spec 14 adds now carries an `--attempt-timeout` (see "The lines"), which does cut a stalled attempt; the `--timeout 600` used here does not. The `frozen-v2.1` lines set neither; whether to add one to them is a question for the scored-run spec.
 - **Spend:** about $4.3 from the logged usage, at list prices:
   - Opus 5.6: $0.21;
   - Opus 5.5 low: $0.12, high: $0.34;
@@ -271,6 +285,9 @@ No line changed because of the pilot. Any change to a line before the tag is a D
 - [I2] inspect_ai 0.3.295, `model/_providers/_google_reasoning.py`: `gemini_thinking_level`, and the levels Neon accepts.
 - [I3] inspect_ai 0.3.295, `model/_providers/moonshot.py`: drops the fixed sampling parameters, maps K3 effort (`max` passes through), fills empty assistant content, and maps a named `tool_choice` to `required` for K3.
 
+- [I4] Installed `inspect_ai` 0.3.295: `model/_retry.py` (`timeout` as a tenacity `stop_after_delay` stop condition, checked after each attempt), `model/_model.py` (`attempt_timeout` as a per-attempt `anyio.move_on_after`; `AttemptTimeoutError` always retried), `model/_generate_config.py` (field docs), `model/_providers/google.py` (`timeout` also sets the Gemini HTTP timeout). Context7 `/ukgovernmentbeis/inspect_ai` (0.3.292), `design/stream-idle-timeout.md`: "`timeout` — the total retry budget per generate call … `attempt_timeout` — a per-attempt `anyio.move_on_after` cancel scope … on expiry the attempt is abandoned with `AttemptTimeoutError` and retried".
+- [I5] Installed `inspect_ai` 0.3.295: `model/_openai.py` (`params["max_tokens"] = config.max_tokens`; `needs_max_completion_tokens` is true only for gpt-5 and o-series), `model/_providers/openai_compatible.py` (the rename), `model/_model_output.py` (`as_stop_reason`: `length` becomes `max_tokens`).
+
 **Not verified:**
 - Kimi K3.1 Pro's API price.
 - The precision Moonshot serves.
@@ -299,7 +316,7 @@ In the commands:
 | AC-11 | No frozen code or data changed | `git diff --name-only frozen-v2.1 HEAD -- capacitybench analysis scripts modal_serving pyproject.toml requirements-lock.txt data` | no output |
 | AC-12 | No local paths or secrets are committed | `git diff OWN \| grep -nE '^\+.*(/Us[e]rs/\|/priv[a]te/tmp\|sk-[A-Za-z0-9]{20}\|AIza[0-9A-Za-z_-]{20})'` (the bracket classes stop the pattern matching this line) | no output |
 | AC-13 | The full suite is green | PT | 0 failed |
-| AC-14 | The two scored-run filters split `models_v2.txt` into exactly the registered and the secondary lines, and only spec 14's lines carry `--timeout 600` | PT `tests/test_secondary_models.py -k "scored_run_filters or timeout_600"` | 2 passed |
+| AC-14 | The two scored-run filters split `models_v2.txt` into exactly the registered and the secondary lines, and only spec 14's lines carry `--attempt-timeout`, at the values in "The lines" | PT `tests/test_secondary_models.py -k "scored_run_filters or attempt_timeout"` | 2 passed |
 
 AC-7 (`main` holds the Opus 5.6, Gemini 4 Neon and Kimi K3.1 Pro pilots):
 

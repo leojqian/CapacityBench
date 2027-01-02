@@ -152,13 +152,24 @@ def test_scored_run_filters_split_the_models_file_into_registered_and_secondary(
     assert f"MODELS_FILTER='{REG_FILTER}'" in spec and f"MODELS_FILTER='{SEC_FILTER}'" in spec
 
 
-def test_timeout_600_only_on_spec14_and_sweep_lines():
-    """`--timeout` is not a generate-config field v2_report checks; spec 14's lines carry the pilots' 600 s so the
-    committed lines match the commands that passed, and every frozen-v2.1 line is left untouched."""
+ATTEMPT_TIMEOUT = {"google/gemini-4-neon": "900", "anthropic/claude-opus-5-6": "600",
+                   "openai-api/moonshot/kimi-k3.1-pro": "2700", "anthropic/claude-opus-5-5": "600",
+                   "openai/gpt-6.3-astra": "900"}  # spec 14 "The lines": >= 2x a full-budget call at pilot speed
+
+
+def test_attempt_timeout_only_on_spec14_and_sweep_lines():
+    """Spec 14's lines carry `--attempt-timeout` (cuts one stalled API attempt and retries; Inspect's `--timeout` is a
+    total retry budget checked between attempts, so it cannot), and no frozen-v2.1 line carries any timeout. Neither
+    flag is a generate-config field v2_report checks."""
     mf = v2.load_models_file(ROOT / "models_v2.txt")["models"]
     for model, flags in mf.items():
-        assert (flags[-2:] == ["--timeout", "600"]) == (model in SPEC14_NEW), model
+        assert "--timeout" not in flags, model
+        if model in SPEC14_NEW:
+            assert flags[-2:] == ["--attempt-timeout", ATTEMPT_TIMEOUT[model]], model
+        else:
+            assert "--attempt-timeout" not in flags, model
     for path in EFFORT_FILES.values():
-        for flags in v2.load_models_file(path)["models"].values():
-            assert flags[-2:] == ["--timeout", "600"]
-    assert "timeout" not in v2.expected_generate_config(["--timeout", "600"])
+        for model, flags in v2.load_models_file(path)["models"].items():
+            assert "--timeout" not in flags and flags[-2:] == ["--attempt-timeout", ATTEMPT_TIMEOUT[model]], model
+    cfg = v2.expected_generate_config(["--attempt-timeout", "600", "--timeout", "600"])
+    assert "attempt_timeout" not in cfg and "timeout" not in cfg and set(cfg.values()) == {None}
