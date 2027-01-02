@@ -2,6 +2,21 @@
 
 Run late, after the `frozen-v2` tag and before any v2b model run, on the 129 tasks of the task file. Report-only and **not confirmatory**: none rejects a task, changes an oracle or changes a score (preregistration B1.9). All B1.9 items use only `stability` seeds. Produced by `python analysis/b19_diagnostics.py summarize`; the per-unit records are in `raw/`.
 
+## Reliability audit and expected-score ceiling
+
+`set_diagnostics.reliability_audit`, m = 100 stability traces per config, the oracle and every config passing the registered rule within 10% of its oracle-seed cost.
+
+| quantity | value |
+|---|---|
+| expected-score ceiling (mean over tasks of the best expected score) | 0.924 |
+| oracle's expected score, P(>= 4 of 5) (mean) | 0.838 |
+| oracle per-trace pass rate, mean / median | 0.878 / 0.930 |
+| tasks whose oracle p-hat < 0.8 | 35 |
+| tasks whose oracle 95% CI lies below 0.8 | 15 |
+| tasks where a near-oracle config beats the oracle's expected score | 57 |
+| tasks with ceiling 0 | 0 |
+| configs audited per task (mean) | 98.4 |
+
 ## Robustness-arm re-solve `shift45`
 
 The oracle re-solved on every task with the validation check (kept: >= 4 of 5 validation passes); the registered baselines re-graded on the kept tasks. Not a registered arm's label; report-only.

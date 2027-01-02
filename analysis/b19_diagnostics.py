@@ -23,7 +23,8 @@ Nothing here writes a task file, changes an oracle, a score or the grader; fail-
 solver and the chance-constrained scan (AGENTS.md rule 5). Held-out seeds never decide anything here (rule 14): the
 arms keep a task by its validation seeds, and held-out seeds only grade.
 
-Usage (resumable: one JSON line per unit in OUT/raw/ITEM.jsonl; a rerun skips finished units):
+Usage (resumable: one JSON line per unit in OUT/raw/ITEM.jsonl, gzipped once finished if over 1 MB; a rerun skips
+finished units):
   python analysis/b19_diagnostics.py run ITEM [--tasks data/v2/tasks.jsonl] [--baselines results/v2/search_baselines.csv]
       [--workers 6] [--limit N] [--out results/v2/b19]
   python analysis/b19_diagnostics.py summarize [--tasks ...] [--baselines ...] [--slots data/v2/generation_log.jsonl]
@@ -35,6 +36,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import gzip
 import json
 import math
 import sys
@@ -65,7 +67,8 @@ ARMS = {"arm-shift45": ("shift", 45.0), "arm-latall-x1.05": ("latall", 1.05)}
 ITEMS = ("audit", "resolves", "cc", "intervals", *ARMS)
 REFS = {"constant", "sibling"}  # read other tasks' oracles by design (prereg section 5): not competitors
 GAPS = (("template_probe", "queueing_v2"), ("plan_probe", "queueing_v2"))
-ORACLE_ANSWER = "oracle"  # the frozen oracle config taken as an answer (intervals)
+ORACLE_ANSWER = "oracle"
+GZIP_OVER = 1_000_000  # a finished raw file larger than this is stored gzipped (mtime 0, so byte-deterministic)  # the frozen oracle config taken as an answer (intervals)
 
 
 # ---------------------------------------------------------------- units
@@ -223,8 +226,19 @@ def _units(item: str, tasks: list[TaskSpec]) -> list[tuple[TaskSpec, int | None]
     return [(t, j) for t in tasks for j in js]
 
 
+def _gz(path: Path) -> Path:
+    return path.with_name(path.name + ".gz")
+
+
 def _read_jsonl(path: Path) -> list[dict]:
-    return [json.loads(ln) for ln in path.read_text().splitlines() if ln.strip()] if path.exists() else []
+    """The records of `path`, or of `path`.gz when only the compressed file exists."""
+    if path.exists():
+        text = path.read_text()
+    elif _gz(path).exists():
+        text = gzip.decompress(_gz(path).read_bytes()).decode()
+    else:
+        return []
+    return [json.loads(ln) for ln in text.splitlines() if ln.strip()]
 
 
 def _base_rows(path) -> list[dict]:
@@ -245,6 +259,8 @@ def _results(todo: list, workers: int):
 def run(item: str, tasks: list[TaskSpec], base_rows: list[dict], out: Path, workers: int, limit: int | None) -> int:
     raw = out / "raw" / f"{item}.jsonl"
     raw.parent.mkdir(parents=True, exist_ok=True)
+    if not raw.exists() and _gz(raw).exists():  # resume from a compressed file
+        raw.write_bytes(gzip.decompress(_gz(raw).read_bytes()))
     done = {_key(item, r) for r in _read_jsonl(raw)}
     by_task = defaultdict(list)
     for r in base_rows:
@@ -263,7 +279,13 @@ def run(item: str, tasks: list[TaskSpec], base_rows: list[dict], out: Path, work
     recs = {_key(item, r): r for r in _read_jsonl(raw)}  # one line per unit, in task-file order
     lines = [json.dumps(recs[k], sort_keys=True) for k in sorted(recs, key=lambda k: (order.get(k[0], len(order)), k[0],
                                                                                         -1 if k[1] is None else k[1]))]
-    raw.write_text("".join(ln + "\n" for ln in lines))
+    data = "".join(ln + "\n" for ln in lines).encode()
+    if len(data) > GZIP_OVER:
+        _gz(raw).write_bytes(gzip.compress(data, mtime=0))
+        raw.unlink()
+    else:
+        raw.write_bytes(data)
+        _gz(raw).unlink(missing_ok=True)
     return 0
 
 

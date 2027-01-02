@@ -180,5 +180,11 @@ def test_cli_resumes_and_is_byte_deterministic(tiny_task_with_oracle, tmp_path, 
     assert b.main(["summarize", *args, "--out", str(two)]) == 0
     for f in ("cc.csv", "summary.json", "summary.md"):
         assert (one / f).read_bytes() == (two / f).read_bytes(), f
+    monkeypatch.setattr(b, "GZIP_OVER", 0)  # a large finished file is stored gzipped; it resumes and summarizes the same
+    assert b.main(["run", "cc", *args, "--out", str(two)]) == 0
+    assert not (two / "raw" / "cc.jsonl").exists() and (two / "raw" / "cc.jsonl.gz").exists()
+    assert b.main(["summarize", *args, "--out", str(two)]) == 0
+    for f in ("cc.csv", "summary.json", "summary.md"):
+        assert (one / f).read_bytes() == (two / f).read_bytes(), f
     s = json.loads((one / "summary.json").read_text())
     assert s["cc"]["n_tasks"] == 2 and "audit" not in s  # items not run are absent, never invented

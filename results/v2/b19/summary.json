@@ -149,5 +149,18 @@
     },
     "tau_a_all": 0.7333333333333333,
     "tau_a_competitors": 0.7142857142857143
+  },
+  "audit": {
+    "ceiling_mean": 0.9244629887155764,
+    "m": 100,
+    "n_ceiling_above_oracle": 57,
+    "n_ceiling_zero": 0,
+    "n_configs_mean": 98.4186046511628,
+    "n_oracle_ci_below_0.8": 15,
+    "n_oracle_p_below_0.8": 35,
+    "n_tasks": 129,
+    "oracle_expected_mean": 0.8383812964713179,
+    "oracle_p_hat_mean": 0.8777519379844961,
+    "oracle_p_hat_median": 0.93
   }
 }
