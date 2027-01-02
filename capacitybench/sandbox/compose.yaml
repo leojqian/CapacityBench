@@ -1,4 +1,7 @@
 # Spec 13 code-execution arm (capacitybench/inspect_task_v2_python.py). No network, no volumes, 1 CPU, 2 GB.
+# Hardened (spec 13b): at most 256 processes, no Linux capabilities, a read-only root filesystem with a small
+# writable tmpfs at /tmp (the working directory), so one sample's runaway python() cannot starve concurrent
+# sandboxes or the host. pids_limit counts threads too, so BLAS and OpenMP pools are held to one thread (cpus 1.0).
 services:
   default:
     build:
@@ -9,4 +12,14 @@ services:
     network_mode: none
     cpus: 1.0
     mem_limit: 2gb
+    pids_limit: 256
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    environment:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
     stop_grace_period: 1s
