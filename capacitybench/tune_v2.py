@@ -16,7 +16,7 @@ data/v2/profiles.json, on the cells of the given profiles (12 per profile, 2 rep
 Every profile of the set must be in the file actually used, the default one included.
 
 `--replicates N` (spec 10) draws N replicates of every cell (default generate_v2.REPLICATES); the row records it and
-the number of error attempts in the generation log. `--rerun` (spec 10 step 3, allowed once) re-runs round 10 as
+the number of error attempts in the generation log; `--confirm` must repeat the round's replicates. `--rerun` (spec 10 step 3, allowed once) re-runs round 10 as
 `dev10b` (seed 1011), only if `dev10`'s generation log has an error attempt and with dev10's replicates,
 subsecond, profiles and profile set (from its rounds.jsonl row).
 """
@@ -152,6 +152,9 @@ def run_round(n: int, note: str, confirm: bool = False, workers: int | None = No
                              f"a confirmation draw must use the same generator and parameters")
         if base[0].get("subsecond") != subsecond:
             raise SystemExit(f"subsecond arm {subsecond!r} differs from round {n}'s {base[0].get('subsecond')!r}")
+        theirs = base[0].get("replicates", 2)  # rows before spec 10 have no field; they drew 2 replicates
+        if replicates != theirs:
+            raise SystemExit(f"replicates {replicates} differs from round {n}'s {theirs}; pass --replicates {theirs}")
     if not _git_clean(root):
         raise SystemExit("uncommitted changes in the git tree: commit the parameters (and the log section) first")
     out_dir = root / TUNING_DIR / ns
