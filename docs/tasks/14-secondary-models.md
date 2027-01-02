@@ -313,7 +313,7 @@ In the commands:
 | AC-8 | One Deviations row is added and none is edited | AC-8 commands below | `1` and `0` |
 | AC-9 | Thesis A9 and AGENTS.md are updated | `grep -c "spec 14" docs/thesis.md AGENTS.md` | each at least 1 |
 | AC-10 | This branch touches only the files in "What may change" | `git diff --name-only OWN` | exactly `AGENTS.md`, `docs/tasks/14-secondary-models.md`, `docs/thesis.md`, `docs/v2/preregistration.md`, `models_v2.txt`, `models_v2_effort_high.txt`, `models_v2_effort_low.txt`, `tests/test_models_v2.py`, `tests/test_secondary_models.py` |
-| AC-11 | No frozen code or data changed | `git diff --name-only frozen-v2.1 HEAD -- capacitybench analysis scripts modal_serving pyproject.toml requirements-lock.txt data` | no output |
+| AC-11 | No frozen code or data changed | `git diff --name-only OWN -- capacitybench analysis scripts modal_serving pyproject.toml requirements-lock.txt data`; then `git diff --name-only --diff-filter=MDR frozen-v2.1 HEAD -- capacitybench analysis scripts modal_serving pyproject.toml requirements-lock.txt data` (only files that existed at the tag: spec 13, merged before this branch, added new files under these paths) | no output; then no output |
 | AC-12 | No local paths or secrets are committed | `git diff OWN \| grep -nE '^\+.*(/Us[e]rs/\|/priv[a]te/tmp\|sk-[A-Za-z0-9]{20}\|AIza[0-9A-Za-z_-]{20})'` (the bracket classes stop the pattern matching this line) | no output |
 | AC-13 | The full suite is green | PT | 0 failed |
 | AC-14 | The two scored-run filters split `models_v2.txt` into exactly the registered and the secondary lines, and only spec 14's lines carry `--attempt-timeout`, at the values in "The lines" | PT `tests/test_secondary_models.py -k "scored_run_filters or attempt_timeout"` | 2 passed |
