@@ -16,6 +16,9 @@ jobs:
     # arm64 is the reference platform: the stored trace hashes do not match on x86_64 (DATASHEET.md).
     runs-on: macos-15
     timeout-minutes: 120
+    env:
+      # modal_profiling, analysis and the other top-level folders are not installed by the package.
+      PYTHONPATH: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -34,4 +37,4 @@ jobs:
       - name: Check the v2 trace hashes
         run: python -m capacitybench.generate --check data/v2/tasks.jsonl
       - name: Test suite
-        run: pytest -q
+        run: python -m pytest -q
