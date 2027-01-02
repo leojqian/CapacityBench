@@ -155,7 +155,7 @@ Before any arm's full run, a 2-task pilot per harness and model (1 epoch, into `
 
 ## Acceptance criteria
 
-Run from the worktree root. `PY` is the project venv's Python. Define:
+Run in bash, from the worktree root. `PY` is the project venv's Python. Define:
 
 ```bash
 PT() { env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" "$PY" -m pytest -q -o addopts="" -p no:cacheprovider "$@"; }
@@ -177,7 +177,7 @@ RUN() { env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" "$@"; }
 | AC-9 | Only this spec's files changed; no frozen file changed | `git diff --name-only OWN` | only the paths under "What may change" |
 | AC-10 | One Deviations row appended, none edited | `git diff OWN -- docs/v2/preregistration.md \| grep -c '^+\| '`; then the same with `'^-\| '` | `1`, then `0` |
 | AC-11 | No model arm ran: no arm log directory exists | `ls -d logs-v2-budget-* logs-v2-python logs-v2-effort-* logs-v2-arm-pilot 2>/dev/null \| wc -l` | `0` |
-| AC-12 | No local path in the diff | `git diff OWN \| grep -cE '/Users/\|/private/tmp\|/home/'` | `0` |
+| AC-12 | No local path in the diff (this spec excluded: it holds the pattern) | `git diff OWN -- . ':!docs/tasks/13-elicitation-arms.md' \| grep -cE '/Users/\|/private/tmp\|/home/'` | `0` |
 | AC-13 | Full suite green | `PT` | 0 failed |
 | AC-14 (before the python arm runs; not a merge gate) | With Docker running, the live test runs the python tool in the sandbox | `PT tests/test_inspect_task_v2_python.py -k live` | 1 passed |
 
