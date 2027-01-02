@@ -20,8 +20,8 @@ jobs:
       # modal_profiling, analysis and the other top-level folders are not installed by the package.
       PYTHONPATH: ${{ github.workspace }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
       - name: Install the locked environment
@@ -37,10 +37,4 @@ jobs:
       - name: Check the v2 trace hashes
         run: python -m capacitybench.generate --check data/v2/tasks.jsonl
       - name: Test suite
-        # The two deselected tests rebuild committed JSON and compare floats exactly. On GitHub's arm64 runners
-        # (macos-15 and macos-26) the values differ from the committed ones in the last digits; both tests pass on the
-        # machine that produced the files. Everything else, including the trace hashes, matches on the runner.
-        run: >-
-          python -m pytest -q
-          --deselect tests/test_fifo_rule_sizing.py::test_build_regenerates_the_sections_that_do_not_resample
-          --deselect tests/test_validation_power.py::test_build_regenerates_committed_json
+        run: python -m pytest -q

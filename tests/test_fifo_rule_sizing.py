@@ -8,6 +8,7 @@ import pytest
 from analysis import fifo_rule_sizing as F
 from modal_profiling import specs as S
 from modal_profiling import validate as V
+from tests.jsoncmp import assert_json_close
 
 ROOT = Path(__file__).resolve().parent.parent
 SIZING = ROOT / "data" / "v2" / "fifo_rule_sizing.json"
@@ -71,13 +72,14 @@ def test_build_regenerates_committed_json():
 
 
 def test_build_regenerates_the_sections_that_do_not_resample():
-    """(a), (b), (c) and (f) do not depend on the bootstrap or injection counts: a tiny build reproduces them exactly,
-    and two tiny builds are identical (seeded)."""
+    """(a), (b), (c) and (f) do not depend on the bootstrap or injection counts: a tiny build reproduces them (floats to
+    1e-9), and two tiny builds are identical (seeded)."""
     small = json.loads(F.dumps(F.build(n_boot=2, n_power=2)))
     doc = _doc()
     for key in ("a_reconcile", "b_windows", "c_thresholds"):
-        assert small[key] == doc[key], key
-    assert small["f_confirm"]["runs"] == doc["f_confirm"]["runs"] and small["chosen"] == doc["chosen"]
+        assert_json_close(small[key], doc[key], key)
+    assert_json_close(small["f_confirm"]["runs"], doc["f_confirm"]["runs"], "f_confirm.runs")
+    assert_json_close(small["chosen"], doc["chosen"], "chosen")
     assert F.dumps(F.build(n_boot=2, n_power=2)) == F.dumps(small)
 
 
