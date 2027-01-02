@@ -245,7 +245,7 @@ In the commands:
 | AC-9 | Thesis A9 and AGENTS.md are updated | `grep -c "spec 14" docs/thesis.md AGENTS.md` | each at least 1 |
 | AC-10 | This branch touches only the files in "What may change" | `git diff --name-only OWN` | exactly `AGENTS.md`, `docs/tasks/14-secondary-models.md`, `docs/thesis.md`, `docs/v2/preregistration.md`, `models_v2.txt`, `models_v2_effort_high.txt`, `models_v2_effort_low.txt`, `tests/test_models_v2.py`, `tests/test_secondary_models.py` |
 | AC-11 | No frozen code or data changed | `git diff --name-only frozen-v2.1 HEAD -- capacitybench analysis scripts modal_serving pyproject.toml requirements-lock.txt data` | no output |
-| AC-12 | No local paths or secrets are committed | `git diff OWN \| grep -nE '^\+.*(/Users/\|/private/tmp\|sk-[A-Za-z0-9]{20}\|AIza[0-9A-Za-z_-]{20})'` | no output |
+| AC-12 | No local paths or secrets are committed | `git diff OWN \| grep -nE '^\+.*(/Us[e]rs/\|/priv[a]te/tmp\|sk-[A-Za-z0-9]{20}\|AIza[0-9A-Za-z_-]{20})'` (the bracket classes stop the pattern matching this line) | no output |
 | AC-13 | The full suite is green | PT | 0 failed |
 
 AC-7 (the `main` directory holds the Opus 5.6 pilot, plus Neon's and Kimi's once they run):
