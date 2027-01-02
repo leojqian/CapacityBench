@@ -41,7 +41,8 @@ TOOL_SENTENCES = {  # (registered sentence, replacement)
 
 # The user message's tools paragraph (prompts_v2.render), per mode and variant.
 _PY_USER = ("python(code) runs a Python script in a sandbox with numpy and scipy (no network and no files from this "
-            "task; each run starts fresh and shows only what you print())")
+            "task; each run is a new Python process and shows only what you print(); files written in the working "
+            "directory, /tmp, stay for later runs)")
 _PY_NOUN = _PY_USER.replace("python(code) runs", "python(code), which runs", 1)
 _ONESHOT_USER = (
     f"Tools: you have two tools. {_PY_USER}. There is no load_test tool and no simulator, so work from the "
