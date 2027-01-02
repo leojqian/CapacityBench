@@ -1,0 +1,65 @@
+{
+  "_meta": {
+    "as_of": "2027-01-02",
+    "units": "USD per million tokens, first-party API, standard (not batch, flex, priority or fast) tier, global routing",
+    "use": "Pass as a second --prices file next to data/v2/prices.json (analysis/cost_report.py merges files and refuses a model priced twice, so no model here is in data/v2/prices.json). data/v2/prices.json is frozen and stays the registered sheet for v2_report's tokens.csv.",
+    "fields": "input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok as read by v2_report.token_rows; keys starting with '_' are notes, ignored by the code. output_per_mtok covers reasoning tokens for every model here (Inspect's output_tokens already include them).",
+    "verified": "true: the price was read on the vendor's official pricing page on the access date. false: it could not be read on an official page; see _note."
+  },
+  "anthropic/claude-opus-5-6": {
+    "input_per_mtok": 4.0,
+    "output_per_mtok": 20.0,
+    "cache_read_per_mtok": 0.2,
+    "cache_write_per_mtok": 5.0,
+    "_source": "https://platform.claude.com/docs/en/about-claude/pricing (Model pricing table, row 'Claude Opus 5.6')",
+    "_accessed": "2027-01-02",
+    "_verified": true,
+    "_note": "cache_write is the 5-minute cache write. The 1M context is at standard pricing for this model (same page, Long context pricing)."
+  },
+  "openai/gpt-6.3-astra": {
+    "input_per_mtok": 8.0,
+    "output_per_mtok": 40.0,
+    "cache_read_per_mtok": 0.4,
+    "cache_write_per_mtok": 8.0,
+    "_source": "https://developers.openai.com/api/docs/pricing (Standard tier row 'gpt-6.3-astra'); also https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+    "_accessed": "2027-01-02",
+    "_verified": true,
+    "_note": "Above 272,000 input tokens (cached included) long-context rates apply to the whole request: $16 input, $0.80 cached input, $60 output. OpenAI lists no cache-write price; any tokens Inspect records as cache writes are priced at the input price here."
+  },
+  "google/gemini-4-neon": {
+    "input_per_mtok": 3.0,
+    "output_per_mtok": 15.0,
+    "cache_read_per_mtok": 0.15,
+    "cache_write_per_mtok": 3.0,
+    "_source": "https://aistudio.google.com/docs/pricing (Gemini 4 Neon, Standard, Paid Tier)",
+    "_accessed": "2027-01-02",
+    "_verified": true,
+    "_note": "Output price includes thinking tokens. Caching is implicit only (explicit caching not supported), so there is no cache-write or storage charge; cache_write is set to the input price in case any tokens are recorded as writes. The Standard table lists no long-context threshold for this model."
+  },
+  "openai-api/moonshot/kimi-k3.1-pro": {
+    "input_per_mtok": 2.0,
+    "output_per_mtok": 10.0,
+    "cache_read_per_mtok": 0.2,
+    "cache_write_per_mtok": 2.0,
+    "_source": "UNVERIFIED. Official page https://platform.kimi.ai/docs/pricing/chat (the K3 table did not render on 2027-01-02); https://www.kimi.ai/help/kimi-api/api-pricing links to it and gives no figures. Figures from secondary sites citing Moonshot's page, e.g. https://getdeploying.com/llms/kimi-k3.1-pro and https://help.apiyi.com/en/kimi-k3-1-pro-pricing-api-billing-guide-en.html",
+    "_accessed": "2027-01-02",
+    "_verified": false,
+    "_note": "Flat pricing with no context tiering (official help page). The cache-write price appears in one secondary source only. Upper bound used by the spec 17 estimate: the official kimi-k3 row on https://kimi.com/resources/kimi-k3-pricing (updated 2026-12-30): $3.00 input, $0.30 cache hit, $15.00 output. Replace these figures with the official ones before the run if the page renders, and record the change."
+  },
+  "_modal_gpu_basis": {
+    "_source": "https://modal.com/pricing (per-second prices) and `modal billing rates` (per-hour), both read 2027-01-02",
+    "_accessed": "2027-01-02",
+    "_verified": true,
+    "H100_per_hour": 4.29,
+    "H200_per_hour": 4.99,
+    "cpu_per_core_hour": 0.0473,
+    "memory_per_gib_hour": 0.008,
+    "serving": {
+      "openai-api/cbgptoss/gpt-oss-20b": "app capacitybench-vllm, class GptOss: 1 H100 per container, max_containers 2, scaledown 300 s",
+      "openai-api/cbqwen/qwen3-30b-a3b": "app capacitybench-vllm, class Qwen3: 1 H100 per container, max_containers 2, scaledown 300 s",
+      "openai-api/cbgptoss120/gpt-oss-120b": "app capacitybench-vllm-big: 1 H100 per container, max_containers 2, scaledown 300 s",
+      "openai-api/cbdeepseek/deepseek-v4.1-flash": "app capacitybench-vllm-deepseek: H200:4 and 256 GiB RAM per container (about $19.96 GPU + $2.05 memory + CPU, about $22.4 per container-hour), max_containers 1, scaledown 300 s"
+    },
+    "_note": "Open-weight models are billed by container time, not tokens. Their dollars come from the Modal bill (`modal billing report --show-resources`), passed to analysis/cost_report.py with --gpu-cost."
+  }
+}
