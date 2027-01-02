@@ -1,6 +1,6 @@
 # 13: elicitation arms: budget curve, cost reporting, a code-execution arm and an effort sweep
 
-**Who:** Leo and Claude (decided 2027-01-02). **Cost of this spec:** $0. It builds the harnesses and analysis scripts, runs the non-LLM baselines on CPU, and registers the arms. No model is called. **Cost of the arms, when the scored-run spec runs them:** about $45–100 for the budget curve and the code-execution arm, plus the owner's approved $100–300 for the effort sweep (see "Money"). **Size:** about a day, a few hours of it the CPU baseline sweep.
+**Who:** Leo and Claude (decided 2027-01-02). **Cost of this spec:** $0. It builds the harnesses and analysis scripts, runs the non-LLM baselines on CPU, and registers the arms. No model is called. **Cost of the arms, when the scored-run spec runs them:** about $45–100 for the budget curve and the code-execution arm, plus the owner's approved $100–300 for the effort sweep (see "Money"). **Size:** about a day, plus the CPU baseline sweep.
 
 ## The problem
 
@@ -30,8 +30,10 @@ All model arms use the preregistration's 24-task prompt-variant subset, `v2_repo
   - The `@task` function is named `capacitybench`, so logs carry `eval.task == "capacitybench"` and the existing loaders read them. `eval.task_file` is `capacitybench/inspect_task_v2_budget.py`, so `v2_report` refuses these logs by harness (section 7), as it should.
 - **Budgets.** B ∈ {1, 2, 4, 16} run in `logs-v2-budget-B<B>`. B = 8 is the main run (`logs-v2`, registered harness). `oneshot` from the main run is shown as B = 0 with a caveat: it has no `load_test` tool and a different prompt, so it is not a point on the same curve.
 - **Models.** The H5 pair: Opus 5.5 on the 24-task subset, and Haiku 5.5 on all 129 tasks (which include the subset). Both in `loadtest` only.
-- **Baselines.** Every search baseline at B ∈ {1, 2, 4, 16} on all 129 tasks, CPU only:
-  `python -m capacitybench.search --tasks data/v2/tasks.jsonl --reps 10 --slots data/v2/generation_log.jsonl --budget B --workers 4 --out results/v2/budget_curve/search_B<B>.csv`.
+- **Baselines.** Every search baseline at B ∈ {1, 2, 4, 16} on all 129 tasks, CPU only, written to `results/v2/budget_curve/search_B<B>.csv` in the schema and row order of `results/v2/search_baselines.csv`.
+  - **Budget-dependent, re-run at each B:** `random`, `tpe`, `tpe_warm`, `local_rs` and `gpbo` (10 reps each), and `local`, `plan_probe`, `template_probe` and `template_probe_long` (rep 0). Each uses `budget` probes, at every δ in `search.DELTAS`.
+  - **Budget-independent, copied from the B = 8 CSV:** `dev_exhaustive` probes the whole grid (11,520 configs) whatever B is. `queueing`, `queueing_v2`, `constant`, `sibling`, `fixed_template` and `reference_rule` make no probe. Their rows would be identical at every B.
+  - **Ruling (coordinator, 2027-01-02):** `python -m capacitybench.search --budget B` re-runs every method, and 92% of its work is `dev_exhaustive`'s full grid, which does not depend on B: about 3 h per budget on 4 workers on the shared machine. Instead, a new driver `analysis/budget_sweep.py` re-runs only the budget-dependent methods. It imports `search.py`'s searchers, `choose`, `grade_config`, `DELTAS` and `STOCHASTIC` (`search.py` is frozen and unchanged) and uses `search.run_task`'s reps, seeds and δ rows. Probes and grades are deterministic per config, so it caches them per task across searchers, reps and budgets. `tests/test_budget_sweep.py` pins that at B = 8 the driver reproduces `search_baselines.csv` byte for byte on two tasks, one of them a `rerank-std` task with a gap model. The command: `python analysis/budget_sweep.py --tasks data/v2/tasks.jsonl --budgets 1 2 4 16 --workers 4 --out-dir results/v2/budget_curve`.
   B = 8 is the frozen `results/v2/search_baselines.csv`, which is not rewritten. `template_probe` truncates to 8 probes, so its B = 16 row equals its B = 8 row by construction; baselines that never probe are flat.
 - **Analysis.** `analysis/budget_curve.py` (below): mean score against log₂B per series with slot-cluster t intervals, and a flag per series.
 
@@ -78,8 +80,8 @@ Basis: per-sample cost at `data/v2/prices.json` from the committed logs, compute
 New files:
 - `docs/tasks/13-elicitation-arms.md` (this file)
 - `capacitybench/inspect_task_v2_budget.py`, `capacitybench/inspect_task_v2_python.py`, `capacitybench/sandbox/compose.yaml`, `capacitybench/sandbox/Dockerfile`
-- `analysis/budget_curve.py`, `analysis/cost_report.py`
-- `tests/test_inspect_task_v2_budget.py`, `tests/test_inspect_task_v2_python.py`, `tests/test_budget_curve.py`, `tests/test_cost_report.py`
+- `analysis/budget_curve.py`, `analysis/cost_report.py`, `analysis/budget_sweep.py`
+- `tests/test_inspect_task_v2_budget.py`, `tests/test_inspect_task_v2_python.py`, `tests/test_budget_curve.py`, `tests/test_cost_report.py`, `tests/test_budget_sweep.py`
 - `results/v2/budget_curve/search_B{1,2,4,16}.csv` and `results/v2/budget_curve/baselines/` (the baseline-only curve)
 
 Edited:
@@ -130,7 +132,7 @@ python analysis/cost_report.py --logs LABEL=DIR ... [--prices FILE ...] [--model
 1. Write this spec.
 2. Harnesses and their tests, with the tests written first. Check the Inspect API with Context7 (`/ukgovernmentbeis/inspect_ai`) first. Checked this session: Inspect 0.3.295, `python(timeout, user, sandbox)`, `task_with(task, ...)`, and the docker sandbox's generic compose (`python:3.12-bookworm`, `network_mode: none`).
 3. `analysis/budget_curve.py` and `analysis/cost_report.py`, with fixture tests.
-4. The baseline sweep (the four commands in item 1, at most 4 workers, because the machine is shared). Commit the CSVs.
+4. The baseline sweep (`analysis/budget_sweep.py`, item 1, with at most 4 workers, because the machine is shared). Commit the CSVs.
 5. Run `budget_curve.py` on the baselines only, on all 129 tasks, into `results/v2/budget_curve/baselines/`, and commit the output.
 6. Append the Deviations row and the thesis A9 paragraph. Both are registered before any arm runs.
 7. Full suite, then every AC. Push, open a PR into `v2-integrate`, and run `/code-review`. Do not merge.
@@ -172,6 +174,7 @@ RUN() { env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" "$@"; }
 | AC-4 | `cost_report.py`: tokens and dollars per sample and per pass, the Pareto frontier, the limits table, refusal of conflicting prices and unmatched configs, and GPU cost, on fixtures | `PT tests/test_cost_report.py` | at least 5 passed, 0 failed |
 | AC-5 | Both harness files each define exactly one task, `capacitybench` | `RUN $(dirname $PY)/inspect list tasks capacitybench/inspect_task_v2_budget.py capacitybench/inspect_task_v2_python.py` | `capacitybench/inspect_task_v2_budget.py@capacitybench` and `capacitybench/inspect_task_v2_python.py@capacitybench` |
 | AC-6 | The four baseline CSVs cover the 129 tasks and the same baselines as the B = 8 CSV | see below | four lines `B=<b> 129 True` |
+| AC-6b | The sweep driver reproduces `search_baselines.csv` byte for byte at B = 8 (two tasks), and its method lists match `search.py` and the B = 8 CSV | `PT tests/test_budget_sweep.py` | 2 passed |
 | AC-7 | At B = 8 the curve reproduces `v2_report`'s baseline summary on the frozen CSV (mean and interval) | see below | `True` |
 | AC-8 | The committed baseline-only curve is what the script writes | see below | no output, exit 0 |
 | AC-9 | Only this spec's files changed; no frozen file changed | `git diff --name-only OWN` | only the paths under "What may change" |
