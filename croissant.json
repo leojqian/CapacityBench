@@ -62,10 +62,10 @@
   "datePublished": "2027-01-02",
   "license": "https://creativecommons.org/licenses/by/4.0/",
   "creator": {
-    "@type": "sc:Organization",
-    "name": "The CapacityBench authors"
+    "@type": "sc:Person",
+    "name": "Leo Qian"
   },
-  "citeAs": "The CapacityBench authors. CapacityBench, version 2.0.0-frozen. https://github.com/leojqian/CapacityBench",
+  "citeAs": "Qian, Leo. CapacityBench, version 2.0.0-frozen. https://github.com/leojqian/CapacityBench",
   "isLiveDataset": false,
   "distribution": [
     {

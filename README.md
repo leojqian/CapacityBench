@@ -30,11 +30,14 @@ bash scripts/reproduce.sh
 
 It creates a Python 3.11 venv from the lock file, runs the tests, verifies the frozen task set, regenerates the three results CSVs (summary, paired differences, invalid causes) for the main and post-freeze sets from the committed logs and compares them byte for byte with `results/` and `results/extended/`, and re-grades the oracle answers. It needs no API keys. `bash scripts/reproduce.sh --live` also runs a 2-task Haiku eval if `ANTHROPIC_API_KEY` is set. The individual commands are under [`docs/reproduce.md`](docs/reproduce.md).
 
-## Platform, licence and dataset documentation
+## Platform and dataset documentation
 
 - **arm64 is the reference platform.** The stored trace hashes are reproduced on arm64 (for example Apple silicon). On x86_64 they differ at about 1e-10 ms, so the grader refuses to score there; it fails loudly. CI ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)) runs on an arm64 macOS runner.
-- **Licence (proposed until every author agrees).** Code is MIT ([`LICENSE`](LICENSE)); the files under `data/` are CC BY 4.0 ([`data/LICENSE`](data/LICENSE)). The eval logs (`logs/`, `logs-extra/`, `logs-pilot/`) are **not** licensed: the model providers' terms for outputs are still to be checked. No licence is stated yet for `docs/` and `results/`.
 - **Dataset documentation:** [`DATASHEET.md`](DATASHEET.md), [`croissant.json`](croissant.json) (v2 task set) and [`CITATION.cff`](CITATION.cff).
+
+## Licence
+
+Code is MIT, the files under `data/` are CC BY 4.0, and some folders are not licensed. [`NOTICE`](NOTICE) says which is which.
 
 ## Limitations in brief
 

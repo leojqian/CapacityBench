@@ -6,5 +6,5 @@ version: "2.0.0-frozen"
 repository-code: "https://github.com/leojqian/CapacityBench"
 license: MIT  # code; the files under data/ are CC-BY-4.0 (data/LICENSE)
 authors:
-  # TODO(team): replace with the author list (names, order, ORCIDs) before release.
-  - name: "The CapacityBench authors"
+  - family-names: Qian
+    given-names: Leo

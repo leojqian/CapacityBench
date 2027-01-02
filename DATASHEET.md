@@ -11,10 +11,10 @@ set is in [`croissant.json`](croissant.json). Sources: [`docs/thesis.md`](docs/t
 - **Purpose.** To evaluate whether an AI agent can pick a Modal deployment configuration (GPU, batching and
   autoscaling settings) that meets a p95 latency limit, a served-fraction floor and an idle-spend budget on traffic it
   never saw, at low cost.
-- **Creators.** The CapacityBench authors. The project began as a team entry to the Systems track (sponsored by
-  Modal) of the Frontier AI Evals Hackathon at Cornell, 2026-12-05.
-- **Funding.** The author list and any funding statement are still to be confirmed by the team. The team had Modal
-  credits for GPU work.
+- **Creators.** Leo Qian (copyright holder). The repository's `website/` was written by Gavin Nguyen and its `probe/`
+  by William Chen. The project began as a team entry to the Systems track (sponsored by Modal) of the Frontier AI Evals
+  Hackathon at Cornell, 2026-12-05.
+- **Funding.** GPU work used Modal credits. No other funding statement has been made.
 
 ## Composition
 
@@ -88,14 +88,14 @@ set is in [`croissant.json`](croissant.json). Sources: [`docs/thesis.md`](docs/t
 
 - Public on GitHub: <https://github.com/leojqian/CapacityBench>. The v2 set is at the `frozen-v2.1` tag.
 - No DOI and no dataset-hub mirror yet.
-- **Licence (proposed; takes effect when every author agrees).** Code: MIT ([`LICENSE`](LICENSE)). The files under
-  `data/`: CC BY 4.0 ([`data/LICENSE`](data/LICENSE), which also lists the third-party sources). The evaluation logs
-  (`logs*/`) are not licensed: the model providers' terms for outputs are still to be checked.
-- No export control or regulatory restriction is known to the authors.
+- **Licence.** Code: MIT ([`LICENSE`](LICENSE)). The files under `data/`: CC BY 4.0 ([`data/LICENSE`](data/LICENSE),
+  which also lists the third-party sources). Copyright Leo Qian. [`NOTICE`](NOTICE) lists what neither licence covers,
+  including `website/`, `probe/` and the evaluation logs (`logs*/`; the model providers' terms on outputs apply).
+- No export control or regulatory restriction is known to the maintainer.
 
 ## Maintenance
 
-- **Maintainer.** The CapacityBench authors, through GitHub issues on the repository.
+- **Maintainer.** Leo Qian, through GitHub issues on the repository.
 - **Versioning.** Task sets and graders are frozen at git tags (`frozen-v1`, `frozen-v2`, `frozen-v2.1`). A change
   to a frozen file needs a new tag and a disclosure (AGENTS.md rule 10).
 - **Errata.** Thesis A9 and the Deviations table of the preregistration.

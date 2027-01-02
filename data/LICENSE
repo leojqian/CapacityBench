@@ -1,8 +1,7 @@
-CapacityBench data (the files under data/)
-Copyright (c) 2026-2027 The CapacityBench authors
+CapacityBench v2 task set and measured profiles, © 2026-2027 Leo Qian, licensed under CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/
 
-Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0),
-https://creativecommons.org/licenses/by/4.0/ . The legal code follows.
+This applies to the files under data/. The legal code follows the notes below.
 
 Third-party sources. CapacityBench redistributes no third-party trace or model
 weights. Some files under data/ hold numbers derived from these sources; the
