@@ -70,7 +70,7 @@ Each flag is explicit, following the file's existing conventions:
 | | max tokens | 16000 | As on the other Claude lines. |
 | Kimi K3.1 Pro | effort | `max` | "reasoning_effort … supports low, high, and max (default max)" [K1, K2]. |
 | | temperature, top_p | not set | "temperature=1.0, top_p=0.95, n=1, presence_penalty=0, and frequency_penalty=0 are fixed; omit them from requests" [K3]. |
-| | max tokens | 32000 (provisional) | The same budget as Gemini and DeepSeek. The API's default is 131,072 [K3]. The pilot is pending (below). |
+| | max tokens | 32000 | The same budget as Gemini and DeepSeek. The API's default is 131,072 [K3]. In the pilot the largest call used 5,242 (below). |
 | Opus 5.5 sweep | effort | `low`, `high` | The Models API lists low, medium, high, xhigh and max for `claude-opus-5-5` [A3]. Every other flag is as on its registered line. |
 | Astra sweep | effort | `low`, `high` | "choose low, medium, high, xhigh, or max" [O1]. The default is medium: "When you omit effort in either API, the model defaults to medium" [O2]. |
 
@@ -78,12 +78,12 @@ Each flag is explicit, following the file's existing conventions:
 - **Serving:** Moonshot's official API (`https://api.moonshot.ai/v1`) [K3]. No third party serves it.
 - **Provider string:** `openai-api/moonshot/kimi-k3.1-pro`, Inspect's OpenAI-compatible provider. It reads `MOONSHOT_API_KEY` and `MOONSHOT_BASE_URL` [I1].
 - **The generate-config check holds.** The line pins no parameter that the API fixes (temperature, top_p), so no provider has anything to drop. The log's recorded generate config therefore equals the line, which is what `v2_report`'s check compares. This is the controller's requirement, and it holds under `openai-api`.
-- **Open risk: empty assistant content.** Inspect's native `moonshot/` provider does three things the `openai-api` provider does not [I3]:
+- **Empty assistant content: checked, no problem.** Inspect's native `moonshot/` provider does three things the `openai-api` provider does not [I3]:
   - it replaces empty assistant content, which Moonshot rejects, before replaying a turn;
   - it drops the fixed sampling parameters;
   - it maps a named `tool_choice` to `required` for K3.
 
-  The first pilot after the balance top-up must therefore show that multi-turn tool calls work under `openai-api`. If a tool-call turn gets a 400 for empty content, the line moves to `moonshot/kimi-k3.1-pro`, with a Deviations row, before the scored run. That line pins the same flags, so its generate config is identical.
+  So the pilot after the balance top-up had to show that multi-turn tool calls work under `openai-api`, and they did. All 19 calls returned HTTP 200, including 17 turns that replayed earlier tool calls, and there was no 400. The line stays on `openai-api`. Had a replay turn failed, the fallback was `moonshot/kimi-k3.1-pro`, which pins the same flags and so records the same generate config.
 - **Quantisation:** the open checkpoint `moonshotai/Kimi-K3.1-Pro` (revision `c51ef0766d2cef8b78c972f97710245f9866c939`, about 2.78T parameters) is "MXFP4 weights / MXFP8 activations (quantization-aware training)" by its model card. Its `config.json` has `quantization_config` `mxfp4-pack-quantized`, group size 32 [K2].
 - **Served precision:** Moonshot's API docs do not state the precision they serve. The checkpoint's native precision is the likely serving precision, but that is an inference, not a documented fact.
 
@@ -117,8 +117,8 @@ Each new line ran on the registered harness, in `loadtest` mode only: `inspect e
 | Line | Pilot (UTC) | Errored samples | Submitted | Calls stopped at `max_tokens` | Output tokens (reasoning), both samples | Largest output of one call | Flag seen in the request |
 |---|---|---|---|---|---|---|---|
 | Opus 5.6, medium, 16000 | 05:41:09–05:41:50 | 0 of 2 | 2 of 2 | 0 of 9 | 6,295 (4,358) | 1,247 | `output_config.effort: medium`, adaptive thinking, `max_tokens: 16000` |
-| Gemini 4 Neon, high, 32000 | 05:41:15–05:41:21 | **2 of 2** | 0 | none | none | none | `thinkingLevel: HIGH`, `temperature: 1.0`, `maxOutputTokens: 32000` |
-| Kimi K3.1 Pro, max, 32000 | 05:52:19, stopped about 06:00 | no call completed | 0 | none | none | none | the recorded config (`max_tokens` 32000, `reasoning_effort` max) matches the line |
+| Gemini 4 Neon, high, 32000 | 06:57:11–07:05:31 (fourth attempt; see below) | 0 of 2 | 2 of 2 | 0 of 18 | 140,558 (138,967) | 23,500 | `thinkingLevel: HIGH`, `temperature: 1.0`, `maxOutputTokens: 32000` |
+| Kimi K3.1 Pro, max, 32000 | 07:08:25–07:21:14 (second attempt; see below) | 0 of 2 | 2 of 2 | 0 of 19 | 32,219 (29,532) | 5,242 | `max_tokens: 32000`, `reasoning_effort: max`, no sampling parameters |
 | Opus 5.5, low (sweep) | 05:41:10–05:41:29 | 0 of 2 | 2 of 2 | 0 of 9 | 3,009 (1,536) | 853 | `output_config.effort: low` |
 | Opus 5.5, high (sweep) | 06:02:46–06:04:05 (rerun) | 0 of 2 | 2 of 2 | 0 of 8 | 11,954 (10,020) | 5,053 | `output_config.effort: high` |
 | Astra, low (sweep) | 05:41:08–05:41:27 | 0 of 2 | 2 of 2 | 0 of 10 | 731 (61) | 138 | `reasoning.effort: low`, `max_output_tokens: 16000` |
@@ -126,41 +126,54 @@ Each new line ran on the registered harness, in `loadtest` mode only: `inspect e
 
 - **Tool calling.**
   - Every completed sample called `load_test`, then `submit`, in the registered format.
-  - Every call ended with stop reason `tool_calls`.
+  - Every Claude and OpenAI call ended with stop reason `tool_calls`. Gemini reports `stop` on every call, including tool-call turns, which is how Inspect maps Gemini's finish reason.
   - Opus issued several `load_test` calls in one turn (up to 8 per sample in at most 5 calls), all within the budget of 8.
-- **Max tokens** were not binding for any completed line: the largest single call used 5,137 of 16,000.
-- **Gemini 4 Neon: pending Google billing.**
-  - Both samples failed on the first call with "Your prepayment credits are depleted", from AI Studio's prepay.
-  - The request shows that every flag reached the API.
-  - Tool calling and the 32,000 budget are unchecked.
-  - The controller reruns this pilot once the owner tops up the prepay.
-- **Kimi K3.1 Pro: pending Moonshot balance.**
-  - `GET /models` succeeds, but every chat request returns HTTP 429 `exceeded_current_quota_error`: "account … is suspended due to insufficient balance".
-  - Both runs were stopped after 42 HTTP retries and no completed call. One run used `openai-api/moonshot/…` and one used the native `moonshot/…` provider, run side by side to compare them.
-  - No tokens were billed.
+- **Max tokens** were not binding for any completed line. The largest single call used 5,137 of 16,000 on the 16,000-token lines, and 23,500 of 32,000 (73%) for Gemini 4 Neon. Gemini thinks far more than the others: 63,036 and 77,522 output tokens per sample, against at most 7,774 for any other line. So 16,000 would not have been enough for it, and 32,000 leaves about 27% headroom on these two tasks.
+- **Gemini 4 Neon took four attempts.** Only the fourth counts as the pilot.
+  1. 05:41:15: both samples were refused with "Your prepayment credits are depleted", from AI Studio's prepay. The request still showed every flag reaching the API.
+  2. 06:31:56, after the owner's top-up: one call finished (75 s), then two calls stayed open for over 17 minutes. This is the stalled-connection pattern of the first Opus 5.5 high run, so the run was stopped.
+  3. 06:47:45, the same flags plus `--timeout 600`: calls ran normally (17 calls, 9–199 s each). But one sample errored with `TraceMismatchError` (trace hash mismatch for seed 5259276700) and the run was stopped. The cause was the scratch venv: uv had built it on an x86_64 (Rosetta) Python 3.11.18, and trace hashes match only on arm64, the reference platform. This came from the environment, not the model: the grader refuses loudly, as designed.
+  4. 06:57:11, the same command in a scratch venv rebuilt on the arm64 Python 3.11.12 (the lock plus `google-genai==3.12.0`): 0 errors. Both samples made 8 `load_test` calls and one `submit` over 9 calls, and both passed.
+  - Gemini must run from an arm64 environment in the scored run, like every other model (see "Open items" 2).
+- **Kimi K3.1 Pro took two attempts.**
+  1. 05:52:19: `GET /models` succeeded, but every chat request returned HTTP 429 `exceeded_current_quota_error` ("account … is suspended due to insufficient balance"). Two runs went side by side, one as `openai-api/moonshot/…` and one with the native `moonshot/…` provider. Both were stopped after 42 HTTP retries, with no completed call and no tokens billed.
+  2. 07:08:25, after the owner's recharge, run once as committed (`openai-api/moonshot/kimi-k3.1-pro`, the arm64 project venv, `--timeout 600`): 0 errors, and both samples submitted.
+     - One sample sent an off-grid config (`max_containers=1`). The harness answered with an `invalid config` error that uses no budget, so that sample made 9 `load_test` calls, 8 of them counted.
+     - Kimi at `max` thinks about twice as much as Opus 5.6 at medium (32,219 output tokens, against 6,295), but only a quarter as much as Gemini 4 Neon.
 - **The first Opus 5.5 high run was stopped.** One generate call opened at 05:41:51 UTC with HTTP 200 and was still streaming after 20 minutes. That is longer than 16,000 tokens at the observed 20 tokens/s, so it was treated as a stalled stream and killed.
   - It was rerun with the same flags plus `--timeout 600`. `timeout` is not a field that `v2_report` checks, and the rerun finished in 80 s.
   - The stopped run wrote no usage, so its cost is bounded, not measured. Its trace shows 6 calls: 4 completed and 2 still streaming when killed. Each is capped at 16,000 output tokens, so the cost is at most about $1.
   - The scored-run spec should consider a per-call `--timeout`. No registered line sets one.
-- **Spend:** $1.23 from the logged usage, at list prices (Opus 5.6: $0.21; Opus 5.5 low: $0.12 and high: $0.34; Astra low: $0.08 and high: $0.48). The stopped Opus run adds at most about $1. Gemini and Kimi were refused before any billing. The total is well under the $10 cap.
-- **AC-7** passes on the pilot logs: `main []`, `low []`, `high []`. The check against `models_v2.txt` refuses both `low` logs by name, citing `reasoning_effort='low' (models file: 'medium')`.
+- **Spend:** about $4.3 from the logged usage, at list prices:
+  - Opus 5.6: $0.21;
+  - Opus 5.5 low: $0.12, high: $0.34;
+  - Astra low: $0.08, high: $0.48;
+  - Gemini 4 Neon: $2.71, at $3 input, $15 output and $0.15 cached input per MTok (implicit caching) [G4];
+  - Kimi K3.1 Pro: about $0.39 at an unverified $2 / $10 per MTok with cache reads free; at most about $0.71 with cache reads at the full input price.
 
-**Pilot commands for the two pending models** (run once billing is restored; Gemini needs the scratch environment of "Open items" 2):
+  The stopped runs wrote no usage, so their costs are bounds:
+  - the Opus 5.5 high run: at most about $1;
+  - Neon attempts 2 and 3: about $2.9 at a generous 200 tokens/s over their traced call time, plus at most about $1 if attempt 2's two stalled calls were billed in full.
+
+  Kimi's first attempt was refused before billing. The worst case is therefore about $9.5, and the likely total about $6, under the $10 cap.
+- **AC-7** passes on the pilot logs, with Opus 5.6, Gemini 4 Neon and Kimi K3.1 Pro in `main`: `main []`, `low []`, `high []`. The check against `models_v2.txt` refuses both `low` logs by name, citing `reasoning_effort='low' (models file: 'medium')`.
+
+**Pilot commands, as run.** Gemini's needs an arm64 environment with `google-genai` ("Open items" 2):
 
 ```bash
 inspect eval capacitybench/inspect_task_v2.py -T mode=loadtest -T tasks_path=data/v2/tasks.jsonl --epochs 1 --limit 2 \
-  --model google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high --log-dir $PILOT/main
+  --model google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high --timeout 600 --log-dir $PILOT/main
 inspect eval capacitybench/inspect_task_v2.py -T mode=loadtest -T tasks_path=data/v2/tasks.jsonl --epochs 1 --limit 2 \
-  --model openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max --log-dir $PILOT/main
+  --model openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max --timeout 600 --log-dir $PILOT/main
 ```
 
-**What each pending pilot must show** before its line is final:
-- every sample ends with a `submit` call;
-- no call stops at `max_tokens`;
+**Every new line met the pilot bar:**
+- every sample ended with a `submit` call;
+- no call stopped at `max_tokens`;
 - zero errored samples;
-- AC-7 passes on `$PILOT/main`.
+- AC-7 passed.
 
-If Gemini or Kimi stops at `max_tokens`, the budget decision goes back to the owner, as DeepSeek's did on 2026-12-23. Any change to a line before the tag is a Deviations row.
+No line changed because of the pilot. Any change to a line before the tag is a Deviations row.
 
 ## What may change
 
@@ -180,15 +193,15 @@ If Gemini or Kimi stops at `max_tokens`, the budget decision goes back to the ow
    - The owner chose Opus 5.6 and Neon. The rule as registered reads "flagship" as each vendor's recommended general-purpose frontier model.
    - A reviewer may argue for Fable 5.2 or Carbon. Carbon's 2026-12-23 pilot and its deferral are already in the Deviations table.
 2. **Gemini needs `google-genai`, which the lock does not allow.** `requirements-lock.txt` pins `tenacity==9.2.1`, and every `google-genai` release from Inspect's minimum (3.3.0) on requires `tenacity<9.2.0`. So `uv pip install -c requirements-lock.txt google-genai` has no solution.
-   - The pilot ran in a scratch venv: the lock plus `google-genai==3.12.0`, with tenacity downgraded to 9.1.4.
+   - The pilot ran in a scratch venv on the arm64 Python 3.11.12: the lock plus `google-genai==3.12.0`, with tenacity downgraded to 9.1.4. Any Gemini environment must be arm64, or the grader refuses to score (pilot attempt 3).
    - Running Gemini in the scored run needs one of these:
      - (a) a `gemini` extra plus lock lines with tenacity 9.1.4. This changes the frozen `pyproject.toml` and `requirements-lock.txt` under rule 10, with a Deviations row.
      - (b) running Gemini from a separate, disclosed environment.
      - (c) dropping Gemini.
    - This branch changes neither file.
-3. **Billing.** Both remaining pilots are blocked on account balance, not on the lines:
-   - Google's AI Studio prepay is empty ("Your prepayment credits are depleted").
-   - Moonshot's account is suspended ("suspended due to insufficient balance", HTTP 429).
+3. **Billing.**
+   - Google's AI Studio prepay was topped up on 2027-01-02, and Neon's pilot then ran.
+   - Moonshot's account was suspended for insufficient balance until the owner's recharge on 2027-01-02. Kimi's pilot then ran.
 4. **Dollars for the new models.** `data/v2/prices.json` is frozen and lists only the Anthropic models, so `tokens.csv`'s `cost_usd` is blank for every secondary model. Prices read 2027-01-02:
    - Opus 5.6: $4 / $20 per MTok [A1]
    - Gemini 4 Neon: $3 / $15 [G4]
@@ -222,7 +235,6 @@ If Gemini or Kimi stops at `max_tokens`, the budget decision goes back to the ow
 - Kimi K3.1 Pro's API price.
 - The precision Moonshot serves.
 - The date of index v5.1.1: the Artificial Analysis page does not give one, so the ranking is as read on 2027-01-02.
-- That tool calling works for Gemini 4 Neon and Kimi K3.1 Pro, and that 32,000 tokens suffice for them: their pilots are pending.
 
 ## Acceptance criteria
 
@@ -248,7 +260,7 @@ In the commands:
 | AC-12 | No local paths or secrets are committed | `git diff OWN \| grep -nE '^\+.*(/Us[e]rs/\|/priv[a]te/tmp\|sk-[A-Za-z0-9]{20}\|AIza[0-9A-Za-z_-]{20})'` (the bracket classes stop the pattern matching this line) | no output |
 | AC-13 | The full suite is green | PT | 0 failed |
 
-AC-7 (the `main` directory holds the Opus 5.6 pilot, plus Neon's and Kimi's once they run):
+AC-7 (`main` holds the Opus 5.6, Gemini 4 Neon and Kimi K3.1 Pro pilots):
 
 ```bash
 for d in main low high; do f=models_v2.txt; [ $d = main ] || f=models_v2_effort_$d.txt

@@ -87,9 +87,9 @@
 # reads MOONSHOT_API_KEY and MOONSHOT_BASE_URL (https://api.moonshot.ai/v1); no third-party host.
 # --reasoning-effort max is its documented default. No --temperature or --top-p: the API fixes temperature 1.0 and
 # top_p 0.95 ("omit them from requests"), so the line pins nothing a provider could drop and the logged generate
-# config equals the line. --max-tokens 32000 is provisional: its pilot is pending a Moonshot balance top-up, and
-# must show that tool-call turns work (Moonshot rejects empty assistant content, which only Inspect's native
-# moonshot/ provider fills; if they fail, the line moves to moonshot/kimi-k3.1-pro with a Deviations row).
+# config equals the line. --max-tokens 32000: in the 2027-01-02 pilot the largest call used 5,242. The pilot
+# also showed that multi-turn tool calls work on this provider (Moonshot rejects empty assistant content, which
+# only Inspect's native moonshot/ provider fills; every replayed turn returned 200).
 # The open checkpoint is MXFP4 weights / MXFP8 activations (quantisation-aware training); the API does not
 # document the precision it serves. No dated snapshot: the run date is recorded with the results.
 #
