@@ -142,7 +142,8 @@ def check_modal(allowed, run=run_cmd) -> tuple[bool, str]:
     live = live_apps(rows)
     stray = [n for n in live if n not in allowed]
     if stray:
-        return False, f"stray live apps: {', '.join(stray)} (run bash scripts/modal_teardown.sh)"
+        return False, (f"stray live apps: {', '.join(stray)} (scripts/modal_teardown.sh stops capacitybench* apps; "
+                       "stop any other with `modal app stop -y <id>`)")
     return True, f"live apps: {', '.join(live) or 'none'}"
 
 
