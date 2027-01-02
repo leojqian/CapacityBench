@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 V2_TASKS = str(ROOT / "data/v2/tasks.jsonl")
 SANDBOX = ROOT / "capacitybench" / "sandbox"
 
-_SKIP = {"__registry_info__", "__registry_params__", "__task_all_params__", "dataset", "solver", "scorer", "metrics",
+_SKIP = {"__registry_info__", "__registry_params__", "__task_all_params__", "__task_file__", "dataset", "solver", "scorer", "metrics",
          "sandbox", "message_limit"}
 
 

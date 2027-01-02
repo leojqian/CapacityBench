@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 V2_TASKS = str(ROOT / "data/v2/tasks.jsonl")
 
 # every Task attribute except the registry bookkeeping; solver, scorer and metrics compared by name
-_SKIP = {"__registry_info__", "__registry_params__", "__task_all_params__", "dataset", "solver", "scorer", "metrics"}
+_SKIP = {"__registry_info__", "__registry_params__", "__task_all_params__", "__task_file__", "dataset", "solver", "scorer", "metrics"}
 
 
 def _fields(t) -> dict:
