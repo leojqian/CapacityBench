@@ -1,0 +1,17 @@
+series,kind,mode,max_budget,prev_budget,mean_max,mean_prev,diff,diff_ci_lo,diff_ci_hi,n_common_tasks,flag
+baseline:constant,baseline,n/a,16,8,0.091994,0.091994,0.000000,0.000000,0.000000,129,not rising at max B
+baseline:dev_exhaustive,baseline,n/a,16,8,0.586795,0.586795,0.000000,0.000000,0.000000,129,not rising at max B
+baseline:fixed_template,baseline,n/a,16,8,0.229398,0.229398,0.000000,0.000000,0.000000,129,not rising at max B
+baseline:gpbo,baseline,n/a,16,8,0.260159,0.222345,0.037814,0.012580,0.063048,129,still rising at max B (lower bound)
+baseline:local,baseline,n/a,16,8,0.192453,0.160020,0.032433,-0.009164,0.074031,129,still rising at max B (lower bound)
+baseline:local_rs,baseline,n/a,16,8,0.129881,0.092019,0.037862,0.023783,0.051941,129,still rising at max B (lower bound)
+baseline:plan_probe,baseline,n/a,16,8,0.503682,0.511188,-0.007505,-0.049861,0.034850,129,not rising at max B
+baseline:queueing,baseline,n/a,16,8,0.202871,0.202871,0.000000,0.000000,0.000000,129,not rising at max B
+baseline:queueing_v2,baseline,n/a,16,8,0.364380,0.364380,0.000000,0.000000,0.000000,129,not rising at max B
+baseline:random,baseline,n/a,16,8,0.313888,0.198576,0.115311,0.088752,0.141871,129,still rising at max B (lower bound)
+baseline:reference_rule,baseline,n/a,16,8,0.021466,0.021466,0.000000,0.000000,0.000000,129,not rising at max B
+baseline:sibling,baseline,n/a,16,8,0.359935,0.359935,0.000000,0.000000,0.000000,125,not rising at max B
+baseline:template_probe,baseline,n/a,16,8,0.524688,0.524688,0.000000,0.000000,0.000000,129,not rising at max B
+baseline:template_probe_long,baseline,n/a,16,8,0.504299,0.504299,0.000000,0.000000,0.000000,129,not rising at max B
+baseline:tpe,baseline,n/a,16,8,0.307727,0.202874,0.104853,0.083417,0.126290,129,still rising at max B (lower bound)
+baseline:tpe_warm,baseline,n/a,16,8,0.300536,0.218251,0.082286,0.063204,0.101367,129,still rising at max B (lower bound)

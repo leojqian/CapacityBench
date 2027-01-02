@@ -1,0 +1,12 @@
+# Spec 13 code-execution arm (capacitybench/inspect_task_v2_python.py). No network, no volumes, 1 CPU, 2 GB.
+services:
+  default:
+    build:
+      context: "."
+      dockerfile: "Dockerfile"
+    command: "tail -f /dev/null"
+    init: true
+    network_mode: none
+    cpus: 1.0
+    mem_limit: 2gb
+    stop_grace_period: 1s
