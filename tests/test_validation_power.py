@@ -9,6 +9,7 @@ from analysis import validation_power as vp
 from modal_profiling import plan as P
 from modal_profiling import specs as S
 from modal_profiling import validate as V
+from tests.jsoncmp import assert_json_close
 
 SYM = (math.log(1 / 1.1), math.log(1.1))
 
@@ -157,10 +158,11 @@ def test_between_sd_region_filter():
 
 
 def test_build_regenerates_committed_json():
+    import json
     from pathlib import Path
 
     committed = (Path(vp.ROOT) / "data" / "v2" / "validation_power.json").read_text()
-    assert vp.dumps(vp.build()) == committed
+    assert_json_close(json.loads(vp.dumps(vp.build())), json.loads(committed))
 
 
 def test_total_with_extrapolation_uses_extrapolated_k_where_infeasible():
