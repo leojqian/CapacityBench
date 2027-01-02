@@ -27,10 +27,14 @@ TASKS = "data/v2/tasks.jsonl"
 TASKS_SHA256 = "24717be88c70c57c813c52175313d6ed12b26dd95c660fce641b1d23d83b1ac7"
 LOCK = "requirements-lock.txt"
 DEFAULT_TAG = "frozen-v2.2"
-# Run records: what the run itself writes after the tag. Its logs (logs-v2, logs-v2-variant1, logs-v2-budget-B1, ...)
-# and its run sheet and cost reports may differ from the tag in any way; the preregistration and thesis may only
-# gain lines (mid-run Deviations rows and A8 notes). Any other path that differs from the tag fails the check.
-RUN_RECORD_PREFIXES = ("logs-v2", "results/v2/scored_run/")
+# Run records: what the run itself writes after the tag. Its log directories (spec 17's run order; the secondary
+# models write to logs-v2-secondary, spec 14) and its run sheet and cost reports may differ from the tag in any way;
+# the preregistration and thesis may only gain lines (mid-run Deviations rows and A8 notes). Any other path that
+# differs from the tag fails the check, including earlier logs such as logs-v2-pilot.
+RUN_LOG_DIRS = ("logs-v2", "logs-v2-secondary", "logs-v2-variant1", "logs-v2-variant2", "logs-v2-arm-pilot",
+                "logs-v2-budget-B1", "logs-v2-budget-B2", "logs-v2-budget-B4", "logs-v2-budget-B16",
+                "logs-v2-python", "logs-v2-effort-low", "logs-v2-effort-high")
+RUN_RECORD_PREFIXES = tuple(d + "/" for d in RUN_LOG_DIRS) + ("results/v2/scored_run/",)
 APPEND_ONLY = ("docs/v2/preregistration.md", "docs/thesis.md")
 SERVING_APPS = ("capacitybench-vllm", "capacitybench-vllm-big", "capacitybench-vllm-deepseek")
 _OPEN_WEIGHT_ENV = tuple(f"{s}_{k}" for s in ("CBGPTOSS", "CBQWEN", "CBGPTOSS120", "CBDEEPSEEK")

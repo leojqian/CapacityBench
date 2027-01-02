@@ -141,7 +141,8 @@ def test_git_passes_on_a_descendant_with_only_run_records():
     run = fake_run(head="b" * 40, descendant=True,
                    changed=["docs/v2/preregistration.md", "docs/thesis.md", "results/v2/scored_run/run_sheet.md"],
                    diffs={"docs/v2/preregistration.md": APPEND_DIFF, "docs/thesis.md": APPEND_DIFF.replace("| 2027", "- 2027")},
-                   porcelain="?? logs-v2/x.eval\n?? logs-v2-variant1/y.eval\n?? results/v2/scored_run/cost_1/cost.csv\n")
+                   porcelain="?? logs-v2/x.eval\n?? logs-v2-secondary/s.eval\n?? logs-v2-variant1/y.eval\n"
+                             "?? results/v2/scored_run/cost_1/cost.csv\n")
     ok, detail = pf.check_git("frozen-v2.2", run)
     assert ok, detail
     assert "descendant of frozen-v2.2" in detail
@@ -252,3 +253,24 @@ def test_g4_counts_only_a_row_b_and_not_row_a(tmp_path):
     assert _run_g4(only_a) == "0"
     assert _run_g4(both) == "1"
     assert _run_g4(ROOT / "docs/v2/preregistration.md") == "0"  # no go-ahead is registered yet
+
+
+def test_git_fails_on_a_log_directory_the_run_does_not_write():
+    run = fake_run(head="b" * 40, descendant=True,
+                   porcelain="?? logs-v2-pilot/z.eval\n?? logs-v2x/w.eval\n?? logs-v2-secondary/s.eval\n")
+    ok, detail = pf.check_git("frozen-v2.2", run)
+    assert not ok
+    assert "logs-v2-pilot/z.eval" in detail and "logs-v2x/w.eval" in detail and "logs-v2-secondary" not in detail
+
+
+def test_run_log_dirs_are_exactly_the_log_dirs_the_spec_writes():
+    import re
+
+    spec = (ROOT / "docs/tasks/17-scored-run.md").read_text()
+    expand = {"$V": ["1", "2"], "$B": ["1", "2", "4", "16"], "$LEVEL": ["low", "high"]}
+    written = set()
+    for d in re.findall(r"(?:LOG_DIR=|--log-dir )(logs-v2[\w$-]*)", spec):
+        var = next((v for v in expand if d.endswith(v)), None)
+        written |= {d[: -len(var)] + x for x in expand[var]} if var else {d}
+    assert "logs-v2-secondary" in written
+    assert written == set(pf.RUN_LOG_DIRS)
