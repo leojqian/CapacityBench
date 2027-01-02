@@ -58,7 +58,7 @@ It exits 1 if any check fails, and the stage does not start until it exits 0. Ch
 
 Variables by stage: `registered` and `variants`: `ANTHROPIC_API_KEY`, and `CBGPTOSS`, `CBQWEN`, `CBGPTOSS120`, `CBDEEPSEEK` each with `_BASE_URL` and `_API_KEY`. `secondary`: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `MOONSHOT_API_KEY`, `MOONSHOT_BASE_URL` (`https://api.moonshot.ai/v1`). `budget` and `python`: `ANTHROPIC_API_KEY`. `effort`: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`.
 
-**Result on the build machine (2027-01-02, branch `task-17-scored-run` before its commit; E1-equivalent venv):** `platform`, `numpy`, `inspect`, `tasks`, `modal` (no live app) and, for `python`, `docker` passed. `env` failed (no key exported in that shell) and `git` failed (uncommitted spec files; tag `frozen-v2.2` does not exist yet). `secondary` also failed `modules` (that venv is E1, not E2). These are the expected failures before the gates hold.
+**Result on the build machine (2027-01-02, branch `task-17-scored-run` at its committed head; an arm64 Python 3.11.12 venv with the locked numpy 2.4.6):** `platform`, `numpy`, `inspect`, `tasks` and `modal` (no live app) passed, and for `--stage python` so did `docker`. `env` failed because no key was exported in that shell, and `git` failed only because the tag `frozen-v2.2` does not exist yet; the tree was clean. `--stage secondary` also failed `modules`, because that venv is E1, not E2. Exit code 1 in every case. These are the expected failures before the gates hold.
 
 ## Run order
 
