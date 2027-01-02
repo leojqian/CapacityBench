@@ -39,7 +39,7 @@ All model arms use the preregistration's 24-task prompt-variant subset, `v2_repo
 
 ### 2. Cost reporting (no model spend)
 
-`analysis/cost_report.py` (below), run on the main run's logs and on every arm's logs: tokens per sample, dollars per sample and per pass, a score–dollar Pareto table, and a table of every limit. `v2_report` is frozen and keeps its `tokens.csv`; this is a new script.
+`analysis/cost_report.py` (below), run on the main run's logs and on every arm's logs: tokens and dollars spent over all logs, dollars per scored sample and per pass, a score–dollar Pareto table within each task set, and a table of every limit. `v2_report` is frozen and keeps its `tokens.csv`; this is a new script.
 
 ### 3. Code-execution arm ("strong elicitation, system-to-system")
 
@@ -121,12 +121,16 @@ python analysis/cost_report.py --logs LABEL=DIR ... [--prices FILE ...] [--model
   [--gpu-cost FILE] [--allow-extra-log FILE ...] --out DIR
 ```
 
-- **Per (arm label, model, mode):** samples; mean score; pass rate; input, output, reasoning, cache-read and cache-write tokens per sample; dollars in total, per sample and per pass. Per pass is total dollars ÷ passing samples, empty when nothing passed.
-- **Tokens and dollars** come from `v2_report.token_rows` on the arm's logs. Prices are merged from every `--prices` file (default `data/v2/prices.json`), refusing a model priced in two files.
+- **Two bases, labelled in every output** (round-2 review finding 1 on PR #22):
+  - *spend: all logs.* Tokens and dollars summed over every sample of every log in the arm, whatever the log's status and whether a rerun replaced the sample (`v2_report.token_rows` applied to one log at a time, so nothing is deduplicated). Samples an interrupted log never wrote are not counted;
+  - *score: kept samples.* `analysis/_logs.samples_from_logs` over the successful logs, the latest log per (model, mode, task, epoch), as `v2_report` keeps them.
+- **Per (arm label, model, mode):** the task set (below); scored samples, mean score, pass rate and passes (score basis); logs, sample runs, input, output, reasoning, cache-read and cache-write tokens and dollars in total (spend basis); dollars per scored sample (spend ÷ scored samples) and per pass (spend ÷ passing scored samples, empty when nothing passed). A (model, mode) with only unfinished logs has spend and no score.
+- **Tokens and dollars** come from `v2_report.token_rows`, one log at a time. Prices are merged from every `--prices` file (default `data/v2/prices.json`), refusing a model priced in two files.
 - **Open-weight models.** `--gpu-cost`, optional, is a JSON object `{label: {model: {mode: {"gpu_hours": h, "usd": d}}}}`, with the GPU time read from the Modal bill. It supplies those models' dollars and GPU-hours. A (model, mode) with neither a price nor a GPU cost has empty dollar columns and is listed as unpriced.
-- **Pareto table:** every priced point, with x = dollars per sample and y = mean score. A point is on the frontier if no other point has at least its score at no more cost, with one of the two strictly better.
+- **Task set** per row: the number of scored tasks and the first 8 hex digits of the sha256 of the sorted task ids, one per line.
+- **Pareto table:** every priced point with a score, with x = dollars per scored sample and y = mean score, computed within each task set only, so a 24-task subset arm and a 129-task arm are never compared. A point is on its task set's frontier if no other point of the same task set has at least its score at no more cost, with one of the two strictly better. The table and the markdown print the task set (round-2 review finding 2 on PR #22).
 - **Limits table:** per log, the harness file, mode, budget, `message_limit` (from the log's `eval.config`), and `max_tokens` and `reasoning_effort` (from the log's generate config). Each row also gives the models-file line it matched.
-- **Log checks:** the generate-config check of `budget_curve.py`, so a log that matches no line is refused by name; and, per arm label, the duplicate-log refusal of `budget_curve.py` with the same `--allow-extra-log FILE` option (`token_rows` and the scores would otherwise keep only the later log, dropping the earlier spend). No admission: the report describes what was spent, including errored samples.
+- **Log checks:** the generate-config check of `budget_curve.py`, so a log that matches no line is refused by name; and, per arm label, the duplicate-log refusal of `budget_curve.py` with the same `--allow-extra-log FILE` option (the scores would otherwise keep only the later log silently; the spend counts both either way). The generate-config check covers every log, finished or not. No admission: the report describes what was spent, including errored samples.
 - Writes `cost.csv`, `pareto.csv`, `limits.csv` and `cost_report.md`.
 
 ## Steps
@@ -173,7 +177,7 @@ RUN() { env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" "$@"; }
 | AC-1 | The budget harness differs from the registered task only in `message_limit` (2B + 14 in `loadtest`, equal at B = 8; `oneshot` unchanged). A scripted mock model makes 16 load tests at B = 16 without hitting the limit, where the registered harness would hit 30. B = 0 is refused in `loadtest` | `PT tests/test_inspect_task_v2_budget.py` | at least 5 passed, 0 failed |
 | AC-2 | The python harness differs from the registered task only in solver, sandbox, `message_limit` and the tool text of its prompts. Its tools are `load_test`, `python` and `submit` (`python` and `submit` in `oneshot`). Its system prompt differs only in the tool sentence, and each user message only in its tools paragraph, which names python, in both modes and every variant. The compose file has no network, no volumes and 1 CPU, and the Dockerfile pins numpy and scipy. The live Docker test skips when the daemon is down | `PT tests/test_inspect_task_v2_python.py` | at least 4 passed, 0 failed (with Docker off, the live test is 1 skipped) |
 | AC-3 | `budget_curve.py`: cluster intervals, both flags, the B = 0 and B = 8 harness rules, budget, variant and generate-config refusals, admission, the subset, full-set admission for B ∈ {0, 8}, and duplicate-log refusal, on fixtures. One test drives a real mock-model log through the loader | `PT tests/test_budget_curve.py` | at least 6 passed, 0 failed |
-| AC-4 | `cost_report.py`: tokens and dollars per sample and per pass, the Pareto frontier, the limits table, refusal of conflicting prices, unmatched configs and duplicate logs, and GPU cost, on fixtures | `PT tests/test_cost_report.py` | at least 5 passed, 0 failed |
+| AC-4 | `cost_report.py`: spend over all logs (a rerun allowed with `--allow-extra-log` doubles it; an unfinished log counts) separate from the score over kept samples, dollars per scored sample and per pass, the Pareto frontier within each task set (a subset row and a full-set row never dominate each other), the limits table, refusal of conflicting prices, unmatched configs and duplicate logs, and GPU cost, on fixtures | `PT tests/test_cost_report.py` | at least 5 passed, 0 failed |
 | AC-5 | Both harness files each define exactly one task, `capacitybench` | `RUN $(dirname $PY)/inspect list tasks capacitybench/inspect_task_v2_budget.py capacitybench/inspect_task_v2_python.py` | `capacitybench/inspect_task_v2_budget.py@capacitybench` and `capacitybench/inspect_task_v2_python.py@capacitybench` |
 | AC-6 | The four baseline CSVs cover the 129 tasks and the same baselines as the B = 8 CSV | see below | four lines `B=<b> 129 True` |
 | AC-6b | The sweep driver reproduces `search_baselines.csv` byte for byte at B = 8 (two tasks), and its method lists match `search.py` and the B = 8 CSV | `PT tests/test_budget_sweep.py` | 2 passed |
