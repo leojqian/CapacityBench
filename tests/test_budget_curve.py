@@ -164,3 +164,44 @@ def test_end_to_end_with_real_mock_model_logs(tmp_path):
     with pytest.raises(SystemExit, match="budget"):
         bc.main(["--tasks", str(tasks), "--slots", "data/v2/generation_log.jsonl", "--epochs", "1",
                  "--model-logs", f"4={tmp_path / 'b1'}", "--models-file", str(mf), "--out", str(out)])
+
+
+def test_main_run_budgets_admit_on_the_full_scored_set_like_v2_report():
+    """Review finding 2 (PR #22): for B = 0 and 8 (the main run's logs-v2), a subset curve admits a (model, mode) on
+    the full scored set, as v2_report does; 2 infrastructure errors on subset tasks are 2/72 of the subset (over
+    the 2% cap) but 2/387 of the full run (under it), so the model is admitted and scored on the subset only."""
+    full = v.admission_task_ids([], 0, True)
+    sub = v.subset_ids_v2(str(ROOT / "data/v2/generation_log.jsonl"))
+    assert len(full) == 129 and len(sub) == 24
+    err = {(sub[0], 1), (sub[1], 2)}
+    for b, mode in ((8, "loadtest"), (0, "oneshot")):
+        recs = _recs("m", mode, {t: [0.5] * 3 for t in full}, errored=err)
+        vals, excl = bc.model_values({b: recs}, sub, 3, v2_content=True)
+        assert excl == [] and list(vals) == [("m", mode, b)] and sorted(vals[("m", mode, b)]) == sorted(sub)
+        kept, rows = v.admit_v2(recs, sub, 0, True, 3)  # v2_report admits the same (model, mode)
+        assert [r["admitted"] for r in rows] == [True] and {r["task_id"] for r in kept} == set(full)
+        # a budget only the arms run on (or content that is not v2) is admitted on the analysed tasks: excluded
+        for bb, v2c in ((b, False), (4 if b else None, True)):
+            if bb is None:
+                continue
+            recs_b = _recs("m", "loadtest" if bb else "oneshot", {t: [0.5] * 3 for t in sub}, errored=err)
+            _, ex = bc.model_values({bb: recs_b}, sub, 3, v2_content=v2c)
+            assert [e["budget"] for e in ex] == [bb]
+
+
+def test_duplicate_successful_logs_are_refused_unless_named(tmp_path):
+    """Review finding 3 (PR #22): two successful logs of one (model, mode) in a budget directory would silently
+    merge; they are refused by name unless all but one are given with --allow-extra-log, as in v2_report."""
+    tasks = tmp_path / "tasks.jsonl"
+    tasks.write_text((ROOT / "data/v2/tasks.jsonl").read_text().splitlines()[0] + "\n")
+    _mock_log(tmp_path / "b1", str(tasks), 1, "{}")
+    _mock_log(tmp_path / "b1", str(tasks), 1, "{}")
+    names = sorted(p.name for p in (tmp_path / "b1").iterdir())
+    assert len(names) == 2
+    mf = tmp_path / "models.txt"
+    mf.write_text("mockllm/model\n")
+    base = ["--tasks", str(tasks), "--slots", "data/v2/generation_log.jsonl", "--epochs", "1",
+            "--model-logs", f"1={tmp_path / 'b1'}", "--models-file", str(mf), "--out", str(tmp_path / "out")]
+    with pytest.raises(SystemExit, match="2 successful logs"):
+        bc.main(base)
+    assert bc.main(base + ["--allow-extra-log", names[1]]) == 0

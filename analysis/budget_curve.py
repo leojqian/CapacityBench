@@ -10,7 +10,7 @@ and "not rising at max B" otherwise; the paired difference and its interval are 
 
     python analysis/budget_curve.py --tasks data/v2/tasks.jsonl --slots data/v2/generation_log.jsonl [--subset] \
       [--model-logs 1=logs-v2-budget-B1 ... 8=logs-v2] [--baselines 8=results/v2/search_baselines.csv ...] \
-      [--models-file models_v2.txt ...] --out DIR
+      [--models-file models_v2.txt ...] [--allow-extra-log FILE ...] --out DIR
 """
 from __future__ import annotations
 
@@ -90,19 +90,24 @@ def arm_log_refusal(name: str, task_file, args: dict, budget: int, tasks_path=No
     return f"{name}: {why}" if why else None
 
 
-def load_arm(log_dir, budget: int, lines: dict, tasks_path=None) -> tuple[list[dict], list[str], list[str]]:
+def load_arm(log_dir, budget: int, lines: dict, tasks_path=None,
+             allow_extra=()) -> tuple[list[dict], list[str], list[str]]:
     """(records, refusals, skipped logs) for one budget directory: complete capacitybench logs of the budget's
-    mode only (oneshot for B = 0, loadtest otherwise). Records come from analysis/_logs.samples_from_logs."""
+    mode only (oneshot for B = 0, loadtest otherwise). Records come from analysis/_logs.samples_from_logs. A
+    (model, mode) with more than one successful log is refused by v2_report.duplicate_log_refusals unless all but
+    one are named in `allow_extra` (file names), as v2_report's --allow-extra-log; otherwise the later log would
+    silently replace the earlier one's samples."""
     from inspect_ai.log import list_eval_logs, read_eval_log
 
     mode = "oneshot" if budget == 0 else "loadtest"
-    keep, refused, skipped = [], [], []
+    keep, refused, skipped, entries = [], [], [], []
     for info in list_eval_logs(str(log_dir), formats=["eval", "json"]):
         lg = read_eval_log(info)
         name = Path(str(info.name)).name
         args = lg.eval.task_args or {}
         if lg.eval.task != "capacitybench" or args.get("mode") != mode:
             continue
+        entries.append((name, lg.eval.model, mode, lg.status))
         if lg.status != "success":
             skipped.append(name)
             continue
@@ -112,18 +117,27 @@ def load_arm(log_dir, budget: int, lines: dict, tasks_path=None) -> tuple[list[d
             refused.append(why)
         elif lg.samples:
             keep.append(lg)
+    refused += [f"{log_dir}: {why}" for why in v.duplicate_log_refusals(entries, set(allow_extra))]
     return v._logs_mod.samples_from_logs(keep), refused, skipped
 
 
-def model_values(records_by_budget: dict[int, list[dict]], ids, epochs: int = 3):
-    """({(model, mode, B): {task: mean score}}, excluded admission rows). Admission (coverage of every task and
-    epoch, the 2% infrastructure-error cap) is v2_report.admission_rows on the analysed task set."""
+MAIN_RUN_BUDGETS = (0, 8)  # read from the main run's logs-v2 (the registered harness)
+
+
+def model_values(records_by_budget: dict[int, list[dict]], ids, epochs: int = 3, v2_content: bool = False):
+    """({(model, mode, B): {task: mean score on `ids`}}, excluded admission rows). Admission (coverage of every task
+    and epoch, the 2% infrastructure-error cap) is v2_report.admission_rows. For B in MAIN_RUN_BUDGETS on v2 task
+    content it runs on the full scored set, exactly as v2_report admits variant-0 logs (admission_task_ids), so a
+    subset curve's B = 0 and B = 8 points use the (model, mode)s v2_report uses; the arms' own budgets (no
+    v2_report analysis reads them) are admitted on the analysed tasks."""
     keep = set(ids)
     vals, excluded = {}, []
     for b in sorted(records_by_budget):
         mode = "oneshot" if b == 0 else "loadtest"
+        adm = v.admission_task_ids(ids, 0, True) if (v2_content and b in MAIN_RUN_BUDGETS) else sorted(keep)
+        rows = v.admission_rows([r for r in records_by_budget[b] if r["mode"] == mode and r["task_id"] in set(adm)],
+                                adm, epochs)
         recs = [r for r in records_by_budget[b] if r["mode"] == mode and r["task_id"] in keep]
-        rows = v.admission_rows(recs, sorted(keep), epochs)
         excluded += [dict(budget=b, **r) for r in rows if not r["admitted"]]
         for r in rows:
             if r["admitted"]:
@@ -227,6 +241,8 @@ def main(argv=None) -> int:
     ap.add_argument("--baselines", nargs="*", default=[], metavar="B=CSV")
     ap.add_argument("--models-file", action="append", default=None)
     ap.add_argument("--epochs", type=int, default=3)
+    ap.add_argument("--allow-extra-log", action="append", default=[], metavar="FILE",
+                    help="a rerun log allowed next to an earlier successful one (as v2_report's)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     from capacitybench.inspect_task import load_tasks
@@ -240,12 +256,12 @@ def main(argv=None) -> int:
     lines = read_model_lines(a.models_file or [v._ROOT / v.V2_MODELS_FILE])
     recs, refused, skipped = {}, [], []
     for b, d in parse_pairs(a.model_logs).items():
-        recs[b], r, s = load_arm(d, b, lines, a.tasks)
+        recs[b], r, s = load_arm(d, b, lines, a.tasks, a.allow_extra_log)
         refused += r
         skipped += s
     if refused:
         raise SystemExit("refusing logs:\n  " + "\n  ".join(refused))
-    mvals, excluded = model_values(recs, ids, a.epochs)
+    mvals, excluded = model_values(recs, ids, a.epochs, v.is_v2_tasks(a.tasks))
     vals = {**mvals, **baseline_values(parse_pairs(a.baselines), ids)}
     pts, flags = points(vals, clusters), flag_rows(vals, clusters)
     out = Path(a.out)
