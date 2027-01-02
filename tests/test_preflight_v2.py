@@ -218,3 +218,37 @@ def test_git_check_against_a_real_repository(tmp_path):
     (tmp_path / "code.py").write_text("x = 2\n")
     ok, detail = check()
     assert not ok and "code.py" in detail
+
+
+def _g4_command() -> str:
+    """The exact G4 line from the spec's 'G4 command' block."""
+    text = (ROOT / "docs/tasks/17-scored-run.md").read_text()
+    block = text.split("**G4 command**", 1)[1].split("```bash\n", 1)[1].split("```", 1)[0]
+    (line,) = [ln for ln in block.splitlines() if ln.strip()]
+    return line
+
+
+def _run_g4(prereg: Path) -> str:
+    import subprocess
+
+    cmd = _g4_command()
+    src = 'git show "$RUN_TAG":docs/v2/preregistration.md'
+    assert cmd.startswith(src + " | grep ")
+    r = subprocess.run(["bash", "-c", 'cat "$PREREG"' + cmd[len(src):]], env={"PREREG": str(prereg), "PATH": "/usr/bin:/bin"},
+                       capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def test_g4_counts_only_a_row_b_and_not_row_a(tmp_path):
+    real = (ROOT / "docs/v2/preregistration.md").read_text().splitlines()
+    (row_a,) = [ln for ln in real if "(spec 17 row (a);" in ln]
+    head = ["## Deviations", "", "| Date | Change | Reason |", "|---|---|---|"]
+    row_b = ("| 2027-01-10 | **spec 17 row (b): owner's go-ahead on the scored-run cost.** \"go ahead\" at $3,400. | "
+             "Gate G4. |")
+    only_a = tmp_path / "a.md"
+    only_a.write_text("\n".join(head + [row_a]) + "\n")
+    both = tmp_path / "ab.md"
+    both.write_text("\n".join(head + [row_a, row_b]) + "\n")
+    assert _run_g4(only_a) == "0"
+    assert _run_g4(both) == "1"
+    assert _run_g4(ROOT / "docs/v2/preregistration.md") == "0"  # no go-ahead is registered yet

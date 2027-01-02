@@ -24,8 +24,16 @@ It does not change the scored set, the grader, the oracle, the registered hypoth
 | G1 | Spec 16's hardware verdict is "proceed" | TBD from spec 16: the file and field that record the verdict (spec 16 is being built). The check prints that field | `proceed`. Any other verdict stops the run; a v3 draw is the owner's decision |
 | G2 | Specs 13, 14, 15 and 17 are merged into `v2-integrate` and contained in `RUN_TAG` | `git fetch origin && for b in task-13-elicitation-arms task-14-secondary-models task-15-prerun-amendments task-17-scored-run; do git merge-base --is-ancestor origin/$b "$RUN_TAG" && echo "$b in $RUN_TAG"; done` | four `... in <tag>` lines. Spec 15's branch name is taken from its worktree; if its PR uses another, use that |
 | G3 | `frozen-v2.2` is tagged, and `RUN_TAG` is it or a later `frozen-v2.*` tag on `v2-integrate` | `git rev-parse --verify refs/tags/frozen-v2.2 && git merge-base --is-ancestor frozen-v2.2 "$RUN_TAG" && git merge-base --is-ancestor "$RUN_TAG" origin/v2-integrate && echo ok` | a sha, then `ok` |
-| G4 | The owner's explicit go-ahead on the cost, quoted, with the figures it approves, committed as prereg Deviations "spec 17 row (b)" **before** `RUN_TAG` is cut | `git show "$RUN_TAG":docs/v2/preregistration.md \| grep -c 'spec 17 row (b)'` (the row is in the tagged tree, not only in a later commit) | `1` |
+| G4 | The owner's explicit go-ahead on the cost, quoted, with the figures it approves, committed as prereg Deviations "spec 17 row (b)" **before** `RUN_TAG` is cut. The row must begin `\| <YYYY-MM-DD> \| **spec 17 row (b):` so that no other text can match the check (row (a) does not contain the marker) | the G4 command below, on the tagged tree (not a later commit) | exactly `1`. `0` means no go-ahead: no spend |
 | G5 | Spec 15's amendments are registered before any model output | TBD from spec 15: its per-task V3 comparator max(`template_probe`, `plan_probe`), V4's trivial-rule co-comparator and the robustness label are in the prereg and in code at `RUN_TAG`. Check: `ls logs-v2 2>/dev/null \| wc -l` | `0` (no main-run log exists when the amendments are registered) |
+
+**G4 command** (it matches only a table row that starts with the row (b) marker; `tests/test_preflight_v2.py` runs this exact line against a fake prereg with row (a) only, which gives `0`, and with rows (a) and (b), which gives `1`):
+
+```bash
+git show "$RUN_TAG":docs/v2/preregistration.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| \*\*spec 17 row \(b\)'
+```
+
+The other gates were checked for the same fault, a check whose own registered text satisfies it: G1 and G5's spec 15 part are TBD; G2 and G3 test git ancestry and tag existence, and G5's `ls` counts files, so none can match text in the prereg or this spec.
 
 ## Environments
 
@@ -348,7 +356,7 @@ Run in bash from the worktree root. `PY` is the project venv's Python; `PT` is `
 
 | ID | Check | Command | Expected |
 | --- | --- | --- | --- |
-| AC-1 | Preflight: each check passes and fails as specified (platform, numpy against the lock, `inspect` on PATH, tasks sha256, env by name and length with the value never printed, `google.genai` for `secondary`, Docker only for `python`, stray and allowed Modal apps; the git check passes at the tag, on a descendant with only run records and with an untracked run sheet, and fails on a non-descendant, a missing tag, a changed code file (named) or a removed prereg line, including against a real temporary repository) | `PT tests/test_preflight_v2.py` | 18 passed |
+| AC-1 | Preflight: each check passes and fails as specified (platform, numpy against the lock, `inspect` on PATH, tasks sha256, env by name and length with the value never printed, `google.genai` for `secondary`, Docker only for `python`, stray and allowed Modal apps; the git check passes at the tag, on a descendant with only run records and with an untracked run sheet, and fails on a non-descendant, a missing tag, a changed code file (named) or a removed prereg line, including against a real temporary repository); and the exact G4 command gives `0` on a prereg with row (a) only (and on the current prereg) and `1` with rows (a) and (b) | `PT tests/test_preflight_v2.py` | 19 passed |
 | AC-2 | The price sheet prices exactly Opus 5.6, gpt-6.3-astra, Gemini 4 Neon and Kimi K3.1 Pro, none already in `data/v2/prices.json`, each with a source, an access date and a verified flag (Kimi false), and a Modal GPU-hour basis; `analysis/cost_report.py`'s `load_prices` merges it with `data/v2/prices.json` without refusal | `PT tests/test_prices_secondary.py` | 4 passed |
 | AC-3 | The preflight runs on the build machine and exits non-zero while the gates do not hold | `python scripts/preflight_v2.py --stage registered; echo exit=$?` | `FAIL git` (no `frozen-v2.2`), `FAIL env` when no key is exported, `exit=1`; the other checks `PASS` on an arm64 lock venv |
 | AC-4 | One Deviations row appended, none edited | `git diff OWN -- docs/v2/preregistration.md \| grep -c '^+\| '`; then the same with `'^-\| '` | `1`, then `0` |
