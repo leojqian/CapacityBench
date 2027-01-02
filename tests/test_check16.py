@@ -437,3 +437,18 @@ def test_modal_every_function_sets_a_timeout():
         if isinstance(node, ast.Call) and getattr(node.func, "attr", None) in ("cls", "function"):
             kws = {k.arg for k in node.keywords}
             assert "timeout" in kws or None in kws, ast.dump(node)[:120]
+
+
+def test_runner_launches_at_most_one_l40s_at_a_time():
+    from modal_profiling import run_check16 as R
+
+    q = C.plan_items()
+    l40s = [i for i in q if i.gpu == "L40S"]
+    a100 = [i for i in q if i.gpu == "A100-40GB"]
+    got = R.pick(q, in_flight=[], parallel=4)
+    assert [i.gpu for i in got].count("L40S") == 1 and len(got) == 4
+    assert got == [q[0], q[1], q[2], q[4]]  # queue order, the second L40S skipped
+    got = R.pick(q, in_flight=[l40s[0]], parallel=4)
+    assert all(i.gpu == "A100-40GB" for i in got) and len(got) == 3
+    assert R.pick(l40s, in_flight=[l40s[0]], parallel=4) == []
+    assert R.pick(a100, in_flight=a100[:4], parallel=4) == []

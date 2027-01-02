@@ -32,6 +32,9 @@ LEDGER = runner.LEDGER_PATH
 OUT_DIR = runner.MEASURED_DIR / C.DIR
 LOG_DIR = runner.MEASURED_DIR / "logs" / C.DIR  # git-ignored (data/measured/logs/)
 PREEMPT = "Container terminated due to preemption"
+# Ruling (run time, 2027-01-02): Modal gave this workspace one us-west L40S at a time; a second L40S item waited out the
+# 600 s schedule limit and was excluded. So at most one L40S item is in flight; other GPUs are limited by --parallel only.
+PER_GPU_MAX = {"L40S": 1}
 WALL_S = 3300  # schedule limit 600 + driver start 120 + driver timeout 2200 + margins
 _lock = threading.Lock()
 
@@ -48,6 +51,20 @@ def booked_usd() -> float:
 
 def fits(booked: float, in_flight: list, item: C.Item) -> bool:
     return booked + sum(i.budget_usd() for i in in_flight) + item.budget_usd() <= C.CAP_USD + 1e-9
+
+
+def pick(q: list, in_flight: list, parallel: int, per_gpu: dict = PER_GPU_MAX) -> list:
+    """The queue items to launch now, in queue order: up to `parallel` in flight, and at most per_gpu[gpu] per GPU."""
+    n = {g: sum(1 for i in in_flight if i.gpu == g) for g in C.GPUS}
+    out = []
+    for it in q:
+        if len(in_flight) + len(out) >= parallel:
+            break
+        if n.get(it.gpu, 0) >= per_gpu.get(it.gpu, parallel):
+            continue
+        out.append(it)
+        n[it.gpu] = n.get(it.gpu, 0) + 1
+    return out
 
 
 def status() -> dict:
@@ -231,9 +248,7 @@ def session(parallel: int, pilot: bool, wall_s: float = WALL_S) -> dict:
             if pilot:
                 q = q[:1] if not tried else []
             launched = False
-            for it in q:
-                if len(in_flight) >= parallel:
-                    break
+            for it in pick(q, list(in_flight.values()), parallel):
                 if not fits(booked_usd(), list(in_flight.values()), it):
                     if not in_flight:
                         stop = "cap"
