@@ -14,7 +14,7 @@ permissions:
 jobs:
   tests:
     # arm64 is the reference platform: the stored trace hashes do not match on x86_64 (DATASHEET.md).
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 120
     env:
       # modal_profiling, analysis and the other top-level folders are not installed by the package.
