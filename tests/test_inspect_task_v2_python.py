@@ -119,6 +119,15 @@ def test_sandbox_files_isolate_the_agent():
     assert "COPY" not in docker and "ADD " not in docker  # nothing from the repo enters the image
 
 
+def test_sandbox_is_hardened():
+    """Spec 13b: a runaway python() in one sample (a fork bomb, a full disk) must not break concurrent sandboxes or
+    push infrastructure errors into the 2% admission cap: a process cap, no capabilities, a read-only root."""
+    svc = yaml.safe_load((SANDBOX / "compose.yaml").read_text())["services"]["default"]
+    assert svc["pids_limit"] == 256 and svc["cap_drop"] == ["ALL"] and "cap_add" not in svc
+    assert svc["read_only"] is True and svc["tmpfs"] == ["/tmp:size=64m"]
+    assert "privileged" not in svc and svc["network_mode"] == "none"
+
+
 def _docker_up() -> bool:
     if shutil.which("docker") is None:
         return False
@@ -134,12 +143,29 @@ def test_live_python_tool_runs_in_the_sandbox():
     cfg = spec.oracle.config.model_dump()
     code = "import numpy, scipy, socket\nprint(numpy.__version__, scipy.__version__)\n" \
            "try:\n    socket.create_connection(('1.1.1.1', 53), timeout=3); print('net')\nexcept OSError:\n    print('no-net')"
+    # spec 13b: the fork bomb fails inside the container (the parent's own unreaped children alone reach the cap)
+    bomb = ("import os\nme = os.getpid()\ntry:\n    [os.fork() for _ in range(300)]\n    r = 'fork-unlimited'\n"
+            "except OSError as e:\n    r = 'fork-failed ' + type(e).__name__\nif os.getpid() != me:\n    os._exit(0)\n"
+            "import time\nfor _ in range(60):  # the orphaned tree drains by itself (about 5 s when measured)\n"
+            "    if int(open('/sys/fs/cgroup/pids.current').read()) < 16:\n        break\n    time.sleep(0.5)\n"
+            "print(r, 'drained', int(open('/sys/fs/cgroup/pids.current').read()) < 16)")
+    check = ("import os\ntry:\n    open('/probe', 'w'); print('root-writable')\nexcept OSError:\n    print('root-read-only')\n"
+             "open('/tmp/probe', 'w').write('x'); print('tmp-writable')\n"
+             "print('pids.max', open('/sys/fs/cgroup/pids.max').read().strip())\n"
+             "print('capeff', [l.split()[1] for l in open('/proc/self/status') if l.startswith('CapEff')][0])")
     outs = [ModelOutput.for_tool_call("mockllm/model", "python", {"code": code}),
+            ModelOutput.for_tool_call("mockllm/model", "python", {"code": bomb}),
+            ModelOutput.for_tool_call("mockllm/model", "python", {"code": check}),
             ModelOutput.for_tool_call("mockllm/model", "submit", {"answer": json.dumps({"config": cfg})})]
     log = inspect_eval(str(ROOT / "capacitybench/inspect_task_v2_python.py"),
                        task_args=dict(mode="oneshot", tasks_path=V2_TASKS, epochs=1),
                        model=get_model("mockllm/model", custom_outputs=outs), display="none",
                        log_dir=tempfile.mkdtemp(), sample_id=spec.task_id)[0]
     s = log.samples[0]
-    out = next(m for m in s.messages if m.role == "tool" and m.function == "python").text
+    out, bombed, checked = [m.text for m in s.messages if m.role == "tool" and m.function == "python"]
     assert log.status == "success" and "2.4.6 1.18.1" in out and "no-net" in out and "capacity_scorer" in s.scores
+    assert "fork-failed" in bombed and "drained True" in bombed, bombed
+    assert "root-read-only" in checked and "tmp-writable" in checked and "pids.max 256" in checked, checked
+    assert "capeff 0000000000000000" in checked, checked
+    # the host is unaffected: it still forks and the daemon still answers
+    assert subprocess.run(["true"]).returncode == 0 and _docker_up()
