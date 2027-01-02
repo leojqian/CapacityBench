@@ -1,0 +1,21 @@
+{
+ "chain_hash": "8990e7a9aaed2ffed73dbd7092123d6f289930540d7651336225dc172e51b2ce",
+ "round": 6778586,
+ "round_time_unix": 1798788600,
+ "randomness": "df2819bb9aaf929650aa710eb7d9fa166ebb6ae7123d7b00b35c1b0c6f07ccc8",
+ "signature": "8036899c53de29b44ac17ad9386298521a8ab37ffba9a4aedfd66cb1d6c0adf65b2e5b1a9c8cc17e0da23f2003628968152b9c105598dbb7c79c1ef09209a3aac95890a3363c98bf11af9a43ad7dfaa48cd073ca3a53927bc3cb77ff1333bc86",
+ "seed": 16080130763071132310,
+ "seed_rule": "int(randomness[:16], 16)",
+ "relay": "api.drand.sh",
+ "endpoint": "https://api.drand.sh/8990e7a9aaed2ffed73dbd7092123d6f289930540d7651336225dc172e51b2ce/public/6778586",
+ "freeze_commit": "174d31973f1d550a2698fdf39087474df6576996",
+ "freeze_push": {
+  "id": 57877113777,
+  "activity_type": "push",
+  "ref": "refs/heads/task-10-frozen-v2",
+  "before": "6519ba95301cf07dd2486a98831c39445fb7f959",
+  "after": "174d31973f1d550a2698fdf39087474df6576996",
+  "timestamp": "2027-01-01T06:14:49Z",
+  "actor": "leojqian"
+ }
+}

@@ -711,7 +711,19 @@ def test_admission_coverage_and_infrastructure_error_cap():
     assert {x["model"] for x in kept} == {"m/ok", "baseline:plan_probe"}
 
 
-def test_cluster_design_problems():
+@pytest.fixture
+def pin_r(monkeypatch):
+    """REPLICATES pinned (default 2), whatever data/v2/replicates.json says; returns a setter."""
+    from capacitybench import generate_v2 as g2
+
+    def pin(r: int) -> None:
+        monkeypatch.setattr(g2, "REPLICATES", r)
+
+    pin(2)
+    return pin
+
+
+def test_cluster_design_problems(pin_r):
     slots = {f"t{c}_{k}": c for c in range(48) for k in range(2)}
     ids = sorted(slots)
     assert v2.cluster_design_problems(ids, slots, full_set=True) == []
@@ -720,17 +732,17 @@ def test_cluster_design_problems():
     assert "stray" in p and "generation log" in p
     bad = dict(slots, t0_1=1)  # cluster s0 has 1 task, s1 has 3
     probs = v2.cluster_design_problems(ids, bad, full_set=True)
-    assert probs and any("48 clusters of 2" in x for x in probs)
-    assert v2.cluster_design_problems(ids[:95], slots, full_set=True)  # 95 tasks: not the registered design
+    assert probs and any("1 to 2 tasks" in x for x in probs)
+    assert v2.cluster_design_problems(ids[:95], slots, full_set=True) == []  # unequal cells are the design (spec 10)
 
 
-def test_cluster_design_48_by_2():
+def test_cluster_design_48_by_2(pin_r):
     ids = [f"t{i}" for i in range(96)]
     sl = {t: i % 48 for i, t in enumerate(ids)}
     assert v2.cluster_design_problems(ids, sl, full_set=True) == []
     bad = {t: i % 24 for i, t in enumerate(ids)}  # the Amendment-A shape: 24 clusters of 4
     (p,) = v2.cluster_design_problems(ids, bad, full_set=True)
-    assert "96 tasks in 48 clusters of 2" in p and "found 96 tasks in 24 clusters of sizes [4]" in p
+    assert "1 to 2 tasks in each non-empty cell" in p and "found 96 tasks in 24 clusters of sizes [4]" in p
 
 
 def _v2b_log(path, accepted=range(400, 496), extra=()):
@@ -747,18 +759,18 @@ def _v2b_log(path, accepted=range(400, 496), extra=()):
 # §6.2, written out by hand: the 12 (shape, profile) pairs in lexicographic order, even index {0.6, 1.0},
 # odd index {0.8, 1.5}. Independent of generate_v2.cells() ordering.
 SUBSET_6_2 = {
-    ("burst", "embed-large", 0.6), ("burst", "embed-large", 1.0),
-    ("burst", "embed-small", 0.8), ("burst", "embed-small", 1.5),
-    ("burst", "rerank-large", 0.6), ("burst", "rerank-large", 1.0),
-    ("burst", "rerank-xl", 0.8), ("burst", "rerank-xl", 1.5),
-    ("ramp", "embed-large", 0.6), ("ramp", "embed-large", 1.0),
-    ("ramp", "embed-small", 0.8), ("ramp", "embed-small", 1.5),
-    ("ramp", "rerank-large", 0.6), ("ramp", "rerank-large", 1.0),
-    ("ramp", "rerank-xl", 0.8), ("ramp", "rerank-xl", 1.5),
-    ("steady", "embed-large", 0.6), ("steady", "embed-large", 1.0),
-    ("steady", "embed-small", 0.8), ("steady", "embed-small", 1.5),
-    ("steady", "rerank-large", 0.6), ("steady", "rerank-large", 1.0),
-    ("steady", "rerank-xl", 0.8), ("steady", "rerank-xl", 1.5),
+    ("burst", "embed-bge-m3-k8", 0.6), ("burst", "embed-bge-m3-k8", 1.0),
+    ("burst", "rerank-deep", 0.8), ("burst", "rerank-deep", 1.5),
+    ("burst", "rerank-qwen3-std", 0.6), ("burst", "rerank-qwen3-std", 1.0),
+    ("burst", "rerank-std", 0.8), ("burst", "rerank-std", 1.5),
+    ("ramp", "embed-bge-m3-k8", 0.6), ("ramp", "embed-bge-m3-k8", 1.0),
+    ("ramp", "rerank-deep", 0.8), ("ramp", "rerank-deep", 1.5),
+    ("ramp", "rerank-qwen3-std", 0.6), ("ramp", "rerank-qwen3-std", 1.0),
+    ("ramp", "rerank-std", 0.8), ("ramp", "rerank-std", 1.5),
+    ("steady", "embed-bge-m3-k8", 0.6), ("steady", "embed-bge-m3-k8", 1.0),
+    ("steady", "rerank-deep", 0.8), ("steady", "rerank-deep", 1.5),
+    ("steady", "rerank-qwen3-std", 0.6), ("steady", "rerank-qwen3-std", 1.0),
+    ("steady", "rerank-std", 0.8), ("steady", "rerank-std", 1.5),
 }
 _V2B_ID = __import__("re").compile(r"^v2b-(steady|ramp|burst)-(.+)-t([\d.]+)-k(\d+)-a\d+$")
 
@@ -784,10 +796,17 @@ def test_subset_ids_v2_is_the_balanced_24_task_rule(tmp_path):
     assert Counter(float(t) for _s, _p, t, _k in parsed) == {0.6: 6, 0.8: 6, 1.0: 6, 1.5: 6}
 
 
-def test_subset_ids_v2_refuses_anything_but_24(tmp_path):
-    p = _v2b_log(tmp_path / "log.jsonl", accepted=[i for i in range(400, 496) if i != 400])
-    with pytest.raises(ValueError, match="must be 24 tasks"):
-        v2.subset_ids_v2(p)
+@pytest.fixture
+def amend_a(tmp_path, monkeypatch):
+    """The Amendment A set (96 tasks, slots 200+, data/v2/superseded/) laid out as data/v2/tasks.jsonl under a temp
+    repo root that v2_report treats as the committed scored set; returns (tasks path, its ids)."""
+    root = tmp_path / "amend_a_root"
+    (root / "data/v2").mkdir(parents=True)
+    dst = root / "data/v2/tasks.jsonl"
+    dst.write_text((ROOT / "data/v2/superseded/tasks.jsonl").read_text())
+    (root / "models_v2.txt").write_text((ROOT / "models_v2.txt").read_text())
+    monkeypatch.setattr(v2, "_ROOT", root)
+    return dst, [json.loads(ln)["task_id"] for ln in dst.read_text().splitlines() if ln.strip()]
 
 
 def _COMMITTED_LINES():
@@ -805,27 +824,27 @@ def _v2b_log_for(ids, path, n=96):
     return path
 
 
-def test_v2_cluster_map_uses_the_48_cells_full_and_subset(tmp_path):
-    ids = _committed_ids()
+def test_v2_cluster_map_uses_the_48_cells_full_and_subset(tmp_path, amend_a):
+    tasks_path, ids = amend_a
     log = _v2b_log_for(ids, tmp_path / "log.jsonl")
     tasks = {t: None for t in ids}
-    sl, clusters, full = v2.v2_cluster_map(log, tasks, ROOT / "data/v2/tasks.jsonl")
+    sl, clusters, full = v2.v2_cluster_map(log, tasks, tasks_path)
     assert full and len(set(clusters.values())) == 48
     assert all(clusters[t] == f"s{i % 48}" for i, t in enumerate(ids))  # j and j + 24 never merge
     assert clusters[ids[0]] != clusters[ids[24]] and clusters[ids[0]] == clusters[ids[48]]
     sub = tmp_path / "sub.jsonl"
-    sub.write_text("".join(ln + "\n" for ln in (_COMMITTED_LINES()[0], _COMMITTED_LINES()[24])))
+    lines_a = tasks_path.read_text().splitlines()
+    sub.write_text("".join(ln + "\n" for ln in (lines_a[0], lines_a[24])))
     sl2, c2, full2 = v2.v2_cluster_map(log, {ids[0]: None, ids[24]: None}, sub)
     assert not full2 and c2 == {ids[0]: "s0", ids[24]: "s24"} and len(set(sl2.values())) == 48
 
 
-def test_v2_cluster_map_refuses_a_log_without_48_cells_even_for_a_subset(tmp_path):
+def test_v2_cluster_map_accepts_a_log_without_48_cells_and_refuses_another_design(tmp_path, pin_r):
     ids = _committed_ids()
     sub = tmp_path / "sub.jsonl"
     sub.write_text(_COMMITTED_LINES()[0] + "\n")
-    with pytest.raises(SystemExit) as e:  # cells 0..23 only
-        v2.v2_cluster_map(_v2b_log_for(ids, tmp_path / "log.jsonl", n=24), {ids[0]: None}, sub)
-    assert "48 cells" in str(e.value.code)
+    sl, c, full = v2.v2_cluster_map(_v2b_log_for(ids, tmp_path / "log.jsonl", n=24), {ids[0]: None}, sub)  # cells 0..23
+    assert not full and c == {ids[0]: "s0"} and len(set(sl.values())) == 24  # empty cells are allowed (spec 10)
     stale = tmp_path / "stale.jsonl"  # an Amendment-A style log (slot index 200+)
     stale.write_text(json.dumps(dict(task_id=ids[0], slot_index=203, attempt=0, accepted=True)) + "\n")
     with pytest.raises(SystemExit) as e:
@@ -833,14 +852,15 @@ def test_v2_cluster_map_refuses_a_log_without_48_cells_even_for_a_subset(tmp_pat
     assert "203" in str(e.value.code)
 
 
-def test_main_on_a_v2b_log_reports_48_clusters(tmp_path, monkeypatch):
+def test_main_on_a_v2b_log_reports_48_clusters(tmp_path, monkeypatch, amend_a):
+    tasks_path, ids_a = amend_a
     import types
     monkeypatch.setattr(v2, "check_logs", lambda *a, **k: [])
     monkeypatch.setattr(v2, "load_token_rows", lambda *a, **k: [])
     monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(load_samples=lambda d, skipped_logs=None, **k: []))
-    log = _v2b_log_for(_committed_ids(), tmp_path / "log.jsonl")
+    log = _v2b_log_for(ids_a, tmp_path / "log.jsonl")
     out = tmp_path / "out"
-    assert v2.main(["logs-v2", "--slots", str(log), "--tasks", str(ROOT / "data/v2/tasks.jsonl"), "--out", str(out),
+    assert v2.main(["logs-v2", "--slots", str(log), "--tasks", str(tasks_path), "--out", str(out),
                     "--reps", "10"]) == 0
     assert "Inference unit: slot cluster (48 clusters over 96 tasks)" in (out / "report_output.txt").read_text()
 
@@ -966,9 +986,10 @@ def test_v7_stability_line_is_at_k_equal_to_the_number_of_cells(monkeypatch):
     for m, s in (("p/a", 0.9), ("p/b", 0.4)):
         recs += [dict(model=m, mode="oneshot", task_id=f"t{i}", epoch=1, score=s, passed=True, valid=True,
                       errored=False, tightness=1.0, efficiency=1.0) for i in range(96)]
-    for legacy in (24, 48):  # the slots.py default (24 until Task 7) must not matter: k is the 48-cell design
+    clusters = {f"t{i}": f"s{i % 48}" for i in range(96)}
+    for legacy in (24, 48):  # the slots.py default (24 until Task 7) must not matter: k is the number of cells
         monkeypatch.setattr(S, "N_SLOTS", legacy)
-        out = v2.build_headlines(recs, [], [], {}, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10)
+        out = v2.build_headlines(recs, [], [], clusters, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10)
         assert "V7 ranking_stability at k=48 (descriptive): oneshot=1.000" in out["lines"]
 
 
@@ -1120,10 +1141,10 @@ def _full_records(model, mode, ids, infra_on=()):
             for t in ids for e in (1, 2, 3)]
 
 
-def test_variant0_admission_uses_the_full_run_even_for_a_subset():
+def test_variant0_admission_uses_the_full_run_even_for_a_subset(amend_a):
     """2 infra errors on subset tasks: 2/72 = 2.8% on the 24-task subset, 2/288 = 0.7% on the full run. The base
     (variant 0) is admitted on the full run in every analysis; a variant run is judged on its own subset."""
-    full = sorted(v2._task_lines(ROOT / "data/v2/tasks.jsonl"))
+    full = sorted(v2._task_lines(amend_a[0]))
     sub = full[::4]  # any 24 tasks of the run: admission does not depend on which subset
     assert len(full) == 96 and len(sub) == 24
     recs = _full_records("m/x", "oneshot", full, infra_on={(sub[0], 1), (sub[1], 1)})
@@ -1163,7 +1184,7 @@ def test_registered_families_ignore_secondary_models():
     assert v2.split_family(base + extra, []) == (base + extra, [])  # no REGISTERED list: everything is family
 
 
-def test_v2_cluster_map_refuses_a_slot_past_the_two_v2b_replicates(tmp_path):
+def test_v2_cluster_map_refuses_a_slot_past_the_two_v2b_replicates(tmp_path, pin_r):
     """Review finding 3: v2b has 48 cells x 2 replicates, slots 400..495. Slot 496 is from another design and is
     refused, not re-clustered into cell 0 (load_slots got the v1 default of 4 replicates)."""
     ids = _committed_ids()
@@ -1173,3 +1194,124 @@ def test_v2_cluster_map_refuses_a_slot_past_the_two_v2b_replicates(tmp_path):
     with pytest.raises(SystemExit) as e:
         v2.v2_cluster_map(log, {t: None for t in ids}, ROOT / "data/v2/tasks.jsonl")
     assert "outside [400, 496)" in str(e.value.code)
+
+
+# ---------------------------------------------------------------- spec 10 step 1c: unequal cells
+
+def test_s10_unequal(tmp_path, pin_r, amend_a):
+    """Cells hold 1 to R tasks and empty cells are allowed; V7 runs at k = G (the non-empty cells); the split-half
+    tau compares floor(G/2) against ceil(G/2) cells."""
+    slots = {f"t{c}_{k}": c for c in range(40) for k in range(1 + c % 2)}  # 40 non-empty cells of 1 or 2, 8 empty
+    ids = sorted(slots)
+    assert v2.cluster_design_problems(ids, slots, full_set=True) == []
+    three = dict(slots, t0_extra=1)  # cell 1 holds 3
+    assert v2.cluster_design_problems(sorted(three), three, full_set=True)
+    pin_r(3)
+    assert v2.cluster_design_problems(sorted(three), three, full_set=True) == []
+    four = dict(three, t0_extra2=1)
+    assert v2.cluster_design_problems(sorted(four), four, full_set=True)
+    # the full committed set with unequal cells (R = 3): replicate 2 of cell 0 holds the last task, cell 47 holds 1
+    cids = amend_a[1]
+    log = tmp_path / "log.jsonl"
+    log.write_text("".join(json.dumps(dict(task_id=t, slot_index=400 + i if i < 95 else 400 + 96, attempt=0,
+                                           accepted=True)) + "\n" for i, t in enumerate(cids)))
+    sl, clusters, full = v2.v2_cluster_map(log, {t: None for t in cids}, amend_a[0])
+    sizes = Counter(clusters.values())
+    assert full and sizes["s0"] == 3 and sizes["s47"] == 1 and len(sizes) == 48
+    pin_r(2)
+    with pytest.raises(SystemExit):  # slot 496 is outside 48 x 2
+        v2.v2_cluster_map(log, {t: None for t in cids}, amend_a[0])
+    # V7 at k = G
+    recs = []
+    for m, sc in (("p/a", 0.9), ("p/b", 0.4)):
+        recs += [dict(model=m, mode="oneshot", task_id=t, epoch=1, score=sc, passed=True, valid=True, errored=False,
+                      tightness=1.0, efficiency=1.0) for t in ids]
+    cl = {t: f"s{c}" for t, c in slots.items()}
+    out = v2.build_headlines(recs, [], [], cl, sens=None, v1_reps=10, maxt_reps=10, boot_reps=10)
+    assert "V7 ranking_stability at k=40 (descriptive): oneshot=1.000" in out["lines"]
+    assert any(r["k"] == 40 for r in out["stability"]) and [r["k"] for r in out["stability"]][:5] == list(v2.KS)
+    # split-half with G = 3: one cell against the other two, so every draw reverses the order here
+    ts = {"A": {"c1": 1.0, "c2": 1.0, "c3": 0.0}, "B": {"c1": 0.0, "c2": 0.0, "c3": 3.0}}
+    tau, lo, hi = v2.split_half_tau(ts, {"c1": "s1", "c2": "s2", "c3": "s3"}, draws=50)
+    assert tau == lo == hi == -1.0
+
+
+def test_s10_subset(tmp_path, pin_r):
+    """One task per selected non-empty cell (at most 24): the lowest accepted replicate of each selected cell."""
+    from capacitybench import generate_v2 as g2
+
+    cells = g2.cells()
+    pairs = sorted({(sh, pr) for sh, pr, _ in cells})
+    want = {pair: ({0.6, 1.0} if i % 2 == 0 else {0.8, 1.5}) for i, pair in enumerate(pairs)}
+    sel = [j for j, (sh, pr, t) in enumerate(cells) if t in want[(sh, pr)]]
+    assert len(sel) == 24
+    a, b = sel[0], sel[1]
+    full = v2.subset_ids_v2(_v2b_log(tmp_path / "full.jsonl"))
+    assert full == [f"x{400 + j}-a1" for j in sel]
+    # cell a lost replicate 0: its replicate 1 stands in; cell b lost both replicates: empty, not filled
+    log = _v2b_log(tmp_path / "log.jsonl", accepted=[i for i in range(400, 496) if i not in (400 + a, 400 + b, 448 + b)])
+    got = v2.subset_ids_v2(log)
+    assert len(got) == 23 and f"x{448 + a}-a1" in got and not any(t in got for t in (f"x{400 + b}-a1", f"x{448 + b}-a1"))
+    pin_r(3)  # replicate 2 is used only when replicates 0 and 1 are missing
+    log3 = _v2b_log(tmp_path / "log3.jsonl", accepted=[i for i in range(400, 544) if i not in (400 + a, 448 + a)])
+    assert f"x{496 + a}-a1" in v2.subset_ids_v2(log3) and len(v2.subset_ids_v2(log3)) == 24
+    with pytest.raises(ValueError, match="203"):  # a log from another design is still refused
+        v2.subset_ids_v2(_v2b_log(tmp_path / "old.jsonl", extra=[dict(task_id="old", slot_index=203, accepted=True)]))
+
+
+import test_v2_report_tierc as _tierc  # noqa: E402  (its balanced 48 x 2 main fixture and the 57742bb GOLDEN hashes)
+
+tierc_main_fixture = _tierc.tierc_main_fixture
+
+
+@pytest.mark.parametrize("r", [2, 3])
+def test_s10_byte_identical_57742bb(tierc_main_fixture, tmp_path, monkeypatch, r, amend_a):
+    """On a balanced 48 x 2 input the report is byte-identical to analysis/v2_report.py at 57742bb (prereg Addendum 6
+    item 1, as edited by spec 10): every output of the main fixture's run matches the GOLDEN sha256s recorded at
+    57742bb, at R = 2 and at R = 3; the cluster design on a balanced v2b log is accepted with the 48 cells of 2."""
+    from capacitybench import generate_v2 as g2
+
+    monkeypatch.setattr(g2, "REPLICATES", r)
+    assert _tierc._outputs(tierc_main_fixture.run()) == _tierc.GOLDEN
+    cids = amend_a[1]
+    sl, clusters, full = v2.v2_cluster_map(_v2b_log_for(cids, tmp_path / "log.jsonl"), {t: None for t in cids},
+                                           amend_a[0])
+    assert full and set(Counter(clusters.values()).values()) == {2} and len(set(clusters.values())) == 48
+    assert v2.cluster_design_problems(cids, sl, full_set=True) == []
+
+
+def test_s10_fix1_slot_replicates(tmp_path, pin_r):
+    """R for the cell map: the log's own for a dev task file (dev10 at R = 4), REPLICATES for the scored set,
+    never below REPLICATES."""
+    from capacitybench import generate_v2 as g2
+
+    s = {x.index: x for x in g2.main_slots_v2b(replicates=4, namespace="dev10")}
+    log = tmp_path / "log.jsonl"
+    log.write_text(json.dumps(dict(slot=s[591].name, task_id="a", slot_index=591, accepted=True)) + "\n"
+                   + json.dumps(dict(task_id="b", slot_index=999, accepted=False)) + "\n")
+    assert v2.slot_replicates(log, tmp_path / "dev.jsonl") == 4
+    log.write_text(json.dumps(dict(slot=s[401].name, task_id="a", slot_index=401, accepted=True)) + "\n")
+    assert v2.slot_replicates(log, tmp_path / "dev.jsonl") == 2
+
+
+def _design_log(path, slots):
+    path.write_text("".join(json.dumps(dict(slot=x.name, slot_index=x.index, task_id=x.task_id(0), accepted=True))
+                            + "\n" for x in slots))
+    return path
+
+
+def test_s10_fix2_slot_replicates_refuses_another_design(tmp_path, pin_r):
+    """Fix round 2: a log of another design (a 3-profile set: 36 cells, R = 3) is refused, as load_slots refused
+    it at R = 2; the dev10-shaped log (48 cells, R = 4) is accepted; a row without its slot name is refused."""
+    from capacitybench import generate_v2 as g2
+
+    dev = tmp_path / "dev.jsonl"
+    log = _design_log(tmp_path / "a.jsonl", g2.main_slots_v2b(replicates=4, namespace="dev10"))
+    assert v2.slot_replicates(log, dev) == 4
+    three = g2.main_slots_v2b(replicates=3, namespace="dev11", profiles=g2.PROFILES_V2[:3])
+    assert max(x.index for x in three) < 400 + 48 * 3  # the slot indices alone cannot tell the designs apart
+    with pytest.raises(SystemExit, match="48-cell"):
+        v2.slot_replicates(_design_log(tmp_path / "b.jsonl", three), dev)
+    log.write_text(json.dumps(dict(task_id="a", slot_index=401, accepted=True)) + "\n")
+    with pytest.raises(SystemExit, match="48-cell"):
+        v2.slot_replicates(log, dev)

@@ -242,10 +242,14 @@ def _recs(model, ids, infra=0):
 def test_regrade_and_sensitivity_drop_the_arms_v2_report_excludes(tmp_path, monkeypatch):
     import sys
     import types
-    monkeypatch.chdir(_A.parent)
+    root = tmp_path / "amend_a_root"  # the Amendment A set (96 tasks) as the committed data/v2/tasks.jsonl
+    (root / "data/v2").mkdir(parents=True)
+    (root / "data/v2/tasks.jsonl").write_text((_A.parent / "data/v2/superseded/tasks.jsonl").read_text())
+    monkeypatch.chdir(root)
     monkeypatch.syspath_prepend(str(_A))
     import v2_report
-    ids = sorted(v2_report._task_lines(_A.parent / "data/v2/tasks.jsonl"))
+    monkeypatch.setattr(v2_report, "_ROOT", root)
+    ids = sorted(v2_report._task_lines(root / "data/v2/tasks.jsonl"))
     recs = _recs("anthropic/claude-opus-5-5", ids) + _recs("anthropic/claude-haiku-5-5", ids, infra=10)  # 10/288
     tasks = {t: None for t in ids}
     skipped: list = []

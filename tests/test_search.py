@@ -231,7 +231,7 @@ def test_searchers_ignore_oracle_and_non_dev_seeds(tiny_task_with_oracle):
         t, analytic.PLANNER_MARGIN)
 
 
-V2_TASKS_SHA256 = "3733a7c70a2b901336c450eb56903651f7f797b9fabc6ecd9755b5538b5d7609"
+V2_TASKS_SHA256 = "24717be88c70c57c813c52175313d6ed12b26dd95c660fce641b1d23d83b1ac7"  # the v2b scored set (spec 10 step 6)
 
 
 def test_v2_task_file_pinned_and_baselines_cover_exactly_its_tasks():
@@ -243,8 +243,11 @@ def test_v2_task_file_pinned_and_baselines_cover_exactly_its_tasks():
     assert hashlib.sha256(tasks.read_bytes()).hexdigest() == V2_TASKS_SHA256
     ids = {json.loads(ln)["task_id"] for ln in tasks.read_text().splitlines() if ln.strip()}
     with open(root / "results" / "v2" / "search_baselines.csv", newline="") as f:
-        assert {r["task_id"] for r in csv.DictReader(f)} == ids
-    assert len(ids) == 96
+        rows = list(csv.DictReader(f))
+    assert {r["task_id"] for r in rows} == ids
+    assert len(ids) == 129
+    assert {r["baseline"] for r in rows} >= {"gpbo", "local", "local_rs", "plan_probe", "random", "template_probe",
+                                              "template_probe_long", "tpe", "tpe_warm"}
 
 
 # ---- v2b Task 4: template_probe (red-team B1) and the fixed-template oneshot reference
@@ -299,7 +302,8 @@ def test_main_loads_the_v2b_cell_map(tmp_path, monkeypatch):
     monkeypatch.setattr(search, "read_jsonl", lambda p: iter(()))
     with pytest.raises(SystemExit):
         search.main(["--tasks", "x.jsonl", "--slots", "log.jsonl", "--out", str(tmp_path / "o.csv")])
-    assert seen == dict(base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS, replicates=g2.REPLICATES) == dict(base=400, n_slots=48, replicates=2)
+    assert seen == dict(base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS, replicates=g2.REPLICATES)
+    assert (g2.V2B_SLOT_BASE, g2.N_CELLS) == (400, 48) and g2.REPLICATES in (2, 3)  # R from data/v2/replicates.json
 
 
 # ---- shortcut-family members (prereg 3.1 F1): reference_rule and template_probe_long

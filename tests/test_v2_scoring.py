@@ -273,6 +273,9 @@ def test_family_table_lists_the_ladder_and_diagnostics_outside_the_gate():
 def test_main_writes_family_normalised_and_net_win_tables(tmp_path, monkeypatch):
     import json
     import types
+    from capacitybench import generate_v2
+    # the fake log below numbers the committed scored set from slot 400; it was drawn at R = 3 (AC-22 runs R = 2 too)
+    monkeypatch.setattr(generate_v2, "REPLICATES", 3)
     monkeypatch.setattr(v2, "check_logs", lambda *a, **k: [])
     monkeypatch.setattr(v2, "load_token_rows", lambda *a, **k: [])
     monkeypatch.setitem(sys.modules, "_logs", types.SimpleNamespace(load_samples=lambda d, skipped_logs=None, **k: []))

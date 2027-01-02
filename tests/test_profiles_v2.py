@@ -11,6 +11,7 @@ from capacitybench.traffic import load_profiles
 
 ROOT = Path(__file__).resolve().parent.parent
 V1_PROFILES_SHA256 = "44c8f0ff5b341beba824c937ead92e0d5a3df6df6ec970eb06c6754ed6efde05"
+SYNTH = ("embed-small", "rerank-large", "embed-large", "rerank-xl")  # data/v2/profiles.json; P is in profiles_v2b.json
 
 
 def test_v1_profiles_file_unchanged():
@@ -19,7 +20,7 @@ def test_v1_profiles_file_unchanged():
 
 def test_v2_profile_names_and_gpus():
     p = g2.load_v2_profiles()
-    assert tuple(p) == g2.PROFILES_V2 == ("embed-small", "rerank-large", "embed-large", "rerank-xl")
+    assert tuple(p) == SYNTH
     assert all(list(gp) == ["T4", "L4", "A100-40GB"] for gp in p.values())
 
 
@@ -50,8 +51,18 @@ def test_synthetic_profiles_marked_and_follow_recorded_scale():
 
 
 def test_profile_names_safe_for_task_ids():
-    for n in g2.PROFILES_V2:
-        assert not re.search(r"\d", n) and "-t" not in n  # inspect_task._tightness and generate.check parse IDs
+    """inspect_task._tightness and generate.check parse IDs: no profile name holds "-t", and the measured names'
+    digits (qwen3, m3, k8) never read as a tightness."""
+    from capacitybench import generate as gen
+    from capacitybench.inspect_task import _tightness
+
+    for n in (*SYNTH, *g2.PROFILES_V2):
+        assert "-t" not in n
+        if n in SYNTH:
+            assert not re.search(r"\d", n)
+        for t in (0.6, 0.8, 1.0, 1.5):
+            tid = gen.make_task_id("steady", n, t, 11, replicate=2, namespace="v2b")
+            assert _tightness(tid) == t and tid.split("-t")[-1].split("-")[0] == str(t)
 
 
 def test_v2_profiles_satisfy_lower_bound_precondition():

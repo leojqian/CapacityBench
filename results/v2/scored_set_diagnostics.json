@@ -1,0 +1,79 @@
+{
+  "metrics": {
+    "by_stratum": {
+      "profile": {
+        "embed-bge-m3-k8": 0.501671029499815,
+        "rerank-deep": 0.592187140620567,
+        "rerank-qwen3-std": 0.4314886032375137,
+        "rerank-std": 0.5380202812998732
+      },
+      "scenario": {
+        "burst": 0.435465813404462,
+        "ramp": 0.5025600093714842,
+        "steady": 0.6394351430602809
+      },
+      "tightness": {
+        "0.6": 0.5292211334483574,
+        "0.8": 0.3018655092130652,
+        "1.0": 0.49679819973972145,
+        "1.5": 0.7381293976561333
+      }
+    },
+    "check_rc": 0,
+    "distinct_oracle_configs": 67,
+    "family_means": {
+      "constant_loco": 0.10008458681644113,
+      "fixed_template": 0.21731229713347497,
+      "heuristic": 0.08726805959380401,
+      "naive": 0.012933885591320618,
+      "over_provision": 0.0,
+      "random_uniform": 0.04217251805350198,
+      "reference_rule": 0.0239621995789186,
+      "template_probe": 0.5168534864262782,
+      "template_probe_long": 0.4921411377239907
+    },
+    "family_missing": {},
+    "fixed_template_mean": 0.217312297133475,
+    "fstar": "template_probe",
+    "gamma": 0.5168534864262782,
+    "gpu_share": {
+      "A10": 0.3875968992248062,
+      "A100-40GB": 0.2868217054263566,
+      "L4": 0.031007751937984496,
+      "L40S": 0.29457364341085274,
+      "T4": 0.0
+    },
+    "n_tasks": 129,
+    "off_template_share": {
+      "buffer_containers": 0.37209302325581395,
+      "max_containers": 0.10077519379844961,
+      "scaledown_window_s": 0.3333333333333333,
+      "wait_ms": 0.0
+    },
+    "substitutions": 2,
+    "template_probe_mean": 0.5168534864262782,
+    "template_probe_pass": 0.6046511627906976
+  },
+  "pass": false,
+  "r5": {
+    "distinct_min": 40,
+    "fixed_template_max": 0.3,
+    "gamma_max": 0.6,
+    "gpu_effective_min": 3.0,
+    "gpu_max_share": 0.5,
+    "off_template_min": 0.25
+  },
+  "tasks": "data/v2/tasks.jsonl",
+  "verdict": {
+    "acceptance": true,
+    "distinct": true,
+    "fixed_template": true,
+    "gamma": true,
+    "gpu_effective": true,
+    "gpu_max_share": true,
+    "off_buffer_containers": true,
+    "off_max_containers": false,
+    "off_scaledown_window_s": true,
+    "off_wait_ms": false
+  }
+}

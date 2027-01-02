@@ -7,8 +7,15 @@ from pathlib import Path
 import pytest
 
 from capacitybench import generate as gen
+from capacitybench import generate_v2 as g2
 from capacitybench import set_diagnostics as sd
 from capacitybench import tune_v2 as tune
+
+
+@pytest.fixture(autouse=True)
+def pin_replicates(monkeypatch):
+    """REPLICATES pinned to 2, whatever data/v2/replicates.json says (AC-22 runs the suite at R = 2 and 3)."""
+    monkeypatch.setattr(g2, "REPLICATES", 2)
 
 
 def _row(n, ns, fp="f"):
@@ -21,7 +28,7 @@ def _root(tmp_path: Path, rows: str = "") -> Path:
     (tmp_path / "capacitybench").mkdir()
     (tmp_path / "capacitybench/generate_v2.py").write_bytes(b"params = 1\n")
     (tmp_path / "data/v2").mkdir(parents=True)
-    (tmp_path / "data/v2/profiles.json").write_bytes(b"{}\n")
+    (tmp_path / "data/v2/profiles.json").write_text(json.dumps({p: {"gpus": {}} for p in g2.PROFILES_V2}) + "\n")
     return tmp_path
 
 
@@ -205,7 +212,7 @@ def test_round_with_profiles_override(tmp_path, monkeypatch):
                          profile_set=("rerank-std", "rerank-deep"))
     assert row["profiles"] == "data/v2/profiles_measured.json" and row["fingerprint"] == tune.fingerprint(
         root, profiles="data/v2/profiles_measured.json", profile_set=("rerank-std", "rerank-deep"))
-    with pytest.raises(SystemExit, match="embed-small"):
+    with pytest.raises(SystemExit, match="rerank-qwen3-std"):
         tune.run_round(9, "x", root=root, profiles="data/v2/profiles_measured.json")  # default set not in the file
     # the override combines with a sub-second arm
     (root / "data/v2/subsecond_fit.json").write_bytes(b"{}\n")
@@ -225,3 +232,113 @@ def test_cli_parses_profiles_override(monkeypatch):
     assert seen["profiles"] == "data/v2/profiles_measured.json" and seen["profile_set"] == ("rerank-std", "rerank-deep")
     tune.main(["--round", "8", "--note", "n"])
     assert seen["profiles"] is None and seen["profile_set"] is None
+
+
+# ---------------------------------------------------------------- spec 10 step 1c
+
+def _stub_round(monkeypatch, got: dict, log_rows=()):
+    def fake_generate(main, reserves, *, seed, out, workers, log_path, sampler, **kw):
+        got.update(n=len(main), main=list(main), seed=seed, ns={s.namespace for s in main})
+        Path(out).write_text("")
+        Path(log_path).write_text("".join(json.dumps(r) + "\n" for r in log_rows))
+        return {"main": 0, "wall_s": 0.0}
+
+    monkeypatch.setattr(gen, "generate", fake_generate)
+    monkeypatch.setattr(gen, "check", lambda *a, **k: 0)
+    monkeypatch.setattr(gen, "read_jsonl", lambda p: [])
+    monkeypatch.setattr(sd, "set_metrics", lambda *a, **k: {})
+    monkeypatch.setattr(sd, "r5_verdict", lambda m: {"x": True})
+    monkeypatch.setattr(tune, "load_slots", lambda path, **kw: got.update(slots_kw=kw) or {})
+    monkeypatch.setattr(tune, "_git_clean", lambda root: True)
+    monkeypatch.setattr(tune, "_git_head", lambda root: "abc123")
+
+
+def test_s10_replicates_row_field(tmp_path, monkeypatch):
+    root = _root(tmp_path)
+    got = {}
+    rows = [dict(task_id="dev12-a0", step="error", accepted=False), dict(task_id="dev12-a1", step="oracle", accepted=False),
+            dict(task_id="dev12-a2", step="error", accepted=False), dict(task_id="dev12-a3", step=None, accepted=True)]
+    _stub_round(monkeypatch, got, rows)
+    row = tune.run_round(12, "r4", root=root, replicates=4)
+    assert got["n"] == 192 and got["main"] == g2.main_slots_v2b(replicates=4, namespace="dev12")
+    assert got["slots_kw"] == {"base": 400, "n_slots": 48, "replicates": 4}
+    assert row["replicates"] == 4 and row["error_attempts"] == 2
+    monkeypatch.setattr(g2, "REPLICATES", 3)  # the default is the module's REPLICATES
+    _stub_round(monkeypatch, got)  # a log without error attempts
+    row = tune.run_round(13, "default", root=root)
+    assert got["n"] == 144 and got["slots_kw"]["replicates"] == 3 and row["replicates"] == 3 and row["error_attempts"] == 0
+    seen = {}
+    monkeypatch.setattr(tune, "run_round", lambda n, note, **kw: seen.update(kw) or {
+        "metrics": {}, "verdict": {}, "namespace": "dev10", "all_pass": True, "wall_s": 0.0})
+    monkeypatch.setattr(sd, "_table", lambda m, v: [])
+    tune.main(["--round", "10", "--note", "n", "--replicates", "4"])
+    assert seen["replicates"] == 4 and seen["rerun"] is False
+    tune.main(["--round", "10", "--note", "n", "--rerun"])
+    assert seen["replicates"] is None and seen["rerun"] is True
+
+
+def test_s10_rerun(tmp_path, monkeypatch):
+    root = _root(tmp_path)
+    got = {}
+    _stub_round(monkeypatch, got)
+    with pytest.raises(SystemExit, match="round 10"):
+        tune.run_round(9, "x", root=root, rerun=True)  # only round 10
+    with pytest.raises(SystemExit, match="generation_log"):
+        tune.run_round(10, "x", root=root, rerun=True)  # no dev10 log
+    log = root / "results/v2/tuning/dev10/generation_log.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text(json.dumps(dict(task_id="dev10-a0", step="oracle", accepted=False)) + "\n")
+    with pytest.raises(SystemExit, match="error"):
+        tune.run_round(10, "x", root=root, rerun=True)  # no error attempt in dev10
+    with log.open("a") as f:
+        f.write(json.dumps(dict(task_id="dev10-a1", step="error", accepted=False, error="X: y")) + "\n")
+    with pytest.raises(SystemExit, match="confirm"):
+        tune.run_round(10, "x", root=root, rerun=True, confirm=True)
+    (root / "results/v2/tuning/rounds.jsonl").write_text(
+        json.dumps(dict(round=10, namespace="dev10", replicates=4, subsecond=None)) + "\n")
+    row = tune.run_round(10, "fix", root=root, rerun=True, replicates=4)
+    assert (row["namespace"], row["seed"]) == ("dev10b", 1011) == (got["ns"].pop(), got["seed"])
+    assert row["rerun"] is True
+    with pytest.raises(SystemExit, match="dev10b"):
+        tune.run_round(10, "again", root=root, rerun=True, replicates=4)  # allowed once
+
+
+def test_s10_missing_profile(tmp_path, monkeypatch):
+    root = _root(tmp_path)
+    got = {}
+    _stub_round(monkeypatch, got)
+    (root / "data/v2/profiles.json").write_text(json.dumps({"_meta": {}, "embed-small": {"gpus": {}}}))
+    with pytest.raises(SystemExit, match="rerank-std"):  # the default path, the default set
+        tune.run_round(14, "x", root=root)
+    with pytest.raises(SystemExit, match="rerank-deep"):  # the default path, an explicit set
+        tune.run_round(14, "x", root=root, profile_set=("rerank-deep",))
+    (root / "data/v2/profiles_v2b.json").write_text(json.dumps({"_meta": {}, "rerank-std": {"gpus": {}}}))
+    with pytest.raises(SystemExit, match="embed-bge-m3-k8"):  # an explicit file without the default set
+        tune.run_round(14, "x", root=root, profiles="data/v2/profiles_v2b.json")
+    assert "n" not in got  # nothing drawn
+    tune.run_round(14, "x", root=root, profiles="data/v2/profiles_v2b.json", profile_set=("rerank-std",))
+    assert got["n"] == 24
+
+
+def test_s10_fix1_rerun_repeats_dev10_settings(tmp_path, monkeypatch):
+    """Fix round 1: --rerun refuses, writing nothing, unless replicates, subsecond, profiles and profile_set equal
+    dev10's row in rounds.jsonl; a matching rerun proceeds."""
+    root = _root(tmp_path)
+    got = {}
+    _stub_round(monkeypatch, got)
+    tdir = root / "results/v2/tuning"
+    log = tdir / "dev10" / "generation_log.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text(json.dumps(dict(task_id="dev10-a1", step="error", accepted=False)) + "\n")
+    with pytest.raises(SystemExit, match="rounds.jsonl"):
+        tune.run_round(10, "x", root=root, rerun=True, replicates=4)  # no dev10 row
+    rounds = tdir / "rounds.jsonl"
+    rounds.write_text(json.dumps(dict(round=10, namespace="dev10", replicates=4, subsecond=None)) + "\n")
+    before = rounds.read_bytes()
+    for kw in (dict(), dict(replicates=3), dict(replicates=4, profile_set=("rerank-std",)),
+               dict(replicates=4, profiles="data/v2/profiles.json")):
+        with pytest.raises(SystemExit, match="dev10's settings"):
+            tune.run_round(10, "x", root=root, rerun=True, **kw)
+    assert "n" not in got and rounds.read_bytes() == before and not (tdir / "dev10b").exists()
+    row = tune.run_round(10, "fix", root=root, rerun=True, replicates=4)
+    assert row["namespace"] == "dev10b" and row["replicates"] == 4

@@ -20,7 +20,7 @@ GOLDEN = {
         "grade": "6632653dbefa78283101c402cec36291c9de547d2a23e2a423319193fb71da25",
         "lb": "f0f70e835193d4db8c0ffa86383dddcb78c8103a18cd4254c6ca58e95260c281",
     },
-    "data/v2/tasks.jsonl": {
+    "data/v2/superseded/tasks.jsonl": {
         "sim": "20ab8bfcd0837880ad92f7f2842518597e71f1c311b836e7db11886c7a8bbd7c",
         "grade": "d2b63903042e0922baf867da49f623893b826ff0b86a291d4a11c6eb9ef425cb",
         "lb": "6998587276e1d80d457f6600a9f0148f3ed2fcc2352de3bcf67ec3f9b0dfa793",

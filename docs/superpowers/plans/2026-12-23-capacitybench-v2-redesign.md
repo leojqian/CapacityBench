@@ -528,7 +528,7 @@ def test_round_end_to_end_with_fakes(tmp_path, monkeypatch):
 
 **Blocked by finding 1 of `docs/tasks/01-v2-review-fixes.md`:** `generate_v2.slot_is_low_rate` keys the low-rate branch on the attempt's tightness, so a loosened attempt takes the sibling slot's branch (36 of 96 v2b slot/level pairs flip). The tuning rounds draw through it (`sample_task_v2`). Fix it under its own Deviations row, and remove the strict xfail on `tests/test_generate_v2.py::test_low_rate_branch_fixed_across_loosened_attempts`, before the freeze. Only rounds run after the fix, and their confirmation draws, count toward item 6.
 
-- [ ] **Step 6: Freeze commit.** Add `V2B_SEED = 2026122301` to `generate_v2.py` and a "Frozen" section (fingerprint, passing round) to `tuning_log.md`. Run `$PT` → all pass. Commit with message `freeze(v2b): generator and params frozen at fingerprint <sha>; R5 held on dev<N>`.
+- [ ] **Step 6: Freeze commit.** Add a "Frozen" section (fingerprint, passing round) to `tuning_log.md`. **Superseded (spec 10, "The scored seed"):** the fixed `V2B_SEED = 2026122301`, public since 2026-12-23, is not used. The freeze commit names a future drand round instead, and the seed is taken from that round into `data/v2/scored_seed.json`. Run `$PT` → all pass. Commit with message `freeze(v2b): generator and params frozen at fingerprint <sha>; R5 held on dev<N>`.
 
 ### Task 7: Draw the scored set once, verify, archive Amendment A
 
@@ -546,7 +546,7 @@ def test_round_end_to_end_with_fakes(tmp_path, monkeypatch):
 **Interfaces:**
 - Produces:
   - `generate_v2.BIGBENCH_CANARY` (the existing string) and `append_canary(path) -> None`. It appends `,"canary":"<string>"` before each line's closing `}` as text, and raises `ValueError` if any line already has a `canary`.
-  - `generate_v2.main(argv)` for `--namespace NS --seed S --out PATH --log PATH [--workers N] [--force] [--scored]`. It refuses `v2b` without `--scored`, refuses `--scored` unless `--seed == V2B_SEED`, and refuses non-empty outputs without `--force`.
+  - `generate_v2.main(argv)` for `--namespace NS --seed S --out PATH --log PATH [--workers N] [--force] [--scored]`. It refuses `v2b` without `--scored`, refuses `--scored` unless `--seed == V2B_SEED`, and refuses non-empty outputs without `--force`. (Superseded by spec 10: `--scored` reads the seed from `data/v2/scored_seed.json` and refuses a missing seed file or a non-empty output.)
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -576,14 +576,14 @@ Edit the existing tests:
 
 - [ ] **Step 2: Run and see them fail.** Run `$PT tests/test_generate_v2.py tests/test_slots.py`. Expected: `append_canary` is missing and the committed file is still Amendment A.
 - [ ] **Step 3: Implement** `append_canary` and the CLI guard; flip the `slots.py` defaults; `git mv` the old files.
-- [ ] **Step 4: Draw ONCE.** Run `$PY -m capacitybench.generate_v2 --scored --namespace v2b --seed 2026122301 --out data/v2/tasks.jsonl --log data/v2/generation_log.jsonl --workers 14`, then `$PY -c "from capacitybench.generate_v2 import append_canary; append_canary('data/v2/tasks.jsonl')"`.
+- [ ] **Step 4: Draw ONCE.** Run `$PY -m capacitybench.generate_v2 --scored --namespace v2b --out data/v2/tasks.jsonl --log data/v2/generation_log.jsonl --workers 14` (spec 10: the seed comes from `data/v2/scored_seed.json`, not from the earlier `--seed 2026122301`), then `$PY -c "from capacitybench.generate_v2 import append_canary; append_canary('data/v2/tasks.jsonl')"`.
 - [ ] **Step 5: Verify.**
   - `$PY -m capacitybench.generate --check data/v2/tasks.jsonl` → `trace-hash check: 1440 traces match; 0 missing or mismatched` and `problems: 0`.
   - `$PY -m capacitybench.set_diagnostics --tasks data/v2/tasks.jsonl --workers 14 --json results/v2/scored_set_diagnostics.json` → exit 0.
-  - If R5 fails: do NOT redraw. Record the failure in `tuning_log.md` and in a Deviations note for Task 11, return to Task 6 on dev seeds, and make the next scored draw use namespace `v2c` with a new `V2B_SEED`.
+  - If R5 fails: do NOT redraw. Record the failure in `tuning_log.md` and in a Deviations note for Task 11, return to Task 6 on dev seeds, and make the next scored draw use namespace `v2c` with a new `V2B_SEED`. (Superseded by spec 10: the draw is accepted as it falls, and R5 is reported, not acted on.)
   - A failed `generate --check` is a hard check: stop and debug, and never regenerate hashes.
 - [ ] **Step 6: Run** `$PT` → all pass after setting the new sha in `test_search.py`. The existing `test_v2_task_file_pinned_and_baselines_cover_exactly_its_tasks` fails until Task 8; mark it `xfail(strict=True, reason="baselines regenerated in Task 8")` in this commit and remove the mark in Task 8.
-- [ ] **Step 7: Commit** with message `data(v2b): scored v2 set drawn once (namespace v2b, seed 2026122301), R5 verified; Amendment A archived`.
+- [ ] **Step 7: Commit** with message `data(v2b): scored set drawn once` (spec 10; the message names no seed or round).
 
 ### Task 8: Regenerate baselines, oracle verification and structure
 
@@ -822,7 +822,7 @@ The plan has 12 tasks:
 4. **New baselines in search.py:** `template_probe` (fastest GPU plus the cheapest per unit of throughput, each with min_containers 0/1/2/4) and `fixed_template`.
 5. **R5 diagnostics and CLI:** calibrated against the current 96-task set (the one the new set replaces), which must give template_probe about 0.869, fixed 0.408 and 31 distinct configs.
 6. **Tuning harness and log:** development rounds `dev1`–`dev6`, a table of which setting to change for each missed metric, at most 2 changes per round, a confirmation draw when a metric is close to its threshold, and rules for when to stop and report BLOCKED.
-7. **The scored draw:** drawn once (namespace `v2b`, seed 2026122301), then checked for R5, the 1,440 trace hashes, the canary and `--check`. The old files are archived, and a failed R5 is recorded, not redrawn.
+7. **The scored draw:** drawn once (namespace `v2b`, seed from a future drand round named in the freeze commit, in `data/v2/scored_seed.json`; spec 10 replaced the earlier fixed seed 2026122301, public since 2026-12-23), then checked for R5, the trace hashes, the canary and `--check`. The old files are archived, and a failed R5 is recorded, not redrawn. Outcome: 129 tasks in 48 cells, sha256 `24717be8…1ac7` (`docs/v2/preregistration.md` section 9).
 8. **Regenerated results:** the baseline CSV (now with template_probe and fixed_template), exhaustive oracle verification and oracle structure.
 9. **Prompt and small fixes:** the oracle-traces and score-cap sentence (D2), `scaledown_window_s` (N1), ties reported in the dev-trace position (D1), and NaN dropped in Spearman (D4).
 10. **Analysis for 48 × 2:** V2 exploratory, Holm over V3–V5, the V3 comparator rule, the fixed-template line beside V4, the 48 × 2 cluster checks, an exact sign-flip test at 48 clusters, and a power function. The new minimum detectable effects are 0.134/0.146/0.160 for σ 0.385 and 0.153/0.167/0.183 for σ 0.44.

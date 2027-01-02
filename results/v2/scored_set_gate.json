@@ -1,0 +1,113 @@
+{
+ "B": 2000,
+ "ci": [
+  0.44665799760150005,
+  0.5866874303448042
+ ],
+ "f4_applies": false,
+ "fstar": "template_probe",
+ "gamma": 0.5168534864262782,
+ "gate_limit": 0.6,
+ "lines": [
+  "Shortcut family (F1-F3; gate Gamma <= 0.60; members' set-level means over 129 tasks):",
+  "  naive: 0.013 (task file: baselines.naive)",
+  "  over_provision: 0.000 (task file: baselines.over)",
+  "  heuristic: 0.087 (task file: baselines.heuristic)",
+  "  random_uniform: 0.042 (task file: baselines.random)",
+  "  fixed_template: 0.217 (baselines CSV: fixed_template)",
+  "  reference_rule: 0.024 (baselines CSV: reference_rule)",
+  "  template_probe: 0.517 (baselines CSV: template_probe)",
+  "  template_probe_long: 0.492 (baselines CSV: template_probe_long)",
+  "  constant_loco: 0.100 (baselines CSV: constant (verified leave-cell-out, v2b cells))",
+  "Gamma = 0.517 (F* = template_probe); selection-aware 95% cell-bootstrap interval [0.447, 0.587] (B=2000, seed 0; max redone inside each replicate; descriptive); portfolio VBS (per-task max over S; diagnostic, never a bar) = 0.593",
+  "Gate passed: no member of this pre-registered family exceeds 0.60 (not a claim that the set has no shortcuts)."
+ ],
+ "members": [
+  {
+   "in_gate": true,
+   "mean_score": 0.012933885591320618,
+   "member": "naive",
+   "n_tasks": 129,
+   "role": "shortcut family S",
+   "source": "task file: baselines.naive",
+   "status": "ok"
+  },
+  {
+   "in_gate": true,
+   "mean_score": 0.0,
+   "member": "over_provision",
+   "n_tasks": 129,
+   "role": "shortcut family S",
+   "source": "task file: baselines.over",
+   "status": "ok"
+  },
+  {
+   "in_gate": true,
+   "mean_score": 0.08726805959380401,
+   "member": "heuristic",
+   "n_tasks": 129,
+   "role": "shortcut family S",
+   "source": "task file: baselines.heuristic",
+   "status": "ok"
+  },
+  {
+   "in_gate": true,
+   "mean_score": 0.04217251805350198,
+   "member": "random_uniform",
+   "n_tasks": 129,
+   "role": "shortcut family S",
+   "source": "task file: baselines.random",
+   "status": "ok"
+  },
+  {
+   "in_gate": true,
+   "mean_score": 0.21731229713347497,
+   "member": "fixed_template",
+   "n_tasks": 129,
+   "role": "shortcut family S",
+   "source": "baselines CSV: fixed_template",
+   "status": "ok"
+  },
+  {
+   "in_gate": true,
+   "mean_score": 0.0239621995789186,
+   "member": "reference_rule",
+   "n_tasks": 129,
+   "role": "shortcut family S",
+   "source": "baselines CSV: reference_rule",
+   "status": "ok"
+  },
+  {
+   "in_gate": true,
+   "mean_score": 0.5168534864262782,
+   "member": "template_probe",
+   "n_tasks": 129,
+   "role": "shortcut family S",
+   "source": "baselines CSV: template_probe",
+   "status": "ok"
+  },
+  {
+   "in_gate": true,
+   "mean_score": 0.4921411377239907,
+   "member": "template_probe_long",
+   "n_tasks": 129,
+   "role": "shortcut family S",
+   "source": "baselines CSV: template_probe_long",
+   "status": "ok"
+  },
+  {
+   "in_gate": true,
+   "mean_score": 0.10008458681644113,
+   "member": "constant_loco",
+   "n_tasks": 129,
+   "role": "shortcut family S",
+   "source": "baselines CSV: constant (verified leave-cell-out, v2b cells)",
+   "status": "ok"
+  }
+ ],
+ "missing": {},
+ "n_cells": 48,
+ "n_tasks": 129,
+ "seed": 0,
+ "vbs": 0.5934393663414413
+}

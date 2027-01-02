@@ -119,7 +119,7 @@ def _idc(a, w_ms, horizon_s=3600):
 
 
 def test_subsecond_none_is_byte_identical():
-    for path in ("data/tasks.jsonl", "data/v2/tasks.jsonl"):
+    for path in ("data/tasks.jsonl", "data/v2/superseded/tasks.jsonl"):
         for line in Path(path).read_text().splitlines():
             t = TaskSpec.model_validate_json(line)
             # v2 records carry a trailing canary key that the loader ignores; strip it to compare.
