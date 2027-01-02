@@ -38,7 +38,9 @@ def test_differs_only_in_solver_sandbox_and_message_limit(tasks_file, mode):
     a = reg.capacitybench(mode=mode, tasks_path=tasks_file)
     b = pyh.capacitybench(mode=mode, tasks_path=tasks_file)
     assert {k: v for k, v in vars(a).items() if k not in _SKIP} == {k: v for k, v in vars(b).items() if k not in _SKIP}
-    assert [(s.id, s.input, s.metadata) for s in a.dataset] == [(s.id, s.input, s.metadata) for s in b.dataset]
+    assert [(s.id, s.metadata, s.target) for s in a.dataset] == [(s.id, s.metadata, s.target) for s in b.dataset]
+    old, new = pyh.user_tools_paragraph(mode, 0, 8)
+    assert [s.input.replace(old, new) for s in a.dataset] == [s.input for s in b.dataset]
     assert [type(s).__qualname__ for s in a.scorer] == [type(s).__qualname__ for s in b.scorer]
     assert a.sandbox is None and b.sandbox.type == "docker" and Path(b.sandbox.config) == SANDBOX / "compose.yaml"
     assert b.message_limit == a.message_limit + 2 * pyh.PYTHON_CALLS
@@ -68,6 +70,37 @@ def test_prompt_differs_only_in_the_tool_sentence(mode):
     sent_old, sent_new = pyh.TOOL_SENTENCES[mode]
     assert sent_old in old and new == old.replace(sent_old, sent_new) and "python" in sent_new
     assert "no network" in sent_new
+
+
+@pytest.mark.parametrize("mode", ["oneshot", "loadtest"])
+@pytest.mark.parametrize("variant", prompts_v2.VARIANTS)
+def test_user_message_states_the_python_tool(tasks_file, mode, variant):
+    """Review finding 1 (PR #22): render's tools paragraph said "exactly one tool ... nothing to run" (oneshot) or
+    "two tools" (loadtest). The harness replaces exactly that paragraph and nothing else, in every variant."""
+    for budget in (8, 16):
+        a = reg.capacitybench(mode=mode, budget=budget, tasks_path=tasks_file, variant=variant)
+        b = pyh.capacitybench(mode=mode, budget=budget, tasks_path=tasks_file, variant=variant)
+        old, new = pyh.user_tools_paragraph(mode, variant, budget)
+        for sa, sb in zip(a.dataset, b.dataset):
+            assert sa.input.count(old) == 1 and sb.input == sa.input.replace(old, new)
+            assert "python(code)" in sb.input and "no network" in sb.input and old not in sb.input
+            assert sb.input.split("\n\n")[:-2] == sa.input.split("\n\n")[:-2]  # only the tools paragraph moves
+        low = new.lower()
+        assert "exactly one tool" not in low and "nothing to run" not in low and "only tool" not in low
+        if mode == "oneshot":  # still says there is no load_test / simulator to run
+            assert "no load_test tool" in low or "cannot run the simulator" in low
+        else:
+            assert "two tools" not in low
+        if mode == "loadtest":
+            assert f"{budget} valid" in new and "does not use the load_test budget" in new
+
+
+def test_user_message_refuses_when_the_paragraph_is_missing():
+    with pytest.raises(RuntimeError):
+        pyh.user_input("a prompt without the tools paragraph", "oneshot", 0, 8)
+    old, _ = pyh.user_tools_paragraph("loadtest", 1, 8)
+    with pytest.raises(RuntimeError):  # twice is refused too
+        pyh.user_input(old + "\n\n" + old, "loadtest", 1, 8)
 
 
 def test_prompt_refuses_when_the_registered_sentence_moves(monkeypatch):
