@@ -17,14 +17,14 @@ It does not change the scored set, the grader, the oracle, the registered hypoth
 
 ## Gates (all required before the first paid call)
 
-`RUN_TAG` is the tag the run is launched from (see Ruling 1). Each gate is checked, and its output pasted into the run sheet, before stage 0.
+`RUN_TAG` is the tag the run is launched from (see Ruling 1). **Order:** G1 holds and specs 13, 14, 15 and 17 are merged; then the owner gives the go-ahead on the cost and it is committed to `v2-integrate` as Deviations "spec 17 row (b)"; only then is `RUN_TAG` cut, on a commit that contains specs 13–15, 17 and row (b). So every gate is checked at the tag, and its output pasted into the run sheet, before stage 0. Rows appended after the tag (reruns, spend, stops) are run records (see the `git` check) and do not move the tag.
 
 | ID | Gate | Command | Expected |
 | --- | --- | --- | --- |
 | G1 | Spec 16's hardware verdict is "proceed" | TBD from spec 16: the file and field that record the verdict (spec 16 is being built). The check prints that field | `proceed`. Any other verdict stops the run; a v3 draw is the owner's decision |
 | G2 | Specs 13, 14, 15 and 17 are merged into `v2-integrate` and contained in `RUN_TAG` | `git fetch origin && for b in task-13-elicitation-arms task-14-secondary-models task-15-prerun-amendments task-17-scored-run; do git merge-base --is-ancestor origin/$b "$RUN_TAG" && echo "$b in $RUN_TAG"; done` | four `... in <tag>` lines. Spec 15's branch name is taken from its worktree; if its PR uses another, use that |
 | G3 | `frozen-v2.2` is tagged, and `RUN_TAG` is it or a later `frozen-v2.*` tag on `v2-integrate` | `git rev-parse --verify refs/tags/frozen-v2.2 && git merge-base --is-ancestor frozen-v2.2 "$RUN_TAG" && git merge-base --is-ancestor "$RUN_TAG" origin/v2-integrate && echo ok` | a sha, then `ok` |
-| G4 | The owner's explicit go-ahead on the cost, quoted, with the figures it approves | The go-ahead is recorded as prereg Deviations "spec 17 row (b)" before stage 0: `grep -c 'spec 17 row (b)' docs/v2/preregistration.md` | `1` |
+| G4 | The owner's explicit go-ahead on the cost, quoted, with the figures it approves, committed as prereg Deviations "spec 17 row (b)" **before** `RUN_TAG` is cut | `git show "$RUN_TAG":docs/v2/preregistration.md \| grep -c 'spec 17 row (b)'` (the row is in the tagged tree, not only in a later commit) | `1` |
 | G5 | Spec 15's amendments are registered before any model output | TBD from spec 15: its per-task V3 comparator max(`template_probe`, `plan_probe`), V4's trivial-rule co-comparator and the robustness label are in the prereg and in code at `RUN_TAG`. Check: `ls logs-v2 2>/dev/null \| wc -l` | `0` (no main-run log exists when the amendments are registered) |
 
 ## Environments
@@ -54,15 +54,15 @@ It exits 1 if any check fails, and the stage does not start until it exits 0. Ch
 | `modules` | `secondary` only: `google.genai` is importable |
 | `docker` | `python` only: `docker info` exits 0 |
 | `modal` | `modal app list --json` works and shows no live app outside the stage's allowed set. `registered` and `variants` allow `capacitybench-vllm`, `capacitybench-vllm-big` and `capacitybench-vllm-deepseek`; every other stage allows none |
-| `git` | no changed or untracked path outside `logs-v2*` (the run's own logs), and `HEAD` is the commit `--tag` names |
+| `git` | `HEAD` is the commit `--tag` names or a descendant of it (`git merge-base --is-ancestor`), and every path that differs from the tag (committed, staged, unstaged or untracked) is a run record: under `logs-v2*` or `results/v2/scored_run/`, or `docs/v2/preregistration.md` or `docs/thesis.md` with only added lines (`git diff <tag> -- <file>` removes none). Any other path fails the check, by name |
 
 Variables by stage: `registered` and `variants`: `ANTHROPIC_API_KEY`, and `CBGPTOSS`, `CBQWEN`, `CBGPTOSS120`, `CBDEEPSEEK` each with `_BASE_URL` and `_API_KEY`. `secondary`: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `MOONSHOT_API_KEY`, `MOONSHOT_BASE_URL` (`https://api.moonshot.ai/v1`). `budget` and `python`: `ANTHROPIC_API_KEY`. `effort`: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`.
 
-**Result on the build machine (2027-01-02, branch `task-17-scored-run` at its committed head; an arm64 Python 3.11.12 venv with the locked numpy 2.4.6):** `platform`, `numpy`, `inspect`, `tasks` and `modal` (no live app) passed, and for `--stage python` so did `docker`. `env` failed because no key was exported in that shell, and `git` failed only because the tag `frozen-v2.2` does not exist yet; the tree was clean. `--stage secondary` also failed `modules`, because that venv is E1, not E2. Exit code 1 in every case. These are the expected failures before the gates hold.
+**Result on the build machine (2027-01-02, branch `task-17-scored-run` at its committed head; an arm64 Python 3.11.12 venv with the locked numpy 2.4.6):** `platform`, `numpy`, `inspect`, `tasks` and `modal` (no live app) passed, and for `--stage python` so did `docker`. `env` failed because no key was exported in that shell, and `git` failed only because the tag `frozen-v2.2` does not exist yet. `--stage secondary` also failed `modules`, because that venv is E1, not E2. Exit code 1 in every case. These are the expected failures before the gates hold.
 
 ## Run order
 
-Set once per shell: `RUN_TAG=frozen-v2.2` (or the later tag of Ruling 1), `SUBSET_IDS=$(python -c "import sys; sys.path.insert(0, 'analysis'); import v2_report as v; print(','.join(v.subset_ids_v2('data/v2/generation_log.jsonl')))")` (24 IDs; the same as preregistration section 6.2's table), and `REG='^(anthropic/claude-(opus|haiku|sonnet)-5-5|openai-api/(cbgptoss|cbgptoss120|cbqwen|cbdeepseek)/.+)$'` (spec 14's registered filter). Every stage runs in bash from the repository root at `RUN_TAG`. Each stage's start and end (UTC), commands, exit codes and spend go in the run sheet `results/v2/scored_run/run_sheet.md` as they happen.
+Set once per shell: `RUN_TAG=frozen-v2.2` (or the later tag of Ruling 1), `SUBSET_IDS=$(python -c "import sys; sys.path.insert(0, 'analysis'); import v2_report as v; print(','.join(v.subset_ids_v2('data/v2/generation_log.jsonl')))")` (24 IDs; the same as preregistration section 6.2's table), and `REG='^(anthropic/claude-(opus|haiku|sonnet)-5-5|openai-api/(cbgptoss|cbgptoss120|cbqwen|cbdeepseek)/.+)$'` (spec 14's registered filter). Every stage runs in bash from the repository root, at `RUN_TAG` or a descendant that adds only run records. Each stage's start and end (UTC), commands, exit codes and spend go in the run sheet `results/v2/scored_run/run_sheet.md` as they happen.
 
 ### Stage 0: serve the open-weight models (E1)
 
@@ -329,10 +329,10 @@ From the measured per-sample times at 16 connections per model: stage 1 about 1�
 
 ## Rulings
 
-- **Ruling 1: the run tag.** The gates name `frozen-v2.2`. The run launches from the commit that contains specs 13, 14, 15 and 17, tagged. If the owner set `frozen-v2.2` at spec 14's merge, before 15 and 17 merged, the run uses the next `frozen-v2.*` tag on that later commit, and `--tag` names it (G2 and G3 check both). Why: the preflight and price sheet of this spec, and spec 15's amendments, must be in the tagged tree the run comes from.
+- **Ruling 1: the run tag.** The gates name `frozen-v2.2`. The run launches from the commit that contains specs 13, 14, 15 and 17 and the owner's go-ahead row "spec 17 row (b)", tagged; the tag is cut only after the go-ahead is committed. If the owner set `frozen-v2.2` earlier (for example at spec 14's merge), the run uses the next `frozen-v2.*` tag on that later commit, and `--tag` names it (G2, G3 and G4 check it). Why: the preflight and price sheet of this spec, spec 15's amendments and the go-ahead must all be in the tagged tree the run comes from.
 - **Ruling 2: the prompt variants run as stage 2, right after the registered models.** The task order given was registered, secondary, arms. The variants are registered (preregistration section 6.2) and use only registered models, so they follow stage 1 while the Modal apps are warm, saving a DeepSeek cold start ($6–22).
 - **Ruling 3: no per-attempt timeout on the frozen-v2.1 lines.** Spec 14 left this to the scored-run spec. `INSPECT_EVAL_ATTEMPT_TIMEOUT` could set one without editing `models_v2.txt`, but it would change the registered run command, and a flat value risks cancelling healthy long calls on the open-weight servers, whose throughput under load was never measured. The stall rule above handles a hung stream within the registered rerun rule.
-- **Ruling 4: the git check ignores untracked files under `logs-v2*`.** The run writes its logs into the tree, and none of those directories is gitignored; anything else untracked or changed fails the check.
+- **Ruling 4: the git check allows run records after the tag, and nothing else.** The run writes its logs (`logs-v2*`, not gitignored), its run sheet and cost reports (`results/v2/scored_run/`) and appended Deviations rows and A8 notes while it runs, so the preflight of a later stage would otherwise fail on the run's own records. HEAD may be the tag or a descendant; the two docs may only gain lines; any other path that differs from the tag, committed or not, fails by name (code-review of PR #26).
 - **Ruling 5: the Kimi price is carried as unverified,** and the estimate's high uses the official `kimi-k3` price as the bound. The official K3 table did not render on 2027-01-02.
 - **Ruling 6: the Modal cap for the run is new, not a change to `TOTAL_CAP_USD`.** Serving does not book into the profiling ledger, so raising that constant would bound nothing the run spends.
 
@@ -348,7 +348,7 @@ Run in bash from the worktree root. `PY` is the project venv's Python; `PT` is `
 
 | ID | Check | Command | Expected |
 | --- | --- | --- | --- |
-| AC-1 | Preflight: each check passes and fails as specified (platform, numpy against the lock, `inspect` on PATH, tasks sha256, env by name and length with the value never printed, `google.genai` for `secondary`, Docker only for `python`, stray and allowed Modal apps, clean tree at the tag with `logs-v2*` ignored) | `PT tests/test_preflight_v2.py` | 11 passed |
+| AC-1 | Preflight: each check passes and fails as specified (platform, numpy against the lock, `inspect` on PATH, tasks sha256, env by name and length with the value never printed, `google.genai` for `secondary`, Docker only for `python`, stray and allowed Modal apps; the git check passes at the tag, on a descendant with only run records and with an untracked run sheet, and fails on a non-descendant, a missing tag, a changed code file (named) or a removed prereg line, including against a real temporary repository) | `PT tests/test_preflight_v2.py` | 18 passed |
 | AC-2 | The price sheet prices exactly Opus 5.6, gpt-6.3-astra, Gemini 4 Neon and Kimi K3.1 Pro, none already in `data/v2/prices.json`, each with a source, an access date and a verified flag (Kimi false), and a Modal GPU-hour basis | `PT tests/test_prices_secondary.py` | 3 passed |
 | AC-3 | The preflight runs on the build machine and exits non-zero while the gates do not hold | `python scripts/preflight_v2.py --stage registered; echo exit=$?` | `FAIL git` (no `frozen-v2.2`), `FAIL env` when no key is exported, `exit=1`; the other checks `PASS` on an arm64 lock venv |
 | AC-4 | One Deviations row appended, none edited | `git diff OWN -- docs/v2/preregistration.md \| grep -c '^+\| '`; then the same with `'^-\| '` | `1`, then `0` |

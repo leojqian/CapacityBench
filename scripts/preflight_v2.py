@@ -27,9 +27,11 @@ TASKS = "data/v2/tasks.jsonl"
 TASKS_SHA256 = "24717be88c70c57c813c52175313d6ed12b26dd95c660fce641b1d23d83b1ac7"
 LOCK = "requirements-lock.txt"
 DEFAULT_TAG = "frozen-v2.2"
-# The run writes its logs into the tree (logs-v2, logs-v2-variant1, logs-v2-budget-B1, ...); untracked files there
-# are the run's own output, not a dirty tree.
-RUN_OUTPUT_PREFIX = "logs-v2"
+# Run records: what the run itself writes after the tag. Its logs (logs-v2, logs-v2-variant1, logs-v2-budget-B1, ...)
+# and its run sheet and cost reports may differ from the tag in any way; the preregistration and thesis may only
+# gain lines (mid-run Deviations rows and A8 notes). Any other path that differs from the tag fails the check.
+RUN_RECORD_PREFIXES = ("logs-v2", "results/v2/scored_run/")
+APPEND_ONLY = ("docs/v2/preregistration.md", "docs/thesis.md")
 SERVING_APPS = ("capacitybench-vllm", "capacitybench-vllm-big", "capacitybench-vllm-deepseek")
 _OPEN_WEIGHT_ENV = tuple(f"{s}_{k}" for s in ("CBGPTOSS", "CBQWEN", "CBGPTOSS120", "CBDEEPSEEK")
                          for k in ("BASE_URL", "API_KEY"))
@@ -144,22 +146,54 @@ def check_modal(allowed, run=run_cmd) -> tuple[bool, str]:
     return True, f"live apps: {', '.join(live) or 'none'}"
 
 
+def removed_lines(diff: str) -> list[str]:
+    """Lines a unified diff removes (inside hunks only, so the `--- a/...` header is not counted)."""
+    out, in_hunk = [], False
+    for ln in diff.splitlines():
+        if ln.startswith("diff --git"):
+            in_hunk = False
+        elif ln.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and ln.startswith("-"):
+            out.append(ln)
+    return out
+
+
 def check_git(tag: str, run=run_cmd, root: Path = ROOT) -> tuple[bool, str]:
-    rc, out = run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=all"], 60)
-    if rc != 0:
-        return False, f"`git status` exit {rc}"
-    dirty = [ln for ln in out.splitlines()
-             if ln.strip() and not (ln.startswith("?? ") and ln[3:].strip('"').startswith(RUN_OUTPUT_PREFIX))]
-    rc_t, tag_sha = run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"], 60)
-    rc_h, head = run(["git", "-C", str(root), "rev-parse", "HEAD"], 60)
-    problems = []
-    if dirty:
-        problems.append(f"{len(dirty)} changed or untracked path(s) outside {RUN_OUTPUT_PREFIX}*, e.g. {dirty[0].strip()}")
-    if rc_t != 0 or not tag_sha.strip():
-        problems.append(f"tag {tag} not found")
-    elif rc_h != 0 or head.strip() != tag_sha.strip():
-        problems.append(f"HEAD {head.strip()[:8]} is not {tag} ({tag_sha.strip()[:8]})")
-    return not problems, "; ".join(problems) if problems else f"clean, HEAD at {tag} ({head.strip()[:8]})"
+    """HEAD is the tag or a descendant of it, and every path that differs from the tag (committed, staged, unstaged
+    or untracked) is a run record: under RUN_RECORD_PREFIXES, or an append-only doc with no line removed."""
+    g = ["git", "-C", str(root)]
+    rc, tag_sha = run(g + ["rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"], 60)
+    tag_sha = tag_sha.strip()
+    if rc != 0 or not tag_sha:
+        return False, f"tag {tag} not found"
+    rc, head = run(g + ["rev-parse", "HEAD"], 60)
+    head = head.strip()
+    if rc != 0 or not head:
+        return False, "`git rev-parse HEAD` failed"
+    if head != tag_sha and run(g + ["merge-base", "--is-ancestor", tag_sha, "HEAD"], 60)[0] != 0:
+        return False, f"HEAD {head[:8]} is neither {tag} ({tag_sha[:8]}) nor a descendant of it"
+    rc_d, changed = run(g + ["diff", "--name-only", "--no-renames", tag_sha], 60)
+    rc_s, status = run(g + ["status", "--porcelain", "--untracked-files=all"], 60)
+    if rc_d != 0 or rc_s != 0:
+        return False, "`git diff` or `git status` failed"
+    paths = {p.strip() for p in changed.splitlines() if p.strip()}
+    paths |= {ln[3:].strip().strip('"') for ln in status.splitlines() if ln.startswith("?? ")}
+    bad = []
+    for p in sorted(paths):
+        if p.startswith(RUN_RECORD_PREFIXES):
+            continue
+        if p in APPEND_ONLY:
+            rc, d = run(g + ["diff", tag_sha, "--", p], 60)
+            if rc == 0 and not removed_lines(d):
+                continue
+            bad.append(f"{p} (a line removed or changed since {tag}; only appends are allowed)")
+            continue
+        bad.append(p)
+    if bad:
+        return False, "not a run record: " + ", ".join(bad)
+    where = f"at {tag}" if head == tag_sha else f"descendant of {tag}"
+    return True, f"HEAD {head[:8]} {where}; {len(paths)} path(s) differ from the tag, all run records"
 
 
 def numpy_version() -> str | None:

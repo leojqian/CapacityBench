@@ -12,7 +12,9 @@ SECRET = "sk-test-DO-NOT-PRINT-0123456789abcdef"
 TAG_SHA = "a" * 40
 
 
-def fake_run(apps=(), porcelain="", head=TAG_SHA, tag_sha=TAG_SHA, docker_rc=0, modal_rc=0, calls=None):
+def fake_run(apps=(), porcelain="", head=TAG_SHA, tag_sha=TAG_SHA, descendant=False, changed=(), diffs=None,
+             docker_rc=0, modal_rc=0, calls=None):
+    """A stand-in for run_cmd. `changed`: tracked paths that differ from the tag; `diffs`: path -> `git diff` text."""
     def run(cmd, timeout=60):
         if calls is not None:
             calls.append(cmd)
@@ -20,14 +22,27 @@ def fake_run(apps=(), porcelain="", head=TAG_SHA, tag_sha=TAG_SHA, docker_rc=0, 
             return docker_rc, ""
         if cmd[0] == "modal":
             return modal_rc, json.dumps(list(apps))
-        if "status" in cmd:
+        sub = cmd[3:]  # after git -C <root>
+        if sub[0] == "status":
             return 0, porcelain
-        if "--verify" in cmd:
+        if "--verify" in sub:
             return (0, tag_sha + "\n") if tag_sha else (1, "")
-        if cmd[-1] == "HEAD":
+        if sub == ["rev-parse", "HEAD"]:
             return 0, head + "\n"
+        if sub[:2] == ["merge-base", "--is-ancestor"]:
+            return (0 if descendant else 1), ""
+        if sub[:2] == ["diff", "--name-only"]:
+            return 0, "".join(p + "\n" for p in changed)
+        if sub[0] == "diff" and "--" in sub:
+            return 0, (diffs or {}).get(sub[-1], "")
         raise AssertionError(cmd)
     return run
+
+
+APPEND_DIFF = ("diff --git a/docs/v2/preregistration.md b/docs/v2/preregistration.md\n--- a/docs/v2/preregistration.md\n"
+               "+++ b/docs/v2/preregistration.md\n@@ -1120,2 +1120,3 @@\n | old row |\n+| 2027-01-05 | rerun row |\n")
+REMOVE_DIFF = ("diff --git a/docs/v2/preregistration.md b/docs/v2/preregistration.md\n--- a/docs/v2/preregistration.md\n"
+               "+++ b/docs/v2/preregistration.md\n@@ -1120,2 +1120,2 @@\n-| old row |\n+| edited row |\n")
 
 
 def env_for(stage):
@@ -117,18 +132,89 @@ def test_modal_stray_apps_fail_and_serving_apps_are_allowed_only_where_needed(ca
     assert code == 1 and "cannot verify" in out
 
 
-def test_git_tree_clean_and_at_the_tag(capsys):
-    assert pf.check_git("frozen-v2.2", fake_run())[0]
-    assert pf.check_git("frozen-v2.2", fake_run(porcelain="?? logs-v2/x.eval\n?? logs-v2-variant1/y.eval\n"))[0]
-    assert not pf.check_git("frozen-v2.2", fake_run(porcelain=" M models_v2.txt\n"))[0]
-    assert not pf.check_git("frozen-v2.2", fake_run(porcelain="?? notes.txt\n"))[0]
-    assert not pf.check_git("frozen-v2.2", fake_run(head="b" * 40))[0]
+def test_git_passes_at_the_tag():
+    ok, detail = pf.check_git("frozen-v2.2", fake_run())
+    assert ok and "at frozen-v2.2" in detail
+
+
+def test_git_passes_on_a_descendant_with_only_run_records():
+    run = fake_run(head="b" * 40, descendant=True,
+                   changed=["docs/v2/preregistration.md", "docs/thesis.md", "results/v2/scored_run/run_sheet.md"],
+                   diffs={"docs/v2/preregistration.md": APPEND_DIFF, "docs/thesis.md": APPEND_DIFF.replace("| 2027", "- 2027")},
+                   porcelain="?? logs-v2/x.eval\n?? logs-v2-variant1/y.eval\n?? results/v2/scored_run/cost_1/cost.csv\n")
+    ok, detail = pf.check_git("frozen-v2.2", run)
+    assert ok, detail
+    assert "descendant of frozen-v2.2" in detail
+
+
+def test_git_fails_when_head_is_not_the_tag_or_a_descendant():
+    ok, detail = pf.check_git("frozen-v2.2", fake_run(head="b" * 40, descendant=False))
+    assert not ok and "neither frozen-v2.2" in detail
     ok, detail = pf.check_git("frozen-v2.2", fake_run(tag_sha=""))
     assert not ok and "tag frozen-v2.2 not found" in detail
-    code, out = run_main(capsys, run=fake_run(porcelain=" M data/v2/tasks.jsonl\n"))
-    assert code == 1 and "FAIL git" in out
+
+
+def test_git_fails_naming_a_changed_code_file(capsys):
+    ok, detail = pf.check_git("frozen-v2.2", fake_run(head="b" * 40, descendant=True,
+                                                     changed=["capacitybench/grade.py", "results/v2/scored_run/x"]))
+    assert not ok and "capacitybench/grade.py" in detail and "scored_run" not in detail
+    ok, detail = pf.check_git("frozen-v2.2", fake_run(porcelain="?? notes.txt\n"))
+    assert not ok and "notes.txt" in detail
+    code, out = run_main(capsys, run=fake_run(changed=["data/v2/tasks.jsonl"]))
+    assert code == 1 and "FAIL git" in out and "data/v2/tasks.jsonl" in out
+
+
+def test_git_fails_when_a_prereg_line_is_removed():
+    run = fake_run(head="b" * 40, descendant=True, changed=["docs/v2/preregistration.md"],
+                   diffs={"docs/v2/preregistration.md": REMOVE_DIFF})
+    ok, detail = pf.check_git("frozen-v2.2", run)
+    assert not ok and "docs/v2/preregistration.md (a line removed" in detail
+
+
+def test_git_passes_with_an_untracked_run_sheet():
+    ok, detail = pf.check_git("frozen-v2.2", fake_run(porcelain="?? results/v2/scored_run/run_sheet.md\n"))
+    assert ok, detail
+
+
+def test_removed_lines_ignores_the_diff_header():
+    assert pf.removed_lines(APPEND_DIFF) == []
+    assert pf.removed_lines(REMOVE_DIFF) == ["-| old row |"]
 
 
 def test_live_apps_reads_both_field_spellings():
     rows = [{"description": "a", "state": "deployed"}, {"Description": "b", "State": "Stopped"}, {"name": "c"}]
     assert pf.live_apps(rows) == ["a", "c"]
+
+
+def test_git_check_against_a_real_repository(tmp_path):
+    import subprocess
+
+    def git(*a):
+        subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    (tmp_path / "docs/v2").mkdir(parents=True)
+    (tmp_path / "docs/v2/preregistration.md").write_text("| a |\n| b |\n")
+    (tmp_path / "code.py").write_text("x = 1\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("tag", "frozen-v2.2")
+    check = lambda: pf.check_git("frozen-v2.2", pf.run_cmd, tmp_path)
+    assert check()[0]
+    (tmp_path / "docs/v2/preregistration.md").write_text("| a |\n| b |\n| rerun row |\n")
+    git("commit", "-qam", "append a row after the tag")
+    (tmp_path / "results/v2/scored_run").mkdir(parents=True)
+    (tmp_path / "results/v2/scored_run/run_sheet.md").write_text("stage 1\n")
+    (tmp_path / "logs-v2").mkdir()
+    (tmp_path / "logs-v2/x.eval").write_text("log\n")
+    ok, detail = check()
+    assert ok and "descendant" in detail, detail
+    (tmp_path / "docs/v2/preregistration.md").write_text("| a |\n| rerun row |\n")
+    ok, detail = check()
+    assert not ok and "docs/v2/preregistration.md" in detail
+    (tmp_path / "docs/v2/preregistration.md").write_text("| a |\n| b |\n| rerun row |\n")
+    (tmp_path / "code.py").write_text("x = 2\n")
+    ok, detail = check()
+    assert not ok and "code.py" in detail
