@@ -27,11 +27,11 @@ def _sample(tid, epoch, model, score, passed, usage):
 
 
 def _log(name, model, mode, samples, cfg=None, budget=8, limit=30, created="2027-01-02T00:00:00",
-         task_file="capacitybench/inspect_task_v2.py"):
+         task_file="capacitybench/inspect_task_v2.py", status="success"):
     ev = NS(model=model, task_args={"mode": mode, "budget": budget}, created=created, task_file=task_file,
             model_generate_config=cfg or {"max_tokens": 16000, "reasoning_effort": "medium"},
             config=NS(message_limit=limit))
-    return NS(eval=ev, samples=samples, status="success", _cb_name=name)
+    return NS(eval=ev, samples=samples, status=status, _cb_name=name)
 
 
 U1 = dict(input_tokens=1000, output_tokens=2000, reasoning_tokens=1500, input_tokens_cache_read=10_000,
@@ -44,17 +44,18 @@ def test_tokens_and_dollars_per_sample_and_per_pass():
     (r,) = cr.arm_rows("main", logs, PRICES)
     per = (1000 * 4 + 2000 * 20 + 10_000 * 0.2 + 3000 * 5) / 1e6
     assert r["n_samples"] == 2 and r["n_passed"] == 1 and r["mean_score"] == 0.5 and r["pass_rate"] == 0.5
-    assert r["usd_total"] == pytest.approx(2 * per) and r["usd_per_sample"] == pytest.approx(per)
-    assert r["usd_per_pass"] == pytest.approx(2 * per) and r["usd_source"] == "prices"
-    assert r["output_per_sample"] == 2000 and r["reasoning_per_sample"] == 1500 and r["cache_read_per_sample"] == 10_000
+    assert r["spend_usd"] == pytest.approx(2 * per) and r["spend_usd_per_scored_sample"] == pytest.approx(per)
+    assert r["spend_usd_per_pass"] == pytest.approx(2 * per) and r["usd_source"] == "prices"
+    assert (r["spend_output_tokens"], r["spend_reasoning_tokens"], r["spend_cache_read_tokens"]) == (4000, 3000, 20_000)
+    assert r["spend_logs"] == 1 and r["spend_sample_runs"] == 2 and r["n_tasks"] == 2 and len(r["task_set"]) == 8
 
 
 def test_no_pass_and_unpriced_give_empty_dollars():
     logs = [_log("a.eval", "x/opus", "oneshot", [_sample("t1", 1, "x/opus", 0.0, False, U1)]),
             _log("b.eval", "y/open", "oneshot", [_sample("t1", 1, "y/open", 1.0, True, U1)])]
     rows = {r["model"]: r for r in cr.arm_rows("main", logs, PRICES)}
-    assert rows["x/opus"]["usd_per_pass"] is None and rows["x/opus"]["usd_per_sample"] is not None
-    assert rows["y/open"]["usd_total"] is None and rows["y/open"]["usd_source"] == ""
+    assert rows["x/opus"]["spend_usd_per_pass"] is None and rows["x/opus"]["spend_usd_per_scored_sample"] is not None
+    assert rows["y/open"]["spend_usd"] is None and rows["y/open"]["usd_source"] == ""
 
 
 def test_gpu_cost_prices_open_weight_models_and_refuses_double_pricing():
@@ -62,17 +63,19 @@ def test_gpu_cost_prices_open_weight_models_and_refuses_double_pricing():
                                                     _sample("t2", 1, "y/open", 1.0, True, U1)])]
     gpu = {"main": {"y/open": {"loadtest": {"gpu_hours": 2.0, "usd": 5.0}}}}
     (r,) = cr.arm_rows("main", logs, PRICES, gpu)
-    assert r["usd_per_sample"] == 2.5 and r["usd_per_pass"] == 2.5 and r["gpu_hours"] == 2.0 and r["usd_source"] == "gpu"
+    assert (r["spend_usd_per_scored_sample"], r["spend_usd_per_pass"], r["gpu_hours"], r["usd_source"]) == (2.5, 2.5, 2.0, "gpu")
     with pytest.raises(SystemExit, match="both"):
         cr.arm_rows("main", [_log("a.eval", "x/opus", "loadtest", [_sample("t1", 1, "x/opus", 1.0, True, U1)])],
                     PRICES, {"main": {"x/opus": {"loadtest": {"usd": 1.0}}}})
 
 
 def test_pareto_frontier():
-    rows = [dict(arm="a", model=m, mode="loadtest", usd_per_sample=c, mean_score=s)
+    rows = [dict(arm="a", model=m, mode="loadtest", task_set="s24", n_tasks=24, spend_usd_per_scored_sample=c,
+                 mean_score=s)
             for m, c, s in (("cheap", 0.01, 0.4), ("mid", 0.05, 0.8), ("dear_worse", 0.10, 0.7),
                             ("tie_cost_worse", 0.05, 0.6), ("top", 0.20, 0.9))]
-    rows.append(dict(arm="a", model="unpriced", mode="loadtest", usd_per_sample=None, mean_score=1.0))
+    rows.append(dict(arm="a", model="unpriced", mode="loadtest", task_set="s24", n_tasks=24,
+                     spend_usd_per_scored_sample=None, mean_score=1.0))
     front = {p["model"]: p["on_frontier"] for p in cr.pareto_rows(rows)}
     assert front == {"cheap": True, "mid": True, "dear_worse": False, "tie_cost_worse": False, "top": True}
     assert [p["model"] for p in cr.pareto_rows(rows)][0] == "cheap"
@@ -119,3 +122,48 @@ def test_duplicate_successful_logs_in_an_arm_are_refused_unless_named(tmp_path):
     (why,) = cr.refusals([a, b, c], lines, label="main")
     assert why.startswith("main: x/opus loadtest: 2 successful logs") and "a.eval" in why and "b.eval" in why
     assert cr.refusals([a, b, c], lines, allow_extra=["b.eval"]) == []
+
+
+def test_spend_counts_every_log_reruns_and_unfinished_ones():
+    """Round-2 review finding 1 (PR #22): spend sums every log of the arm, so a rerun allowed with
+    --allow-extra-log doubles the spend, and a log whose status is not success still counts; scores keep the
+    latest successful log per sample only."""
+    per = (1000 * 4 + 2000 * 20 + 10_000 * 0.2 + 3000 * 5) / 1e6
+    a = _log("a.eval", "x/opus", "loadtest", [_sample("t1", 1, "x/opus", 0.2, False, U1)])
+    b = _log("b.eval", "x/opus", "loadtest", [_sample("t1", 1, "x/opus", 0.9, True, U1)],
+             created="2027-01-02T01:00:00")
+    (r,) = cr.arm_rows("main", [a, b], PRICES)
+    assert r["spend_usd"] == pytest.approx(2 * per) and r["spend_logs"] == 2 and r["spend_sample_runs"] == 2
+    assert r["n_samples"] == 1 and r["mean_score"] == 0.9 and r["n_passed"] == 1  # the rerun replaces the score
+    assert r["spend_usd_per_scored_sample"] == pytest.approx(2 * per) and r["spend_usd_per_pass"] == pytest.approx(2 * per)
+    c = _log("c.eval", "x/opus", "loadtest", [_sample("t2", 1, "x/opus", 1.0, True, U1)], status="error")
+    (r,) = cr.arm_rows("main", [a, b, c], PRICES)
+    assert r["spend_usd"] == pytest.approx(3 * per) and r["spend_logs"] == 3 and r["n_samples"] == 1
+    # a (model, mode) with only an unfinished log: spend, no score
+    (r,) = cr.arm_rows("main", [c], PRICES)
+    assert r["spend_usd"] == pytest.approx(per) and r["n_samples"] == 0 and r["mean_score"] is None
+    assert r["spend_usd_per_scored_sample"] is None and cr.pareto_rows([r]) == []
+    md = cr.markdown([r], [], [], ["main:c.eval"])
+    assert cr.SPEND in md and cr.SCORE in md
+
+
+def test_pareto_frontier_is_computed_within_each_task_set():
+    """Round-2 review finding 2 (PR #22): a subset row and a full-set row never dominate each other."""
+    sub = [_sample(f"t{i}", 1, "x/opus", 0.9, True, U1) for i in range(2)]
+    full = [_sample(f"t{i}", 1, "x/opus", 0.1, False, U1) for i in range(5)]
+    rows = (cr.arm_rows("python", [_log("s.eval", "x/opus", "loadtest", sub)], PRICES)
+            + cr.arm_rows("main", [_log("f.eval", "x/opus", "loadtest", full)], PRICES))
+    r_sub, r_full = rows
+    assert (r_sub["n_tasks"], r_full["n_tasks"]) == (2, 5) and r_sub["task_set"] != r_full["task_set"]
+    # same cost per scored sample, higher score on the subset: would dominate on a shared frontier
+    assert r_sub["spend_usd_per_scored_sample"] == pytest.approx(r_full["spend_usd_per_scored_sample"])
+    front = {p["arm"]: p for p in cr.pareto_rows(rows)}
+    assert front["python"]["on_frontier"] and front["main"]["on_frontier"]
+    assert front["main"]["task_set"] == r_full["task_set"] and front["main"]["n_tasks"] == 5
+    # within one task set, domination still applies
+    worse = cr.arm_rows("b16", [_log("w.eval", "x/opus", "oneshot",
+                                     [_sample(f"t{i}", 1, "x/opus", 0.0, False, U1) for i in range(5)])], PRICES)
+    front = {(p["arm"], p["mode"]): p["on_frontier"] for p in cr.pareto_rows(rows + worse)}
+    assert front[("b16", "oneshot")] is False and front[("python", "loadtest")] and front[("main", "loadtest")]
+    md = cr.markdown(rows, cr.pareto_rows(rows), [], [])
+    assert f"{r_full['task_set']} (5)" in md and f"task set {r_sub['task_set']} (2 tasks)" in md
