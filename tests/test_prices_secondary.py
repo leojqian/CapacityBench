@@ -32,3 +32,12 @@ def test_modal_gpu_hour_basis_covers_every_served_model():
     assert g["H100_per_hour"] == 4.29 and g["H200_per_hour"] == 4.99 and g["_accessed"] == "2027-01-02"
     assert set(g["serving"]) == {"openai-api/cbgptoss/gpt-oss-20b", "openai-api/cbqwen/qwen3-30b-a3b",
                                  "openai-api/cbgptoss120/gpt-oss-120b", "openai-api/cbdeepseek/deepseek-v4.1-flash"}
+
+
+def test_cost_report_merges_the_sheet_with_the_frozen_one():
+    import sys
+    sys.path.insert(0, str(ROOT / "analysis"))
+    import cost_report
+
+    merged = cost_report.load_prices([ROOT / "data/v2/prices.json", ROOT / "data/v2/prices_secondary_2027-01-02.json"])
+    assert set(merged) == set(priced(FROZEN)) | MODELS
