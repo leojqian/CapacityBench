@@ -39,20 +39,20 @@ How the rule picked each model on 2027-01-02:
 In `models_v2.txt`, after the existing eight lines (whose text is unchanged):
 
 ```
-google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high --attempt-timeout 900
-anthropic/claude-opus-5-6 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium --attempt-timeout 600
-openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max --attempt-timeout 2700
+google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high --attempt-timeout 900 --max-retries 10
+anthropic/claude-opus-5-6 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium --attempt-timeout 600 --max-retries 10
+openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max --attempt-timeout 2700 --max-retries 10
 ```
 
 For the effort sweep, two new files, neither with a `# REGISTERED:` line:
 
 ```
 # models_v2_effort_low.txt
-anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort low --attempt-timeout 600
-openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort low --attempt-timeout 900
+anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort low --attempt-timeout 600 --max-retries 10
+openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort low --attempt-timeout 900 --max-retries 10
 # models_v2_effort_high.txt
-anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high --attempt-timeout 600
-openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort high --attempt-timeout 900
+anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high --attempt-timeout 600 --max-retries 10
+openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort high --attempt-timeout 900 --max-retries 10
 ```
 
 Each flag is explicit, following the file's existing conventions:
@@ -72,8 +72,14 @@ Each flag is explicit, following the file's existing conventions:
     | Gemini 4 Neon | 32,000 | 78 tok/s (its large calls ran at about 160) | 411 s | 900 |
     | Kimi K3.1 Pro | 32,000 | 24 tok/s (its large calls ran steadily at 24–29) | 1,310 s | 2700 |
 
-    Kimi is slow enough that a flat 600 s would cut a healthy call after about 15,000 tokens and then retry it indefinitely.
-  - Neither flag is a generate-config field that `v2_report` compares (`GEN_FLAGS` has neither `timeout` nor `attempt_timeout`), so neither can cause or hide a refusal. The eight `frozen-v2.1` lines, including Astra's main line, are untouched (AC-6) and run with no per-attempt timeout.
+    Kimi is slow enough that a flat 600 s would cut a healthy call after about 15,000 tokens and then retry it until the retry bound below.
+- `--max-retries 10` is on every line spec 14 adds, after `--attempt-timeout`. Without it the retries never stop: Inspect's retry loop stops only on `max_retries` or `timeout`, both unset by default ("defaults to unlimited"), and it always retries an `AttemptTimeoutError` ("we rely on `timeout` and/or `max_retries` for termination") [I4]. So a provider that stalls every attempt would loop forever, billing each cut attempt.
+  - **What it counts.** `max_retries` counts retries of the one generate call, whatever the cause: the stop condition compares tenacity's `attempt_number` with it, and attempt timeouts, HTTP 429 and 5xx all go through the same loop. Ten retries allow 11 attempts [I4].
+  - **Why 10.** Inspect's backoff before retry *k* is 3·2^(*k*−1) s plus 0–3 s of jitter, capped at 1,800 s (`wait_exponential_jitter`, multiplier 3, in `model/_retry.py`; the same formula in tenacity 9.2.1 and 9.1.4). Ten retries therefore wait at least 3·(2^10 − 1) = 3,069 s (51 minutes) in all. Each Inspect attempt also carries the provider SDK's own retries (`DEFAULT_MAX_RETRIES = 2` in openai 3.65.0 and anthropic 2.17.0, which honour `retry-after`). Ordinary per-minute 429s clear within the first few retries (the first five wait 93 s in all), so only a rate-limit or outage episode of about an hour errors a call. That sample then becomes an errored sample, which `run_all.sh`'s `--retry-on-error=3` reruns, under the preregistration's infrastructure-error rules.
+  - **The bound.** At most 11 attempts per generate call, each capped at the line's `--max-tokens`. With the attempt timeouts that is at most 11 × N + about 3,100 s per call: Kimi's worst case is about 9 hours, and then the sample errors instead of running forever.
+  - **Why not `--stream-idle-timeout`.** Inspect 0.3.295 has it, but "setting it requests streaming … it has no effect on calls that do not stream" [I4]. It would change how every request of these lines is sent relative to their pilots. It also bounds nothing by itself: an idle-timed-out attempt "is abandoned and retried according to `max_retries`".
+  - **Disclosed:** no pilot set `--max-retries`; the counted pilots ran with Inspect's unlimited default. The bound would not have changed them. Their model events record `retries`: 0 on every call, except 2 of Astra high's 18 calls with 1 retry each, far below 10.
+- None of these flags is a generate-config field that `v2_report` compares (`GEN_FLAGS` has none of `timeout`, `attempt_timeout` and `max_retries`), so none can cause or hide a refusal (AC-7 passes on the pilot logs against the committed lines). The eight `frozen-v2.1` lines, including Astra's main line, are untouched (AC-6) and run with no per-attempt timeout and no retry bound.
 
 | Model | Flag | Value | Source |
 |---|---|---|---|
@@ -107,12 +113,14 @@ Each flag is explicit, following the file's existing conventions:
 | Level | Models file | Log directory | Opus 5.5 | Astra |
 |---|---|---|---|---|
 | low | `models_v2_effort_low.txt` | `logs-v2-effort-low` | low | low |
-| medium | `models_v2.txt` (the main run) | the main log directory | medium (registered) | medium (secondary) |
+| medium | `models_v2.txt` (the scored run) | `logs-v2` for Opus 5.5, `logs-v2-secondary` for Astra | medium (registered) | medium (secondary) |
 | high | `models_v2_effort_high.txt` | `logs-v2-effort-high` | high | high |
 
 This needs no change to frozen code, and it gives two safety properties, both tested:
 - A low or high log in the main log directory is refused by `models_v2.txt`'s generate-config check (`reasoning_effort` differs), so the sweep cannot reach the registered report.
 - A main-run (medium) log in a sweep directory is refused by that sweep file.
+
+**A known confound of the sweep: the medium lines carry no attempt timeout and no retry bound.** The low and high lines carry `--attempt-timeout` (Opus 5.5 600, Astra 900) and `--max-retries 10`. The medium points are the frozen `frozen-v2.1` lines of Opus 5.5 (registered) and Astra, which carry neither, and adding them would be a rule-10 edit of frozen model lines, one of them registered. Neither flag changes what a request asks for; both change only how a stalled or over-long attempt ends. At low and high, an attempt that runs past N s is cut and retried, and a call errors after 10 retries. At medium, an attempt runs until the provider or SDK ends it, and retries never stop. So a difference between medium and low or high could partly come from these retries, not from the effort. How often that happened can be counted from the logs: each model event records its `retries`. Spec 13's sweep analysis should report, per level, the calls with retries and the samples that errored.
 
 **Spec 13 owns the sweep's run and analysis:** which 24 tasks, how they are selected, and which script summarises them.
 - `run_all.sh` takes `MODELS_FILE` and `LOG_DIR`, so a sweep run is `MODELS_FILE=models_v2_effort_low.txt LOG_DIR=logs-v2-effort-low TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl bash scripts/run_all.sh`, plus spec 13's subset selection.
@@ -129,15 +137,15 @@ This needs no change to frozen code, and it gives two safety properties, both te
 | `robust_regrade.py` | **Not filtered.** Its pooled log pass-flip rate covers "every v2 answer" in its directory. | By directory only (below). |
 
 - **Pre-existing since `frozen-v2`: gpt-6.3-astra.** `models_v2.txt` at `frozen-v2` already had astra as a non-REGISTERED line, and preregistration section 1 ran it into `logs-v2`. So at `frozen-v2`, the registered `sensitivity.py` command would have re-graded astra's answers, included astra in the order check, and listed it in the "pre-registered order" label. `robust_regrade.py` would have pooled astra into its log flip rate. V2's estimand itself was never affected: `v2_report` takes only the Opus and Haiku rows.
-- **The fix, with no frozen file changed:** the secondary invocation writes to `logs-v2-secondary`, astra included. The registered commands over `logs-v2` then see only the 7 registered models.
+- **The fix, with no frozen file changed:** the secondary invocations write to `logs-v2-secondary`, astra included. The registered commands over `logs-v2` then see only the 7 registered models.
   - For `sensitivity.py`, the order check (`order_holds`) and the printed actual order keep only models with scores, so both are registered-only.
   - `robust_regrade.py`'s pooled rate covers registered answers only.
 - **What remains, disclosed:** `sensitivity.py`'s printed label "the pre-registered order …" still lists all 11 `models_v2.txt` lines in file order (at `frozen-v2` it listed 8, with astra). That is label text only; the verdict next to it is computed over the registered models. The v2 preregistration registers no model order from `sensitivity.py`: V2 is the Opus–Haiku difference-in-differences, and rankings are V7 in `v2_report`, over the registered family. So that line is not a registered quantity, and it reads correctly over the 7 registered models. Changing the label would mean editing the frozen `sensitivity.py`: a rule-10 decision for the owner, not made here.
-- The registered-outputs claim is exactly what the table's last column says, no more: AC-4 for `v2_report`, AC-15 for `sensitivity.py`'s order over a registered-only directory, and the directory split (AC-15 also checks that this spec's two commands use `logs-v2` and `logs-v2-secondary`) for the rest.
+- The registered-outputs claim is exactly what the table's last column says, no more: AC-4 for `v2_report`, AC-15 for `sensitivity.py`'s order over a registered-only directory, and the directory split (AC-15 also checks that this spec's three commands use `logs-v2`, `logs-v2-secondary` and `logs-v2-secondary`) for the rest.
 
 ## Scored-run invocation
 
-`scripts/run_all.sh` launches every line of `MODELS_FILE` from one environment. Gemini cannot run in the lock environment ("Open items" 2). So the plain all-lines command in preregistration section 1 is **not** the scored-run command once spec 14 lands. The scored run launches the same `models_v2.txt` as two `run_all.sh` invocations, selected with `MODELS_FILTER`, a `grep -E` regex on the model string. The lines stay in `models_v2.txt`, because `v2_report` reads the generate config of every model from that file.
+`scripts/run_all.sh` launches every line of `MODELS_FILE` from one environment. Gemini cannot run in the lock environment ("Open items" 2). So the plain all-lines command in preregistration section 1 is **not** the scored-run command once spec 14 lands. The scored run launches the same `models_v2.txt` as three `run_all.sh` invocations, selected with `MODELS_FILTER`, a `grep -E` regex on the model string. Only Gemini needs the Gemini environment, so every other line runs from the lock environment. The lines stay in `models_v2.txt`, because `v2_report` reads the generate config of every model from that file.
 
 **Invocation 1: the 7 registered models, from the lock environment** (arm64, Python 3.11.12, `requirements-lock.txt`):
 
@@ -147,7 +155,16 @@ TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl MODELS_FILE
   LOG_DIR=logs-v2 EPOCHS=3 bash scripts/run_all.sh
 ```
 
-**Invocation 2: the 4 secondary models (Astra, Gemini 4 Neon, Opus 5.6, Kimi K3.1 Pro), from the disclosed Gemini environment.**
+**Invocation 2: Astra, Opus 5.6 and Kimi K3.1 Pro, from the lock environment** (the same environment as invocation 1; none of them needs `google-genai`, and the Kimi and Opus 5.5 pilots ran in an arm64 lock environment):
+
+```bash
+: "${MOONSHOT_API_KEY:?}" "${MOONSHOT_BASE_URL:?}" "${ANTHROPIC_API_KEY:?}" "${OPENAI_API_KEY:?}"
+TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl MODELS_FILE=models_v2.txt \
+  MODELS_FILTER='^(openai/gpt-6\.3-astra|anthropic/claude-opus-5-6|openai-api/moonshot/kimi-k3\.1-pro)$' \
+  LOG_DIR=logs-v2-secondary EPOCHS=3 bash scripts/run_all.sh
+```
+
+**Invocation 3: Gemini 4 Neon alone, from the disclosed Gemini environment.**
 
 The environment is arm64 Python 3.11.12, built outside the repository and activated, so that `run_all.sh` finds its `inspect`:
 
@@ -159,22 +176,23 @@ uv pip install --python ../.venv-gemini/bin/python google-genai==3.12.0 tenacity
   cffi==2.1.1 cryptography==51.0.1 distro==1.9.0 pyasn1==0.6.5 pyasn1-modules==0.4.2 pycparser==3.13 websockets==17.4
 ```
 
-It differs from the lock in exactly these ways: `tenacity` 9.1.4 instead of 9.2.1, because `google-genai` requires `tenacity<9.2.0`, plus nine added packages (`google-genai` and the eight dependencies pinned above). `tenacity` is a retry library; numpy (2.4.6), inspect_ai (0.3.295) and everything the grader imports are the locked versions. Built this way on 2027-01-02, it froze byte-identical to the environment of the counted Gemini pilot. It must be arm64: the pilot's x86_64 attempt was refused by the grader (trace hash mismatch).
+It differs from the lock in exactly these ways: `tenacity` 9.1.4 instead of 9.2.1, because `google-genai` requires `tenacity<9.2.0`, plus nine added packages (`google-genai` and the eight dependencies pinned above). `tenacity` is a retry library, and Inspect's backoff formula is the same in both versions; numpy (2.4.6), inspect_ai (0.3.295) and everything the grader imports are the locked versions. Built this way on 2027-01-02, it froze byte-identical to the environment of the counted Gemini pilot. It must be arm64: the pilot's x86_64 attempt was refused by the grader (trace hash mismatch).
 
 ```bash
 source ../.venv-gemini/bin/activate
-: "${MOONSHOT_API_KEY:?}" "${MOONSHOT_BASE_URL:?}" "${GOOGLE_API_KEY:?}" "${ANTHROPIC_API_KEY:?}" "${OPENAI_API_KEY:?}"
+: "${GOOGLE_API_KEY:?}"
 TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl MODELS_FILE=models_v2.txt \
-  MODELS_FILTER='^(openai/gpt-6\.3-astra|google/gemini-4-neon|anthropic/claude-opus-5-6|openai-api/moonshot/kimi-k3\.1-pro)$' \
+  MODELS_FILTER='^google/gemini-4-neon$' \
   LOG_DIR=logs-v2-secondary EPOCHS=3 bash scripts/run_all.sh
 ```
 
-- `MOONSHOT_API_KEY` and `MOONSHOT_BASE_URL` (`https://api.moonshot.ai/v1`) are required for Kimi: Inspect's `openai-api/moonshot/…` provider reads both. The `:?` line stops before launch if any key is unset.
-- **The secondary invocation writes to its own directory, `logs-v2-secondary`; the registered one writes to `logs-v2`.** Every registered analysis command in preregistration section 8 reads `logs-v2` and stays literally as registered, so none of them sees a secondary log ("What the registered analyses see"). This also moves gpt-6.3-astra, which preregistration section 1 had run "with the same command" into `logs-v2`. That is disclosed, and it removes astra from the registered analyses, where it had been since `frozen-v2`.
+- `MOONSHOT_API_KEY` and `MOONSHOT_BASE_URL` (`https://api.moonshot.ai/v1`) are required for Kimi: Inspect's `openai-api/moonshot/…` provider reads both. The `:?` lines stop before launch if a key is unset.
+- Invocations 2 and 3 write to the same directory; their log files have distinct names, so they may run at the same time.
+- **The secondary invocations write to their own directory, `logs-v2-secondary`; the registered one writes to `logs-v2`.** Every registered analysis command in preregistration section 8 reads `logs-v2` and stays literally as registered, so none of them sees a secondary log ("What the registered analyses see"). This also moves gpt-6.3-astra, which preregistration section 1 had run "with the same command" into `logs-v2`. That is disclosed, and it removes astra from the registered analyses, where it had been since `frozen-v2`.
 - The secondary models' descriptive results come from runs that add `logs-v2-secondary`, each to its own output directory, so no registered output file is overwritten:
   - `python analysis/v2_report.py logs-v2 logs-v2-secondary` with the registered flags and `--out results/v2/report_with_secondary` (`secondary_models.csv`, `admission.csv`, `tokens.csv`). Its registered-family outputs equal the registered run's (AC-4).
   - `analysis/cost_report.py` (spec 13) with `--logs main=logs-v2 secondary=logs-v2-secondary …`.
-- **Checked:** the registered regex selects exactly the 7 `# REGISTERED:` models, and the secondary regex exactly the other 4. No line matches both, and together they cover every line. This was checked with `run_all.sh`'s own parse-and-filter loop over `models_v2.txt`, and it is tested by `tests/test_secondary_models.py::test_scored_run_filters_split_the_models_file_into_registered_and_secondary` (AC-14), which also checks that this section quotes both regexes verbatim.
+- **Checked:** the registered regex selects exactly the 7 `# REGISTERED:` models, the lock-environment secondary regex exactly Astra, Opus 5.6 and Kimi, and the Gemini regex exactly Gemini 4 Neon. No line matches two of them, and together they cover every line. This was checked with `run_all.sh`'s own parse-and-filter loop over `models_v2.txt`, and it is tested by `tests/test_secondary_models.py::test_scored_run_filters_split_the_models_file_into_registered_and_secondary` (AC-14), which also checks that this section quotes all three regexes verbatim.
 - The preregistration's re-run rule for an unfinished log (the registered command plus `MODES=<mode> MODELS_FILTER=<model>`) applies within each invocation, in that invocation's environment.
 
 ## Pilot
@@ -210,7 +228,7 @@ Each new line ran on the registered harness, in `loadtest` mode only: `inspect e
 - **The first Opus 5.5 high run was stopped.** One generate call opened at 05:41:51 UTC with HTTP 200 and was still streaming after 20 minutes. That is longer than 16,000 tokens at the observed 20 tokens/s, so it was treated as a stalled stream and killed.
   - It was rerun with the same flags plus `--timeout 600`. `timeout` is not a field that `v2_report` checks, and the rerun finished in 80 s.
   - The stopped run wrote no usage, so its cost is bounded, not measured. Its trace shows 6 calls: 4 completed and 2 still streaming when killed. Each is capped at 16,000 output tokens, so the cost is at most about $1.
-  - Every line spec 14 adds now carries an `--attempt-timeout` (see "The lines"), which does cut a stalled attempt; the `--timeout 600` used here does not. The `frozen-v2.1` lines set neither; whether to add one to them is a question for the scored-run spec.
+  - Every line spec 14 adds now carries an `--attempt-timeout`, which does cut a stalled attempt (the `--timeout 600` used here does not), and `--max-retries 10`, which bounds the retries (see "The lines"). The `frozen-v2.1` lines set none of these; whether to add them is a question for the scored-run spec.
 - **Spend:** about $4.3 from the logged usage, at list prices:
   - Opus 5.6: $0.21;
   - Opus 5.5 low: $0.12, high: $0.34;
@@ -263,7 +281,7 @@ No line changed because of the pilot. Any change to a line before the tag is a D
    - The pilot ran in a scratch venv on the arm64 Python 3.11.12: the lock plus `google-genai==3.12.0`, with tenacity downgraded to 9.1.4. Any Gemini environment must be arm64, or the grader refuses to score (pilot attempt 3).
    - Running Gemini in the scored run needs one of these:
      - (a) a `gemini` extra plus lock lines with tenacity 9.1.4. This changes the frozen `pyproject.toml` and `requirements-lock.txt` under rule 10, with a Deviations row.
-     - (b) running Gemini from a separate, disclosed environment. This is what "Scored-run invocation" specifies: the secondary models run from an arm64 lock-plus-`google-genai` environment with `tenacity` 9.1.4, as a second `run_all.sh` invocation.
+     - (b) running Gemini from a separate, disclosed environment. This is what "Scored-run invocation" specifies: Gemini runs from an arm64 lock-plus-`google-genai` environment with `tenacity` 9.1.4, as its own `run_all.sh` invocation (invocation 3); the other secondary models run from the lock environment.
      - (c) dropping Gemini.
    - This branch changes neither file.
 3. **Billing.**
@@ -329,8 +347,8 @@ In the commands:
 | AC-11 | No frozen code or data changed | `git diff --name-only OWN -- capacitybench analysis scripts modal_serving pyproject.toml requirements-lock.txt data`; then `git diff --name-only --diff-filter=MDR frozen-v2.1 HEAD -- capacitybench analysis scripts modal_serving pyproject.toml requirements-lock.txt data` (only files that existed at the tag: spec 13, merged before this branch, added new files under these paths) | no output; then no output |
 | AC-12 | No local paths or secrets are committed | `git diff OWN \| grep -nE '^\+.*(/Us[e]rs/\|/priv[a]te/tmp\|sk-[A-Za-z0-9]{20}\|AIza[0-9A-Za-z_-]{20})'` (the bracket classes stop the pattern matching this line) | no output |
 | AC-13 | The full suite is green | PT | 0 failed |
-| AC-14 | The two scored-run filters split `models_v2.txt` into exactly the registered and the secondary lines, and only spec 14's lines carry `--attempt-timeout`, at the values in "The lines" | PT `tests/test_secondary_models.py -k "scored_run_filters or attempt_timeout"` | 2 passed |
-| AC-15 | The secondary invocation writes to `logs-v2-secondary` and the registered one to `logs-v2`; over a registered-only directory, `sensitivity.py`'s order check and printed order contain only the registered models (its label lists every models-file line, disclosed) | PT `tests/test_secondary_models.py -k sensitivity_sees_only_registered` | 1 passed |
+| AC-14 | The three scored-run filters split `models_v2.txt` into exactly the registered lines, the lock-environment secondary lines and Gemini, and only spec 14's lines carry `--attempt-timeout` and `--max-retries 10`, at the values in "The lines" | PT `tests/test_secondary_models.py -k "scored_run_filters or attempt_timeout"` | 2 passed |
+| AC-15 | Both secondary invocations write to `logs-v2-secondary` and the registered one to `logs-v2`; over a registered-only directory, `sensitivity.py`'s order check and printed order contain only the registered models (its label lists every models-file line, disclosed) | PT `tests/test_secondary_models.py -k sensitivity_sees_only_registered` | 1 passed |
 
 AC-7 (`main` holds the Opus 5.6, Gemini 4 Neon and Kimi K3.1 Pro pilots):
 

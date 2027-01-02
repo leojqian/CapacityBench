@@ -76,12 +76,18 @@
 # is on each spec 14 line, so a stalled stream is cut instead of hanging (two pilot runs hung for over 17 minutes).
 # N is at least 2x the time of a full-budget call at the slowest pilot throughput, rounded up to 300 s, minimum
 # 600: Opus 5.6 600, Gemini 900, Kimi 2700 (about 25 output tok/s); in the effort files Opus 5.5 600, Astra 900.
-# The counted pilots used --timeout 600, Inspect's total retry budget, which never fired; neither flag is a
-# generate-config field v2_report checks. The scored run launches this file as two run_all.sh invocations
-# selected with MODELS_FILTER: the 7 REGISTERED lines from the lock environment into logs-v2, and the 4 secondary
-# lines from the disclosed arm64 Gemini environment into logs-v2-secondary, so the registered analyses over
-# logs-v2 never see them (exact regexes and setup in spec 14, "Scored-run invocation").
-# Running every line in one run_all.sh call is not the scored-run command.
+# --max-retries 10 bounds the retries, which Inspect otherwise never stops: an attempt timeout is always retried,
+# so a provider that stalls every attempt would loop and bill forever. The count covers every retry cause,
+# 429s included; Inspect's backoff (3 s doubling, +0-3 s jitter, capped at 1800 s) waits at least 3069 s (51 min)
+# over 10 retries, and each attempt also carries the SDK's own 2 retries. So only a rate-limit episode of about
+# an hour errors a sample, which run_all.sh's --retry-on-error=3 then reruns.
+# The counted Neon and Kimi pilots used --timeout 600 (Inspect's total retry budget, which never fired) and Opus
+# 5.6's used no timeout; no pilot set --max-retries. None of these flags is a generate-config field v2_report
+# checks. The scored run launches this file as three run_all.sh invocations selected with MODELS_FILTER: the 7
+# REGISTERED lines from the lock environment into logs-v2; astra, Opus 5.6 and Kimi from the lock environment
+# into logs-v2-secondary; and Gemini alone from the disclosed arm64 Gemini environment into logs-v2-secondary.
+# So the registered analyses over logs-v2 never see a secondary model (exact regexes and setup in spec 14,
+# "Scored-run invocation"). Running every line in one run_all.sh call is not the scored-run command.
 #
 # google/gemini-4-neon: --reasoning-effort high is its documented default thinking level ("On (high)",
 # aistudio.google.com/docs/thinking); Inspect maps high to thinking_level HIGH for Gemini 4. --temperature 1.0 is
@@ -107,8 +113,11 @@
 # Effort sweep (spec 13 item 4): Opus 5.5 and gpt-6.3-astra at low and high. Each level has its own models file,
 # models_v2_effort_low.txt and models_v2_effort_high.txt, and its own log directory, logs-v2-effort-low and
 # logs-v2-effort-high, because load_models_file keys a line by its model string: a second
-# anthropic/claude-opus-5-5 line here would replace the registered one. The medium point is the main run. Logs
-# run at low or high are refused by this file's generate-config check, so they cannot enter the registered report.
+# anthropic/claude-opus-5-5 line here would replace the registered one. The medium point is each model's line
+# here, from the scored run: Opus 5.5 from logs-v2, astra from logs-v2-secondary. Those two lines are frozen and
+# carry no --attempt-timeout or --max-retries, while the low and high lines do: a disclosed confound of the sweep
+# (spec 14). Logs run at low or high are refused by this file's generate-config check, so they cannot enter the
+# registered report.
 #
 anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
 anthropic/claude-haiku-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
@@ -118,6 +127,6 @@ anthropic/claude-sonnet-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-eff
 openai-api/cbgptoss120/gpt-oss-120b --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
 openai-api/cbdeepseek/deepseek-v4.1-flash --max-tokens 32000 --temperature 1.0 --top-p 1.0 --reasoning-effort high
 openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort medium
-google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high --attempt-timeout 900
-anthropic/claude-opus-5-6 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium --attempt-timeout 600
-openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max --attempt-timeout 2700
+google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high --attempt-timeout 900 --max-retries 10
+anthropic/claude-opus-5-6 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium --attempt-timeout 600 --max-retries 10
+openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max --attempt-timeout 2700 --max-retries 10

@@ -132,24 +132,29 @@ def test_models_files_split_like_run_all(path):
             assert all(f.startswith("--") for f in t[1::2]) and len(t) % 2 == 1, line
 
 
-# The scored run's two run_all.sh invocations (spec 14, "Scored-run invocation"), as MODELS_FILTER regexes.
+# The scored run's three run_all.sh invocations (spec 14, "Scored-run invocation"), as MODELS_FILTER regexes:
+# the registered lines and the lock-environment secondary lines from the lock environment, Gemini from its own.
 REG_FILTER = r"^(anthropic/claude-(opus|haiku|sonnet)-5-5|openai-api/(cbgptoss|cbgptoss120|cbqwen|cbdeepseek)/.+)$"
-SEC_FILTER = r"^(openai/gpt-6\.3-astra|google/gemini-4-neon|anthropic/claude-opus-5-6|openai-api/moonshot/kimi-k3\.1-pro)$"
+SEC_FILTER = r"^(openai/gpt-6\.3-astra|anthropic/claude-opus-5-6|openai-api/moonshot/kimi-k3\.1-pro)$"
+GEM_FILTER = r"^google/gemini-4-neon$"
 SPEC14_NEW = {"google/gemini-4-neon", "anthropic/claude-opus-5-6", "openai-api/moonshot/kimi-k3.1-pro"}
 
 
 def test_scored_run_filters_split_the_models_file_into_registered_and_secondary():
     """run_all.sh launches a line when `grep -E "$MODELS_FILTER"` matches its model string. The registered filter
-    must select exactly the REGISTERED lines and the secondary filter exactly the rest, with no line in both, and
-    the spec must quote both regexes verbatim."""
+    must select exactly the REGISTERED lines, the lock-environment filter the secondary lines other than Gemini, and
+    the Gemini filter Gemini alone, with no line in two of them, and the spec must quote all three verbatim."""
     import re
     models = list(v2.load_models_file(ROOT / "models_v2.txt")["models"])
     reg = [m for m in models if re.search(REG_FILTER, m)]
     sec = [m for m in models if re.search(SEC_FILTER, m)]
-    assert reg == REGISTERED
-    assert set(sec) == set(SECONDARY) and not set(reg) & set(sec) and len(reg) + len(sec) == len(models)
+    gem = [m for m in models if re.search(GEM_FILTER, m)]
+    assert reg == REGISTERED and gem == ["google/gemini-4-neon"]
+    assert set(sec) == set(SECONDARY) - {"google/gemini-4-neon"}
+    assert len(reg) + len(sec) + len(gem) == len(set(reg) | set(sec) | set(gem)) == len(models)
     spec = (ROOT / "docs/tasks/14-secondary-models.md").read_text()
-    assert f"MODELS_FILTER='{REG_FILTER}'" in spec and f"MODELS_FILTER='{SEC_FILTER}'" in spec
+    for f in (REG_FILTER, SEC_FILTER, GEM_FILTER):
+        assert f"MODELS_FILTER='{f}'" in spec, f
 
 
 ATTEMPT_TIMEOUT = {"google/gemini-4-neon": "900", "anthropic/claude-opus-5-6": "600",
@@ -158,32 +163,35 @@ ATTEMPT_TIMEOUT = {"google/gemini-4-neon": "900", "anthropic/claude-opus-5-6": "
 
 
 def test_attempt_timeout_only_on_spec14_and_sweep_lines():
-    """Spec 14's lines carry `--attempt-timeout` (cuts one stalled API attempt and retries; Inspect's `--timeout` is a
-    total retry budget checked between attempts, so it cannot), and no frozen-v2.1 line carries any timeout. Neither
-    flag is a generate-config field v2_report checks."""
+    """Spec 14's lines end with `--attempt-timeout N --max-retries 10`: the first cuts one stalled API attempt and
+    retries it (Inspect's `--timeout` is a total retry budget checked between attempts, so it cannot); the second
+    bounds those retries, which Inspect otherwise never stops. No frozen-v2.1 line carries any of these flags, and
+    none is a generate-config field v2_report checks."""
     mf = v2.load_models_file(ROOT / "models_v2.txt")["models"]
     for model, flags in mf.items():
         assert "--timeout" not in flags, model
         if model in SPEC14_NEW:
-            assert flags[-2:] == ["--attempt-timeout", ATTEMPT_TIMEOUT[model]], model
+            assert flags[-4:] == ["--attempt-timeout", ATTEMPT_TIMEOUT[model], "--max-retries", "10"], model
         else:
-            assert "--attempt-timeout" not in flags, model
+            assert "--attempt-timeout" not in flags and "--max-retries" not in flags, model
     for path in EFFORT_FILES.values():
         for model, flags in v2.load_models_file(path)["models"].items():
-            assert "--timeout" not in flags and flags[-2:] == ["--attempt-timeout", ATTEMPT_TIMEOUT[model]], model
-    cfg = v2.expected_generate_config(["--attempt-timeout", "600", "--timeout", "600"])
-    assert "attempt_timeout" not in cfg and "timeout" not in cfg and set(cfg.values()) == {None}
+            assert "--timeout" not in flags, model
+            assert flags[-4:] == ["--attempt-timeout", ATTEMPT_TIMEOUT[model], "--max-retries", "10"], model
+    cfg = v2.expected_generate_config(["--attempt-timeout", "600", "--timeout", "600", "--max-retries", "10"])
+    assert not {"attempt_timeout", "timeout", "max_retries"} & set(cfg) and set(cfg.values()) == {None}
 
 
 def test_secondary_logs_have_their_own_dir_so_sensitivity_sees_only_registered_models():
     """Spec 14 "What the registered analyses see": sensitivity.py (V2's registered command) re-grades every model
-    in its logs directory and checks an order over the models that have scores, so the secondary invocation writes
+    in its logs directory and checks an order over the models that have scores, so the secondary invocations write
     to logs-v2-secondary and the registered one to logs-v2. Its printed order *label* still lists every
     models-file line (astra's since frozen-v2): disclosed, not fixable without editing the frozen script."""
     import sensitivity
     spec = (ROOT / "docs/tasks/14-secondary-models.md").read_text()
     assert f"MODELS_FILTER='{REG_FILTER}' \\\n  LOG_DIR=logs-v2 EPOCHS=3" in spec
     assert f"MODELS_FILTER='{SEC_FILTER}' \\\n  LOG_DIR=logs-v2-secondary EPOCHS=3" in spec
+    assert f"MODELS_FILTER='{GEM_FILTER}' \\\n  LOG_DIR=logs-v2-secondary EPOCHS=3" in spec
     order, h5 = sensitivity.load_models_file(ROOT / "models_v2.txt")
     assert len(order) == 11 and set(order) == set(REGISTERED) | set(SECONDARY)  # the label: every line
     assert h5 == ("anthropic/claude-opus-5-5", "anthropic/claude-haiku-5-5")
