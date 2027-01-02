@@ -677,7 +677,7 @@ Update this table at each gate, and keep the history.
     - These models are descriptive only. They are never in the registered family, V3–V5 or H5, and `v2_report`'s registered outputs are byte-identical with and without their logs.
     - The effort sweep (Opus 5.5 and gpt-6.3-astra at low and high) has its own models files and log directories, because a second line for a model would replace its registered line. The main file's generate-config check refuses sweep logs.
     - "Flagship" is a judgement: Claude Fable 5.2 and Gemini 4 Carbon are plausible alternatives.
-    - Gemini needs `google-genai`, which conflicts with the locked `tenacity`.
+    - Gemini needs `google-genai`, which conflicts with the locked `tenacity`. So the scored run launches `models_v2.txt` as two `run_all.sh` invocations selected with `MODELS_FILTER`: the 7 registered lines from the lock environment, and the 4 secondary lines from a disclosed arm64 environment (the lock plus `google-genai`, with `tenacity` 9.1.4). The grader's packages are the locked versions in both.
     - No registered model, task, grader, prompt or confirmatory test changed.
 
 **Limitations:**

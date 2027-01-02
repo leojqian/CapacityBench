@@ -39,26 +39,27 @@ How the rule picked each model on 2027-01-02:
 In `models_v2.txt`, after the existing eight lines (whose text is unchanged):
 
 ```
-google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high
-anthropic/claude-opus-5-6 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
-openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max
+google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high --timeout 600
+anthropic/claude-opus-5-6 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium --timeout 600
+openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max --timeout 600
 ```
 
 For the effort sweep, two new files, neither with a `# REGISTERED:` line:
 
 ```
 # models_v2_effort_low.txt
-anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort low
-openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort low
+anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort low --timeout 600
+openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort low --timeout 600
 # models_v2_effort_high.txt
-anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high
-openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort high
+anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high --timeout 600
+openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort high --timeout 600
 ```
 
 Each flag is explicit, following the file's existing conventions:
 - `--max-tokens` is on every line.
 - `--temperature` is set wherever the provider accepts one.
 - `--reasoning-effort` is each model's documented default, or the sweep level.
+- `--timeout 600` (seconds per model call) is on every line spec 14 adds, so the committed lines match the commands of the pilots that needed it. Two pilot runs without it hung mid-stream for over 17 minutes, and the counted Gemini 4 Neon, Kimi K3.1 Pro and Opus 5.5 high pilots ran with it. The Opus 5.6, Opus 5.5 low and both Astra pilots ran without it. Their longest single call took 117 s (Astra high; the others at most 14 s), well under 600 s, so the timeout would not have changed them. It is not a generate-config field that `v2_report` compares (`GEN_FLAGS` has no `timeout`), so it cannot cause or hide a refusal. The eight `frozen-v2.1` lines, including Astra's main line, are untouched (AC-6), so they still run without a per-call timeout.
 
 | Model | Flag | Value | Source |
 |---|---|---|---|
@@ -110,6 +111,45 @@ This needs no change to frozen code, and it gives two safety properties, both te
 - That test stubs `tokens.csv`. In a real run, `tokens.csv` lists every model's tokens, descriptively.
 - The existing `tests/test_v2_report.py::test_registered_families_ignore_secondary_models` checks the same at the level of `build_headlines`.
 
+## Scored-run invocation
+
+`scripts/run_all.sh` launches every line of `MODELS_FILE` from one environment. Gemini cannot run in the lock environment ("Open items" 2). So the plain all-lines command in preregistration section 1 is **not** the scored-run command once spec 14 lands. The scored run launches the same `models_v2.txt` as two `run_all.sh` invocations, selected with `MODELS_FILTER`, a `grep -E` regex on the model string. The lines stay in `models_v2.txt`, because `v2_report` reads the generate config of every model from that file.
+
+**Invocation 1: the 7 registered models, from the lock environment** (arm64, Python 3.11.12, `requirements-lock.txt`):
+
+```bash
+TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl MODELS_FILE=models_v2.txt \
+  MODELS_FILTER='^(anthropic/claude-(opus|haiku|sonnet)-5-5|openai-api/(cbgptoss|cbgptoss120|cbqwen|cbdeepseek)/.+)$' \
+  LOG_DIR=logs-v2 EPOCHS=3 bash scripts/run_all.sh
+```
+
+**Invocation 2: the 4 secondary models (Astra, Gemini 4 Neon, Opus 5.6, Kimi K3.1 Pro), from the disclosed Gemini environment.**
+
+The environment is arm64 Python 3.11.12, built outside the repository and activated, so that `run_all.sh` finds its `inspect`:
+
+```bash
+uv venv -p 3.11.12 ../.venv-gemini        # must report arm64: python -c "import platform; print(platform.machine())"
+uv pip install --python ../.venv-gemini/bin/python -r requirements-lock.txt
+uv pip install --python ../.venv-gemini/bin/python -e .
+uv pip install --python ../.venv-gemini/bin/python google-genai==3.12.0 tenacity==9.1.4 google-auth==2.63.7 \
+  cffi==2.1.1 cryptography==51.0.1 distro==1.9.0 pyasn1==0.6.5 pyasn1-modules==0.4.2 pycparser==3.13 websockets==17.4
+```
+
+It differs from the lock in exactly these ways: `tenacity` 9.1.4 instead of 9.2.1, because `google-genai` requires `tenacity<9.2.0`, plus nine added packages (`google-genai` and the eight dependencies pinned above). `tenacity` is a retry library; numpy (2.4.6), inspect_ai (0.3.295) and everything the grader imports are the locked versions. Built this way on 2027-01-02, it froze byte-identical to the environment of the counted Gemini pilot. It must be arm64: the pilot's x86_64 attempt was refused by the grader (trace hash mismatch).
+
+```bash
+source ../.venv-gemini/bin/activate
+: "${MOONSHOT_API_KEY:?}" "${MOONSHOT_BASE_URL:?}" "${GOOGLE_API_KEY:?}" "${ANTHROPIC_API_KEY:?}" "${OPENAI_API_KEY:?}"
+TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl MODELS_FILE=models_v2.txt \
+  MODELS_FILTER='^(openai/gpt-6\.3-astra|google/gemini-4-neon|anthropic/claude-opus-5-6|openai-api/moonshot/kimi-k3\.1-pro)$' \
+  LOG_DIR=logs-v2 EPOCHS=3 bash scripts/run_all.sh
+```
+
+- `MOONSHOT_API_KEY` and `MOONSHOT_BASE_URL` (`https://api.moonshot.ai/v1`) are required for Kimi: Inspect's `openai-api/moonshot/…` provider reads both. The `:?` line stops before launch if any key is unset.
+- Both invocations write to `logs-v2`. `v2_report` separates the registered family from the secondary models by the `# REGISTERED:` lines, not by directory (AC-4).
+- **Checked:** the registered regex selects exactly the 7 `# REGISTERED:` models, and the secondary regex exactly the other 4. No line matches both, and together they cover every line. This was checked with `run_all.sh`'s own parse-and-filter loop over `models_v2.txt`, and it is tested by `tests/test_secondary_models.py::test_scored_run_filters_split_the_models_file_into_registered_and_secondary` (AC-14), which also checks that this section quotes both regexes verbatim.
+- The preregistration's re-run rule for an unfinished log (the registered command plus `MODES=<mode> MODELS_FILTER=<model>`) applies within each invocation, in that invocation's environment.
+
 ## Pilot
 
 Each new line ran on the registered harness, in `loadtest` mode only: `inspect eval capacitybench/inspect_task_v2.py -T mode=loadtest -T tasks_path=data/v2/tasks.jsonl --epochs 1 --limit 2 <the line's flags>`. The `--limit 2` tasks are `v2b-steady-embed-bge-m3-k8-t0.8-k0-a0` and `v2b-steady-rerank-deep-t0.8-k0-a0`. The logs stay outside the repository and are not committed. The pilots started at 05:41 UTC on 2027-01-02. Their scores were not used for any decision.
@@ -143,7 +183,7 @@ Each new line ran on the registered harness, in `loadtest` mode only: `inspect e
 - **The first Opus 5.5 high run was stopped.** One generate call opened at 05:41:51 UTC with HTTP 200 and was still streaming after 20 minutes. That is longer than 16,000 tokens at the observed 20 tokens/s, so it was treated as a stalled stream and killed.
   - It was rerun with the same flags plus `--timeout 600`. `timeout` is not a field that `v2_report` checks, and the rerun finished in 80 s.
   - The stopped run wrote no usage, so its cost is bounded, not measured. Its trace shows 6 calls: 4 completed and 2 still streaming when killed. Each is capped at 16,000 output tokens, so the cost is at most about $1.
-  - The scored-run spec should consider a per-call `--timeout`. No registered line sets one.
+  - Every line spec 14 adds now carries `--timeout 600`, as the counted pilots did. The `frozen-v2.1` lines do not set one; whether to add it to them is a question for the scored-run spec.
 - **Spend:** about $4.3 from the logged usage, at list prices:
   - Opus 5.6: $0.21;
   - Opus 5.5 low: $0.12, high: $0.34;
@@ -196,7 +236,7 @@ No line changed because of the pilot. Any change to a line before the tag is a D
    - The pilot ran in a scratch venv on the arm64 Python 3.11.12: the lock plus `google-genai==3.12.0`, with tenacity downgraded to 9.1.4. Any Gemini environment must be arm64, or the grader refuses to score (pilot attempt 3).
    - Running Gemini in the scored run needs one of these:
      - (a) a `gemini` extra plus lock lines with tenacity 9.1.4. This changes the frozen `pyproject.toml` and `requirements-lock.txt` under rule 10, with a Deviations row.
-     - (b) running Gemini from a separate, disclosed environment.
+     - (b) running Gemini from a separate, disclosed environment. This is what "Scored-run invocation" specifies: the secondary models run from an arm64 lock-plus-`google-genai` environment with `tenacity` 9.1.4, as a second `run_all.sh` invocation.
      - (c) dropping Gemini.
    - This branch changes neither file.
 3. **Billing.**
@@ -248,7 +288,7 @@ In the commands:
 | --- | --- | --- | --- |
 | AC-1 | The 7 REGISTERED lines and the H5 pair are unchanged | PT `tests/test_secondary_models.py -k registered_family` | 1 passed |
 | AC-2 | The three new lines and Astra's carry exactly the flags in "The lines", and none is REGISTERED | PT `tests/test_secondary_models.py -k secondary_lines` | 1 passed |
-| AC-3 | The effort files differ from the main lines only in `reasoning_effort`. A sweep log is refused by `models_v2.txt` and accepted by its own file, and a medium log is refused by a sweep file | PT `tests/test_secondary_models.py -k "effort_files or sweep_log"` | 2 passed |
+| AC-3 | The effort files differ from the main lines, in the checked generate config, only in `reasoning_effort`. A sweep log is refused by `models_v2.txt` and accepted by its own file, and a medium log is refused by a sweep file | PT `tests/test_secondary_models.py -k "effort_files or sweep_log"` | 2 passed |
 | AC-4 | The registered-family outputs are byte-identical with and without secondary logs (end to end, through `v2_report.main`) | PT `tests/test_secondary_models.py -k registered_outputs_identical` | 1 passed |
 | AC-5 | Every models line splits as `run_all.sh` splits it, and the budget test allows the new lines | PT `tests/test_secondary_models.py -k split_like_run_all`; then PT `tests/test_models_v2.py` | 3 passed; then 5 passed |
 | AC-6 | No model line of `frozen-v2.1` is removed or changed | `git diff frozen-v2.1 -- models_v2.txt \| grep '^-[^-#]'` | no output |
@@ -259,6 +299,7 @@ In the commands:
 | AC-11 | No frozen code or data changed | `git diff --name-only frozen-v2.1 HEAD -- capacitybench analysis scripts modal_serving pyproject.toml requirements-lock.txt data` | no output |
 | AC-12 | No local paths or secrets are committed | `git diff OWN \| grep -nE '^\+.*(/Us[e]rs/\|/priv[a]te/tmp\|sk-[A-Za-z0-9]{20}\|AIza[0-9A-Za-z_-]{20})'` (the bracket classes stop the pattern matching this line) | no output |
 | AC-13 | The full suite is green | PT | 0 failed |
+| AC-14 | The two scored-run filters split `models_v2.txt` into exactly the registered and the secondary lines, and only spec 14's lines carry `--timeout 600` | PT `tests/test_secondary_models.py -k "scored_run_filters or timeout_600"` | 2 passed |
 
 AC-7 (`main` holds the Opus 5.6, Gemini 4 Neon and Kimi K3.1 Pro pilots):
 

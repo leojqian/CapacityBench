@@ -72,6 +72,11 @@
 # "spec 14 row (a)"): three more secondary models under the dated inclusion rule registered there (each closed
 # vendor's current flagship plus the top open-weight model on the Artificial Analysis index, as of 2027-01-02).
 # Like gpt-6.3-astra they are descriptive only (secondary_models.csv), never REGISTERED, outside V3-V5.
+# --timeout 600 (seconds per model call; not a generate-config field v2_report checks) is on each spec 14 line,
+# as in the pilots that needed it (no call in the others exceeded 117 s). The scored run launches this file as two run_all.sh invocations selected with
+# MODELS_FILTER: the 7 REGISTERED lines from the lock environment, and the 4 secondary lines from the disclosed
+# arm64 Gemini environment (exact regexes and setup in spec 14, "Scored-run invocation"). Running every line in
+# one run_all.sh call is not the scored-run command.
 #
 # google/gemini-4-neon: --reasoning-effort high is its documented default thinking level ("On (high)",
 # aistudio.google.com/docs/thinking); Inspect maps high to thinking_level HIGH for Gemini 4. --temperature 1.0 is
@@ -107,6 +112,6 @@ anthropic/claude-sonnet-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-eff
 openai-api/cbgptoss120/gpt-oss-120b --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
 openai-api/cbdeepseek/deepseek-v4.1-flash --max-tokens 32000 --temperature 1.0 --top-p 1.0 --reasoning-effort high
 openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort medium
-google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high
-anthropic/claude-opus-5-6 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
-openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max
+google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high --timeout 600
+anthropic/claude-opus-5-6 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium --timeout 600
+openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max --timeout 600

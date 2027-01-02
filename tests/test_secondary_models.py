@@ -130,3 +130,35 @@ def test_models_files_split_like_run_all(path):
         t = line.split()
         if t and not t[0].startswith("#"):
             assert all(f.startswith("--") for f in t[1::2]) and len(t) % 2 == 1, line
+
+
+# The scored run's two run_all.sh invocations (spec 14, "Scored-run invocation"), as MODELS_FILTER regexes.
+REG_FILTER = r"^(anthropic/claude-(opus|haiku|sonnet)-5-5|openai-api/(cbgptoss|cbgptoss120|cbqwen|cbdeepseek)/.+)$"
+SEC_FILTER = r"^(openai/gpt-6\.3-astra|google/gemini-4-neon|anthropic/claude-opus-5-6|openai-api/moonshot/kimi-k3\.1-pro)$"
+SPEC14_NEW = {"google/gemini-4-neon", "anthropic/claude-opus-5-6", "openai-api/moonshot/kimi-k3.1-pro"}
+
+
+def test_scored_run_filters_split_the_models_file_into_registered_and_secondary():
+    """run_all.sh launches a line when `grep -E "$MODELS_FILTER"` matches its model string. The registered filter
+    must select exactly the REGISTERED lines and the secondary filter exactly the rest, with no line in both, and
+    the spec must quote both regexes verbatim."""
+    import re
+    models = list(v2.load_models_file(ROOT / "models_v2.txt")["models"])
+    reg = [m for m in models if re.search(REG_FILTER, m)]
+    sec = [m for m in models if re.search(SEC_FILTER, m)]
+    assert reg == REGISTERED
+    assert set(sec) == set(SECONDARY) and not set(reg) & set(sec) and len(reg) + len(sec) == len(models)
+    spec = (ROOT / "docs/tasks/14-secondary-models.md").read_text()
+    assert f"MODELS_FILTER='{REG_FILTER}'" in spec and f"MODELS_FILTER='{SEC_FILTER}'" in spec
+
+
+def test_timeout_600_only_on_spec14_and_sweep_lines():
+    """`--timeout` is not a generate-config field v2_report checks; spec 14's lines carry the pilots' 600 s so the
+    committed lines match the commands that passed, and every frozen-v2.1 line is left untouched."""
+    mf = v2.load_models_file(ROOT / "models_v2.txt")["models"]
+    for model, flags in mf.items():
+        assert (flags[-2:] == ["--timeout", "600"]) == (model in SPEC14_NEW), model
+    for path in EFFORT_FILES.values():
+        for flags in v2.load_models_file(path)["models"].values():
+            assert flags[-2:] == ["--timeout", "600"]
+    assert "timeout" not in v2.expected_generate_config(["--timeout", "600"])
