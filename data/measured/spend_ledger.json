@@ -1,5 +1,5 @@
 {
- "total_usd": 175.0728,
+ "total_usd": 207.3797,
  "sessions": [
   {
    "session": "pilot",
@@ -710,6 +710,136 @@
    "session": "embed-ext-s1",
    "usd": 1.3204,
    "date": "2026-12-31"
+  },
+  {
+   "session": "check16",
+   "usd": 1.8021,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 0.1567,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 0.1396,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 0.1567,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.7943,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.8022,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 0.1567,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.6711,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 0.1567,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.7961,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.7987,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.6737,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.7984,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 0.1399,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 0.1399,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 0.1397,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.7988,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.7959,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.6649,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.6715,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.7014,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.6692,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.6824,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.6668,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.669,
+   "date": "2027-01-02"
+  },
+  {
+   "session": "check16",
+   "usd": 1.6645,
+   "date": "2027-01-02"
   }
  ]
 }
