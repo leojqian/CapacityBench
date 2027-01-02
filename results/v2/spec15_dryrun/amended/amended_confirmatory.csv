@@ -1,0 +1,9 @@
+subset,n_tasks,hypothesis,comparator,estimate,p,holm_entry_estimate,holm_entry_p,verdict
+all,129,V3,"max(template_probe, plan_probe)",-0.143995,0.00440152,-0.143995,0.00440152,not evaluated (family incomplete)
+all,129,V4,queueing_v2,0.146808,0.00034486,0.12857,0.0309886,not evaluated (family incomplete)
+all,129,V4,trivial_rule,0.12857,0.0309886,0.12857,0.0309886,not evaluated (family incomplete)
+all,129,V5,Haiku 5.5,,,,,missing input
+without_weak_oracle,102,V3,"max(template_probe, plan_probe)",-0.0805915,0.196614,-0.0805915,0.196614,not evaluated (family incomplete)
+without_weak_oracle,102,V4,queueing_v2,0.146828,0.001344,0.146828,0.0159009,not evaluated (family incomplete)
+without_weak_oracle,102,V4,trivial_rule,0.154048,0.0159009,0.146828,0.0159009,not evaluated (family incomplete)
+without_weak_oracle,102,V5,Haiku 5.5,,,,,missing input
