@@ -6,7 +6,8 @@ Tokens and dollars come from analysis/v2_report.token_rows and scores from analy
 imported). v2_report is frozen and keeps its own tokens.csv.
 
     python analysis/cost_report.py --logs main=logs-v2 budget-B16=logs-v2-budget-B16 ... \
-      [--prices data/v2/prices.json ...] [--models-file models_v2.txt ...] [--gpu-cost FILE] --out DIR
+      [--prices data/v2/prices.json ...] [--models-file models_v2.txt ...] [--gpu-cost FILE] \
+      [--allow-extra-log FILE ...] --out DIR
 
 - Prices are merged from every --prices file (default data/v2/prices.json); a model priced in two files is refused.
 - --gpu-cost (optional) is {label: {model: {mode: {"gpu_hours": h, "usd": d}}}} from the Modal bill, for the
@@ -16,6 +17,9 @@ imported). v2_report is frozen and keeps its own tokens.csv.
   sample, with one of the two strictly better.
 - Every log must match a line for its model in a --models-file (default models_v2.txt), by v2_report's
   generate-config rule; otherwise it is refused by name. The limits table names the line each log matched.
+- Within one arm, a (model, mode) with more than one successful log is refused by v2_report.duplicate_log_refusals
+  unless all but one are named with --allow-extra-log (as in v2_report): the later log would silently replace the
+  earlier one's samples and tokens, so the earlier spend would go unreported.
 """
 from __future__ import annotations
 
@@ -89,8 +93,11 @@ def _cfg(lg):
     return lg.eval.model_generate_config
 
 
-def refusals(logs, lines: dict) -> list[str]:
-    return [why for lg in logs if (why := bc.config_refusal(_name(lg), lg.eval.model, _cfg(lg), lines))]
+def refusals(logs, lines: dict, allow_extra=(), label: str = "") -> list[str]:
+    """Generate-config refusals per log, then duplicate successful logs per (model, mode) (v2_report's rule)."""
+    bad = [why for lg in logs if (why := bc.config_refusal(_name(lg), lg.eval.model, _cfg(lg), lines))]
+    entries = [(_name(lg), lg.eval.model, (lg.eval.task_args or {}).get("mode"), lg.status) for lg in logs]
+    return bad + [f"{label}: {why}" if label else why for why in v.duplicate_log_refusals(entries, set(allow_extra))]
 
 
 def arm_rows(label: str, logs, prices: dict, gpu_cost: dict | None = None) -> list[dict]:
@@ -194,6 +201,8 @@ def main(argv=None) -> int:
     ap.add_argument("--prices", action="append", default=None)
     ap.add_argument("--models-file", action="append", default=None)
     ap.add_argument("--gpu-cost", default=None)
+    ap.add_argument("--allow-extra-log", action="append", default=[], metavar="FILE",
+                    help="a rerun log allowed next to an earlier successful one (as v2_report's)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     prices = load_prices(a.prices or [v._ROOT / "data/v2/prices.json"])
@@ -203,7 +212,7 @@ def main(argv=None) -> int:
     for label, d in parse_labels(a.logs).items():
         logs, sk = read_logs(d)
         skipped += [f"{label}:{s}" for s in sk]
-        bad = refusals(logs, lines)
+        bad = refusals(logs, lines, a.allow_extra_log, label)
         refused += bad
         if not bad:
             rows += arm_rows(label, logs, prices, gpu)

@@ -103,3 +103,19 @@ def test_conflicting_price_files_are_refused(tmp_path):
         cr.load_prices([a, b])
     assert set(cr.load_prices([ROOT / "data/v2/prices.json"])) == {
         "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"}
+
+
+def test_duplicate_successful_logs_in_an_arm_are_refused_unless_named(tmp_path):
+    """Review finding 3 (PR #22), the same pattern: token_rows and samples_from_logs let a later log replace an
+    earlier one per sample, so the earlier spend would vanish. v2_report's rule refuses it by name."""
+    mf = tmp_path / "m.txt"
+    mf.write_text("x/opus --max-tokens 16000 --reasoning-effort medium\n")
+    lines = cr.bc.read_model_lines([mf])
+    a = _log("a.eval", "x/opus", "loadtest", [_sample("t1", 1, "x/opus", 0.5, True, U1)])
+    b = _log("b.eval", "x/opus", "loadtest", [_sample("t1", 1, "x/opus", 0.9, True, U1)],
+             created="2027-01-02T01:00:00")
+    c = _log("c.eval", "x/opus", "oneshot", [_sample("t1", 1, "x/opus", 0.1, False, U1)])
+    assert cr.refusals([a, c], lines) == []  # one log per (model, mode)
+    (why,) = cr.refusals([a, b, c], lines, label="main")
+    assert why.startswith("main: x/opus loadtest: 2 successful logs") and "a.eval" in why and "b.eval" in why
+    assert cr.refusals([a, b, c], lines, allow_extra=["b.eval"]) == []
