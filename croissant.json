@@ -1,0 +1,675 @@
+{
+  "@context": {
+    "@language": "en",
+    "@vocab": "https://schema.org/",
+    "sc": "https://schema.org/",
+    "cr": "http://mlcommons.org/croissant/",
+    "rai": "http://mlcommons.org/croissant/RAI/",
+    "prov": "http://www.w3.org/ns/prov#",
+    "dct": "http://purl.org/dc/terms/",
+    "arrayShape": "cr:arrayShape",
+    "citeAs": "cr:citeAs",
+    "column": "cr:column",
+    "conformsTo": "dct:conformsTo",
+    "containedIn": "cr:containedIn",
+    "data": {
+      "@id": "cr:data",
+      "@type": "@json"
+    },
+    "dataType": {
+      "@id": "cr:dataType",
+      "@type": "@vocab"
+    },
+    "examples": {
+      "@id": "cr:examples",
+      "@type": "@json"
+    },
+    "extract": "cr:extract",
+    "field": "cr:field",
+    "fileProperty": "cr:fileProperty",
+    "fileObject": "cr:fileObject",
+    "fileSet": "cr:fileSet",
+    "format": "cr:format",
+    "includes": "cr:includes",
+    "isArray": "cr:isArray",
+    "isLiveDataset": "cr:isLiveDataset",
+    "jsonPath": "cr:jsonPath",
+    "key": "cr:key",
+    "md5": "cr:md5",
+    "parentField": "cr:parentField",
+    "path": "cr:path",
+    "recordSet": "cr:recordSet",
+    "references": "cr:references",
+    "regex": "cr:regex",
+    "repeated": "cr:repeated",
+    "replace": "cr:replace",
+    "separator": "cr:separator",
+    "source": "cr:source",
+    "subField": "cr:subField",
+    "transform": "cr:transform",
+    "equivalentProperty": "cr:equivalentProperty",
+    "samplingRate": "cr:samplingRate"
+  },
+  "@type": "sc:Dataset",
+  "conformsTo": [
+    "http://mlcommons.org/croissant/1.1",
+    "http://mlcommons.org/croissant/RAI/1.0"
+  ],
+  "name": "CapacityBench-v2-tasks",
+  "description": "129 synthetic capacity-planning tasks for evaluating AI agents. Each describes a batched inference endpoint (GPU options and prices), its traffic and its targets; the agent picks a Modal deployment configuration, which a deterministic simulator grades against the cheapest passing configuration. Evaluation data only.",
+  "url": "https://github.com/leojqian/CapacityBench",
+  "version": "2.0.0",
+  "datePublished": "2027-01-02",
+  "license": "https://creativecommons.org/licenses/by/4.0/",
+  "creator": {
+    "@type": "sc:Organization",
+    "name": "The CapacityBench authors"
+  },
+  "citeAs": "The CapacityBench authors. CapacityBench, version 2.0.0-frozen. https://github.com/leojqian/CapacityBench",
+  "isLiveDataset": false,
+  "distribution": [
+    {
+      "@type": "cr:FileObject",
+      "@id": "tasks.jsonl",
+      "name": "tasks.jsonl",
+      "description": "The v2 scored task set, one JSON task per line (git tag frozen-v2.1).",
+      "contentUrl": "https://raw.githubusercontent.com/leojqian/CapacityBench/frozen-v2.1/data/v2/tasks.jsonl",
+      "encodingFormat": "application/jsonlines",
+      "sha256": "24717be88c70c57c813c52175313d6ed12b26dd95c660fce641b1d23d83b1ac7"
+    }
+  ],
+  "recordSet": [
+    {
+      "@type": "cr:RecordSet",
+      "@id": "tasks",
+      "name": "tasks",
+      "description": "One record per task. GPU latency tables, trace hashes, gap models and baseline results are in the file but not listed as fields.",
+      "key": {
+        "@id": "tasks/task_id"
+      },
+      "field": [
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/task_id",
+          "name": "task_id",
+          "description": "Unique task identifier.",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "task_id"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/scenario",
+          "name": "scenario",
+          "description": "Traffic shape: steady, ramp or burst.",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "scenario"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/profile",
+          "name": "profile",
+          "description": "Workload profile (which measured model and request shape).",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "profile"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/traffic_kind",
+          "name": "traffic_kind",
+          "description": "Generator kind: steady, diurnal (the ramp scenario) or burst.",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "traffic"
+            },
+            "transform": {
+              "jsonPath": "$.kind"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/horizon_s",
+          "name": "horizon_s",
+          "description": "Measured trace length in seconds.",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "traffic"
+            },
+            "transform": {
+              "jsonPath": "$.horizon_s"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/base_rps",
+          "name": "base_rps",
+          "description": "Base request rate, requests per second.",
+          "dataType": "sc:Float",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "traffic"
+            },
+            "transform": {
+              "jsonPath": "$.base_rps"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/peak_rps",
+          "name": "peak_rps",
+          "description": "Peak request rate, requests per second; 0 when unused.",
+          "dataType": "sc:Float",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "traffic"
+            },
+            "transform": {
+              "jsonPath": "$.peak_rps"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/p95_ms",
+          "name": "p95_ms",
+          "description": "Target: nearest-rank p95 latency limit, ms.",
+          "dataType": "sc:Float",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "targets"
+            },
+            "transform": {
+              "jsonPath": "$.p95_ms"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/served_frac",
+          "name": "served_frac",
+          "description": "Target: minimum fraction of requests served.",
+          "dataType": "sc:Float",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "targets"
+            },
+            "transform": {
+              "jsonPath": "$.served_frac"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/idle_budget_usd",
+          "name": "idle_budget_usd",
+          "description": "Target: idle-spend budget, USD.",
+          "dataType": "sc:Float",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "targets"
+            },
+            "transform": {
+              "jsonPath": "$.idle_budget_usd"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/timeout_ms",
+          "name": "timeout_ms",
+          "description": "Request timeout, ms.",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "timeout_ms"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/nonblocking_overhead_ms",
+          "name": "nonblocking_overhead_ms",
+          "description": "Non-blocking per-request overhead, ms.",
+          "dataType": "sc:Float",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "nonblocking_overhead_ms"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/rearm_ms",
+          "name": "rearm_ms",
+          "description": "Batching re-arm delay, ms.",
+          "dataType": "sc:Float",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "rearm_ms"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/gpu_menu",
+          "name": "gpu_menu",
+          "description": "GPU types the answer may choose.",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "space"
+            },
+            "transform": {
+              "jsonPath": "$.gpus"
+            }
+          },
+          "isArray": true,
+          "arrayShape": "-1"
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/dev_seed",
+          "name": "dev_seed",
+          "description": "Seed of the trace used by load tests. Public; never shown to the agent.",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "dev_seed"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/oracle_seeds",
+          "name": "oracle_seeds",
+          "description": "Seeds of the traces that choose the oracle.",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "oracle_seeds"
+            }
+          },
+          "isArray": true,
+          "arrayShape": "-1"
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/validation_seeds",
+          "name": "validation_seeds",
+          "description": "Seeds of the oracle acceptance check.",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "validation_seeds"
+            }
+          },
+          "isArray": true,
+          "arrayShape": "-1"
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/heldout_seeds",
+          "name": "heldout_seeds",
+          "description": "Seeds of the grading traces.",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "heldout_seeds"
+            }
+          },
+          "isArray": true,
+          "arrayShape": "-1"
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/oracle_gpu",
+          "name": "oracle_gpu",
+          "description": "Oracle configuration: GPU.",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "oracle"
+            },
+            "transform": {
+              "jsonPath": "$.config.gpu"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/oracle_max_batch_size",
+          "name": "oracle_max_batch_size",
+          "description": "Oracle configuration: max_batch_size.",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "oracle"
+            },
+            "transform": {
+              "jsonPath": "$.config.max_batch_size"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/oracle_wait_ms",
+          "name": "oracle_wait_ms",
+          "description": "Oracle configuration: wait_ms.",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "oracle"
+            },
+            "transform": {
+              "jsonPath": "$.config.wait_ms"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/oracle_min_containers",
+          "name": "oracle_min_containers",
+          "description": "Oracle configuration: min_containers.",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "oracle"
+            },
+            "transform": {
+              "jsonPath": "$.config.min_containers"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/oracle_buffer_containers",
+          "name": "oracle_buffer_containers",
+          "description": "Oracle configuration: buffer_containers.",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "oracle"
+            },
+            "transform": {
+              "jsonPath": "$.config.buffer_containers"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/oracle_max_containers",
+          "name": "oracle_max_containers",
+          "description": "Oracle configuration: max_containers.",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "oracle"
+            },
+            "transform": {
+              "jsonPath": "$.config.max_containers"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/oracle_scaledown_window_s",
+          "name": "oracle_scaledown_window_s",
+          "description": "Oracle configuration: scaledown_window, s.",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "oracle"
+            },
+            "transform": {
+              "jsonPath": "$.config.scaledown_window_s"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/oracle_cost_usd",
+          "name": "oracle_cost_usd",
+          "description": "Oracle mean cost over the oracle seeds, USD.",
+          "dataType": "sc:Float",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "oracle"
+            },
+            "transform": {
+              "jsonPath": "$.oracle_cost_usd"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/heldout_cost_usd",
+          "name": "heldout_cost_usd",
+          "description": "Oracle mean cost over the held-out seeds, USD: the score numerator.",
+          "dataType": "sc:Float",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "oracle"
+            },
+            "transform": {
+              "jsonPath": "$.heldout_cost_usd"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/heldout_passes",
+          "name": "heldout_passes",
+          "description": "Held-out traces (of 5) on which the oracle meets every target.",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "oracle"
+            },
+            "transform": {
+              "jsonPath": "$.heldout_passes"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "tasks/canary",
+          "name": "canary",
+          "description": "Canary string; loaders and the grader ignore it.",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "tasks.jsonl"
+            },
+            "extract": {
+              "column": "canary"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "rai:dataLimitations": [
+    "Scores measure planning against the simulator's stated service model, not performance on real Modal. The p95 targets are set from the simulator's latency tables.",
+    "Only 1 of the 4 profiles (rerank-std) has end-to-end validation evidence, and that evidence established only the T4, L4 and A10 GPUs. The other three profiles were not validated end to end; 75 of the 129 oracles use L40S or A100-40GB.",
+    "GPU prices and behaviour are Modal-specific list prices and semantics. The autoscaler is a documented simplification of Modal's.",
+    "Traffic is synthetic, one endpoint per task. Sub-second traffic is smoother than real traffic below 1 ms.",
+    "Weakly tested knobs: wait_ms is 0 in every oracle and max_containers is 4 in 116 of 129. No oracle uses the T4. 27 oracles pass fewer than 4 of 5 held-out traces.",
+    "A no-LLM shortcut (template_probe) reaches a mean score of 0.517 on this set.",
+    "Trace hashes match on arm64 only. On x86_64 they differ at about 1e-10 ms and the grader refuses to score."
+  ],
+  "rai:dataBiases": [
+    "Acceptance filters shape which tasks exist: tasks need an oracle that passes on validation traces, and generation rejects or substitutes slots that do not qualify.",
+    "The workloads are embedding and reranking services only, on four profiles from three open-weight models and five Modal GPU types, measured by one team.",
+    "Arrival statistics used as a realism reference come from a few public traces (mostly one provider), and LLM traffic is a proxy for embedding and reranking traffic. Most tasks carry the descriptive realism label 'stress'.",
+    "Task cells are unequal (1 to 3 tasks), so task-weighted means weight cells by size."
+  ],
+  "rai:personalSensitiveInformation": "No personal or sensitive data about any person. Requests and traffic are synthetic; the third-party traces are used only as aggregate statistics and fitted parameters, and are not redistributed.",
+  "rai:dataUseCases": [
+    "Evaluation only: measuring how well AI agents choose a deployment configuration under latency, served-fraction and idle-spend targets against a stated service model.",
+    "Not for training or fine-tuning models (the records carry a canary string).",
+    "Not for choosing production deployments, predicting real Modal latency or cost, or ranking GPUs."
+  ],
+  "rai:dataSocialImpact": "Intended to show whether AI agents can be trusted to provision paid compute. Over-reading a score as readiness for real deployments could lead to missed latency targets or wasted spend. Seeds and oracles are public, so later models may have seen them; contaminated scores could overstate agent ability.",
+  "rai:hasSyntheticData": true,
+  "prov:wasDerivedFrom": [
+    {
+      "@type": "prov:Entity",
+      "@id": "https://github.com/Azure/AzurePublicDataset/blob/master/AzureFunctionsInvocationTrace2021.md",
+      "name": "Azure Functions invocation trace 2021 (aggregate arrival statistics only)",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "@type": "prov:Entity",
+      "@id": "https://github.com/HPMLL/BurstGPT",
+      "name": "BurstGPT trace (aggregate arrival statistics only)",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "@type": "prov:Entity",
+      "@id": "https://github.com/Azure/AzurePublicDataset",
+      "name": "Azure LLM inference traces 2023 and 2024 (aggregate statistics; 2024 also used to fit the sub-second traffic parameters)",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "@type": "prov:Entity",
+      "@id": "https://github.com/kvcache-ai/Mooncake",
+      "name": "Mooncake FAST25 traces (aggregate arrival statistics only)",
+      "license": "https://www.apache.org/licenses/LICENSE-2.0"
+    },
+    {
+      "@type": "prov:Entity",
+      "@id": "https://huggingface.co/BAAI/bge-m3",
+      "name": "BAAI/bge-m3 (measured batch latency)",
+      "license": "https://opensource.org/license/mit"
+    },
+    {
+      "@type": "prov:Entity",
+      "@id": "https://huggingface.co/BAAI/bge-reranker-v2-m3",
+      "name": "BAAI/bge-reranker-v2-m3 (measured batch latency)",
+      "license": "https://www.apache.org/licenses/LICENSE-2.0"
+    },
+    {
+      "@type": "prov:Entity",
+      "@id": "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B",
+      "name": "Qwen/Qwen3-Reranker-0.6B (measured batch latency)",
+      "license": "https://www.apache.org/licenses/LICENSE-2.0"
+    }
+  ],
+  "prov:wasGeneratedBy": [
+    {
+      "@type": "prov:Activity",
+      "name": "GPU latency measurement",
+      "description": "Batch latency, overheads and cold starts of the three open-weight models measured on Modal GPUs in December 2026 (modal_profiling/) and turned into the profile tables by a rule fixed before the final sweep."
+    },
+    {
+      "@type": "prov:Activity",
+      "name": "Task generation and oracle search",
+      "description": "capacitybench.generate_v2 draws traffic and targets for 48 cells (3 traffic shapes x 4 profiles x 4 tightness levels, up to 3 replicates) and applies acceptance filters. The oracle is the cheapest configuration on the grid that meets every target on at least 4 of 5 oracle traces, found by pruned exhaustive search. No LLM is used."
+    },
+    {
+      "@type": "prov:Activity",
+      "name": "Seed procedure",
+      "description": "The set was drawn once, on 2027-01-01, with a seed taken from a public randomness beacon round named in a pushed commit before it was published (data/v2/scored_seed.json). Per-task trace seeds are the SHA-256 of the task ID, role and index."
+    }
+  ]
+}
