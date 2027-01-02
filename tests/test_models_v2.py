@@ -28,11 +28,12 @@ def test_claude_effort_is_each_models_documented_default():
     assert _flag(m["anthropic/claude-sonnet-5-5"], "--reasoning-effort") == "high"
 
 
-def test_every_model_gets_16000_output_tokens_except_deepseek_32000():
+def test_every_model_gets_16000_output_tokens_except_deepseek_gemini_kimi_32000():
     m = _models()
-    assert len(m) == 8
+    assert len(m) == 11  # 7 registered + gpt-6.3-astra + spec 14's three secondary models
+    big = {"openai-api/cbdeepseek/deepseek-v4.1-flash", "google/gemini-4-neon", "openai-api/moonshot/kimi-k3.1-pro"}
     for model, args in m.items():
-        want = "32000" if model == "openai-api/cbdeepseek/deepseek-v4.1-flash" else "16000"
+        want = "32000" if model in big else "16000"
         assert _flag(args, "--max-tokens") == want, model
 
 

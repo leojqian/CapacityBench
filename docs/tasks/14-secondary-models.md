@@ -1,0 +1,265 @@
+# 14: secondary models and a dated inclusion rule (reviewer objection 4)
+
+**Who:** Leo (owner decisions of 2027-01-02) and Claude. **Cost:** pilots under $10 of API credit (measured below). The scored-run cost of these models belongs to the scored-run spec. **Size:** one PR. It changes `models_v2.txt` (frozen under rule 10; the owner approved this change), adds two models files for the effort sweep, tests, one prereg Deviations row, a thesis A9 paragraph and the AGENTS.md frozen list.
+
+Reviewer objection 4 (the soundness and publishability review) is the model roster: 7 registered models plus one secondary model, no Google model, Opus and Sonnet 5.5 superseded two days before the freeze, and no effort sweep. The common remedy is to add secondary models under a dated inclusion rule, report them descriptively, and leave the registered roster and the confirmatory tests alone. That is what this spec does.
+
+## Owner decisions (2027-01-02)
+
+- Add three **secondary** (not REGISTERED) models:
+  - Gemini 4 Neon, with max tokens 32000 and its documented default thinking level;
+  - Claude Opus 5.6, at its documented default effort;
+  - Kimi K3.1 Pro, through a paid API, disclosing the serving provider and its quantisation.
+- Add the effort-sweep lines of spec 13 item 4: `anthropic/claude-opus-5-5` and `openai/gpt-6.3-astra`, each at low and high effort.
+- The registered models, V3–V5 and every registered family stay unchanged.
+- Under rule 10, `models_v2.txt` may change for this, with a disclosure and a new tag. The owner sets `frozen-v2.2` on the merge; this branch does not.
+- Kimi runs through Moonshot's official API with Inspect's `openai-api` provider (controller, 2027-01-02).
+
+## Branch and gate
+
+- Branch `task-14-secondary-models` from `frozen-v2.1` (82afa0b, on `v2-integrate`). The PR goes into `v2-integrate`. This branch neither merges nor tags.
+- No frozen code changes. These are byte-identical to `frozen-v2.1`: `analysis/v2_report.py` and the other registered analysis modules, `scripts/run_all.sh`, `capacitybench/`, `modal_serving/`, `pyproject.toml`, `requirements-lock.txt` and `data/`.
+- The prereg gains exactly one appended Deviations row, "spec 14 row (a)". No other prereg line changes.
+
+## The inclusion rule (registered in the prereg row)
+
+> **Inclusion rule (dated 2027-01-02).** Besides the 7 registered models, v2 reports (1) each closed vendor's current flagship as of 2027-01-02, from Anthropic, OpenAI and Google, and (2) the top open-weight model on the Artificial Analysis Intelligence Index as of 2027-01-02. Each runs at its provider's documented default reasoning setting, on the registered harness and commands. Models added under this rule are always descriptive (`secondary_models.csv` and the per-model tables). They never enter the registered family (max-T, the all-pairs Holm family, V1, V6, V7, ranking stability), V3–V5 or the H5 pair, whatever their results. For a model served through an API with no dated snapshot, the date of each run is recorded with its results. A model released after 2027-01-02 is not added to v2 under this rule.
+
+How the rule picked each model on 2027-01-02:
+
+| Slot | Model | Evidence |
+|---|---|---|
+| Anthropic flagship | Claude Opus 5.6 (`claude-opus-5-6`, released 2026-12-21) | The models overview says "If you're unsure which model to use, start with Claude Opus 5.6 for most workloads" [A1]. See "Open items" 1 on Claude Fable 5.2. |
+| OpenAI flagship | gpt-6.3-astra (secondary since 2026-12-23) | Its model page says "Our flagship model for your hardest projects" [O1]. |
+| Google flagship | Gemini 4 Neon (`gemini-4-neon`) | The models page says "Frontier-level intelligence with fast task completion" [G1]. See "Open items" 1 on Gemini 4 Carbon. |
+| Top open-weight model on the Artificial Analysis index | Kimi K3.1 Pro (`kimi-k3.1-pro`) | Artificial Analysis Intelligence Index v5.1.1, open-weight list, read 2027-01-02: Kimi K3.1 Pro (Max) 43, Ling 3.3 Flash 41, DeepSeek V4.1 Flash 1214 (Max) 40 [AA1] |
+
+## The lines
+
+In `models_v2.txt`, after the existing eight lines (whose text is unchanged):
+
+```
+google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high
+anthropic/claude-opus-5-6 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
+openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max
+```
+
+For the effort sweep, two new files, neither with a `# REGISTERED:` line:
+
+```
+# models_v2_effort_low.txt
+anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort low
+openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort low
+# models_v2_effort_high.txt
+anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort high
+openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort high
+```
+
+Each flag is explicit, following the file's existing conventions:
+- `--max-tokens` is on every line.
+- `--temperature` is set wherever the provider accepts one.
+- `--reasoning-effort` is each model's documented default, or the sweep level.
+
+| Model | Flag | Value | Source |
+|---|---|---|---|
+| Gemini 4 Neon | reasoning | `high`; Inspect sends `thinkingLevel: HIGH` (seen in the pilot request) | "gemini-4-neon: On (high); levels low, medium, high, xhigh" [G2]. Inspect's Gemini 3+ mapping keeps `high` [I2]. |
+| | temperature | 1.0 | The Gemini API's `models.get` for `gemini-4-neon` returns `temperature: 1` (also `topP: 0.95`, `topK: 64` and an output limit of 65,536), read 2027-01-02 [G3]. |
+| | max tokens | 32000 | Owner decision. It follows DeepSeek's precedent and the 2026-12-23 `gemini-4-carbon` pilot, which needed 32,000 to submit (Deviations, 2026-12-23). |
+| Claude Opus 5.6 | effort | `medium` | "The following models default to medium: Claude Opus 5.6 … Setting the effort parameter to the model's default produces exactly the same behavior as omitting it" [A2]. |
+| | temperature | 1.0 | As on the other Claude lines. The pilot shows that Inspect does not send it ("anthropic models do not support the 'temperature' parameter (removed in API version 2026-10-21)"), so the log records 1.0 and the request carries none. This matches the 2026-12-23 Deviations row for the registered Claude lines. |
+| | max tokens | 16000 | As on the other Claude lines. |
+| Kimi K3.1 Pro | effort | `max` | "reasoning_effort … supports low, high, and max (default max)" [K1, K2]. |
+| | temperature, top_p | not set | "temperature=1.0, top_p=0.95, n=1, presence_penalty=0, and frequency_penalty=0 are fixed; omit them from requests" [K3]. |
+| | max tokens | 32000 (provisional) | The same budget as Gemini and DeepSeek. The API's default is 131,072 [K3]. The pilot is pending (below). |
+| Opus 5.5 sweep | effort | `low`, `high` | The Models API lists low, medium, high, xhigh and max for `claude-opus-5-5` [A3]. Every other flag is as on its registered line. |
+| Astra sweep | effort | `low`, `high` | "choose low, medium, high, xhigh, or max" [O1]. The default is medium: "When you omit effort in either API, the model defaults to medium" [O2]. |
+
+**Kimi's serving and provider string.**
+- **Serving:** Moonshot's official API (`https://api.moonshot.ai/v1`) [K3]. No third party serves it.
+- **Provider string:** `openai-api/moonshot/kimi-k3.1-pro`, Inspect's OpenAI-compatible provider. It reads `MOONSHOT_API_KEY` and `MOONSHOT_BASE_URL` [I1].
+- **The generate-config check holds.** The line pins no parameter that the API fixes (temperature, top_p), so no provider has anything to drop. The log's recorded generate config therefore equals the line, which is what `v2_report`'s check compares. This is the controller's requirement, and it holds under `openai-api`.
+- **Open risk: empty assistant content.** Inspect's native `moonshot/` provider does three things the `openai-api` provider does not [I3]:
+  - it replaces empty assistant content, which Moonshot rejects, before replaying a turn;
+  - it drops the fixed sampling parameters;
+  - it maps a named `tool_choice` to `required` for K3.
+
+  The first pilot after the balance top-up must therefore show that multi-turn tool calls work under `openai-api`. If a tool-call turn gets a 400 for empty content, the line moves to `moonshot/kimi-k3.1-pro`, with a Deviations row, before the scored run. That line pins the same flags, so its generate config is identical.
+- **Quantisation:** the open checkpoint `moonshotai/Kimi-K3.1-Pro` (revision `c51ef0766d2cef8b78c972f97710245f9866c939`, about 2.78T parameters) is "MXFP4 weights / MXFP8 activations (quantization-aware training)" by its model card. Its `config.json` has `quantization_config` `mxfp4-pack-quantized`, group size 32 [K2].
+- **Served precision:** Moonshot's API docs do not state the precision they serve. The checkpoint's native precision is the likely serving precision, but that is an inference, not a documented fact.
+
+**Why the effort sweep has its own files.** `v2_report.load_models_file` keys each line by its model string (`models[t[0]] = t[1:]`). A second `anthropic/claude-opus-5-5` line in `models_v2.txt` would silently replace the registered one, and the generate-config check would then refuse every registered Opus log. So each level gets its own models file and log directory:
+
+| Level | Models file | Log directory | Opus 5.5 | Astra |
+|---|---|---|---|---|
+| low | `models_v2_effort_low.txt` | `logs-v2-effort-low` | low | low |
+| medium | `models_v2.txt` (the main run) | the main log directory | medium (registered) | medium (secondary) |
+| high | `models_v2_effort_high.txt` | `logs-v2-effort-high` | high | high |
+
+This needs no change to frozen code, and it gives two safety properties, both tested:
+- A low or high log in the main log directory is refused by `models_v2.txt`'s generate-config check (`reasoning_effort` differs), so the sweep cannot reach the registered report.
+- A main-run (medium) log in a sweep directory is refused by that sweep file.
+
+**Spec 13 owns the sweep's run and analysis:** which 24 tasks, how they are selected, and which script summarises them.
+- `run_all.sh` takes `MODELS_FILE` and `LOG_DIR`, so a sweep run is `MODELS_FILE=models_v2_effort_low.txt LOG_DIR=logs-v2-effort-low TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl bash scripts/run_all.sh`, plus spec 13's subset selection.
+- The sweep files have no REGISTERED lines, so `v2_report --models-file models_v2_effort_low.txt` would treat every model in those logs as the family. Spec 13 must not use `v2_report`'s family outputs for the sweep.
+- What these files are for is the generate-config check: `check_logs(..., models=load_models_file(<sweep file>))`.
+
+**What the registered report sees.** `v2_report.split_family` puts every model that has no `# REGISTERED:` line into `secondary_models.csv`.
+- `tests/test_secondary_models.py::test_registered_outputs_identical_with_and_without_secondary_logs` runs `v2_report.main` end to end, on the committed 129 tasks and the real `models_v2.txt`, with and without a log directory of the four secondary models.
+- Every output file is byte-identical except three: `secondary_models.csv`, `admission.csv` (which lists every model) and the one line of `report_output.txt` that names the secondary models.
+- That test stubs `tokens.csv`. In a real run, `tokens.csv` lists every model's tokens, descriptively.
+- The existing `tests/test_v2_report.py::test_registered_families_ignore_secondary_models` checks the same at the level of `build_headlines`.
+
+## Pilot
+
+Each new line ran on the registered harness, in `loadtest` mode only: `inspect eval capacitybench/inspect_task_v2.py -T mode=loadtest -T tasks_path=data/v2/tasks.jsonl --epochs 1 --limit 2 <the line's flags>`. The `--limit 2` tasks are `v2b-steady-embed-bge-m3-k8-t0.8-k0-a0` and `v2b-steady-rerank-deep-t0.8-k0-a0`. The logs stay outside the repository and are not committed. The pilots started at 05:41 UTC on 2027-01-02. Their scores were not used for any decision.
+
+| Line | Pilot (UTC) | Errored samples | Submitted | Calls stopped at `max_tokens` | Output tokens (reasoning), both samples | Largest output of one call | Flag seen in the request |
+|---|---|---|---|---|---|---|---|
+| Opus 5.6, medium, 16000 | 05:41:09–05:41:50 | 0 of 2 | 2 of 2 | 0 of 9 | 6,295 (4,358) | 1,247 | `output_config.effort: medium`, adaptive thinking, `max_tokens: 16000` |
+| Gemini 4 Neon, high, 32000 | 05:41:15–05:41:21 | **2 of 2** | 0 | none | none | none | `thinkingLevel: HIGH`, `temperature: 1.0`, `maxOutputTokens: 32000` |
+| Kimi K3.1 Pro, max, 32000 | 05:52:19, stopped about 06:00 | no call completed | 0 | none | none | none | the recorded config (`max_tokens` 32000, `reasoning_effort` max) matches the line |
+| Opus 5.5, low (sweep) | 05:41:10–05:41:29 | 0 of 2 | 2 of 2 | 0 of 9 | 3,009 (1,536) | 853 | `output_config.effort: low` |
+| Opus 5.5, high (sweep) | 06:02:46–06:04:05 (rerun) | 0 of 2 | 2 of 2 | 0 of 8 | 11,954 (10,020) | 5,053 | `output_config.effort: high` |
+| Astra, low (sweep) | 05:41:08–05:41:27 | 0 of 2 | 2 of 2 | 0 of 10 | 731 (61) | 138 | `reasoning.effort: low`, `max_output_tokens: 16000` |
+| Astra, high (sweep) | 05:41:09–05:54:15 | 0 of 2 | 2 of 2 | 0 of 18 | 9,493 (8,303) | 5,137 | `reasoning.effort: high` |
+
+- **Tool calling.**
+  - Every completed sample called `load_test`, then `submit`, in the registered format.
+  - Every call ended with stop reason `tool_calls`.
+  - Opus issued several `load_test` calls in one turn (up to 8 per sample in at most 5 calls), all within the budget of 8.
+- **Max tokens** were not binding for any completed line: the largest single call used 5,137 of 16,000.
+- **Gemini 4 Neon: pending Google billing.**
+  - Both samples failed on the first call with "Your prepayment credits are depleted", from AI Studio's prepay.
+  - The request shows that every flag reached the API.
+  - Tool calling and the 32,000 budget are unchecked.
+  - The controller reruns this pilot once the owner tops up the prepay.
+- **Kimi K3.1 Pro: pending Moonshot balance.**
+  - `GET /models` succeeds, but every chat request returns HTTP 429 `exceeded_current_quota_error`: "account … is suspended due to insufficient balance".
+  - Both runs were stopped after 42 HTTP retries and no completed call. One run used `openai-api/moonshot/…` and one used the native `moonshot/…` provider, run side by side to compare them.
+  - No tokens were billed.
+- **The first Opus 5.5 high run was stopped.** One generate call opened at 05:41:51 UTC with HTTP 200 and was still streaming after 20 minutes. That is longer than 16,000 tokens at the observed 20 tokens/s, so it was treated as a stalled stream and killed.
+  - It was rerun with the same flags plus `--timeout 600`. `timeout` is not a field that `v2_report` checks, and the rerun finished in 80 s.
+  - The stopped run wrote no usage, so its cost is bounded, not measured. Its trace shows 6 calls: 4 completed and 2 still streaming when killed. Each is capped at 16,000 output tokens, so the cost is at most about $1.
+  - The scored-run spec should consider a per-call `--timeout`. No registered line sets one.
+- **Spend:** $1.23 from the logged usage, at list prices (Opus 5.6: $0.21; Opus 5.5 low: $0.12 and high: $0.34; Astra low: $0.08 and high: $0.48). The stopped Opus run adds at most about $1. Gemini and Kimi were refused before any billing. The total is well under the $10 cap.
+- **AC-7** passes on the pilot logs: `main []`, `low []`, `high []`. The check against `models_v2.txt` refuses both `low` logs by name, citing `reasoning_effort='low' (models file: 'medium')`.
+
+**Pilot commands for the two pending models** (run once billing is restored; Gemini needs the scratch environment of "Open items" 2):
+
+```bash
+inspect eval capacitybench/inspect_task_v2.py -T mode=loadtest -T tasks_path=data/v2/tasks.jsonl --epochs 1 --limit 2 \
+  --model google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high --log-dir $PILOT/main
+inspect eval capacitybench/inspect_task_v2.py -T mode=loadtest -T tasks_path=data/v2/tasks.jsonl --epochs 1 --limit 2 \
+  --model openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max --log-dir $PILOT/main
+```
+
+**What each pending pilot must show** before its line is final:
+- every sample ends with a `submit` call;
+- no call stops at `max_tokens`;
+- zero errored samples;
+- AC-7 passes on `$PILOT/main`.
+
+If Gemini or Kimi stops at `max_tokens`, the budget decision goes back to the owner, as DeepSeek's did on 2026-12-23. Any change to a line before the tag is a Deviations row.
+
+## What may change
+
+- `models_v2.txt`: three appended model lines and their comment block, and the updated header line that names the secondary models. No existing model line changes.
+- New: `models_v2_effort_low.txt` and `models_v2_effort_high.txt`, which join the rule-10 frozen list.
+- `tests/test_models_v2.py`: the count test allows the three new lines (11 lines, with Gemini and Kimi at 32000). New: `tests/test_secondary_models.py`.
+- `docs/v2/preregistration.md`: one appended Deviations row, "spec 14 row (a)", holding the inclusion rule, the rule-10 disclosure and the pilot.
+- `docs/thesis.md`: one A9 paragraph in the v2 disclosures.
+- `AGENTS.md`: rule 10's v2 list names the two effort files and this spec.
+- This spec.
+
+## Open items for the owner
+
+1. **"Flagship" is a judgement call for two vendors.**
+   - Anthropic's overview recommends Opus 5.6 as the default, but it also lists Claude Fable 5.2 ($8 / $40 per MTok, default effort `high`) "for demanding reasoning and long-horizon agentic work, or when your evals on Claude Opus 5.6 at higher effort still fall short" [A1].
+   - Google calls Gemini 4 Carbon "Our strongest reasoning model for complex software engineering", and Neon "Frontier-level intelligence with fast task completion" [G1].
+   - The owner chose Opus 5.6 and Neon. The rule as registered reads "flagship" as each vendor's recommended general-purpose frontier model.
+   - A reviewer may argue for Fable 5.2 or Carbon. Carbon's 2026-12-23 pilot and its deferral are already in the Deviations table.
+2. **Gemini needs `google-genai`, which the lock does not allow.** `requirements-lock.txt` pins `tenacity==9.2.1`, and every `google-genai` release from Inspect's minimum (3.3.0) on requires `tenacity<9.2.0`. So `uv pip install -c requirements-lock.txt google-genai` has no solution.
+   - The pilot ran in a scratch venv: the lock plus `google-genai==3.12.0`, with tenacity downgraded to 9.1.4.
+   - Running Gemini in the scored run needs one of these:
+     - (a) a `gemini` extra plus lock lines with tenacity 9.1.4. This changes the frozen `pyproject.toml` and `requirements-lock.txt` under rule 10, with a Deviations row.
+     - (b) running Gemini from a separate, disclosed environment.
+     - (c) dropping Gemini.
+   - This branch changes neither file.
+3. **Billing.** Both remaining pilots are blocked on account balance, not on the lines:
+   - Google's AI Studio prepay is empty ("Your prepayment credits are depleted").
+   - Moonshot's account is suspended ("suspended due to insufficient balance", HTTP 429).
+4. **Dollars for the new models.** `data/v2/prices.json` is frozen and lists only the Anthropic models, so `tokens.csv`'s `cost_usd` is blank for every secondary model. Prices read 2027-01-02:
+   - Opus 5.6: $4 / $20 per MTok [A1]
+   - Gemini 4 Neon: $3 / $15 [G4]
+   - gpt-6.3-astra: $8 input, $0.40 cached, $40 output, up to 272K input [O3]
+   - Kimi K3.1 Pro: $2 / $10, from a secondary source only, because the table on Kimi's pricing page did not render; unverified.
+
+   Spec 13's cost script can carry its own dated sheet.
+5. **The scored-run spec** runs these lines alongside the registered ones. It records a run date for Neon, Astra and Kimi, which have no dated snapshot; Claude IDs are pinned snapshots [A1].
+
+## Sources (read 2027-01-02)
+
+- [A1] https://platform.claude.com/docs/en/about-claude/models/overview: the latest models, their IDs, default effort and prices.
+- [A2] https://platform.claude.com/docs/en/build-with-claude/effort: "Default effort level".
+- [A3] Anthropic Models API `GET /v1/models`: `claude-opus-5-6` (created 2026-12-21; `effort` low to max; adaptive thinking only) and `claude-opus-5-5`.
+- [O1] https://developers.openai.com/api/docs/models/gpt-6.3-astra: effort values, "flagship", 128,000 max output, no dated snapshot.
+- [O2] https://developers.openai.com/api/docs/guides/reasoning: the default effort is medium.
+- [O3] https://developers.openai.com/api/docs/pricing.
+- [G1] https://aistudio.google.com/docs/models (ai.google.dev redirects here).
+- [G2] https://aistudio.google.com/docs/thinking: the default thinking level for each model.
+- [G3] Gemini API `GET /v1beta/models`: `models/gemini-4-neon` (version 3.0, input 1,048,576, output 65,536, temperature 1, topP 0.95, topK 64, thinking true).
+- [G4] https://aistudio.google.com/docs/pricing.
+- [K1] https://platform.kimi.ai/docs/guide/use-thinking-effort: the model ID `kimi-k3.1-pro`; efforts low, high and max, default max.
+- [K2] https://huggingface.co/moonshotai/Kimi-K3.1-Pro (the card and `config.json` at `c51ef07`): quantisation and default effort.
+- [K3] https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart: the base URL, fixed sampling, and `max_completion_tokens` (default 131,072).
+- [AA1] https://artificialanalysis.ai/models/open-source: Intelligence Index v5.1.1 and its open-weight ranking (the page gives no date for the index).
+- [I1] Context7 `/ukgovernmentbeis/inspect_ai`, `docs/providers.qmd`: the `openai-api/<provider>/<model>` convention and the `<PROVIDER>_API_KEY` / `<PROVIDER>_BASE_URL` variables.
+- [I2] inspect_ai 0.3.295, `model/_providers/_google_reasoning.py`: `gemini_thinking_level`, and the levels Neon accepts.
+- [I3] inspect_ai 0.3.295, `model/_providers/moonshot.py`: drops the fixed sampling parameters, maps K3 effort (`max` passes through), fills empty assistant content, and maps a named `tool_choice` to `required` for K3.
+
+**Not verified:**
+- Kimi K3.1 Pro's API price.
+- The precision Moonshot serves.
+- The date of index v5.1.1: the Artificial Analysis page does not give one, so the ranking is as read on 2027-01-02.
+- That tool calling works for Gemini 4 Neon and Kimi K3.1 Pro, and that 32,000 tokens suffice for them: their pilots are pending.
+
+## Acceptance criteria
+
+In the commands:
+- **`PY`** is the project venv's Python. Every Python command runs from the worktree root as `env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD $PY ...`.
+- **`PT`** is `env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD $PY -m pytest -q -o addopts= -p no:cacheprovider`.
+- **`OWN`** is `origin/v2-integrate...HEAD`.
+- **`PILOT`** is the directory of pilot logs outside the repository, with the subdirectories `main` (the `models_v2.txt` lines), `low` and `high`.
+
+| ID | Check | Command | Expected |
+| --- | --- | --- | --- |
+| AC-1 | The 7 REGISTERED lines and the H5 pair are unchanged | PT `tests/test_secondary_models.py -k registered_family` | 1 passed |
+| AC-2 | The three new lines and Astra's carry exactly the flags in "The lines", and none is REGISTERED | PT `tests/test_secondary_models.py -k secondary_lines` | 1 passed |
+| AC-3 | The effort files differ from the main lines only in `reasoning_effort`. A sweep log is refused by `models_v2.txt` and accepted by its own file, and a medium log is refused by a sweep file | PT `tests/test_secondary_models.py -k "effort_files or sweep_log"` | 2 passed |
+| AC-4 | The registered-family outputs are byte-identical with and without secondary logs (end to end, through `v2_report.main`) | PT `tests/test_secondary_models.py -k registered_outputs_identical` | 1 passed |
+| AC-5 | Every models line splits as `run_all.sh` splits it, and the budget test allows the new lines | PT `tests/test_secondary_models.py -k split_like_run_all`; then PT `tests/test_models_v2.py` | 3 passed; then 5 passed |
+| AC-6 | No model line of `frozen-v2.1` is removed or changed | `git diff frozen-v2.1 -- models_v2.txt \| grep '^-[^-#]'` | no output |
+| AC-7 | The pilot logs pass `v2_report`'s log and generate-config checks against the committed files | AC-7 command below | `main []`, `low []`, `high []` |
+| AC-8 | One Deviations row is added and none is edited | AC-8 commands below | `1` and `0` |
+| AC-9 | Thesis A9 and AGENTS.md are updated | `grep -c "spec 14" docs/thesis.md AGENTS.md` | each at least 1 |
+| AC-10 | This branch touches only the files in "What may change" | `git diff --name-only OWN` | exactly `AGENTS.md`, `docs/tasks/14-secondary-models.md`, `docs/thesis.md`, `docs/v2/preregistration.md`, `models_v2.txt`, `models_v2_effort_high.txt`, `models_v2_effort_low.txt`, `tests/test_models_v2.py`, `tests/test_secondary_models.py` |
+| AC-11 | No frozen code or data changed | `git diff --name-only frozen-v2.1 HEAD -- capacitybench analysis scripts modal_serving pyproject.toml requirements-lock.txt data` | no output |
+| AC-12 | No local paths or secrets are committed | `git diff OWN \| grep -nE '^\+.*(/Users/\|/private/tmp\|sk-[A-Za-z0-9]{20}\|AIza[0-9A-Za-z_-]{20})'` | no output |
+| AC-13 | The full suite is green | PT | 0 failed |
+
+AC-7 (the `main` directory holds the Opus 5.6 pilot, plus Neon's and Kimi's once they run):
+
+```bash
+for d in main low high; do f=models_v2.txt; [ $d = main ] || f=models_v2_effort_$d.txt
+env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD $PY -c "
+import sys; sys.path.insert(0, 'analysis'); import v2_report as v2
+print('$d', v2.check_logs(['$PILOT/$d'], 0, False, 'data/v2/tasks.jsonl', models=v2.load_models_file('$f')))"; done
+```
+
+AC-8:
+
+```bash
+git diff OWN -- docs/v2/preregistration.md | grep -c '^+| '
+git diff OWN -- docs/v2/preregistration.md | grep -c '^-| '
+```

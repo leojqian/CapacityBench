@@ -1,0 +1,7 @@
+# CapacityBench v2 effort sweep, level low (spec 13 item 4; lines added by spec 14, docs/tasks/14-secondary-models.md).
+# Same format as models_v2.txt, whose comments give the source of every flag. Only --reasoning-effort differs from
+# the main-run lines of these two models (medium, the documented default of both). Run into logs-v2-effort-low,
+# never into the main log directory. No REGISTERED lines: these runs are exploratory and enter no registered family,
+# V3-V5 or secondary_models.csv of the main report; models_v2.txt refuses their logs (reasoning_effort differs).
+anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort low
+openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort low

@@ -117,6 +117,7 @@ Each of these holds up the benchmark's validity. A "simplification" here quietly
         - `results/v2/profile_choice.json`, `results/v2/{scored_set_diagnostics,scored_set_gate,seed_audit}.json` and `results/v2/tuning/`
         - `docs/tasks/{02-tierc-reporting,10-frozen-v2}.md`
         - `requirements-lock.txt`
+      - from spec 14 (`docs/tasks/14-secondary-models.md`; tag `frozen-v2.2`): `models_v2_effort_{low,high}.txt` (the effort-sweep models files) and `docs/tasks/14-secondary-models.md`
 11. **Choose reserve swaps at G2 by baseline difficulty,** never by pilot-model scores, and never swap out a pilot task. The H5 model pair is named in `models.txt` before the freeze.
 12. **60 s warm-up.** Only requests arriving at t ≥ 0 are measured, and billing and idle spend count from t = 0. Unit tests pass `warmup_s=0`.
 13. **The oracle's mean cost uses full simulations only.** A trace that fail-fast cut short is re-simulated without fail-fast before its cost enters a mean.

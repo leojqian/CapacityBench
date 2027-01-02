@@ -1,7 +1,8 @@
 # CapacityBench v2 models — frozen with data/v2/tasks.jsonl at tag frozen-v2.
 # One model per line: <Inspect model string> <generation flags passed to `inspect eval`>.
 # The four models of models.txt, the Sonnet 5.5 and gpt-oss-120b models of models_extra.txt, and DeepSeek-V4.1-Flash-1214
-# (7 registered models), plus one secondary model, gpt-6.3-astra. Their flags differ from v1's as described below.
+# (7 registered models), plus secondary models: gpt-6.3-astra and, from spec 14, gemini-4-neon, claude-opus-5-6 and
+# kimi-k3.1-pro. Their flags differ from v1's as described below.
 #
 # Registered models: every registered secondary family (max-T critical values, the within-mode Holm family,
 # V1, V6, V7 and ranking stability) is computed over exactly these 7, whatever else is in the logs
@@ -67,6 +68,37 @@
 # is recorded with the results. No --temperature: Inspect does not send temperature on the Responses API for
 # this reasoning model, so the effective temperature is the API's 1.
 #
+# Spec 14 (docs/tasks/14-secondary-models.md; added 2027-01-02 after frozen-v2.1, under rule 10; Deviations
+# "spec 14 row (a)"): three more secondary models under the dated inclusion rule registered there (each closed
+# vendor's current flagship plus the top open-weight model on the Artificial Analysis index, as of 2027-01-02).
+# Like gpt-6.3-astra they are descriptive only (secondary_models.csv), never REGISTERED, outside V3-V5.
+#
+# google/gemini-4-neon: --reasoning-effort high is its documented default thinking level ("On (high)",
+# aistudio.google.com/docs/thinking); Inspect maps high to thinking_level HIGH for Gemini 4. --temperature 1.0 is
+# the model's default (Gemini API models.get). --max-tokens 32000 follows DeepSeek's precedent and the 2026-12-23
+# gemini-4-carbon pilot, which needed 32000 to submit. Needs the google-genai package, which is not in
+# requirements-lock.txt (spec 14, "Open items"). No dated snapshot: the run date is recorded with the results.
+#
+# anthropic/claude-opus-5-6: --reasoning-effort medium is its documented default effort (Anthropic docs, checked
+# 2027-01-02, which say setting the default equals omitting it); --max-tokens 16000 and --temperature 1.0 as the
+# other Claude lines. claude-opus-5-6 is a pinned snapshot ID.
+#
+# openai-api/moonshot/kimi-k3.1-pro: Moonshot's official API through Inspect's OpenAI-compatible provider, which
+# reads MOONSHOT_API_KEY and MOONSHOT_BASE_URL (https://api.moonshot.ai/v1); no third-party host.
+# --reasoning-effort max is its documented default. No --temperature or --top-p: the API fixes temperature 1.0 and
+# top_p 0.95 ("omit them from requests"), so the line pins nothing a provider could drop and the logged generate
+# config equals the line. --max-tokens 32000 is provisional: its pilot is pending a Moonshot balance top-up, and
+# must show that tool-call turns work (Moonshot rejects empty assistant content, which only Inspect's native
+# moonshot/ provider fills; if they fail, the line moves to moonshot/kimi-k3.1-pro with a Deviations row).
+# The open checkpoint is MXFP4 weights / MXFP8 activations (quantisation-aware training); the API does not
+# document the precision it serves. No dated snapshot: the run date is recorded with the results.
+#
+# Effort sweep (spec 13 item 4): Opus 5.5 and gpt-6.3-astra at low and high. Each level has its own models file,
+# models_v2_effort_low.txt and models_v2_effort_high.txt, and its own log directory, logs-v2-effort-low and
+# logs-v2-effort-high, because load_models_file keys a line by its model string: a second
+# anthropic/claude-opus-5-5 line here would replace the registered one. The medium point is the main run. Logs
+# run at low or high are refused by this file's generate-config check, so they cannot enter the registered report.
+#
 anthropic/claude-opus-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
 anthropic/claude-haiku-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
 openai-api/cbgptoss/gpt-oss-20b --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
@@ -75,3 +107,6 @@ anthropic/claude-sonnet-5-5 --max-tokens 16000 --temperature 1.0 --reasoning-eff
 openai-api/cbgptoss120/gpt-oss-120b --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
 openai-api/cbdeepseek/deepseek-v4.1-flash --max-tokens 32000 --temperature 1.0 --top-p 1.0 --reasoning-effort high
 openai/gpt-6.3-astra --max-tokens 16000 --reasoning-effort medium
+google/gemini-4-neon --max-tokens 32000 --temperature 1.0 --reasoning-effort high
+anthropic/claude-opus-5-6 --max-tokens 16000 --temperature 1.0 --reasoning-effort medium
+openai-api/moonshot/kimi-k3.1-pro --max-tokens 32000 --reasoning-effort max
