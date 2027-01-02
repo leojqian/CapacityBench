@@ -1,0 +1,19 @@
+# B1.9 report-only diagnostics on the scored set (spec 18)
+
+Run late, after the `frozen-v2` tag and before any v2b model run, on the 129 tasks of the task file. Report-only and **not confirmatory**: none rejects a task, changes an oracle or changes a score (preregistration B1.9). All B1.9 items use only `stability` seeds. Produced by `python analysis/b19_diagnostics.py summarize`; the per-unit records are in `raw/`.
+
+## Robustness-arm re-solve `latall-x1.05`
+
+The oracle re-solved on every task with the validation check (kept: >= 4 of 5 validation passes); the registered baselines re-graded on the kept tasks. Not a registered arm's label; report-only.
+
+| quantity | value |
+|---|---|
+| kept / infeasible / weak (validation < 4 of 5) | 91 / 6 / 32 of 129 |
+| re-solved oracle same as frozen / changed (of those with a config) | 59 / 64 |
+| re-solved oracle on another GPU | 30 |
+| kept oracles by GPU | A10 33, A100-40GB 29, L4 2, L40S 27 |
+| Kendall tau-a vs identity, 14 competitors (all baselines) | 0.802 (0.850) |
+| largest rank shift (competitors) | 4 |
+| template_probe-queueing_v2 [95% CI, 46 cells] | +0.106 [-0.016, +0.228] |
+| plan_probe-queueing_v2 [95% CI, 46 cells] | +0.066 [-0.052, +0.185] |
+

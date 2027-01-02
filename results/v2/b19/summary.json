@@ -1,0 +1,77 @@
+{
+  "arm-latall-x1.05": {
+    "gaps": {
+      "plan_probe-queueing_v2": {
+        "ci95": [
+          -0.052206407979159195,
+          0.1845156373219669
+        ],
+        "diff": 0.06615461467140385,
+        "n_cells": 46
+      },
+      "template_probe-queueing_v2": {
+        "ci95": [
+          -0.015868469528477536,
+          0.22836263839273258
+        ],
+        "diff": 0.10624708443212752,
+        "n_cells": 46
+      }
+    },
+    "identity_scores": {
+      "constant": 0.10008458681644113,
+      "dev_exhaustive": 0.5817854287697541,
+      "fixed_template": 0.21731229713347497,
+      "gpbo": 0.22306166660016777,
+      "local": 0.16972647506679736,
+      "local_rs": 0.09523441562801924,
+      "plan_probe": 0.5060346615744276,
+      "queueing": 0.1847736125354011,
+      "queueing_v2": 0.34659673868863505,
+      "random": 0.20111700555424686,
+      "reference_rule": 0.0239621995789186,
+      "sibling": 0.3485972505863152,
+      "template_probe": 0.5168534864262782,
+      "template_probe_long": 0.4921411377239907,
+      "tpe": 0.1997329884825187,
+      "tpe_warm": 0.22323897040549118
+    },
+    "max_rank_shift_competitors": 4,
+    "n_cells_kept": 46,
+    "n_changed": 64,
+    "n_competitors": 14,
+    "n_gpu_changed": 30,
+    "n_infeasible": 6,
+    "n_kept": 91,
+    "n_same_as_frozen": 59,
+    "n_same_as_frozen_kept": 51,
+    "n_tasks": 129,
+    "n_weak": 32,
+    "oracle_gpus": {
+      "A10": 33,
+      "A100-40GB": 29,
+      "L4": 2,
+      "L40S": 27
+    },
+    "scores": {
+      "constant": 0.10576355283624331,
+      "dev_exhaustive": 0.45295399540909387,
+      "fixed_template": 0.1999147198200878,
+      "gpbo": 0.21098885972968054,
+      "local": 0.18109956421563375,
+      "local_rs": 0.09418086255929715,
+      "plan_probe": 0.4192652211575866,
+      "queueing": 0.20568007841352612,
+      "queueing_v2": 0.3172175269358997,
+      "random": 0.16971259225802157,
+      "reference_rule": 0.01813798549360089,
+      "sibling": 0.32546705940472287,
+      "template_probe": 0.44663187937945614,
+      "template_probe_long": 0.4384213589963942,
+      "tpe": 0.17844818743612564,
+      "tpe_warm": 0.2023106976577441
+    },
+    "tau_a_all": 0.85,
+    "tau_a_competitors": 0.8021978021978022
+  }
+}
