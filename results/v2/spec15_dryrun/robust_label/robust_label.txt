@@ -1,0 +1,11 @@
+# CapacityBench v2: spec 15 robustness label for the amended V3 and V4 (reported beside them; it never changes their verdict)
+DRY RUN: baseline rows stand in for Opus 5.5 (loadtest=dev_exhaustive, oneshot=plan_probe); not a result, no model output was read.
+primary: 129 tasks in 48 cells (0 changed, 0 dropped); V3 -0.144; V4 vs queueing_v2 +0.147; V4 vs trivial_rule +0.129
+null: 129 tasks in 48 cells (129 changed, 0 dropped); V3 -0.126; V4 vs queueing_v2 +0.116; V4 vs trivial_rule +0.167
+a100-b4: 117 tasks in 47 cells (129 changed, 12 dropped); V3 -0.134; V4 vs queueing_v2 +0.101; V4 vs trivial_rule +0.240
+latency-L40S-x0.9: 119 tasks in 47 cells (129 changed, 10 dropped); V3 -0.101; V4 vs queueing_v2 +0.121; V4 vs trivial_rule +0.166
+latency-L40S+A100-40GB-x1.1: 100 tasks in 47 cells (129 changed, 29 dropped); V3 -0.103; V4 vs queueing_v2 +0.090; V4 vs trivial_rule +0.095
+resplit: 113 tasks in 47 cells (98 changed, 16 dropped); V3 -0.004; V4 vs queueing_v2 +0.110; V4 vs trivial_rule +0.080
+arrival-gamma: 119 tasks in 47 cells (15 changed, 10 dropped); V3 -0.110; V4 vs queueing_v2 +0.189; V4 vs trivial_rule +0.169
+V3 robustness label: not robust (primary (V3 -0.144); null (V3 -0.126); a100-b4 (V3 -0.134); latency-L40S-x0.9 (V3 -0.101); latency-L40S+A100-40GB-x1.1 (V3 -0.103); resplit (V3 -0.004); arrival-gamma (V3 -0.110)); null-arm shift from the primary (noise reference): V3 +0.018
+V4 robustness label: robust; null-arm shift from the primary (noise reference): V4 vs queueing_v2 -0.030; V4 vs trivial_rule +0.038

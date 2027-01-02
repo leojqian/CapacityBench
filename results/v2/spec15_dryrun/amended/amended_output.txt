@@ -1,0 +1,38 @@
+# CapacityBench v2: spec 15 amended V3 and V4 (prereg Deviations, spec 15 row (a))
+DRY RUN: baseline rows stand in for Opus 5.5 (loadtest=dev_exhaustive, oneshot=plan_probe); not a result, no model output was read.
+
+## Amended headlines: all (129 tasks)
+V3 comparator (amended): B*_i = max(template_probe, plan_probe) per task (plan_probe at delta*=0); means of task means: B*=0.724 template_probe=0.517 plan_probe=0.506 over 129 tasks
+V3 (amended) anthropic/claude-opus-5-5 loadtest - max(template_probe, plan_probe): diff=-0.144 slot-cluster t CI [-0.241, -0.047] t p=0.004 (two-sided) n_tasks=129 n_clusters=48; exact slot-cluster sign-flip p=0.0042; registered p: t; effect size G_B*=-0.514 [-0.864, -0.164] (ratio of sums; = diff x n/D on balanced cells; D=35.63, lower bound -2.620; p as registered above)
+V4 (amended) anthropic/claude-opus-5-5 oneshot - queueing_v2: diff=+0.147 slot-cluster t CI [+0.070, +0.223] t p=0.000 (two-sided) n_tasks=129 n_clusters=48; exact slot-cluster sign-flip p=0.0002; registered p: t; effect size G_queueing_v2=+0.244 [+0.127, +0.361] (ratio of sums; = diff x n/D on balanced cells; D=84.29, lower bound -0.530; p as registered above)
+V4 (amended) anthropic/claude-opus-5-5 oneshot - trivial_rule: diff=+0.129 slot-cluster t CI [+0.012, +0.245] t p=0.031 (two-sided) n_tasks=129 n_clusters=48; exact slot-cluster sign-flip p=0.0311; registered p: t; effect size G_trivial_rule=+0.210 [+0.024, +0.396] (ratio of sums; = diff x n/D on balanced cells; D=80.68, lower bound -0.599; p as registered above)
+V4 (amended, intersection-union over queueing_v2 and trivial_rule): p = max of the two registered p = 0.0310; Holm entry estimate +0.129 (min if both > 0, max if both < 0, else 0)
+V5 Opus - Haiku oneshot: n/a (no Opus or Haiku oneshot answers)
+Amended confirmatory family (spec 15; Holm across V3-V5; V4 enters with its intersection-union p):
+WARNING: family incomplete (missing input: V5); Holm not computed and no verdicts issued.
+  V3: estimate=-0.144 raw p=0.0044 (two-sided) Holm p=n/a verdict=not evaluated (family incomplete)
+  V4: estimate=+0.129 raw p=0.0310 (two-sided) Holm p=n/a verdict=not evaluated (family incomplete)
+  V5: missing input
+Amended family 2 (net wins; serial gate: tested only if V3, V4 and V5 are all rejected; Holm across W3-W4 at 0.05; exact cell sign-flip p on per-task net-win shares): The gate reads the amended family above; W3's reference is the amended B*.
+  W3: not tested (gate closed: amended family incomplete)
+  W4: not tested (gate closed: amended family incomplete)
+  W3 (anthropic/claude-opus-5-5 loadtest vs max(template_probe, plan_probe)) W/T/L=0.287/0.380/0.333; by reference status: fail (n=25) 0.360/0.640/0.000; partial (n=64) 0.438/0.047/0.516; optimal (n=40) 0.000/0.750/0.250
+  W4 (anthropic/claude-opus-5-5 oneshot vs queueing_v2) W/T/L=0.287/0.620/0.093; by reference status: fail (n=77) 0.338/0.662/0.000; partial (n=39) 0.282/0.513/0.205; optimal (n=13) 0.000/0.692/0.308
+
+## Amended headlines: without_weak_oracle (102 tasks)
+V3 comparator (amended): B*_i = max(template_probe, plan_probe) per task (plan_probe at delta*=0); means of task means: B*=0.767 template_probe=0.549 plan_probe=0.552 over 102 tasks
+V3 (amended) anthropic/claude-opus-5-5 loadtest - max(template_probe, plan_probe): diff=-0.081 slot-cluster t CI [-0.204, +0.043] t p=0.197 (two-sided) n_tasks=102 n_clusters=47; exact slot-cluster sign-flip p=0.1971; registered p: t; effect size G_B*=-0.386 [-0.918, +0.146] (ratio of sums; = diff x n/D on balanced cells; D=23.74, lower bound -3.297; p as registered above)
+V4 (amended) anthropic/claude-opus-5-5 oneshot - queueing_v2: diff=+0.147 slot-cluster t CI [+0.060, +0.233] t p=0.001 (two-sided) n_tasks=102 n_clusters=47; exact slot-cluster sign-flip p=0.0007; registered p: t; effect size G_queueing_v2=+0.248 [+0.103, +0.393] (ratio of sums; = diff x n/D on balanced cells; D=60.85, lower bound -0.676; p as registered above)
+V4 (amended) anthropic/claude-opus-5-5 oneshot - trivial_rule: diff=+0.154 slot-cluster t CI [+0.030, +0.278] t p=0.016 (two-sided) n_tasks=102 n_clusters=47; exact slot-cluster sign-flip p=0.0159; registered p: t; effect size G_trivial_rule=+0.253 [+0.046, +0.459] (ratio of sums; = diff x n/D on balanced cells; D=61.22, lower bound -0.666; p as registered above)
+V4 (amended, intersection-union over queueing_v2 and trivial_rule): p = max of the two registered p = 0.0159; Holm entry estimate +0.147 (min if both > 0, max if both < 0, else 0)
+V5 Opus - Haiku oneshot: n/a (no Opus or Haiku oneshot answers)
+Amended confirmatory family (spec 15; Holm across V3-V5; V4 enters with its intersection-union p):
+WARNING: family incomplete (missing input: V5); Holm not computed and no verdicts issued.
+  V3: estimate=-0.081 raw p=0.1966 (two-sided) Holm p=n/a verdict=not evaluated (family incomplete)
+  V4: estimate=+0.147 raw p=0.0159 (two-sided) Holm p=n/a verdict=not evaluated (family incomplete)
+  V5: missing input
+Amended family 2 (net wins; serial gate: tested only if V3, V4 and V5 are all rejected; Holm across W3-W4 at 0.05; exact cell sign-flip p on per-task net-win shares): The gate reads the amended family above; W3's reference is the amended B*.
+  W3: not tested (gate closed: amended family incomplete)
+  W4: not tested (gate closed: amended family incomplete)
+  W3 (anthropic/claude-opus-5-5 loadtest vs max(template_probe, plan_probe)) W/T/L=0.314/0.402/0.284; by reference status: fail (n=17) 0.529/0.471/0.000; partial (n=47) 0.489/0.064/0.447; optimal (n=38) 0.000/0.789/0.211
+  W4 (anthropic/claude-opus-5-5 oneshot vs queueing_v2) W/T/L=0.294/0.588/0.118; by reference status: fail (n=54) 0.370/0.630/0.000; partial (n=35) 0.286/0.486/0.229; optimal (n=13) 0.000/0.692/0.308

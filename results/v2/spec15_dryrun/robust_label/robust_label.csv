@@ -1,0 +1,3 @@
+hypothesis,label,failing
+V3,not robust,primary (V3 -0.144); null (V3 -0.126); a100-b4 (V3 -0.134); latency-L40S-x0.9 (V3 -0.101); latency-L40S+A100-40GB-x1.1 (V3 -0.103); resplit (V3 -0.004); arrival-gamma (V3 -0.110)
+V4,robust,
