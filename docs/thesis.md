@@ -695,6 +695,39 @@ Update this table at each gate, and keep the history.
 - **Reasoning effort:** Opus 5.5 and gpt-6.3-astra at low and high effort, around their default of medium, on the subset in both modes. The model lines come from spec 14.
 - **Cost:** about $45–100 for the first three arms, and within the owner's approved $100–300 for the effort sweep.
 
+**B1.9 report-only diagnostics (spec 18, run 2027-01-02, after the `frozen-v2` tag and before any v2b model run).** These are the preregistration's B1.9 diagnostics, run late on the 129 scored tasks, plus the soundness review's two unfinished robustness-arm re-solves (`docs/tasks/18-b19-diagnostics.md`; `results/v2/b19/summary.md`; Deviations row "spec 18 row (a)"). They are report-only and **not confirmatory**: none rejects a task, changes an oracle or changes a score, and none enters a registered test. The four B1.9 items use only `stability` seeds and the registered `set_diagnostics` functions at their registered settings.
+- **Reliability audit (m = 100 stability traces per config).** The audit covers the oracle and every config that passes the registered rule within 10% of the oracle's cost, 98.4 configs per task on average.
+  - The oracle's per-trace pass rate has mean 0.878 and median 0.93. It is below 0.8 on 35 tasks; on 15 of them the Clopper-Pearson 95% interval lies wholly below 0.8. On the 27 weak-oracle tasks the mean is 0.688, against 0.928 on the other 102.
+  - The oracle's expected score, P(at least 4 of 5), averages 0.838. The committed held-out pass share is 0.791.
+  - The **expected-score ceiling** (per task, the best expected score among the audited configs) averages **0.924**. A near-oracle config beats the oracle's expected score on 57 tasks.
+  - Read scores against about 0.84 (the oracle's own expectation) and 0.92 (the near-oracle ceiling), not against 1 or 0.791.
+  - Lowest ceiling: `v2b-burst-rerank-std-t1.0-k1-a0`, whose oracle passes 16 of 100 traces (ceiling 0.003).
+  - `v2b-burst-rerank-qwen3-std-t1.0-k2-a0` (no config passes 4 of 5 held-out traces) has ceiling 0.757 on stability traces, so its held-out failure is partly the draw.
+- **10 oracle re-solves (noise floor).** Each task's oracle was re-solved on 10 stability seed sets and scored as an answer on stability set 0..4 against the registered oracle (1290 re-solves). 52.8% choose a different config (all 10 match the oracle on 15 tasks, all differ on 13); the median oracle-cost range is 7.3% of the registered cost (max 68%). The **alternative-oracle noise floor** is 0.731: an oracle solved as registered but on other traces averages 0.731 as an answer (0.797 on the 102 tasks whose oracle passes held-out, 0.484 on the 27 weak ones), 25.7% of re-solves score 0 and 0.6% find no passing config. Per-task score differences of this size between near-optimal answers are noise.
+- **Chance-constrained oracle** (the cheapest config whose CP 95% lower bound on its per-trace pass probability is at least 0.8 over 30 stability traces, so at least 29 passes):
+  - such a config exists on 121 of 129 tasks, and on 47 it is the registered oracle;
+  - its cost over the oracle's on the same traces has median 1.000 (range 0.931–2.448) and is higher on 53 tasks;
+  - the registered oracle itself meets the bound on 61 tasks.
+- **Seed-set bootstrap intervals** (5 stability seed sets, two-way bootstrap, 2000 replicates). No model output exists, so these run on the registered baselines and on the oracle config as an answer:
+  - oracle 0.836 [0.780, 0.884];
+  - `dev_exhaustive` 0.616 [0.540, 0.690];
+  - `template_probe` 0.522 [0.447, 0.597];
+  - `plan_probe` 0.503 [0.429, 0.574];
+  - `queueing_v2` 0.377 [0.307, 0.448].
+
+  The `template_probe`–`plan_probe` intervals overlap almost entirely, as the soundness review's coin-flip finding predicts. The model-answer intervals are for the scored run, with the same function.
+- **Robustness-arm re-solves on all 129 tasks** (not registered arm labels). Each oracle is re-solved with the validation check, and a task is kept at 4 or more of 5 validation passes. The registered baselines are re-graded on the kept tasks; τ-a is over the 14 competitor baselines, against the registered scores. These replace the review's proxy rows:
+  - **`latall-x1.05`** (every GPU table × 1.05):
+    - 91 tasks kept in 46 cells, 6 infeasible, 32 weak;
+    - 59 re-solved oracles equal the frozen config and 64 change (30 move GPU);
+    - τ-a 0.802;
+    - `template_probe` − `queueing_v2` +0.106 [−0.016, +0.228]. The proxy was +0.114 [+0.008, +0.219], so under the exact re-solve the V4 comparator gap's interval includes 0 on this arm too.
+  - **`shift45`** (+45 ms, p95 target shifted):
+    - 84 tasks kept in 42 cells, 13 infeasible, 32 weak;
+    - 23 re-solved oracles equal the frozen config and 93 change (41 move GPU);
+    - τ-a 0.714 (proxy 0.736);
+    - `template_probe` − `queueing_v2` +0.024 [−0.109, +0.156].
+
 **Judging criteria map:**
 
 | Criterion | How CapacityBench meets it |
