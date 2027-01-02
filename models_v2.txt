@@ -78,8 +78,9 @@
 # 600: Opus 5.6 600, Gemini 900, Kimi 2700 (about 25 output tok/s); in the effort files Opus 5.5 600, Astra 900.
 # The counted pilots used --timeout 600, Inspect's total retry budget, which never fired; neither flag is a
 # generate-config field v2_report checks. The scored run launches this file as two run_all.sh invocations
-# selected with MODELS_FILTER: the 7 REGISTERED lines from the lock environment, and the 4 secondary lines from
-# the disclosed arm64 Gemini environment (exact regexes and setup in spec 14, "Scored-run invocation").
+# selected with MODELS_FILTER: the 7 REGISTERED lines from the lock environment into logs-v2, and the 4 secondary
+# lines from the disclosed arm64 Gemini environment into logs-v2-secondary, so the registered analyses over
+# logs-v2 never see them (exact regexes and setup in spec 14, "Scored-run invocation").
 # Running every line in one run_all.sh call is not the scored-run command.
 #
 # google/gemini-4-neon: --reasoning-effort high is its documented default thinking level ("On (high)",

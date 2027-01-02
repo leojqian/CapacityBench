@@ -119,11 +119,21 @@ This needs no change to frozen code, and it gives two safety properties, both te
 - The sweep files have no REGISTERED lines, so `v2_report --models-file models_v2_effort_low.txt` would treat every model in those logs as the family. Spec 13 must not use `v2_report`'s family outputs for the sweep.
 - What these files are for is the generate-config check: `check_logs(..., models=load_models_file(<sweep file>))`.
 
-**What the registered report sees.** `v2_report.split_family` puts every model that has no `# REGISTERED:` line into `secondary_models.csv`.
-- `tests/test_secondary_models.py::test_registered_outputs_identical_with_and_without_secondary_logs` runs `v2_report.main` end to end, on the committed 129 tasks and the real `models_v2.txt`, with and without a log directory of the four secondary models.
-- Every output file is byte-identical except three: `secondary_models.csv`, `admission.csv` (which lists every model) and the one line of `report_output.txt` that names the secondary models.
-- That test stubs `tokens.csv`. In a real run, `tokens.csv` lists every model's tokens, descriptively.
-- The existing `tests/test_v2_report.py::test_registered_families_ignore_secondary_models` checks the same at the level of `build_headlines`.
+**What the registered analyses see.** Preregistration section 8's commands over `logs-v2` are `sensitivity.py` (V2's input and the latency-shift arm), `v2_report.py`, `robust_regrade.py` and `robustness_arms.py`; `variant_compare.py` reads the variant directories. How each treats a model without a `# REGISTERED:` line in its logs:
+
+| Command | Secondary logs in its directory | Tested here |
+|---|---|---|
+| `v2_report.py` | `split_family` puts them in `secondary_models.csv`; every registered family, V2–V5 and H5 is computed without them. V2 reads only the Opus and Haiku rows of `pertask_shifted.csv`. | AC-4: end to end, every output byte-identical with and without a secondary log directory, except `secondary_models.csv`, `admission.csv` and the one `report_output.txt` line naming them. |
+| `robustness_arms.py`, `variant_compare.py` | Filtered to the REGISTERED models (`split_family`; Kendall τ over `registered`). | Their own tests, unchanged. |
+| `sensitivity.py` | **Not filtered.** It re-grades every admitted model in its directory into its summary, per-model tables and `pertask_shifted.csv`. Its "Does the conclusion survive?" lines check a model order over the models that have scores, against a label built from every models-file line (`load_models_file`, no REGISTERED filter). | AC-15 |
+| `robust_regrade.py` | **Not filtered.** Its pooled log pass-flip rate covers "every v2 answer" in its directory. | By directory only (below). |
+
+- **Pre-existing since `frozen-v2`: gpt-6.3-astra.** `models_v2.txt` at `frozen-v2` already had astra as a non-REGISTERED line, and preregistration section 1 ran it into `logs-v2`. So at `frozen-v2`, the registered `sensitivity.py` command would have re-graded astra's answers, included astra in the order check, and listed it in the "pre-registered order" label. `robust_regrade.py` would have pooled astra into its log flip rate. V2's estimand itself was never affected: `v2_report` takes only the Opus and Haiku rows.
+- **The fix, with no frozen file changed:** the secondary invocation writes to `logs-v2-secondary`, astra included. The registered commands over `logs-v2` then see only the 7 registered models.
+  - For `sensitivity.py`, the order check (`order_holds`) and the printed actual order keep only models with scores, so both are registered-only.
+  - `robust_regrade.py`'s pooled rate covers registered answers only.
+- **What remains, disclosed:** `sensitivity.py`'s printed label "the pre-registered order …" still lists all 11 `models_v2.txt` lines in file order (at `frozen-v2` it listed 8, with astra). That is label text only; the verdict next to it is computed over the registered models. The v2 preregistration registers no model order from `sensitivity.py`: V2 is the Opus–Haiku difference-in-differences, and rankings are V7 in `v2_report`, over the registered family. So that line is not a registered quantity, and it reads correctly over the 7 registered models. Changing the label would mean editing the frozen `sensitivity.py`: a rule-10 decision for the owner, not made here.
+- The registered-outputs claim is exactly what the table's last column says, no more: AC-4 for `v2_report`, AC-15 for `sensitivity.py`'s order over a registered-only directory, and the directory split (AC-15 also checks that this spec's two commands use `logs-v2` and `logs-v2-secondary`) for the rest.
 
 ## Scored-run invocation
 
@@ -156,11 +166,14 @@ source ../.venv-gemini/bin/activate
 : "${MOONSHOT_API_KEY:?}" "${MOONSHOT_BASE_URL:?}" "${GOOGLE_API_KEY:?}" "${ANTHROPIC_API_KEY:?}" "${OPENAI_API_KEY:?}"
 TASK_FILE=capacitybench/inspect_task_v2.py TASKS=data/v2/tasks.jsonl MODELS_FILE=models_v2.txt \
   MODELS_FILTER='^(openai/gpt-6\.3-astra|google/gemini-4-neon|anthropic/claude-opus-5-6|openai-api/moonshot/kimi-k3\.1-pro)$' \
-  LOG_DIR=logs-v2 EPOCHS=3 bash scripts/run_all.sh
+  LOG_DIR=logs-v2-secondary EPOCHS=3 bash scripts/run_all.sh
 ```
 
 - `MOONSHOT_API_KEY` and `MOONSHOT_BASE_URL` (`https://api.moonshot.ai/v1`) are required for Kimi: Inspect's `openai-api/moonshot/…` provider reads both. The `:?` line stops before launch if any key is unset.
-- Both invocations write to `logs-v2`. `v2_report` separates the registered family from the secondary models by the `# REGISTERED:` lines, not by directory (AC-4).
+- **The secondary invocation writes to its own directory, `logs-v2-secondary`; the registered one writes to `logs-v2`.** Every registered analysis command in preregistration section 8 reads `logs-v2` and stays literally as registered, so none of them sees a secondary log ("What the registered analyses see"). This also moves gpt-6.3-astra, which preregistration section 1 had run "with the same command" into `logs-v2`. That is disclosed, and it removes astra from the registered analyses, where it had been since `frozen-v2`.
+- The secondary models' descriptive results come from runs that add `logs-v2-secondary`, each to its own output directory, so no registered output file is overwritten:
+  - `python analysis/v2_report.py logs-v2 logs-v2-secondary` with the registered flags and `--out results/v2/report_with_secondary` (`secondary_models.csv`, `admission.csv`, `tokens.csv`). Its registered-family outputs equal the registered run's (AC-4).
+  - `analysis/cost_report.py` (spec 13) with `--logs main=logs-v2 secondary=logs-v2-secondary …`.
 - **Checked:** the registered regex selects exactly the 7 `# REGISTERED:` models, and the secondary regex exactly the other 4. No line matches both, and together they cover every line. This was checked with `run_all.sh`'s own parse-and-filter loop over `models_v2.txt`, and it is tested by `tests/test_secondary_models.py::test_scored_run_filters_split_the_models_file_into_registered_and_secondary` (AC-14), which also checks that this section quotes both regexes verbatim.
 - The preregistration's re-run rule for an unfinished log (the registered command plus `MODES=<mode> MODELS_FILTER=<model>`) applies within each invocation, in that invocation's environment.
 
@@ -317,6 +330,7 @@ In the commands:
 | AC-12 | No local paths or secrets are committed | `git diff OWN \| grep -nE '^\+.*(/Us[e]rs/\|/priv[a]te/tmp\|sk-[A-Za-z0-9]{20}\|AIza[0-9A-Za-z_-]{20})'` (the bracket classes stop the pattern matching this line) | no output |
 | AC-13 | The full suite is green | PT | 0 failed |
 | AC-14 | The two scored-run filters split `models_v2.txt` into exactly the registered and the secondary lines, and only spec 14's lines carry `--attempt-timeout`, at the values in "The lines" | PT `tests/test_secondary_models.py -k "scored_run_filters or attempt_timeout"` | 2 passed |
+| AC-15 | The secondary invocation writes to `logs-v2-secondary` and the registered one to `logs-v2`; over a registered-only directory, `sensitivity.py`'s order check and printed order contain only the registered models (its label lists every models-file line, disclosed) | PT `tests/test_secondary_models.py -k sensitivity_sees_only_registered` | 1 passed |
 
 AC-7 (`main` holds the Opus 5.6, Gemini 4 Neon and Kimi K3.1 Pro pilots):
 

@@ -173,3 +173,25 @@ def test_attempt_timeout_only_on_spec14_and_sweep_lines():
             assert "--timeout" not in flags and flags[-2:] == ["--attempt-timeout", ATTEMPT_TIMEOUT[model]], model
     cfg = v2.expected_generate_config(["--attempt-timeout", "600", "--timeout", "600"])
     assert "attempt_timeout" not in cfg and "timeout" not in cfg and set(cfg.values()) == {None}
+
+
+def test_secondary_logs_have_their_own_dir_so_sensitivity_sees_only_registered_models():
+    """Spec 14 "What the registered analyses see": sensitivity.py (V2's registered command) re-grades every model
+    in its logs directory and checks an order over the models that have scores, so the secondary invocation writes
+    to logs-v2-secondary and the registered one to logs-v2. Its printed order *label* still lists every
+    models-file line (astra's since frozen-v2): disclosed, not fixable without editing the frozen script."""
+    import sensitivity
+    spec = (ROOT / "docs/tasks/14-secondary-models.md").read_text()
+    assert f"MODELS_FILTER='{REG_FILTER}' \\\n  LOG_DIR=logs-v2 EPOCHS=3" in spec
+    assert f"MODELS_FILTER='{SEC_FILTER}' \\\n  LOG_DIR=logs-v2-secondary EPOCHS=3" in spec
+    order, h5 = sensitivity.load_models_file(ROOT / "models_v2.txt")
+    assert len(order) == 11 and set(order) == set(REGISTERED) | set(SECONDARY)  # the label: every line
+    assert h5 == ("anthropic/claude-opus-5-5", "anthropic/claude-haiku-5-5")
+
+    def rows(models):
+        return [dict(block="pre-registered", mode="oneshot", delta_ms=45.0, model=m, mean_score=1.0 - i / 20)
+                for i, m in enumerate(models)]
+    ok, got = sensitivity.order_holds(rows(REGISTERED), "oneshot", 45.0, order)  # logs-v2 after the split
+    assert ok and got == REGISTERED
+    _, got = sensitivity.order_holds(rows(REGISTERED + ["google/gemini-4-neon"]), "oneshot", 45.0, order)
+    assert "google/gemini-4-neon" in got  # why secondary logs must not be in logs-v2
