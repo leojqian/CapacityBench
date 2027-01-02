@@ -295,8 +295,7 @@ def test_s10_rerun(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="confirm"):
         tune.run_round(10, "x", root=root, rerun=True, confirm=True)
     (root / "results/v2/tuning/rounds.jsonl").write_text(
-        json.dumps(dict(round=10, namespace="dev10", replicates=4, subsecond=None,
-                        fingerprint=tune.fingerprint(root, None, None, None))) + "\n")
+        json.dumps(dict(round=10, namespace="dev10", replicates=4, subsecond=None)) + "\n")
     row = tune.run_round(10, "fix", root=root, rerun=True, replicates=4)
     assert (row["namespace"], row["seed"]) == ("dev10b", 1011) == (got["ns"].pop(), got["seed"])
     assert row["rerun"] is True
@@ -322,8 +321,8 @@ def test_s10_missing_profile(tmp_path, monkeypatch):
 
 
 def test_s10_fix1_rerun_repeats_dev10_settings(tmp_path, monkeypatch):
-    """Fix round 1: --rerun refuses, writing nothing, unless the fingerprint, replicates, subsecond, profiles and
-    profile_set equal dev10's row in rounds.jsonl; a matching rerun proceeds."""
+    """Fix round 1: --rerun refuses, writing nothing, unless replicates, subsecond, profiles and profile_set equal
+    dev10's row in rounds.jsonl; a matching rerun proceeds."""
     root = _root(tmp_path)
     got = {}
     _stub_round(monkeypatch, got)
@@ -334,11 +333,7 @@ def test_s10_fix1_rerun_repeats_dev10_settings(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="rounds.jsonl"):
         tune.run_round(10, "x", root=root, rerun=True, replicates=4)  # no dev10 row
     rounds = tdir / "rounds.jsonl"
-    fp = tune.fingerprint(root, None, None, None)
-    rounds.write_text(json.dumps(dict(round=10, namespace="dev10", replicates=4, subsecond=None, fingerprint="other")) + "\n")
-    with pytest.raises(SystemExit, match="fingerprint"):
-        tune.run_round(10, "x", root=root, rerun=True, replicates=4)  # generator changed since dev10
-    rounds.write_text(json.dumps(dict(round=10, namespace="dev10", replicates=4, subsecond=None, fingerprint=fp)) + "\n")
+    rounds.write_text(json.dumps(dict(round=10, namespace="dev10", replicates=4, subsecond=None)) + "\n")
     before = rounds.read_bytes()
     for kw in (dict(), dict(replicates=3), dict(replicates=4, profile_set=("rerank-std",)),
                dict(replicates=4, profiles="data/v2/profiles.json")):

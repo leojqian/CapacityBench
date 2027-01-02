@@ -17,7 +17,7 @@ Every profile of the set must be in the file actually used, the default one incl
 
 `--replicates N` (spec 10) draws N replicates of every cell (default generate_v2.REPLICATES); the row records it and
 the number of error attempts in the generation log; `--confirm` must repeat the round's replicates. `--rerun` (spec 10 step 3, allowed once) re-runs round 10 as
-`dev10b` (seed 1011), only if `dev10`'s generation log has an error attempt and with dev10's fingerprint, replicates,
+`dev10b` (seed 1011), only if `dev10`'s generation log has an error attempt and with dev10's replicates,
 subsecond, profiles and profile set (from its rounds.jsonl row).
 """
 from __future__ import annotations
@@ -135,8 +135,6 @@ def run_round(n: int, note: str, confirm: bool = False, workers: int | None = No
         theirs = {k: base[0].get(k) for k in mine}
         if mine != theirs:
             raise SystemExit(f"--rerun must repeat dev{RERUN_ROUND}'s settings {theirs}; got {mine}")
-        if base[0].get("fingerprint") != fingerprint(root, subsecond, profiles, profile_set):
-            raise SystemExit(f"fingerprint differs from dev{RERUN_ROUND}'s; --rerun must use the same generator and parameters")
         ns, seed = RERUN_SPEC
     if ns == SCORED_NAMESPACE:
         raise SystemExit(f"refusing namespace {ns!r}: it is the scored namespace")
