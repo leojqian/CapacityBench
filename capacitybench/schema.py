@@ -10,7 +10,7 @@ import hashlib
 import itertools
 from typing import Iterator, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 # Infinite p95 (dropped requests) must survive a JSON round trip, so inf/nan serialize as
 # the JSON constants Infinity/NaN instead of null.
@@ -36,7 +36,20 @@ class GpuOption(BaseModel):
     price_per_s: float
     cold_start_ms: int
     max_batch: int
-    latency_ms: dict[int, float]  # keys 1,2,4,8,16,32,64 (<= max_batch); batch latency in ms
+    latency_ms: dict[int, float]  # batch latency in ms by batch size (<= max_batch); v1: 1,2,4,...,64; v2 rebuild: every b <= 16, and 32
+
+
+class SubsecondSpec(BaseModel):
+    """Sub-second structure for steady traffic (preregistration B1.1). Off by default."""
+
+    model_config = _FROZEN
+    mode: Literal["poisson", "tick", "gamma"]
+    tick_mean_ms: float = Field(20.0, gt=0)
+    tick_cv: float = Field(1.0, gt=0)
+    spread_ms: float = Field(0.3, ge=0)
+    ou_s: float = Field(0.30, ge=0)
+    ou_tau_s: float = Field(20.0, gt=0)
+    gamma_shape: float = Field(0.36, gt=0)
 
 
 class TrafficSpec(BaseModel):
@@ -46,6 +59,69 @@ class TrafficSpec(BaseModel):
     base_rps: float
     peak_rps: float = 0.0
     bursts: list[tuple[int, int]] = []  # (start_s, dur_s)
+    subsecond: SubsecondSpec | None = None
+
+    @model_validator(mode="after")
+    def _subsecond_scope(self) -> "TrafficSpec":
+        if self.subsecond is not None and not (self.kind == "steady" and 10 <= self.base_rps <= 100):
+            raise ValueError("subsecond requires kind='steady' and 10 <= base_rps <= 100")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _drop_unset_optionals(self, handler):
+        # Keeps old tasks byte-identical: each optional key is dropped when None or empty.
+        d = handler(self)
+        for key in ("subsecond",):
+            if not d.get(key):
+                d.pop(key, None)
+        return d
+
+
+class GapModel(BaseModel):
+    """Persistent per-container blocking gap in ms (preregistration B1.4). Off unless set on a TaskSpec.
+
+    g = clip(exp(ln median_ms + scale * T), lo_ms, cap_ms), T Student-t(df) ("log_t") or standard normal ("lognormal");
+    with probability straggler_p the clipped g is multiplied by (1 + straggler_boost).
+    """
+
+    model_config = _FROZEN
+    family: Literal["log_t", "lognormal"] = "log_t"
+    median_ms: float = 134.0
+    scale: float = 0.072
+    df: float = 8.0
+    lo_ms: float = 111.0
+    cap_ms: float = 201.0
+    straggler_p: float = 0.0
+    straggler_boost: float = 0.30
+
+    @model_validator(mode="after")
+    def _check(self) -> "GapModel":
+        if not 0.0 < self.lo_ms < self.median_ms < self.cap_ms:
+            raise ValueError("GapModel needs 0 < lo_ms < median_ms < cap_ms")
+        if not self.scale > 0.0:
+            raise ValueError("GapModel needs scale > 0")
+        if not self.df > 2.0:
+            raise ValueError("GapModel needs df > 2")
+        if not 0.0 <= self.straggler_p < 1.0:
+            raise ValueError("GapModel needs 0 <= straggler_p < 1")
+        if not self.straggler_boost >= 0.0:  # keeps lo_ms a floor of every boosted gap (the lower bound uses it)
+            raise ValueError("GapModel needs straggler_boost >= 0")
+        return self
+
+
+class HandlerModel(BaseModel):
+    """Per-container multiplier on handler time h(b) (preregistration B1.5): clip(exp(sigma_log * Z), lo, hi)."""
+
+    model_config = _FROZEN
+    sigma_log: float = 0.05
+    lo: float = 0.85
+    hi: float = 1.15
+
+    @model_validator(mode="after")
+    def _check(self) -> "HandlerModel":
+        if not 0.0 < self.lo < 1.0 < self.hi:
+            raise ValueError("HandlerModel needs 0 < lo < 1 < hi")
+        return self
 
 
 class Targets(BaseModel):
@@ -152,6 +228,29 @@ class TaskSpec(BaseModel):
     baselines: dict[str, dict] = {}
     reserve: bool = False
     substituted_from: str | None = None  # G2 reserve pool; slot substitution note
+    # Preregistration B1.4-B1.5. Off by default; unset, the keys are dropped so old task files stay byte-identical.
+    gap_model: GapModel | None = None
+    handler_model: HandlerModel | None = None
+    gap_sha256: dict[int, str] = {}  # seed -> sha256 of the gap table bytes then the handler table bytes (sim)
+    # v2: the non-blocking overhead (ms) the p95 target was made with; the prompt and load_test add it. Unset (None),
+    # they read data/v2/profiles.json. Dropped when unset, so old task files stay byte-identical.
+    nonblocking_overhead_ms: float | None = None
+    # v2 D1: the measured re-arm delay R (ms). A batch that opens below max_batch_size with wait_ms > 0 closes at
+    # open + wait_ms + R. Unset (None): it closes at open + wait_ms, and the key is dropped (old files byte-identical).
+    # Negative, NaN and infinite values are refused (review finding 8).
+    rearm_ms: float | None = Field(None, ge=0, allow_inf_nan=False)
+
+    @model_serializer(mode="wrap")
+    def _drop_unset_optionals(self, handler):
+        d = handler(self)
+        for key in ("gap_model", "handler_model", "gap_sha256"):
+            if not d.get(key):
+                d.pop(key, None)
+        if d.get("nonblocking_overhead_ms") is None:  # 0.0 is a value: kept
+            d.pop("nonblocking_overhead_ms", None)
+        if d.get("rearm_ms") is None:
+            d.pop("rearm_ms", None)
+        return d
 
 
 class Answer(BaseModel):
@@ -196,8 +295,9 @@ def interp_latency(gpu: GpuOption, b: int) -> float:
 def derive_seed(task_id: str, role: str, i: int) -> int:
     """Stable 10-digit seed for (task_id, role, i). Never use Python's hash(): it is salted per process.
 
-    Roles: "dev", "oracle", "heldout", "validation". Seeds have 10 digits so a prompt test can
-    assert that no seed appears in the rendered prompt.
+    Roles: "dev", "oracle", "heldout", "validation"; "realism" (synthetic draws for the sub-second fit and the
+    prompt's expected traffic statistics) and "stability" (report-only diagnostics, never grading). Seeds have 10
+    digits so a prompt test can assert that no seed appears in the rendered prompt.
     """
     h = hashlib.sha256(f"{task_id}:{role}:{i}".encode()).hexdigest()
     return 10**9 + int(h[:12], 16) % (9 * 10**9)

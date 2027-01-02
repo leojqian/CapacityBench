@@ -1,0 +1,19 @@
+CapacityBench
+Copyright (c) 2026-2027 Leo Qian
+
+Code
+  MIT License (LICENSE). Copyright Leo Qian.
+
+Data
+  The files under data/ are licensed under CC BY 4.0 (data/LICENSE).
+  Copyright Leo Qian. data/LICENSE lists the third-party sources.
+
+Not covered by either licence until their authors agree
+  website/                    written by Gavin Nguyen
+  probe/                      written by William Chen
+  tests/test_probe_ask.py     written by William Chen
+  results/probe_raw.jsonl     written by William Chen's probe
+
+Not licensed
+  logs/, logs-extra/, logs-pilot/: evaluation logs containing model outputs.
+  The model providers' terms on outputs apply.

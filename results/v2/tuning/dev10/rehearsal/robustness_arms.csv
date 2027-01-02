@@ -1,0 +1,11 @@
+arm,n_tasks,n_kept,n_dropped,n_changed,n_cells,V3_estimate,V3_p,V3_verdict,V4_estimate,V4_p,V4_verdict,V5_estimate,V5_p,V5_verdict,oneshot_kendall_tau_a,oneshot_max_rank_shift,loadtest_kendall_tau_a,loadtest_max_rank_shift
+identity,162,162,0,0,48,,,missing input,,,missing input,,,missing input,,0,,0
+latency-L40S-x0.9,162,151,11,162,48,,,missing input,,,missing input,,,missing input,,0,,0
+latency-L40S-x1.1,162,152,10,162,48,,,missing input,,,missing input,,,missing input,,0,,0
+latency-A100-40GB-x0.9,162,153,9,162,48,,,missing input,,,missing input,,,missing input,,0,,0
+latency-A100-40GB-x1.1,162,149,13,162,46,,,missing input,,,missing input,,,missing input,,0,,0
+latency-L40S+A100-40GB-x0.9,162,147,15,162,48,,,missing input,,,missing input,,,missing input,,0,,0
+latency-L40S+A100-40GB-x1.1,162,138,24,162,47,,,missing input,,,missing input,,,missing input,,0,,0
+arrival-off,162,156,6,20,48,,,missing input,,,missing input,,,missing input,,0,,0
+arrival-tick,162,157,5,20,48,,,missing input,,,missing input,,,missing input,,0,,0
+arrival-gamma,162,147,15,20,46,,,missing input,,,missing input,,,missing input,,0,,0

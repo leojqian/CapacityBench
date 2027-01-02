@@ -1,0 +1,5687 @@
+{
+ "inputs": {
+  "measured": "data/measured/bge-reranker-v2-m3.json",
+  "profiles": "data/v2/profiles_measured.json",
+  "region": "us-west",
+  "model": "bge-reranker-v2-m3",
+  "shape": {
+   "tokens": 256,
+   "k_pairs": 20
+  },
+  "within_se": {
+   "T4": {
+    "0.5": {
+     "se": 0.06346720199332394,
+     "window_s": 60.0,
+     "source": "measured",
+     "log_ratio": 0.10167376182599557,
+     "n_requests": 189,
+     "n_blocks": 6
+    },
+    "0.8": {
+     "se": 0.023556443243185825,
+     "window_s": 60.0,
+     "source": "measured",
+     "log_ratio": -0.054071253546589176,
+     "n_requests": 310,
+     "n_blocks": 6
+    }
+   },
+   "L4": {
+    "0.5": {
+     "se": 0.02657901911138607,
+     "window_s": 60.0,
+     "source": "measured",
+     "log_ratio": 0.016138783401806005,
+     "n_requests": 251,
+     "n_blocks": 6
+    },
+    "0.8": {
+     "se": 0.029886128053823884,
+     "window_s": 60.0,
+     "source": "measured",
+     "log_ratio": 0.1045144051753833,
+     "n_requests": 471,
+     "n_blocks": 6
+    }
+   },
+   "A10": {
+    "0.5": {
+     "se": 0.06346720199332394,
+     "window_s": 60.0,
+     "source": "borrowed from T4"
+    },
+    "0.8": {
+     "se": 0.029886128053823884,
+     "window_s": 60.0,
+     "source": "borrowed from L4"
+    }
+   },
+   "L40S": {
+    "0.5": {
+     "se": 0.06346720199332394,
+     "window_s": 60.0,
+     "source": "borrowed from T4"
+    },
+    "0.8": {
+     "se": 0.029886128053823884,
+     "window_s": 60.0,
+     "source": "borrowed from L4"
+    }
+   },
+   "A100-40GB": {
+    "0.5": {
+     "se": 0.06346720199332394,
+     "window_s": 60.0,
+     "source": "borrowed from T4"
+    },
+    "0.8": {
+     "se": 0.029886128053823884,
+     "window_s": 60.0,
+     "source": "borrowed from L4"
+    }
+   }
+  },
+  "between_sd": {
+   "T4": {
+    "n_containers": 5,
+    "n_used": 5,
+    "keys": [
+     1,
+     8,
+     16
+    ],
+    "sd": 0.07398047067228414,
+    "source": "own"
+   },
+   "L4": {
+    "n_containers": 3,
+    "n_used": 3,
+    "keys": [
+     1,
+     2,
+     8,
+     16
+    ],
+    "sd": 0.04200090303677112,
+    "source": "own"
+   },
+   "A10": {
+    "n_containers": 3,
+    "n_used": 3,
+    "keys": [
+     1,
+     8,
+     16
+    ],
+    "sd": 0.031860155961279765,
+    "source": "own"
+   },
+   "L40S": {
+    "n_containers": 5,
+    "n_used": 5,
+    "keys": [
+     1,
+     2,
+     4,
+     8,
+     16
+    ],
+    "sd": 0.012394597614038777,
+    "source": "own"
+   },
+   "A100-40GB": {
+    "n_containers": 7,
+    "n_used": 7,
+    "keys": [
+     1,
+     2,
+     4,
+     8,
+     16
+    ],
+    "sd": 0.01342958271483346,
+    "source": "own"
+   }
+  },
+  "size_weights": {
+   "1": 71,
+   "2": 82,
+   "3": 61,
+   "4": 25,
+   "5": 14,
+   "6": 14,
+   "9": 6
+  },
+  "rates_rps": {
+   "T4": {
+    "0.5": 3.1359685399636072,
+    "0.8": 5.017549663941772
+   },
+   "L4": {
+    "0.5": 4.87999185041361,
+    "0.8": 7.807986960661776
+   },
+   "A10": {
+    "0.5": 6.936496375680644,
+    "0.8": 11.09839420108903
+   },
+   "L40S": {
+    "0.5": 13.815589511204443,
+    "0.8": 22.10494321792711
+   },
+   "A100-40GB": {
+    "0.5": 16.81714507940846,
+    "0.8": 26.907432127053536
+   }
+  },
+  "usd_per_container_s": {
+   "T4": 0.00044667,
+   "L4": 0.0005446699999999999,
+   "A10": 0.00066542,
+   "L40S": 0.0011519199999999999,
+   "A100-40GB": 0.00124817
+  },
+  "container_seconds_formula": "plan.b18a_billed_s(60 + 60 L): CAL_BILLED_S + BOOT_S / 2 + BOOT_S + 20 + 2 * (60 + 60 L + B18A_DRAIN_S) + 2 * BOOT_S + 20",
+  "container_seconds_L10": 1700.0,
+  "warmup_s": 60.0,
+  "grid": {
+   "L_min": [
+    5,
+    10,
+    15,
+    20,
+    30
+   ],
+   "k": [
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20
+   ]
+  },
+  "margin_log": [
+   -0.10536051565782628,
+   0.09531017980432493
+  ],
+  "alpha": 0.05,
+  "existing_runs_counted_toward_k": 0
+ },
+ "method": "power at true ratio 1: t-based TOST power (k - 1 df), exact over the sample SD by quadrature; per-run SD sqrt(within(L)^2 + between^2); within(L) = within * sqrt(window_s / (60 L))",
+ "notes": [
+  "Old seed-7 entries share one arrival trace and are not counted toward k for new runs.",
+  "Borrowed within-run SEs (A10, L40S, A100-40GB) are conservative: a faster GPU at the same load serves more requests per minute (rates_rps), so its own within-run SE would be smaller. Not modelled.",
+  "Between-host SD is the spread of the sweep containers' handler level (all regions, primary model). With in-run calibration the host's speed is an input of the mechanism check, so this overstates its between-host SD; for the end-to-end (profile) check queueing amplifies it, so it may understate.",
+  "Family power assumes independent conditions; the two loads of a GPU share containers.",
+  "Between-host SDs are point estimates from 3-7 containers (L4 and A10: 3, so df = 2) used as if known; variant sd_ucl80 sizes k at their 80% one-sided upper confidence limit. An internal-pilot re-estimate rule belongs in the pre-registration."
+ ],
+ "variants": {
+  "base": {
+   "description": "as measured: between-host SD over all regions, the full L grid",
+   "l_grid": [
+    5,
+    10,
+    15,
+    20,
+    30
+   ],
+   "alpha": 0.05,
+   "between_sd": {
+    "T4": {
+     "n_containers": 5,
+     "n_used": 5,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.07398047067228414,
+     "source": "own"
+    },
+    "L4": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      2,
+      8,
+      16
+     ],
+     "sd": 0.04200090303677112,
+     "source": "own"
+    },
+    "A10": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.031860155961279765,
+     "source": "own"
+    },
+    "L40S": {
+     "n_containers": 5,
+     "n_used": 5,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.012394597614038777,
+     "source": "own"
+    },
+    "A100-40GB": {
+     "n_containers": 7,
+     "n_used": 7,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.01342958271483346,
+     "source": "own"
+    }
+   },
+   "within_se": {
+    "T4": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.10167376182599557,
+      "n_requests": 189,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.023556443243185825,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": -0.054071253546589176,
+      "n_requests": 310,
+      "n_blocks": 6
+     }
+    },
+    "L4": {
+     "0.5": {
+      "se": 0.02657901911138607,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.016138783401806005,
+      "n_requests": 251,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.1045144051753833,
+      "n_requests": 471,
+      "n_blocks": 6
+     }
+    },
+    "A10": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    },
+    "L40S": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    },
+    "A100-40GB": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    }
+   },
+   "summary": {
+    "m10": {
+     "total_usd": 23.111935,
+     "total_with_extrapolation_usd": 23.111935,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5,
+      "A10": 5,
+      "L40S": 5,
+      "A100-40GB": 5
+     },
+     "k": {
+      "T4": 12,
+      "L4": 5,
+      "A10": 5,
+      "L40S": 4,
+      "A100-40GB": 4
+     }
+    },
+    "m6": {
+     "total_usd": 12.060202,
+     "total_with_extrapolation_usd": 12.060202,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5,
+      "A10": 5
+     },
+     "k": {
+      "T4": 11,
+      "L4": 5,
+      "A10": 5
+     }
+    },
+    "m4": {
+     "total_usd": 7.909054999999999,
+     "total_with_extrapolation_usd": 7.909054999999999,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5
+     },
+     "k": {
+      "T4": 10,
+      "L4": 5
+     }
+    },
+    "per_condition_0.80": {
+     "total_usd": 16.684052,
+     "total_with_extrapolation_usd": 16.684052,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5,
+      "A10": 5,
+      "L40S": 5,
+      "A100-40GB": 5
+     },
+     "k": {
+      "T4": 7,
+      "L4": 4,
+      "A10": 4,
+      "L40S": 3,
+      "A100-40GB": 3
+     }
+    }
+   },
+   "families": {
+    "m10": {
+     "target_power": 0.9779327685429285,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 12,
+       "power": {
+        "0.5": 0.9837718804761933,
+        "0.8": 0.9916800284822196
+       },
+       "min_power": 0.9837718804761933,
+       "per_run_sd": {
+        "0.5": 0.07923841989000645,
+        "0.8": 0.07472677729265849
+       },
+       "cost_usd": 5.896044,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.010534761679975822
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 3.6666666666666665
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 5,
+       "power": {
+        "0.5": 0.9845768500216484,
+        "0.8": 0.9829671798372045
+       },
+       "min_power": 0.9829671798372045,
+       "per_run_sd": {
+        "0.5": 0.043650483471422565,
+        "0.8": 0.044076206573548965
+       },
+       "cost_usd": 2.9956849999999995,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.011886498701665062,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.5277777777777777
+      },
+      "A10": {
+       "L_min": 5,
+       "k": 5,
+       "power": {
+        "0.5": 0.9878749549041882,
+        "0.8": 0.999313478953236
+       },
+       "min_power": 0.9878749549041882,
+       "per_run_sd": {
+        "0.5": 0.04266950531292046,
+        "0.8": 0.034550045844933146
+       },
+       "cost_usd": 3.6598100000000002,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2080.9489127041934,
+        "0.8": 3329.518260326709
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 1.5277777777777777
+      },
+      "L40S": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.9966429360672159,
+        "0.8": 0.9999999846509886
+       },
+       "min_power": 0.9966429360672159,
+       "per_run_sd": {
+        "0.5": 0.030971651486257756,
+        "0.8": 0.018228060237552638
+       },
+       "cost_usd": 5.068447999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.012394597614038777,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 4144.676853361333,
+        "0.8": 6631.4829653781335
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 1.2222222222222223
+      },
+      "A100-40GB": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.9959935439424997,
+        "0.8": 0.999999937737497
+       },
+       "min_power": 0.9959935439424997,
+       "per_run_sd": {
+        "0.5": 0.03140017257383835,
+        "0.8": 0.018947026729924286
+       },
+       "cost_usd": 5.491948,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.01342958271483346,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 5045.143523822538,
+        "0.8": 8072.22963811606
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 1.2222222222222223
+      }
+     },
+     "total_usd": 23.111935,
+     "total_with_extrapolation_usd": 23.111935,
+     "infeasible": false,
+     "family_power_if_independent": 0.9252400266646457
+    },
+    "m6": {
+     "target_power": 0.9634924839989961,
+     "n_conditions": 6,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 11,
+       "power": {
+        "0.5": 0.9728381361414444,
+        "0.8": 0.9850375871930742
+       },
+       "min_power": 0.9728381361414444,
+       "per_run_sd": {
+        "0.5": 0.07923841989000645,
+        "0.8": 0.07472677729265849
+       },
+       "cost_usd": 5.404707,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.010534761679975822
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 3.361111111111111
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 5,
+       "power": {
+        "0.5": 0.9845768500216484,
+        "0.8": 0.9829671798372045
+       },
+       "min_power": 0.9829671798372045,
+       "per_run_sd": {
+        "0.5": 0.043650483471422565,
+        "0.8": 0.044076206573548965
+       },
+       "cost_usd": 2.9956849999999995,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.011886498701665062,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.5277777777777777
+      },
+      "A10": {
+       "L_min": 5,
+       "k": 5,
+       "power": {
+        "0.5": 0.9878749549041882,
+        "0.8": 0.999313478953236
+       },
+       "min_power": 0.9878749549041882,
+       "per_run_sd": {
+        "0.5": 0.04266950531292046,
+        "0.8": 0.034550045844933146
+       },
+       "cost_usd": 3.6598100000000002,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2080.9489127041934,
+        "0.8": 3329.518260326709
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 1.5277777777777777
+      }
+     },
+     "total_usd": 12.060202,
+     "total_with_extrapolation_usd": 12.060202,
+     "infeasible": false,
+     "family_power_if_independent": 0.9155577595850642
+    },
+    "m4": {
+     "target_power": 0.9457416090031758,
+     "n_conditions": 4,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 10,
+       "power": {
+        "0.5": 0.9547996455053946,
+        "0.8": 0.9732536083857837
+       },
+       "min_power": 0.9547996455053946,
+       "per_run_sd": {
+        "0.5": 0.07923841989000645,
+        "0.8": 0.07472677729265849
+       },
+       "cost_usd": 4.91337,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.010534761679975822
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 3.0555555555555554
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 5,
+       "power": {
+        "0.5": 0.9845768500216484,
+        "0.8": 0.9829671798372045
+       },
+       "min_power": 0.9829671798372045,
+       "per_run_sd": {
+        "0.5": 0.043650483471422565,
+        "0.8": 0.044076206573548965
+       },
+       "cost_usd": 2.9956849999999995,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.011886498701665062,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.5277777777777777
+      }
+     },
+     "total_usd": 7.909054999999999,
+     "total_with_extrapolation_usd": 7.909054999999999,
+     "infeasible": false,
+     "family_power_if_independent": 0.8993462109865502
+    },
+    "per_condition_0.80": {
+     "target_power": 0.8,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 7,
+       "power": {
+        "0.5": 0.8023888937582886,
+        "0.8": 0.8550638320484032
+       },
+       "min_power": 0.8023888937582886,
+       "per_run_sd": {
+        "0.5": 0.07923841989000645,
+        "0.8": 0.07472677729265849
+       },
+       "cost_usd": 3.4393589999999996,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.010534761679975822
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 2.138888888888889
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.9170827848145929,
+        "0.8": 0.9118789388936299
+       },
+       "min_power": 0.9118789388936299,
+       "per_run_sd": {
+        "0.5": 0.043650483471422565,
+        "0.8": 0.044076206573548965
+       },
+       "cost_usd": 2.3965479999999997,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.011886498701665062,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.2222222222222223
+      },
+      "A10": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.9284727495071049,
+        "0.8": 0.987933923530735
+       },
+       "min_power": 0.9284727495071049,
+       "per_run_sd": {
+        "0.5": 0.04266950531292046,
+        "0.8": 0.034550045844933146
+       },
+       "cost_usd": 2.927848,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2080.9489127041934,
+        "0.8": 3329.518260326709
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 1.2222222222222223
+      },
+      "L40S": {
+       "L_min": 5,
+       "k": 3,
+       "power": {
+        "0.5": 0.9166010508314606,
+        "0.8": 0.999568780102311
+       },
+       "min_power": 0.9166010508314606,
+       "per_run_sd": {
+        "0.5": 0.030971651486257756,
+        "0.8": 0.018228060237552638
+       },
+       "cost_usd": 3.8013359999999996,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.012394597614038777,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 4144.676853361333,
+        "0.8": 6631.4829653781335
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 0.9166666666666666
+      },
+      "A100-40GB": {
+       "L_min": 5,
+       "k": 3,
+       "power": {
+        "0.5": 0.9100919379219001,
+        "0.8": 0.9992168174098002
+       },
+       "min_power": 0.9100919379219001,
+       "per_run_sd": {
+        "0.5": 0.03140017257383835,
+        "0.8": 0.018947026729924286
+       },
+       "cost_usd": 4.1189610000000005,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.01342958271483346,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 5045.143523822538,
+        "0.8": 8072.22963811606
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 0.9166666666666666
+      }
+     },
+     "total_usd": 16.684052,
+     "total_with_extrapolation_usd": 16.684052,
+     "infeasible": false,
+     "family_power_if_independent": 0.43849461883631846
+    }
+   }
+  },
+  "north_america_hosts": {
+   "description": "between-host SD from us-*/ca-* sweep containers only (base value, labelled, with fewer than 3)",
+   "l_grid": [
+    5,
+    10,
+    15,
+    20,
+    30
+   ],
+   "alpha": 0.05,
+   "between_sd": {
+    "T4": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.014168425782470333,
+     "source": "own, us-*/ca-* containers"
+    },
+    "L4": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      2,
+      8,
+      16
+     ],
+     "sd": 0.04200090303677112,
+     "source": "own, us-*/ca-* containers"
+    },
+    "A10": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.031860155961279765,
+     "source": "fallback: base (all regions); 0 us-*/ca-* container(s)"
+    },
+    "L40S": {
+     "n_containers": 5,
+     "n_used": 5,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.012394597614038777,
+     "source": "own, us-*/ca-* containers"
+    },
+    "A100-40GB": {
+     "n_containers": 7,
+     "n_used": 7,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.01342958271483346,
+     "source": "own, us-*/ca-* containers"
+    }
+   },
+   "within_se": {
+    "T4": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.10167376182599557,
+      "n_requests": 189,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.023556443243185825,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": -0.054071253546589176,
+      "n_requests": 310,
+      "n_blocks": 6
+     }
+    },
+    "L4": {
+     "0.5": {
+      "se": 0.02657901911138607,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.016138783401806005,
+      "n_requests": 251,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.1045144051753833,
+      "n_requests": 471,
+      "n_blocks": 6
+     }
+    },
+    "A10": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    },
+    "L40S": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    },
+    "A100-40GB": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    }
+   },
+   "summary": {
+    "m10": {
+     "total_usd": 19.181239,
+     "total_with_extrapolation_usd": 19.181239,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5,
+      "A10": 5,
+      "L40S": 5,
+      "A100-40GB": 5
+     },
+     "k": {
+      "T4": 4,
+      "L4": 5,
+      "A10": 5,
+      "L40S": 4,
+      "A100-40GB": 4
+     }
+    },
+    "m6": {
+     "total_usd": 8.620843,
+     "total_with_extrapolation_usd": 8.620843,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5,
+      "A10": 5
+     },
+     "k": {
+      "T4": 4,
+      "L4": 5,
+      "A10": 5
+     }
+    },
+    "m4": {
+     "total_usd": 4.961033,
+     "total_with_extrapolation_usd": 4.961033,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5
+     },
+     "k": {
+      "T4": 4,
+      "L4": 5
+     }
+    },
+    "per_condition_0.80": {
+     "total_usd": 14.718703999999999,
+     "total_with_extrapolation_usd": 14.718703999999999,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5,
+      "A10": 5,
+      "L40S": 5,
+      "A100-40GB": 5
+     },
+     "k": {
+      "T4": 3,
+      "L4": 4,
+      "A10": 4,
+      "L40S": 3,
+      "A100-40GB": 3
+     }
+    }
+   },
+   "families": {
+    "m10": {
+     "target_power": 0.9779327685429285,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.995443902805546,
+        "0.8": 0.9999999955574134
+       },
+       "min_power": 0.995443902805546,
+       "per_run_sd": {
+        "0.5": 0.031723200262988076,
+        "0.8": 0.017655749567980883
+       },
+       "cost_usd": 1.9653479999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.010534761679975822
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.014168425782470333,
+       "between_source": "own, us-*/ca-* containers",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 1.2222222222222223
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 5,
+       "power": {
+        "0.5": 0.9845768500216484,
+        "0.8": 0.9829671798372045
+       },
+       "min_power": 0.9829671798372045,
+       "per_run_sd": {
+        "0.5": 0.043650483471422565,
+        "0.8": 0.044076206573548965
+       },
+       "cost_usd": 2.9956849999999995,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.011886498701665062,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own, us-*/ca-* containers",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.5277777777777777
+      },
+      "A10": {
+       "L_min": 5,
+       "k": 5,
+       "power": {
+        "0.5": 0.9878749549041882,
+        "0.8": 0.999313478953236
+       },
+       "min_power": 0.9878749549041882,
+       "per_run_sd": {
+        "0.5": 0.04266950531292046,
+        "0.8": 0.034550045844933146
+       },
+       "cost_usd": 3.6598100000000002,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "fallback: base (all regions); 0 us-*/ca-* container(s)",
+       "scored_requests_per_run": {
+        "0.5": 2080.9489127041934,
+        "0.8": 3329.518260326709
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 1.5277777777777777
+      },
+      "L40S": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.9966429360672159,
+        "0.8": 0.9999999846509886
+       },
+       "min_power": 0.9966429360672159,
+       "per_run_sd": {
+        "0.5": 0.030971651486257756,
+        "0.8": 0.018228060237552638
+       },
+       "cost_usd": 5.068447999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.012394597614038777,
+       "between_source": "own, us-*/ca-* containers",
+       "scored_requests_per_run": {
+        "0.5": 4144.676853361333,
+        "0.8": 6631.4829653781335
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 1.2222222222222223
+      },
+      "A100-40GB": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.9959935439424997,
+        "0.8": 0.999999937737497
+       },
+       "min_power": 0.9959935439424997,
+       "per_run_sd": {
+        "0.5": 0.03140017257383835,
+        "0.8": 0.018947026729924286
+       },
+       "cost_usd": 5.491948,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.01342958271483346,
+       "between_source": "own, us-*/ca-* containers",
+       "scored_requests_per_run": {
+        "0.5": 5045.143523822538,
+        "0.8": 8072.22963811606
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 1.2222222222222223
+      }
+     },
+     "total_usd": 19.181239,
+     "total_with_extrapolation_usd": 19.181239,
+     "infeasible": false,
+     "family_power_if_independent": 0.9440722442172169
+    },
+    "m6": {
+     "target_power": 0.9634924839989961,
+     "n_conditions": 6,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.995443902805546,
+        "0.8": 0.9999999955574134
+       },
+       "min_power": 0.995443902805546,
+       "per_run_sd": {
+        "0.5": 0.031723200262988076,
+        "0.8": 0.017655749567980883
+       },
+       "cost_usd": 1.9653479999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.010534761679975822
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.014168425782470333,
+       "between_source": "own, us-*/ca-* containers",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 1.2222222222222223
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 5,
+       "power": {
+        "0.5": 0.9845768500216484,
+        "0.8": 0.9829671798372045
+       },
+       "min_power": 0.9829671798372045,
+       "per_run_sd": {
+        "0.5": 0.043650483471422565,
+        "0.8": 0.044076206573548965
+       },
+       "cost_usd": 2.9956849999999995,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.011886498701665062,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own, us-*/ca-* containers",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.5277777777777777
+      },
+      "A10": {
+       "L_min": 5,
+       "k": 5,
+       "power": {
+        "0.5": 0.9878749549041882,
+        "0.8": 0.999313478953236
+       },
+       "min_power": 0.9878749549041882,
+       "per_run_sd": {
+        "0.5": 0.04266950531292046,
+        "0.8": 0.034550045844933146
+       },
+       "cost_usd": 3.6598100000000002,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "fallback: base (all regions); 0 us-*/ca-* container(s)",
+       "scored_requests_per_run": {
+        "0.5": 2080.9489127041934,
+        "0.8": 3329.518260326709
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 1.5277777777777777
+      }
+     },
+     "total_usd": 8.620843,
+     "total_with_extrapolation_usd": 8.620843,
+     "infeasible": false,
+     "family_power_if_independent": 0.9510626949283731
+    },
+    "m4": {
+     "target_power": 0.9457416090031758,
+     "n_conditions": 4,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.995443902805546,
+        "0.8": 0.9999999955574134
+       },
+       "min_power": 0.995443902805546,
+       "per_run_sd": {
+        "0.5": 0.031723200262988076,
+        "0.8": 0.017655749567980883
+       },
+       "cost_usd": 1.9653479999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.010534761679975822
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.014168425782470333,
+       "between_source": "own, us-*/ca-* containers",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 1.2222222222222223
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 5,
+       "power": {
+        "0.5": 0.9845768500216484,
+        "0.8": 0.9829671798372045
+       },
+       "min_power": 0.9829671798372045,
+       "per_run_sd": {
+        "0.5": 0.043650483471422565,
+        "0.8": 0.044076206573548965
+       },
+       "cost_usd": 2.9956849999999995,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.011886498701665062,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own, us-*/ca-* containers",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.5277777777777777
+      }
+     },
+     "total_usd": 4.961033,
+     "total_with_extrapolation_usd": 4.961033,
+     "infeasible": false,
+     "family_power_if_independent": 0.9633973037933031
+    },
+    "per_condition_0.80": {
+     "target_power": 0.8,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 3,
+       "power": {
+        "0.5": 0.9050466772066817,
+        "0.8": 0.9997454036720317
+       },
+       "min_power": 0.9050466772066817,
+       "per_run_sd": {
+        "0.5": 0.031723200262988076,
+        "0.8": 0.017655749567980883
+       },
+       "cost_usd": 1.474011,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.010534761679975822
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.014168425782470333,
+       "between_source": "own, us-*/ca-* containers",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 0.9166666666666666
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.9170827848145929,
+        "0.8": 0.9118789388936299
+       },
+       "min_power": 0.9118789388936299,
+       "per_run_sd": {
+        "0.5": 0.043650483471422565,
+        "0.8": 0.044076206573548965
+       },
+       "cost_usd": 2.3965479999999997,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.011886498701665062,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own, us-*/ca-* containers",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.2222222222222223
+      },
+      "A10": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.9284727495071049,
+        "0.8": 0.987933923530735
+       },
+       "min_power": 0.9284727495071049,
+       "per_run_sd": {
+        "0.5": 0.04266950531292046,
+        "0.8": 0.034550045844933146
+       },
+       "cost_usd": 2.927848,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "fallback: base (all regions); 0 us-*/ca-* container(s)",
+       "scored_requests_per_run": {
+        "0.5": 2080.9489127041934,
+        "0.8": 3329.518260326709
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 1.2222222222222223
+      },
+      "L40S": {
+       "L_min": 5,
+       "k": 3,
+       "power": {
+        "0.5": 0.9166010508314606,
+        "0.8": 0.999568780102311
+       },
+       "min_power": 0.9166010508314606,
+       "per_run_sd": {
+        "0.5": 0.030971651486257756,
+        "0.8": 0.018228060237552638
+       },
+       "cost_usd": 3.8013359999999996,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.012394597614038777,
+       "between_source": "own, us-*/ca-* containers",
+       "scored_requests_per_run": {
+        "0.5": 4144.676853361333,
+        "0.8": 6631.4829653781335
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 0.9166666666666666
+      },
+      "A100-40GB": {
+       "L_min": 5,
+       "k": 3,
+       "power": {
+        "0.5": 0.9100919379219001,
+        "0.8": 0.9992168174098002
+       },
+       "min_power": 0.9100919379219001,
+       "per_run_sd": {
+        "0.5": 0.03140017257383835,
+        "0.8": 0.018947026729924286
+       },
+       "cost_usd": 4.1189610000000005,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.01342958271483346,
+       "between_source": "own, us-*/ca-* containers",
+       "scored_requests_per_run": {
+        "0.5": 5045.143523822538,
+        "0.8": 8072.22963811606
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 0.9166666666666666
+      }
+     },
+     "total_usd": 14.718703999999999,
+     "total_with_extrapolation_usd": 14.718703999999999,
+     "infeasible": false,
+     "family_power_if_independent": 0.5782840539804303
+    }
+   }
+  },
+  "L10": {
+   "description": "L fixed at 10 measured minutes per load",
+   "l_grid": [
+    10
+   ],
+   "alpha": 0.05,
+   "between_sd": {
+    "T4": {
+     "n_containers": 5,
+     "n_used": 5,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.07398047067228414,
+     "source": "own"
+    },
+    "L4": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      2,
+      8,
+      16
+     ],
+     "sd": 0.04200090303677112,
+     "source": "own"
+    },
+    "A10": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.031860155961279765,
+     "source": "own"
+    },
+    "L40S": {
+     "n_containers": 5,
+     "n_used": 5,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.012394597614038777,
+     "source": "own"
+    },
+    "A100-40GB": {
+     "n_containers": 7,
+     "n_used": 7,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.01342958271483346,
+     "source": "own"
+    }
+   },
+   "within_se": {
+    "T4": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.10167376182599557,
+      "n_requests": 189,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.023556443243185825,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": -0.054071253546589176,
+      "n_requests": 310,
+      "n_blocks": 6
+     }
+    },
+    "L4": {
+     "0.5": {
+      "se": 0.02657901911138607,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.016138783401806005,
+      "n_requests": 251,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.1045144051753833,
+      "n_requests": 471,
+      "n_blocks": 6
+     }
+    },
+    "A10": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    },
+    "L40S": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    },
+    "A100-40GB": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    }
+   },
+   "summary": {
+    "m10": {
+     "total_usd": 30.878952999999996,
+     "total_with_extrapolation_usd": 30.878952999999996,
+     "infeasible": false,
+     "L_min": {
+      "T4": 10,
+      "L4": 10,
+      "A10": 10,
+      "L40S": 10,
+      "A100-40GB": 10
+     },
+     "k": {
+      "T4": 11,
+      "L4": 5,
+      "A10": 5,
+      "L40S": 3,
+      "A100-40GB": 3
+     }
+    },
+    "m6": {
+     "total_usd": 16.747940999999997,
+     "total_with_extrapolation_usd": 16.747940999999997,
+     "infeasible": false,
+     "L_min": {
+      "T4": 10,
+      "L4": 10,
+      "A10": 10
+     },
+     "k": {
+      "T4": 10,
+      "L4": 5,
+      "A10": 4
+     }
+    },
+    "m4": {
+     "total_usd": 12.223084999999998,
+     "total_with_extrapolation_usd": 12.223084999999998,
+     "infeasible": false,
+     "L_min": {
+      "T4": 10,
+      "L4": 10
+     },
+     "k": {
+      "T4": 10,
+      "L4": 5
+     }
+    },
+    "per_condition_0.80": {
+     "total_usd": 25.784444,
+     "total_with_extrapolation_usd": 25.784444,
+     "infeasible": false,
+     "L_min": {
+      "T4": 10,
+      "L4": 10,
+      "A10": 10,
+      "L40S": 10,
+      "A100-40GB": 10
+     },
+     "k": {
+      "T4": 7,
+      "L4": 4,
+      "A10": 4,
+      "L40S": 3,
+      "A100-40GB": 3
+     }
+    }
+   },
+   "families": {
+    "m10": {
+     "target_power": 0.9779327685429285,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 10,
+       "k": 11,
+       "power": {
+        "0.5": 0.9804279308863681,
+        "0.8": 0.9858303447620053
+       },
+       "min_power": 0.9804279308863681,
+       "per_run_sd": {
+        "0.5": 0.07665454072511838,
+        "0.8": 0.07435456033572949
+       },
+       "cost_usd": 8.352729,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.0074492014220950906
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1881.5811239781642,
+        "0.8": 3010.529798365063
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 5.194444444444445
+      },
+      "L4": {
+       "L_min": 10,
+       "k": 5,
+       "power": {
+        "0.5": 0.9873618114528674,
+        "0.8": 0.9866584970065765
+       },
+       "min_power": 0.9866584970065765,
+       "per_run_sd": {
+        "0.5": 0.042833634933269346,
+        "0.8": 0.04305106178608381
+       },
+       "cost_usd": 4.629694999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.008405023836512458,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2927.995110248166,
+        "0.8": 4684.792176397066
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 2.361111111111111
+      },
+      "A10": {
+       "L_min": 10,
+       "k": 5,
+       "power": {
+        "0.5": 0.9974222811063941,
+        "0.8": 0.9996517428947375
+       },
+       "min_power": 0.9974222811063941,
+       "per_run_sd": {
+        "0.5": 0.03765472229034771,
+        "0.8": 0.0332323276777602
+       },
+       "cost_usd": 5.65607,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 4161.897825408387,
+        "0.8": 6659.036520653418
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 2.361111111111111
+      },
+      "L40S": {
+       "L_min": 10,
+       "k": 3,
+       "power": {
+        "0.5": 0.988955291427017,
+        "0.8": 0.9999769293909122
+       },
+       "min_power": 0.988955291427017,
+       "per_run_sd": {
+        "0.5": 0.023588866503078818,
+        "0.8": 0.015586664653443072
+       },
+       "cost_usd": 5.874791999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.012394597614038777,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 8289.353706722666,
+        "0.8": 13262.965930756267
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 1.4166666666666667
+      },
+      "A100-40GB": {
+       "L_min": 10,
+       "k": 3,
+       "power": {
+        "0.5": 0.9862212050118628,
+        "0.8": 0.9999323270462421
+       },
+       "min_power": 0.9862212050118628,
+       "per_run_sd": {
+        "0.5": 0.024148752861808245,
+        "0.8": 0.01642168556815985
+       },
+       "cost_usd": 6.365667,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.01342958271483346,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 10090.287047645075,
+        "0.8": 16144.45927623212
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 1.4166666666666667
+      }
+     },
+     "total_usd": 30.878952999999996,
+     "total_with_extrapolation_usd": 30.878952999999996,
+     "infeasible": false,
+     "family_power_if_independent": 0.9155886926050036
+    },
+    "m6": {
+     "target_power": 0.9634924839989961,
+     "n_conditions": 6,
+     "gpus": {
+      "T4": {
+       "L_min": 10,
+       "k": 10,
+       "power": {
+        "0.5": 0.9661216423215778,
+        "0.8": 0.9745051581297849
+       },
+       "min_power": 0.9661216423215778,
+       "per_run_sd": {
+        "0.5": 0.07665454072511838,
+        "0.8": 0.07435456033572949
+       },
+       "cost_usd": 7.593389999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.0074492014220950906
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1881.5811239781642,
+        "0.8": 3010.529798365063
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 4.722222222222222
+      },
+      "L4": {
+       "L_min": 10,
+       "k": 5,
+       "power": {
+        "0.5": 0.9873618114528674,
+        "0.8": 0.9866584970065765
+       },
+       "min_power": 0.9866584970065765,
+       "per_run_sd": {
+        "0.5": 0.042833634933269346,
+        "0.8": 0.04305106178608381
+       },
+       "cost_usd": 4.629694999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.008405023836512458,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2927.995110248166,
+        "0.8": 4684.792176397066
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 2.361111111111111
+      },
+      "A10": {
+       "L_min": 10,
+       "k": 4,
+       "power": {
+        "0.5": 0.9725328337902923,
+        "0.8": 0.9920930477865207
+       },
+       "min_power": 0.9725328337902923,
+       "per_run_sd": {
+        "0.5": 0.03765472229034771,
+        "0.8": 0.0332323276777602
+       },
+       "cost_usd": 4.524856,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 4161.897825408387,
+        "0.8": 6659.036520653418
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 1.8888888888888888
+      }
+     },
+     "total_usd": 16.747940999999997,
+     "total_with_extrapolation_usd": 16.747940999999997,
+     "infeasible": false,
+     "family_power_if_independent": 0.8849440592663074
+    },
+    "m4": {
+     "target_power": 0.9457416090031758,
+     "n_conditions": 4,
+     "gpus": {
+      "T4": {
+       "L_min": 10,
+       "k": 10,
+       "power": {
+        "0.5": 0.9661216423215778,
+        "0.8": 0.9745051581297849
+       },
+       "min_power": 0.9661216423215778,
+       "per_run_sd": {
+        "0.5": 0.07665454072511838,
+        "0.8": 0.07435456033572949
+       },
+       "cost_usd": 7.593389999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.0074492014220950906
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1881.5811239781642,
+        "0.8": 3010.529798365063
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 4.722222222222222
+      },
+      "L4": {
+       "L_min": 10,
+       "k": 5,
+       "power": {
+        "0.5": 0.9873618114528674,
+        "0.8": 0.9866584970065765
+       },
+       "min_power": 0.9866584970065765,
+       "per_run_sd": {
+        "0.5": 0.042833634933269346,
+        "0.8": 0.04305106178608381
+       },
+       "cost_usd": 4.629694999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.008405023836512458,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2927.995110248166,
+        "0.8": 4684.792176397066
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 2.361111111111111
+      }
+     },
+     "total_usd": 12.223084999999998,
+     "total_with_extrapolation_usd": 12.223084999999998,
+     "infeasible": false,
+     "family_power_if_independent": 0.9171896374312707
+    },
+    "per_condition_0.80": {
+     "target_power": 0.8,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 10,
+       "k": 7,
+       "power": {
+        "0.5": 0.8332920332480295,
+        "0.8": 0.8591253764389603
+       },
+       "min_power": 0.8332920332480295,
+       "per_run_sd": {
+        "0.5": 0.07665454072511838,
+        "0.8": 0.07435456033572949
+       },
+       "cost_usd": 5.315373,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.0074492014220950906
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1881.5811239781642,
+        "0.8": 3010.529798365063
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 3.3055555555555554
+      },
+      "L4": {
+       "L_min": 10,
+       "k": 4,
+       "power": {
+        "0.5": 0.9266268686459531,
+        "0.8": 0.9241440872888074
+       },
+       "min_power": 0.9241440872888074,
+       "per_run_sd": {
+        "0.5": 0.042833634933269346,
+        "0.8": 0.04305106178608381
+       },
+       "cost_usd": 3.7037559999999994,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.008405023836512458,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2927.995110248166,
+        "0.8": 4684.792176397066
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.8888888888888888
+      },
+      "A10": {
+       "L_min": 10,
+       "k": 4,
+       "power": {
+        "0.5": 0.9725328337902923,
+        "0.8": 0.9920930477865207
+       },
+       "min_power": 0.9725328337902923,
+       "per_run_sd": {
+        "0.5": 0.03765472229034771,
+        "0.8": 0.0332323276777602
+       },
+       "cost_usd": 4.524856,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 4161.897825408387,
+        "0.8": 6659.036520653418
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 1.8888888888888888
+      },
+      "L40S": {
+       "L_min": 10,
+       "k": 3,
+       "power": {
+        "0.5": 0.988955291427017,
+        "0.8": 0.9999769293909122
+       },
+       "min_power": 0.988955291427017,
+       "per_run_sd": {
+        "0.5": 0.023588866503078818,
+        "0.8": 0.015586664653443072
+       },
+       "cost_usd": 5.874791999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.012394597614038777,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 8289.353706722666,
+        "0.8": 13262.965930756267
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 1.4166666666666667
+      },
+      "A100-40GB": {
+       "L_min": 10,
+       "k": 3,
+       "power": {
+        "0.5": 0.9862212050118628,
+        "0.8": 0.9999323270462421
+       },
+       "min_power": 0.9862212050118628,
+       "per_run_sd": {
+        "0.5": 0.024148752861808245,
+        "0.8": 0.01642168556815985
+       },
+       "cost_usd": 6.365667,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.01342958271483346,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 10090.287047645075,
+        "0.8": 16144.45927623212
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 1.4166666666666667
+      }
+     },
+     "total_usd": 25.784444,
+     "total_with_extrapolation_usd": 25.784444,
+     "infeasible": false,
+     "family_power_if_independent": 0.5768549425225723
+    }
+   }
+  },
+  "se_x2": {
+   "description": "within-run SEs doubled",
+   "l_grid": [
+    5,
+    10,
+    15,
+    20,
+    30
+   ],
+   "alpha": 0.05,
+   "between_sd": {
+    "T4": {
+     "n_containers": 5,
+     "n_used": 5,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.07398047067228414,
+     "source": "own"
+    },
+    "L4": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      2,
+      8,
+      16
+     ],
+     "sd": 0.04200090303677112,
+     "source": "own"
+    },
+    "A10": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.031860155961279765,
+     "source": "own"
+    },
+    "L40S": {
+     "n_containers": 5,
+     "n_used": 5,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.012394597614038777,
+     "source": "own"
+    },
+    "A100-40GB": {
+     "n_containers": 7,
+     "n_used": 7,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.01342958271483346,
+     "source": "own"
+    }
+   },
+   "within_se": {
+    "T4": {
+     "0.5": {
+      "se": 0.12693440398664788,
+      "window_s": 60.0,
+      "source": "measured, x2",
+      "log_ratio": 0.10167376182599557,
+      "n_requests": 189,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.04711288648637165,
+      "window_s": 60.0,
+      "source": "measured, x2",
+      "log_ratio": -0.054071253546589176,
+      "n_requests": 310,
+      "n_blocks": 6
+     }
+    },
+    "L4": {
+     "0.5": {
+      "se": 0.05315803822277214,
+      "window_s": 60.0,
+      "source": "measured, x2",
+      "log_ratio": 0.016138783401806005,
+      "n_requests": 251,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.05977225610764777,
+      "window_s": 60.0,
+      "source": "measured, x2",
+      "log_ratio": 0.1045144051753833,
+      "n_requests": 471,
+      "n_blocks": 6
+     }
+    },
+    "A10": {
+     "0.5": {
+      "se": 0.12693440398664788,
+      "window_s": 60.0,
+      "source": "borrowed from T4, x2"
+     },
+     "0.8": {
+      "se": 0.05977225610764777,
+      "window_s": 60.0,
+      "source": "borrowed from L4, x2"
+     }
+    },
+    "L40S": {
+     "0.5": {
+      "se": 0.12693440398664788,
+      "window_s": 60.0,
+      "source": "borrowed from T4, x2"
+     },
+     "0.8": {
+      "se": 0.05977225610764777,
+      "window_s": 60.0,
+      "source": "borrowed from L4, x2"
+     }
+    },
+    "A100-40GB": {
+     "0.5": {
+      "se": 0.12693440398664788,
+      "window_s": 60.0,
+      "source": "borrowed from T4, x2"
+     },
+     "0.8": {
+      "se": 0.05977225610764777,
+      "window_s": 60.0,
+      "source": "borrowed from L4, x2"
+     }
+    }
+   },
+   "summary": {
+    "m10": {
+     "total_usd": 37.523101,
+     "total_with_extrapolation_usd": 37.523101,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5,
+      "A10": 5,
+      "L40S": 5,
+      "A100-40GB": 10
+     },
+     "k": {
+      "T4": 16,
+      "L4": 6,
+      "A10": 9,
+      "L40S": 7,
+      "A100-40GB": 5
+     }
+    },
+    "m6": {
+     "total_usd": 16.329235999999998,
+     "total_with_extrapolation_usd": 16.329235999999998,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5,
+      "A10": 5
+     },
+     "k": {
+      "T4": 14,
+      "L4": 6,
+      "A10": 8
+     }
+    },
+    "m4": {
+     "total_usd": 9.383066,
+     "total_with_extrapolation_usd": 9.383066,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5
+     },
+     "k": {
+      "T4": 13,
+      "L4": 5
+     }
+    },
+    "per_condition_0.80": {
+     "total_usd": 24.902185,
+     "total_with_extrapolation_usd": 24.902185,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5,
+      "A10": 5,
+      "L40S": 5,
+      "A100-40GB": 5
+     },
+     "k": {
+      "T4": 10,
+      "L4": 4,
+      "A10": 6,
+      "L40S": 5,
+      "A100-40GB": 5
+     }
+    }
+   },
+   "families": {
+    "m10": {
+     "target_power": 0.9779327685429285,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 16,
+       "power": {
+        "0.5": 0.983858491822437,
+        "0.8": 0.9987621956212681
+       },
+       "min_power": 0.983858491822437,
+       "per_run_sd": {
+        "0.5": 0.09325008645562641,
+        "0.8": 0.0769222650180573
+       },
+       "cost_usd": 7.8613919999999995,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.05676679119951299,
+        "0.8": 0.021069523359951645
+       },
+       "within_source": {
+        "0.5": "measured, x2",
+        "0.8": "measured, x2"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 4.888888888888889
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 6,
+       "power": {
+        "0.5": 0.9905021966708225,
+        "0.8": 0.9865545641734449
+       },
+       "min_power": 0.9865545641734449,
+       "per_run_sd": {
+        "0.5": 0.048262109997833605,
+        "0.8": 0.04978574470612945
+       },
+       "cost_usd": 3.5948219999999993,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.023772997403330123,
+        "0.8": 0.026730965565045478
+       },
+       "within_source": {
+        "0.5": "measured, x2",
+        "0.8": "measured, x2"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.8333333333333333
+      },
+      "A10": {
+       "L_min": 5,
+       "k": 9,
+       "power": {
+        "0.5": 0.9874568351674347,
+        "0.8": 0.9999972376139517
+       },
+       "min_power": 0.9874568351674347,
+       "per_run_sd": {
+        "0.5": 0.06509637563617637,
+        "0.8": 0.04158862894971073
+       },
+       "cost_usd": 6.587658,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.05676679119951299,
+        "0.8": 0.026730965565045478
+       },
+       "within_source": {
+        "0.5": "borrowed from T4, x2",
+        "0.8": "borrowed from L4, x2"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2080.9489127041934,
+        "0.8": 3329.518260326709
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 2.75
+      },
+      "L40S": {
+       "L_min": 5,
+       "k": 7,
+       "power": {
+        "0.5": 0.9786680110181638,
+        "0.8": 0.9999999939367326
+       },
+       "min_power": 0.9786680110181638,
+       "per_run_sd": {
+        "0.5": 0.05810417053106465,
+        "0.8": 0.02946473434554574
+       },
+       "cost_usd": 8.869784,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.05676679119951299,
+        "0.8": 0.026730965565045478
+       },
+       "within_source": {
+        "0.5": "borrowed from T4, x2",
+        "0.8": "borrowed from L4, x2"
+       },
+       "between_sd": 0.012394597614038777,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 4144.676853361333,
+        "0.8": 6631.4829653781335
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 2.138888888888889
+      },
+      "A100-40GB": {
+       "L_min": 10,
+       "k": 5,
+       "power": {
+        "0.5": 0.9888971181027719,
+        "0.8": 0.9999999775294958
+       },
+       "min_power": 0.9888971181027719,
+       "per_run_sd": {
+        "0.5": 0.04232715420907844,
+        "0.8": 0.023186762428471494
+       },
+       "cost_usd": 10.609445000000001,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.04014018300337647,
+        "0.8": 0.01890164701870775
+       },
+       "within_source": {
+        "0.5": "borrowed from T4, x2",
+        "0.8": "borrowed from L4, x2"
+       },
+       "between_sd": 0.01342958271483346,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 10090.287047645075,
+        "0.8": 16144.45927623212
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 2.361111111111111
+      }
+     },
+     "total_usd": 37.523101,
+     "total_with_extrapolation_usd": 37.523101,
+     "infeasible": false,
+     "family_power_if_independent": 0.9176449936646497
+    },
+    "m6": {
+     "target_power": 0.9634924839989961,
+     "n_conditions": 6,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 14,
+       "power": {
+        "0.5": 0.9662033451750094,
+        "0.8": 0.9961646241207902
+       },
+       "min_power": 0.9662033451750094,
+       "per_run_sd": {
+        "0.5": 0.09325008645562641,
+        "0.8": 0.0769222650180573
+       },
+       "cost_usd": 6.878717999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.05676679119951299,
+        "0.8": 0.021069523359951645
+       },
+       "within_source": {
+        "0.5": "measured, x2",
+        "0.8": "measured, x2"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 4.277777777777778
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 6,
+       "power": {
+        "0.5": 0.9905021966708225,
+        "0.8": 0.9865545641734449
+       },
+       "min_power": 0.9865545641734449,
+       "per_run_sd": {
+        "0.5": 0.048262109997833605,
+        "0.8": 0.04978574470612945
+       },
+       "cost_usd": 3.5948219999999993,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.023772997403330123,
+        "0.8": 0.026730965565045478
+       },
+       "within_source": {
+        "0.5": "measured, x2",
+        "0.8": "measured, x2"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.8333333333333333
+      },
+      "A10": {
+       "L_min": 5,
+       "k": 8,
+       "power": {
+        "0.5": 0.9728795301757683,
+        "0.8": 0.9999782351413562
+       },
+       "min_power": 0.9728795301757683,
+       "per_run_sd": {
+        "0.5": 0.06509637563617637,
+        "0.8": 0.04158862894971073
+       },
+       "cost_usd": 5.855696,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.05676679119951299,
+        "0.8": 0.026730965565045478
+       },
+       "within_source": {
+        "0.5": "borrowed from T4, x2",
+        "0.8": "borrowed from L4, x2"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2080.9489127041934,
+        "0.8": 3329.518260326709
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 2.4444444444444446
+      }
+     },
+     "total_usd": 16.329235999999998,
+     "total_with_extrapolation_usd": 16.329235999999998,
+     "infeasible": false,
+     "family_power_if_independent": 0.9150099530862174
+    },
+    "m4": {
+     "target_power": 0.9457416090031758,
+     "n_conditions": 4,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 13,
+       "power": {
+        "0.5": 0.951332234563307,
+        "0.8": 0.9932870235567299
+       },
+       "min_power": 0.951332234563307,
+       "per_run_sd": {
+        "0.5": 0.09325008645562641,
+        "0.8": 0.0769222650180573
+       },
+       "cost_usd": 6.3873809999999995,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.05676679119951299,
+        "0.8": 0.021069523359951645
+       },
+       "within_source": {
+        "0.5": "measured, x2",
+        "0.8": "measured, x2"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 3.9722222222222223
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 5,
+       "power": {
+        "0.5": 0.9607386242368338,
+        "0.8": 0.9495606153667598
+       },
+       "min_power": 0.9495606153667598,
+       "per_run_sd": {
+        "0.5": 0.048262109997833605,
+        "0.8": 0.04978574470612945
+       },
+       "cost_usd": 2.9956849999999995,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.023772997403330123,
+        "0.8": 0.026730965565045478
+       },
+       "within_source": {
+        "0.5": "measured, x2",
+        "0.8": "measured, x2"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.5277777777777777
+      }
+     },
+     "total_usd": 9.383066,
+     "total_with_extrapolation_usd": 9.383066,
+     "infeasible": false,
+     "family_power_if_independent": 0.8620548872514183
+    },
+    "per_condition_0.80": {
+     "target_power": 0.8,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 10,
+       "power": {
+        "0.5": 0.8582713827834121,
+        "0.8": 0.9650433878240033
+       },
+       "min_power": 0.8582713827834121,
+       "per_run_sd": {
+        "0.5": 0.09325008645562641,
+        "0.8": 0.0769222650180573
+       },
+       "cost_usd": 4.91337,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.05676679119951299,
+        "0.8": 0.021069523359951645
+       },
+       "within_source": {
+        "0.5": "measured, x2",
+        "0.8": "measured, x2"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 3.0555555555555554
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.8533645844321426,
+        "0.8": 0.8293593138671409
+       },
+       "min_power": 0.8293593138671409,
+       "per_run_sd": {
+        "0.5": 0.048262109997833605,
+        "0.8": 0.04978574470612945
+       },
+       "cost_usd": 2.3965479999999997,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.023772997403330123,
+        "0.8": 0.026730965565045478
+       },
+       "within_source": {
+        "0.5": "measured, x2",
+        "0.8": "measured, x2"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.2222222222222223
+      },
+      "A10": {
+       "L_min": 5,
+       "k": 6,
+       "power": {
+        "0.5": 0.8789229479606898,
+        "0.8": 0.9987404239216214
+       },
+       "min_power": 0.8789229479606898,
+       "per_run_sd": {
+        "0.5": 0.06509637563617637,
+        "0.8": 0.04158862894971073
+       },
+       "cost_usd": 4.3917720000000005,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.05676679119951299,
+        "0.8": 0.026730965565045478
+       },
+       "within_source": {
+        "0.5": "borrowed from T4, x2",
+        "0.8": "borrowed from L4, x2"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2080.9489127041934,
+        "0.8": 3329.518260326709
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 1.8333333333333333
+      },
+      "L40S": {
+       "L_min": 5,
+       "k": 5,
+       "power": {
+        "0.5": 0.8604036174775447,
+        "0.8": 0.9999707128751416
+       },
+       "min_power": 0.8604036174775447,
+       "per_run_sd": {
+        "0.5": 0.05810417053106465,
+        "0.8": 0.02946473434554574
+       },
+       "cost_usd": 6.335559999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.05676679119951299,
+        "0.8": 0.026730965565045478
+       },
+       "within_source": {
+        "0.5": "borrowed from T4, x2",
+        "0.8": "borrowed from L4, x2"
+       },
+       "between_sd": 0.012394597614038777,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 4144.676853361333,
+        "0.8": 6631.4829653781335
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 1.5277777777777777
+      },
+      "A100-40GB": {
+       "L_min": 5,
+       "k": 5,
+       "power": {
+        "0.5": 0.8573595432229266,
+        "0.8": 0.9999585905640482
+       },
+       "min_power": 0.8573595432229266,
+       "per_run_sd": {
+        "0.5": 0.0583337147367083,
+        "0.8": 0.029914849355031036
+       },
+       "cost_usd": 6.864935,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.05676679119951299,
+        "0.8": 0.026730965565045478
+       },
+       "within_source": {
+        "0.5": "borrowed from T4, x2",
+        "0.8": "borrowed from L4, x2"
+       },
+       "between_sd": 0.01342958271483346,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 5045.143523822538,
+        "0.8": 8072.22963811606
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 1.5277777777777777
+      }
+     },
+     "total_usd": 24.902185,
+     "total_with_extrapolation_usd": 24.902185,
+     "infeasible": false,
+     "family_power_if_independent": 0.3795655211683976
+    }
+   }
+  },
+  "sd_ucl80": {
+   "description": "between-host SD at its 80% one-sided chi-square upper confidence limit, sd * sqrt((n - 1) / chi2_{0.20, n - 1}), n = containers used",
+   "l_grid": [
+    5,
+    10,
+    15,
+    20,
+    30
+   ],
+   "alpha": 0.05,
+   "between_sd": {
+    "T4": {
+     "n_containers": 5,
+     "n_used": 5,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.11523016286832134,
+     "source": "own, 80% one-sided UCL",
+     "sd_point": 0.07398047067228414
+    },
+    "L4": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      2,
+      8,
+      16
+     ],
+     "sd": 0.08891324440060355,
+     "source": "own, 80% one-sided UCL",
+     "sd_point": 0.04200090303677112
+    },
+    "A10": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.0674459268446336,
+     "source": "own, 80% one-sided UCL",
+     "sd_point": 0.031860155961279765
+    },
+    "L40S": {
+     "n_containers": 5,
+     "n_used": 5,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.019305520616105847,
+     "source": "own, 80% one-sided UCL",
+     "sd_point": 0.012394597614038777
+    },
+    "A100-40GB": {
+     "n_containers": 7,
+     "n_used": 7,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.0187742545918469,
+     "source": "own, 80% one-sided UCL",
+     "sd_point": 0.01342958271483346
+    }
+   },
+   "within_se": {
+    "T4": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.10167376182599557,
+      "n_requests": 189,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.023556443243185825,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": -0.054071253546589176,
+      "n_requests": 310,
+      "n_blocks": 6
+     }
+    },
+    "L4": {
+     "0.5": {
+      "se": 0.02657901911138607,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.016138783401806005,
+      "n_requests": 251,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.1045144051753833,
+      "n_requests": 471,
+      "n_blocks": 6
+     }
+    },
+    "A10": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    },
+    "L40S": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    },
+    "A100-40GB": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    }
+   },
+   "summary": {
+    "m10": {
+     "total_usd": 63.49401099999999,
+     "total_with_extrapolation_usd": 38.659158999999995,
+     "infeasible": true,
+     "L_min": {
+      "T4": 30,
+      "L4": 5,
+      "A10": 5,
+      "L40S": 5,
+      "A100-40GB": 5
+     },
+     "k": {
+      "T4": 20,
+      "L4": 15,
+      "A10": 10,
+      "L40S": 4,
+      "A100-40GB": 4
+     }
+    },
+    "m6": {
+     "total_usd": 51.735341,
+     "total_with_extrapolation_usd": 25.917815,
+     "infeasible": true,
+     "L_min": {
+      "T4": 30,
+      "L4": 5,
+      "A10": 5
+     },
+     "k": {
+      "T4": 20,
+      "L4": 13,
+      "A10": 10
+     }
+    },
+    "m4": {
+     "total_usd": 17.016384,
+     "total_with_extrapolation_usd": 17.016384,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5
+     },
+     "k": {
+      "T4": 20,
+      "L4": 12
+     }
+    },
+    "per_condition_0.80": {
+     "total_usd": 25.314982,
+     "total_with_extrapolation_usd": 25.314982,
+     "infeasible": false,
+     "L_min": {
+      "T4": 5,
+      "L4": 5,
+      "A10": 5,
+      "L40S": 5,
+      "A100-40GB": 5
+     },
+     "k": {
+      "T4": 14,
+      "L4": 9,
+      "A10": 7,
+      "L40S": 3,
+      "A100-40GB": 3
+     }
+    }
+   },
+   "families": {
+    "m10": {
+     "target_power": 0.9779327685429285,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 30,
+       "k": 20,
+       "power": {
+        "0.5": 0.9597807964843504,
+        "0.8": 0.9612763217766962
+       },
+       "min_power": 0.9597807964843504,
+       "per_run_sd": {
+        "0.5": 0.11581131187822388,
+        "0.8": 0.11531039546344254
+       },
+       "cost_usd": 36.62694,
+       "infeasible": true,
+       "status": "infeasible at budget",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.01158747273116012,
+        "0.8": 0.004300798446294343
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.11523016286832134,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 5644.743371934494,
+        "0.8": 9031.58939509519
+       },
+       "container_seconds": 4100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 22.77777777777778,
+       "extrapolated": {
+        "L_min": 5,
+        "k": 24,
+        "power": {
+         "0.5": 0.9799501948473425,
+         "0.8": 0.9846470207646609
+        },
+        "min_power": 0.9799501948473425,
+        "per_run_sd": {
+         "0.5": 0.11867437625887123,
+         "0.8": 0.11571072395553382
+        },
+        "cost_usd": 11.792088,
+        "label": "extrapolated beyond the k grid"
+       }
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 15,
+       "power": {
+        "0.5": 0.9843284529140629,
+        "0.8": 0.9839333780676314
+       },
+       "min_power": 0.9839333780676314,
+       "per_run_sd": {
+        "0.5": 0.0897042578767928,
+        "0.8": 0.08991218582512256
+       },
+       "cost_usd": 8.987054999999998,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.011886498701665062,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.08891324440060355,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 4.583333333333333
+      },
+      "A10": {
+       "L_min": 5,
+       "k": 10,
+       "power": {
+        "0.5": 0.9782112426373706,
+        "0.8": 0.9888174018711963
+       },
+       "min_power": 0.9782112426373706,
+       "per_run_sd": {
+        "0.5": 0.07317492872360003,
+        "0.8": 0.06875746634323854
+       },
+       "cost_usd": 7.3196200000000005,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.0674459268446336,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 2080.9489127041934,
+        "0.8": 3329.518260326709
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 3.0555555555555554
+      },
+      "L40S": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.9887290851470893,
+        "0.8": 0.9999730835912586
+       },
+       "min_power": 0.9887290851470893,
+       "per_run_sd": {
+        "0.5": 0.0343266699816799,
+        "0.8": 0.02348061447809234
+       },
+       "cost_usd": 5.068447999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.019305520616105847,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 4144.676853361333,
+        "0.8": 6631.4829653781335
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 1.2222222222222223
+      },
+      "A100-40GB": {
+       "L_min": 5,
+       "k": 4,
+       "power": {
+        "0.5": 0.9897242631826311,
+        "0.8": 0.9999825194364736
+       },
+       "min_power": 0.9897242631826311,
+       "per_run_sd": {
+        "0.5": 0.03403071820064573,
+        "0.8": 0.023045797132869934
+       },
+       "cost_usd": 5.491948,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.0187742545918469,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 5045.143523822538,
+        "0.8": 8072.22963811606
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 1.2222222222222223
+      }
+     },
+     "total_usd": 63.49401099999999,
+     "total_with_extrapolation_usd": 38.659158999999995,
+     "infeasible": true,
+     "family_power_if_independent": 0.845759782236715
+    },
+    "m6": {
+     "target_power": 0.9634924839989961,
+     "n_conditions": 6,
+     "gpus": {
+      "T4": {
+       "L_min": 30,
+       "k": 20,
+       "power": {
+        "0.5": 0.9597807964843504,
+        "0.8": 0.9612763217766962
+       },
+       "min_power": 0.9597807964843504,
+       "per_run_sd": {
+        "0.5": 0.11581131187822388,
+        "0.8": 0.11531039546344254
+       },
+       "cost_usd": 36.62694,
+       "infeasible": true,
+       "status": "infeasible at budget",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.01158747273116012,
+        "0.8": 0.004300798446294343
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.11523016286832134,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 5644.743371934494,
+        "0.8": 9031.58939509519
+       },
+       "container_seconds": 4100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 22.77777777777778,
+       "extrapolated": {
+        "L_min": 5,
+        "k": 22,
+        "power": {
+         "0.5": 0.9684293386922752,
+         "0.8": 0.9751790865109624
+        },
+        "min_power": 0.9684293386922752,
+        "per_run_sd": {
+         "0.5": 0.11867437625887123,
+         "0.8": 0.11571072395553382
+        },
+        "cost_usd": 10.809414,
+        "label": "extrapolated beyond the k grid"
+       }
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 13,
+       "power": {
+        "0.5": 0.9651510504715322,
+        "0.8": 0.9644196858791251
+       },
+       "min_power": 0.9644196858791251,
+       "per_run_sd": {
+        "0.5": 0.0897042578767928,
+        "0.8": 0.08991218582512256
+       },
+       "cost_usd": 7.788780999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.011886498701665062,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.08891324440060355,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 3.9722222222222223
+      },
+      "A10": {
+       "L_min": 5,
+       "k": 10,
+       "power": {
+        "0.5": 0.9782112426373706,
+        "0.8": 0.9888174018711963
+       },
+       "min_power": 0.9782112426373706,
+       "per_run_sd": {
+        "0.5": 0.07317492872360003,
+        "0.8": 0.06875746634323854
+       },
+       "cost_usd": 7.3196200000000005,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.0674459268446336,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 2080.9489127041934,
+        "0.8": 3329.518260326709
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 3.0555555555555554
+      }
+     },
+     "total_usd": 51.735341,
+     "total_with_extrapolation_usd": 25.917815,
+     "infeasible": true,
+     "family_power_if_independent": 0.8306735961571586
+    },
+    "m4": {
+     "target_power": 0.9457416090031758,
+     "n_conditions": 4,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 20,
+       "power": {
+        "0.5": 0.950544494530702,
+        "0.8": 0.9600839707889665
+       },
+       "min_power": 0.950544494530702,
+       "per_run_sd": {
+        "0.5": 0.11867437625887123,
+        "0.8": 0.11571072395553382
+       },
+       "cost_usd": 9.82674,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.010534761679975822
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.11523016286832134,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 6.111111111111111
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 12,
+       "power": {
+        "0.5": 0.9483249698526037,
+        "0.8": 0.947348674101296
+       },
+       "min_power": 0.947348674101296,
+       "per_run_sd": {
+        "0.5": 0.0897042578767928,
+        "0.8": 0.08991218582512256
+       },
+       "cost_usd": 7.189643999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.011886498701665062,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.08891324440060355,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 3.6666666666666665
+      }
+     },
+     "total_usd": 17.016384,
+     "total_with_extrapolation_usd": 17.016384,
+     "infeasible": false,
+     "family_power_if_independent": 0.819877007383718
+    },
+    "per_condition_0.80": {
+     "target_power": 0.8,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 5,
+       "k": 14,
+       "power": {
+        "0.5": 0.817434907103992,
+        "0.8": 0.840760412832778
+       },
+       "min_power": 0.817434907103992,
+       "per_run_sd": {
+        "0.5": 0.11867437625887123,
+        "0.8": 0.11571072395553382
+       },
+       "cost_usd": 6.878717999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.010534761679975822
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.11523016286832134,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 940.7905619890821,
+        "0.8": 1505.2648991825315
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 4.277777777777778
+      },
+      "L4": {
+       "L_min": 5,
+       "k": 9,
+       "power": {
+        "0.5": 0.8365747838694124,
+        "0.8": 0.8345021261355832
+       },
+       "min_power": 0.8345021261355832,
+       "per_run_sd": {
+        "0.5": 0.0897042578767928,
+        "0.8": 0.08991218582512256
+       },
+       "cost_usd": 5.392232999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.011886498701665062,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.08891324440060355,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 1463.997555124083,
+        "0.8": 2342.396088198533
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 2.75
+      },
+      "A10": {
+       "L_min": 5,
+       "k": 7,
+       "power": {
+        "0.5": 0.8716701893454217,
+        "0.8": 0.9137584655222475
+       },
+       "min_power": 0.8716701893454217,
+       "per_run_sd": {
+        "0.5": 0.07317492872360003,
+        "0.8": 0.06875746634323854
+       },
+       "cost_usd": 5.123734,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.0674459268446336,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 2080.9489127041934,
+        "0.8": 3329.518260326709
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 2.138888888888889
+      },
+      "L40S": {
+       "L_min": 5,
+       "k": 3,
+       "power": {
+        "0.5": 0.8606244834226282,
+        "0.8": 0.9894370351432594
+       },
+       "min_power": 0.8606244834226282,
+       "per_run_sd": {
+        "0.5": 0.0343266699816799,
+        "0.8": 0.02348061447809234
+       },
+       "cost_usd": 3.8013359999999996,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.019305520616105847,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 4144.676853361333,
+        "0.8": 6631.4829653781335
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 0.9166666666666666
+      },
+      "A100-40GB": {
+       "L_min": 5,
+       "k": 3,
+       "power": {
+        "0.5": 0.8659688548409207,
+        "0.8": 0.9912253750777432
+       },
+       "min_power": 0.8659688548409207,
+       "per_run_sd": {
+        "0.5": 0.03403071820064573,
+        "0.8": 0.023045797132869934
+       },
+       "cost_usd": 4.1189610000000005,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.028383395599756497,
+        "0.8": 0.013365482782522739
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.0187742545918469,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 5045.143523822538,
+        "0.8": 8072.22963811606
+       },
+       "container_seconds": 1100.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 0.9166666666666666
+      }
+     },
+     "total_usd": 25.314982,
+     "total_with_extrapolation_usd": 25.314982,
+     "infeasible": false,
+     "family_power_if_independent": 0.2793301418176699
+    }
+   }
+  },
+  "L10_sd_ucl80": {
+   "description": "sd_ucl80 with L fixed at 10 measured minutes (the registered L)",
+   "l_grid": [
+    10
+   ],
+   "alpha": 0.05,
+   "between_sd": {
+    "T4": {
+     "n_containers": 5,
+     "n_used": 5,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.11523016286832134,
+     "source": "own, 80% one-sided UCL",
+     "sd_point": 0.07398047067228414
+    },
+    "L4": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      2,
+      8,
+      16
+     ],
+     "sd": 0.08891324440060355,
+     "source": "own, 80% one-sided UCL",
+     "sd_point": 0.04200090303677112
+    },
+    "A10": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.0674459268446336,
+     "source": "own, 80% one-sided UCL",
+     "sd_point": 0.031860155961279765
+    },
+    "L40S": {
+     "n_containers": 5,
+     "n_used": 5,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.019305520616105847,
+     "source": "own, 80% one-sided UCL",
+     "sd_point": 0.012394597614038777
+    },
+    "A100-40GB": {
+     "n_containers": 7,
+     "n_used": 7,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.0187742545918469,
+     "source": "own, 80% one-sided UCL",
+     "sd_point": 0.01342958271483346
+    }
+   },
+   "within_se": {
+    "T4": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.10167376182599557,
+      "n_requests": 189,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.023556443243185825,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": -0.054071253546589176,
+      "n_requests": 310,
+      "n_blocks": 6
+     }
+    },
+    "L4": {
+     "0.5": {
+      "se": 0.02657901911138607,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.016138783401806005,
+      "n_requests": 251,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.1045144051753833,
+      "n_requests": 471,
+      "n_blocks": 6
+     }
+    },
+    "A10": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    },
+    "L40S": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    },
+    "A100-40GB": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    }
+   },
+   "summary": {
+    "m10": {
+     "total_usd": 56.70861699999999,
+     "total_with_extrapolation_usd": 58.986633999999995,
+     "infeasible": true,
+     "L_min": {
+      "T4": 10,
+      "L4": 10,
+      "A10": 10,
+      "L40S": 10,
+      "A100-40GB": 10
+     },
+     "k": {
+      "T4": 20,
+      "L4": 15,
+      "A10": 10,
+      "L40S": 4,
+      "A100-40GB": 4
+     }
+    },
+    "m6": {
+     "total_usd": 37.40491299999999,
+     "total_with_extrapolation_usd": 38.164252,
+     "infeasible": true,
+     "L_min": {
+      "T4": 10,
+      "L4": 10,
+      "A10": 10
+     },
+     "k": {
+      "T4": 20,
+      "L4": 13,
+      "A10": 9
+     }
+    },
+    "m4": {
+     "total_usd": 26.298047999999998,
+     "total_with_extrapolation_usd": 26.298047999999998,
+     "infeasible": false,
+     "L_min": {
+      "T4": 10,
+      "L4": 10
+     },
+     "k": {
+      "T4": 20,
+      "L4": 12
+     }
+    },
+    "per_condition_0.80": {
+     "total_usd": 37.99194,
+     "total_with_extrapolation_usd": 37.99194,
+     "infeasible": false,
+     "L_min": {
+      "T4": 10,
+      "L4": 10,
+      "A10": 10,
+      "L40S": 10,
+      "A100-40GB": 10
+     },
+     "k": {
+      "T4": 14,
+      "L4": 9,
+      "A10": 6,
+      "L40S": 3,
+      "A100-40GB": 3
+     }
+    }
+   },
+   "families": {
+    "m10": {
+     "target_power": 0.9779327685429285,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 10,
+       "k": 20,
+       "power": {
+        "0.5": 0.9562005167937552,
+        "0.8": 0.9608016168332815
+       },
+       "min_power": 0.9562005167937552,
+       "per_run_sd": {
+        "0.5": 0.116964947773023,
+        "0.8": 0.11547069340956954
+       },
+       "cost_usd": 15.186779999999999,
+       "infeasible": true,
+       "status": "infeasible at budget",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.0074492014220950906
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.11523016286832134,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 1881.5811239781642,
+        "0.8": 3010.529798365063
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 9.444444444444445,
+       "extrapolated": {
+        "L_min": 10,
+        "k": 23,
+        "power": {
+         "0.5": 0.978197679997397,
+         "0.8": 0.9808818433510624
+        },
+        "min_power": 0.978197679997397,
+        "per_run_sd": {
+         "0.5": 0.116964947773023,
+         "0.8": 0.11547069340956954
+        },
+        "cost_usd": 17.464797,
+        "label": "extrapolated beyond the k grid"
+       }
+      },
+      "L4": {
+       "L_min": 10,
+       "k": 15,
+       "power": {
+        "0.5": 0.9850594175385373,
+        "0.8": 0.9848682747233757
+       },
+       "min_power": 0.9848682747233757,
+       "per_run_sd": {
+        "0.5": 0.08930962689169517,
+        "0.8": 0.08941411015520098
+       },
+       "cost_usd": 13.889084999999998,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.008405023836512458,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.08891324440060355,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 2927.995110248166,
+        "0.8": 4684.792176397066
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 7.083333333333333
+      },
+      "A10": {
+       "L_min": 10,
+       "k": 10,
+       "power": {
+        "0.5": 0.9855138108890461,
+        "0.8": 0.9899865780219044
+       },
+       "min_power": 0.9855138108890461,
+       "per_run_sd": {
+        "0.5": 0.07036875457770875,
+        "0.8": 0.06810485381334155
+       },
+       "cost_usd": 11.31214,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.0674459268446336,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 4161.897825408387,
+        "0.8": 6659.036520653418
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 4.722222222222222
+      },
+      "L40S": {
+       "L_min": 10,
+       "k": 4,
+       "power": {
+        "0.5": 0.9992849842900107,
+        "0.8": 0.9999969875285757
+       },
+       "min_power": 0.9992849842900107,
+       "per_run_sd": {
+        "0.5": 0.02784801068559523,
+        "0.8": 0.021494678207962168
+       },
+       "cost_usd": 7.833055999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.019305520616105847,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 8289.353706722666,
+        "0.8": 13262.965930756267
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 1.8888888888888888
+      },
+      "A100-40GB": {
+       "L_min": 10,
+       "k": 4,
+       "power": {
+        "0.5": 0.9994240395775796,
+        "0.8": 0.9999983775580695
+       },
+       "min_power": 0.9994240395775796,
+       "per_run_sd": {
+        "0.5": 0.027482379961815944,
+        "0.8": 0.02101881777085572
+       },
+       "cost_usd": 8.487556,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.0187742545918469,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 10090.287047645075,
+        "0.8": 16144.45927623212
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 1.8888888888888888
+      }
+     },
+     "total_usd": 56.70861699999999,
+     "total_with_extrapolation_usd": 58.986633999999995,
+     "infeasible": true,
+     "family_power_if_independent": 0.8684652308936838
+    },
+    "m6": {
+     "target_power": 0.9634924839989961,
+     "n_conditions": 6,
+     "gpus": {
+      "T4": {
+       "L_min": 10,
+       "k": 20,
+       "power": {
+        "0.5": 0.9562005167937552,
+        "0.8": 0.9608016168332815
+       },
+       "min_power": 0.9562005167937552,
+       "per_run_sd": {
+        "0.5": 0.116964947773023,
+        "0.8": 0.11547069340956954
+       },
+       "cost_usd": 15.186779999999999,
+       "infeasible": true,
+       "status": "infeasible at budget",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.0074492014220950906
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.11523016286832134,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 1881.5811239781642,
+        "0.8": 3010.529798365063
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 9.444444444444445,
+       "extrapolated": {
+        "L_min": 10,
+        "k": 21,
+        "power": {
+         "0.5": 0.9652402626251474,
+         "0.8": 0.9691019647180356
+        },
+        "min_power": 0.9652402626251474,
+        "per_run_sd": {
+         "0.5": 0.116964947773023,
+         "0.8": 0.11547069340956954
+        },
+        "cost_usd": 15.946119,
+        "label": "extrapolated beyond the k grid"
+       }
+      },
+      "L4": {
+       "L_min": 10,
+       "k": 13,
+       "power": {
+        "0.5": 0.966512454454561,
+        "0.8": 0.9661553985429754
+       },
+       "min_power": 0.9661553985429754,
+       "per_run_sd": {
+        "0.5": 0.08930962689169517,
+        "0.8": 0.08941411015520098
+       },
+       "cost_usd": 12.037206999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.008405023836512458,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.08891324440060355,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 2927.995110248166,
+        "0.8": 4684.792176397066
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 6.138888888888889
+      },
+      "A10": {
+       "L_min": 10,
+       "k": 9,
+       "power": {
+        "0.5": 0.9720696869746334,
+        "0.8": 0.9797098099995151
+       },
+       "min_power": 0.9720696869746334,
+       "per_run_sd": {
+        "0.5": 0.07036875457770875,
+        "0.8": 0.06810485381334155
+       },
+       "cost_usd": 10.180926,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.0674459268446336,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 4161.897825408387,
+        "0.8": 6659.036520653418
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 4.25
+      }
+     },
+     "total_usd": 37.40491299999999,
+     "total_with_extrapolation_usd": 38.164252,
+     "infeasible": true,
+     "family_power_if_independent": 0.8170186983750505
+    },
+    "m4": {
+     "target_power": 0.9457416090031758,
+     "n_conditions": 4,
+     "gpus": {
+      "T4": {
+       "L_min": 10,
+       "k": 20,
+       "power": {
+        "0.5": 0.9562005167937552,
+        "0.8": 0.9608016168332815
+       },
+       "min_power": 0.9562005167937552,
+       "per_run_sd": {
+        "0.5": 0.116964947773023,
+        "0.8": 0.11547069340956954
+       },
+       "cost_usd": 15.186779999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.0074492014220950906
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.11523016286832134,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 1881.5811239781642,
+        "0.8": 3010.529798365063
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 9.444444444444445
+      },
+      "L4": {
+       "L_min": 10,
+       "k": 12,
+       "power": {
+        "0.5": 0.9501478085547433,
+        "0.8": 0.9496690262780891
+       },
+       "min_power": 0.9496690262780891,
+       "per_run_sd": {
+        "0.5": 0.08930962689169517,
+        "0.8": 0.08941411015520098
+       },
+       "cost_usd": 11.111267999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.008405023836512458,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.08891324440060355,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 2927.995110248166,
+        "0.8": 4684.792176397066
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 5.666666666666667
+      }
+     },
+     "total_usd": 26.298047999999998,
+     "total_with_extrapolation_usd": 26.298047999999998,
+     "infeasible": false,
+     "family_power_if_independent": 0.8289839914052953
+    },
+    "per_condition_0.80": {
+     "target_power": 0.8,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 10,
+       "k": 14,
+       "power": {
+        "0.5": 0.8310409723949315,
+        "0.8": 0.8425939401710402
+       },
+       "min_power": 0.8310409723949315,
+       "per_run_sd": {
+        "0.5": 0.116964947773023,
+        "0.8": 0.11547069340956954
+       },
+       "cost_usd": 10.630746,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.0074492014220950906
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.11523016286832134,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 1881.5811239781642,
+        "0.8": 3010.529798365063
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 6.611111111111111
+      },
+      "L4": {
+       "L_min": 10,
+       "k": 9,
+       "power": {
+        "0.5": 0.8404801487380099,
+        "0.8": 0.8394498067939642
+       },
+       "min_power": 0.8394498067939642,
+       "per_run_sd": {
+        "0.5": 0.08930962689169517,
+        "0.8": 0.08941411015520098
+       },
+       "cost_usd": 8.333450999999998,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.008405023836512458,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.08891324440060355,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 2927.995110248166,
+        "0.8": 4684.792176397066
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 4.25
+      },
+      "A10": {
+       "L_min": 10,
+       "k": 6,
+       "power": {
+        "0.5": 0.8145021522605993,
+        "0.8": 0.8434533220479271
+       },
+       "min_power": 0.8145021522605993,
+       "per_run_sd": {
+        "0.5": 0.07036875457770875,
+        "0.8": 0.06810485381334155
+       },
+       "cost_usd": 6.787284,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.0674459268446336,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 4161.897825408387,
+        "0.8": 6659.036520653418
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 2.8333333333333335
+      },
+      "L40S": {
+       "L_min": 10,
+       "k": 3,
+       "power": {
+        "0.5": 0.9568718632769488,
+        "0.8": 0.9958772690007858
+       },
+       "min_power": 0.9568718632769488,
+       "per_run_sd": {
+        "0.5": 0.02784801068559523,
+        "0.8": 0.021494678207962168
+       },
+       "cost_usd": 5.874791999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.019305520616105847,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 8289.353706722666,
+        "0.8": 13262.965930756267
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 1.4166666666666667
+      },
+      "A100-40GB": {
+       "L_min": 10,
+       "k": 3,
+       "power": {
+        "0.5": 0.9606821105733334,
+        "0.8": 0.9968388746232052
+       },
+       "min_power": 0.9606821105733334,
+       "per_run_sd": {
+        "0.5": 0.027482379961815944,
+        "0.8": 0.02101881777085572
+       },
+       "cost_usd": 6.365667,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.0187742545918469,
+       "between_source": "own, 80% one-sided UCL",
+       "scored_requests_per_run": {
+        "0.5": 10090.287047645075,
+        "0.8": 16144.45927623212
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 1.4166666666666667
+      }
+     },
+     "total_usd": 37.99194,
+     "total_with_extrapolation_usd": 37.99194,
+     "infeasible": false,
+     "family_power_if_independent": 0.30972804013344063
+    }
+   }
+  },
+  "L10_potvinB": {
+   "description": "L10 at Potvin Method B's alpha = 0.0294 per side (a 94.12% interval), the level of both looks of the two-stage procedure",
+   "l_grid": [
+    10
+   ],
+   "alpha": 0.0294,
+   "between_sd": {
+    "T4": {
+     "n_containers": 5,
+     "n_used": 5,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.07398047067228414,
+     "source": "own"
+    },
+    "L4": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      2,
+      8,
+      16
+     ],
+     "sd": 0.04200090303677112,
+     "source": "own"
+    },
+    "A10": {
+     "n_containers": 3,
+     "n_used": 3,
+     "keys": [
+      1,
+      8,
+      16
+     ],
+     "sd": 0.031860155961279765,
+     "source": "own"
+    },
+    "L40S": {
+     "n_containers": 5,
+     "n_used": 5,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.012394597614038777,
+     "source": "own"
+    },
+    "A100-40GB": {
+     "n_containers": 7,
+     "n_used": 7,
+     "keys": [
+      1,
+      2,
+      4,
+      8,
+      16
+     ],
+     "sd": 0.01342958271483346,
+     "source": "own"
+    }
+   },
+   "within_se": {
+    "T4": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.10167376182599557,
+      "n_requests": 189,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.023556443243185825,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": -0.054071253546589176,
+      "n_requests": 310,
+      "n_blocks": 6
+     }
+    },
+    "L4": {
+     "0.5": {
+      "se": 0.02657901911138607,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.016138783401806005,
+      "n_requests": 251,
+      "n_blocks": 6
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "measured",
+      "log_ratio": 0.1045144051753833,
+      "n_requests": 471,
+      "n_blocks": 6
+     }
+    },
+    "A10": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    },
+    "L40S": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    },
+    "A100-40GB": {
+     "0.5": {
+      "se": 0.06346720199332394,
+      "window_s": 60.0,
+      "source": "borrowed from T4"
+     },
+     "0.8": {
+      "se": 0.029886128053823884,
+      "window_s": 60.0,
+      "source": "borrowed from L4"
+     }
+    }
+   },
+   "summary": {
+    "m10": {
+     "total_usd": 37.403723,
+     "total_with_extrapolation_usd": 37.403723,
+     "infeasible": false,
+     "L_min": {
+      "T4": 10,
+      "L4": 10,
+      "A10": 10,
+      "L40S": 10,
+      "A100-40GB": 10
+     },
+     "k": {
+      "T4": 13,
+      "L4": 6,
+      "A10": 5,
+      "L40S": 4,
+      "A100-40GB": 4
+     },
+     "k_power": {
+      "T4": 13,
+      "L4": 6,
+      "A10": 5,
+      "L40S": 4,
+      "A100-40GB": 4
+     },
+     "k_typeI_increment": {
+      "T4": 0,
+      "L4": 0,
+      "A10": 0,
+      "L40S": 0,
+      "A100-40GB": 0
+     },
+     "budget_usd": 60.0,
+     "headroom_usd": 22.596277
+    },
+    "m6": {
+     "total_usd": 20.323771999999998,
+     "total_with_extrapolation_usd": 20.323771999999998,
+     "infeasible": false,
+     "L_min": {
+      "T4": 10,
+      "L4": 10,
+      "A10": 10
+     },
+     "k": {
+      "T4": 12,
+      "L4": 6,
+      "A10": 5
+     }
+    },
+    "m4": {
+     "total_usd": 12.982423999999998,
+     "total_with_extrapolation_usd": 12.982423999999998,
+     "infeasible": false,
+     "L_min": {
+      "T4": 10,
+      "L4": 10
+     },
+     "k": {
+      "T4": 11,
+      "L4": 5
+     }
+    },
+    "per_condition_0.80": {
+     "total_usd": 26.543782999999998,
+     "total_with_extrapolation_usd": 26.543782999999998,
+     "infeasible": false,
+     "L_min": {
+      "T4": 10,
+      "L4": 10,
+      "A10": 10,
+      "L40S": 10,
+      "A100-40GB": 10
+     },
+     "k": {
+      "T4": 8,
+      "L4": 4,
+      "A10": 4,
+      "L40S": 3,
+      "A100-40GB": 3
+     }
+    }
+   },
+   "families": {
+    "m10": {
+     "target_power": 0.9779327685429285,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 10,
+       "k": 13,
+       "power": {
+        "0.5": 0.9836035545152335,
+        "0.8": 0.9885002656556018
+       },
+       "min_power": 0.9836035545152335,
+       "per_run_sd": {
+        "0.5": 0.07665454072511838,
+        "0.8": 0.07435456033572949
+       },
+       "cost_usd": 9.871407,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.0074492014220950906
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1881.5811239781642,
+        "0.8": 3010.529798365063
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 6.138888888888889,
+       "k_power": 13,
+       "k_typeI_increment": 0
+      },
+      "L4": {
+       "L_min": 10,
+       "k": 6,
+       "power": {
+        "0.5": 0.9907055539083706,
+        "0.8": 0.9901248939518679
+       },
+       "min_power": 0.9901248939518679,
+       "per_run_sd": {
+        "0.5": 0.042833634933269346,
+        "0.8": 0.04305106178608381
+       },
+       "cost_usd": 5.5556339999999995,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.008405023836512458,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2927.995110248166,
+        "0.8": 4684.792176397066
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 2.8333333333333335,
+       "k_power": 6,
+       "k_typeI_increment": 0
+      },
+      "A10": {
+       "L_min": 10,
+       "k": 5,
+       "power": {
+        "0.5": 0.9859716334173975,
+        "0.8": 0.9970247333577151
+       },
+       "min_power": 0.9859716334173975,
+       "per_run_sd": {
+        "0.5": 0.03765472229034771,
+        "0.8": 0.0332323276777602
+       },
+       "cost_usd": 5.65607,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 4161.897825408387,
+        "0.8": 6659.036520653418
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 2.361111111111111,
+       "k_power": 5,
+       "k_typeI_increment": 0
+      },
+      "L40S": {
+       "L_min": 10,
+       "k": 4,
+       "power": {
+        "0.5": 0.9992138744165605,
+        "0.8": 0.9999999767018786
+       },
+       "min_power": 0.9992138744165605,
+       "per_run_sd": {
+        "0.5": 0.023588866503078818,
+        "0.8": 0.015586664653443072
+       },
+       "cost_usd": 7.833055999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.012394597614038777,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 8289.353706722666,
+        "0.8": 13262.965930756267
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 1.8888888888888888,
+       "k_power": 4,
+       "k_typeI_increment": 0
+      },
+      "A100-40GB": {
+       "L_min": 10,
+       "k": 4,
+       "power": {
+        "0.5": 0.9988617621277645,
+        "0.8": 0.9999998539852741
+       },
+       "min_power": 0.9988617621277645,
+       "per_run_sd": {
+        "0.5": 0.024148752861808245,
+        "0.8": 0.01642168556815985
+       },
+       "cost_usd": 8.487556,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9779327685429285,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.01342958271483346,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 10090.287047645075,
+        "0.8": 16144.45927623212
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 1.8888888888888888,
+       "k_power": 4,
+       "k_typeI_increment": 0
+      }
+     },
+     "total_usd": 37.403723,
+     "total_with_extrapolation_usd": 37.403723,
+     "infeasible": false,
+     "family_power_if_independent": 0.9357623768010034
+    },
+    "m6": {
+     "target_power": 0.9634924839989961,
+     "n_conditions": 6,
+     "gpus": {
+      "T4": {
+       "L_min": 10,
+       "k": 12,
+       "power": {
+        "0.5": 0.9725638464636669,
+        "0.8": 0.9800245184192063
+       },
+       "min_power": 0.9725638464636669,
+       "per_run_sd": {
+        "0.5": 0.07665454072511838,
+        "0.8": 0.07435456033572949
+       },
+       "cost_usd": 9.112067999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.0074492014220950906
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1881.5811239781642,
+        "0.8": 3010.529798365063
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 5.666666666666667
+      },
+      "L4": {
+       "L_min": 10,
+       "k": 6,
+       "power": {
+        "0.5": 0.9907055539083706,
+        "0.8": 0.9901248939518679
+       },
+       "min_power": 0.9901248939518679,
+       "per_run_sd": {
+        "0.5": 0.042833634933269346,
+        "0.8": 0.04305106178608381
+       },
+       "cost_usd": 5.5556339999999995,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.008405023836512458,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2927.995110248166,
+        "0.8": 4684.792176397066
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 2.8333333333333335
+      },
+      "A10": {
+       "L_min": 10,
+       "k": 5,
+       "power": {
+        "0.5": 0.9859716334173975,
+        "0.8": 0.9970247333577151
+       },
+       "min_power": 0.9859716334173975,
+       "per_run_sd": {
+        "0.5": 0.03765472229034771,
+        "0.8": 0.0332323276777602
+       },
+       "cost_usd": 5.65607,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9634924839989961,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 4161.897825408387,
+        "0.8": 6659.036520653418
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 2.361111111111111
+      }
+     },
+     "total_usd": 20.323771999999998,
+     "total_with_extrapolation_usd": 20.323771999999998,
+     "infeasible": false,
+     "family_power_if_independent": 0.9190941297796196
+    },
+    "m4": {
+     "target_power": 0.9457416090031758,
+     "n_conditions": 4,
+     "gpus": {
+      "T4": {
+       "L_min": 10,
+       "k": 11,
+       "power": {
+        "0.5": 0.95444568619693,
+        "0.8": 0.9655773216470607
+       },
+       "min_power": 0.95444568619693,
+       "per_run_sd": {
+        "0.5": 0.07665454072511838,
+        "0.8": 0.07435456033572949
+       },
+       "cost_usd": 8.352729,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.0074492014220950906
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1881.5811239781642,
+        "0.8": 3010.529798365063
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 5.194444444444445
+      },
+      "L4": {
+       "L_min": 10,
+       "k": 5,
+       "power": {
+        "0.5": 0.9525987901913598,
+        "0.8": 0.9506097528357791
+       },
+       "min_power": 0.9506097528357791,
+       "per_run_sd": {
+        "0.5": 0.042833634933269346,
+        "0.8": 0.04305106178608381
+       },
+       "cost_usd": 4.629694999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.9457416090031758,
+       "within_se_at_L": {
+        "0.5": 0.008405023836512458,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2927.995110248166,
+        "0.8": 4684.792176397066
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 2.361111111111111
+      }
+     },
+     "total_usd": 12.982423999999998,
+     "total_with_extrapolation_usd": 12.982423999999998,
+     "infeasible": false,
+     "family_power_if_independent": 0.8345465530381617
+    },
+    "per_condition_0.80": {
+     "target_power": 0.8,
+     "n_conditions": 10,
+     "gpus": {
+      "T4": {
+       "L_min": 10,
+       "k": 8,
+       "power": {
+        "0.5": 0.8056532201723001,
+        "0.8": 0.8358322768475629
+       },
+       "min_power": 0.8056532201723001,
+       "per_run_sd": {
+        "0.5": 0.07665454072511838,
+        "0.8": 0.07435456033572949
+       },
+       "cost_usd": 6.074712,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.0074492014220950906
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.07398047067228414,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 1881.5811239781642,
+        "0.8": 3010.529798365063
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00044667,
+       "container_hours": 3.7777777777777777
+      },
+      "L4": {
+       "L_min": 10,
+       "k": 4,
+       "power": {
+        "0.5": 0.8069100282377683,
+        "0.8": 0.8025519069144593
+       },
+       "min_power": 0.8025519069144593,
+       "per_run_sd": {
+        "0.5": 0.042833634933269346,
+        "0.8": 0.04305106178608381
+       },
+       "cost_usd": 3.7037559999999994,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.008405023836512458,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "measured",
+        "0.8": "measured"
+       },
+       "between_sd": 0.04200090303677112,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 2927.995110248166,
+        "0.8": 4684.792176397066
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0005446699999999999,
+       "container_hours": 1.8888888888888888
+      },
+      "A10": {
+       "L_min": 10,
+       "k": 4,
+       "power": {
+        "0.5": 0.9008960422259175,
+        "0.8": 0.9581705027029275
+       },
+       "min_power": 0.9008960422259175,
+       "per_run_sd": {
+        "0.5": 0.03765472229034771,
+        "0.8": 0.0332323276777602
+       },
+       "cost_usd": 4.524856,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.031860155961279765,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 4161.897825408387,
+        "0.8": 6659.036520653418
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00066542,
+       "container_hours": 1.8888888888888888
+      },
+      "L40S": {
+       "L_min": 10,
+       "k": 3,
+       "power": {
+        "0.5": 0.926784366865263,
+        "0.8": 0.9981865330878414
+       },
+       "min_power": 0.926784366865263,
+       "per_run_sd": {
+        "0.5": 0.023588866503078818,
+        "0.8": 0.015586664653443072
+       },
+       "cost_usd": 5.874791999999999,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.012394597614038777,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 8289.353706722666,
+        "0.8": 13262.965930756267
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.0011519199999999999,
+       "container_hours": 1.4166666666666667
+      },
+      "A100-40GB": {
+       "L_min": 10,
+       "k": 3,
+       "power": {
+        "0.5": 0.9165721331309791,
+        "0.8": 0.9965250414086321
+       },
+       "min_power": 0.9165721331309791,
+       "per_run_sd": {
+        "0.5": 0.024148752861808245,
+        "0.8": 0.01642168556815985
+       },
+       "cost_usd": 6.365667,
+       "infeasible": false,
+       "status": "ok",
+       "target_power": 0.8,
+       "within_se_at_L": {
+        "0.5": 0.020070091501688234,
+        "0.8": 0.009450823509353876
+       },
+       "within_source": {
+        "0.5": "borrowed from T4",
+        "0.8": "borrowed from L4"
+       },
+       "between_sd": 0.01342958271483346,
+       "between_source": "own",
+       "scored_requests_per_run": {
+        "0.5": 10090.287047645075,
+        "0.8": 16144.45927623212
+       },
+       "container_seconds": 1700.0,
+       "usd_per_container_s": 0.00124817,
+       "container_hours": 1.4166666666666667
+      }
+     },
+     "total_usd": 26.543782999999998,
+     "total_with_extrapolation_usd": 26.543782999999998,
+     "infeasible": false,
+     "family_power_if_independent": 0.318074077651827
+    }
+   }
+  }
+ }
+}

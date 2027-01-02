@@ -1,0 +1,133 @@
+# CapacityBench v2 robustness arms (analysis-only, report-only)
+Tier (c)'s A100 point at load 0.8 (0.791) lies outside +-10%: the latency arms do not cover it. The arms are reported one by one, with no summary label, and do not enter Addendum 6 item 6's claim label.
+
+## Arm identity: 162 of 162 tasks kept in 48 cells (0 changed by the arm, 0 dropped: no oracle passing >= 4 of 5 validation seeds)
+V3 comparator: plan_probe (registered rule: the stronger of template_probe and plan_probe on the scored set, chosen on the --tasks set); this subset's means of task means over 0 shared tasks: template_probe=nan plan_probe=nan
+V3 Opus 5.5 loadtest - plan_probe: n/a (no v2 logs or no plan_probe baseline rows)
+V4 Opus 5.5 oneshot - queueing_v2: n/a (no v2 logs or no queueing_v2 baseline rows)
+V4 reference (descriptive): Opus 5.5 oneshot - fixed_template: n/a (no v2 logs or no fixed_template baseline rows)
+V5 Opus - Haiku oneshot: n/a (no v2 logs)
+Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):
+  V3: missing input
+  V4: missing input
+  V5: missing input
+Ranking against the identity arm, oneshot: Kendall tau-a=n/a, largest rank shift=0 (1 models)
+Ranking against the identity arm, loadtest: Kendall tau-a=n/a, largest rank shift=0 (0 models)
+
+## Arm latency-L40S-x0.9: 151 of 162 tasks kept in 48 cells (162 changed by the arm, 11 dropped: no oracle passing >= 4 of 5 validation seeds)
+V3 comparator: plan_probe (registered rule: the stronger of template_probe and plan_probe on the scored set, chosen on the --tasks set); this subset's means of task means over 0 shared tasks: template_probe=nan plan_probe=nan
+V3 Opus 5.5 loadtest - plan_probe: n/a (no v2 logs or no plan_probe baseline rows)
+V4 Opus 5.5 oneshot - queueing_v2: n/a (no v2 logs or no queueing_v2 baseline rows)
+V4 reference (descriptive): Opus 5.5 oneshot - fixed_template: n/a (no v2 logs or no fixed_template baseline rows)
+V5 Opus - Haiku oneshot: n/a (no v2 logs)
+Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):
+  V3: missing input
+  V4: missing input
+  V5: missing input
+Ranking against the identity arm, oneshot: Kendall tau-a=n/a, largest rank shift=0 (1 models)
+Ranking against the identity arm, loadtest: Kendall tau-a=n/a, largest rank shift=0 (0 models)
+
+## Arm latency-L40S-x1.1: 152 of 162 tasks kept in 48 cells (162 changed by the arm, 10 dropped: no oracle passing >= 4 of 5 validation seeds)
+V3 comparator: plan_probe (registered rule: the stronger of template_probe and plan_probe on the scored set, chosen on the --tasks set); this subset's means of task means over 0 shared tasks: template_probe=nan plan_probe=nan
+V3 Opus 5.5 loadtest - plan_probe: n/a (no v2 logs or no plan_probe baseline rows)
+V4 Opus 5.5 oneshot - queueing_v2: n/a (no v2 logs or no queueing_v2 baseline rows)
+V4 reference (descriptive): Opus 5.5 oneshot - fixed_template: n/a (no v2 logs or no fixed_template baseline rows)
+V5 Opus - Haiku oneshot: n/a (no v2 logs)
+Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):
+  V3: missing input
+  V4: missing input
+  V5: missing input
+Ranking against the identity arm, oneshot: Kendall tau-a=n/a, largest rank shift=0 (1 models)
+Ranking against the identity arm, loadtest: Kendall tau-a=n/a, largest rank shift=0 (0 models)
+
+## Arm latency-A100-40GB-x0.9: 153 of 162 tasks kept in 48 cells (162 changed by the arm, 9 dropped: no oracle passing >= 4 of 5 validation seeds)
+V3 comparator: plan_probe (registered rule: the stronger of template_probe and plan_probe on the scored set, chosen on the --tasks set); this subset's means of task means over 0 shared tasks: template_probe=nan plan_probe=nan
+V3 Opus 5.5 loadtest - plan_probe: n/a (no v2 logs or no plan_probe baseline rows)
+V4 Opus 5.5 oneshot - queueing_v2: n/a (no v2 logs or no queueing_v2 baseline rows)
+V4 reference (descriptive): Opus 5.5 oneshot - fixed_template: n/a (no v2 logs or no fixed_template baseline rows)
+V5 Opus - Haiku oneshot: n/a (no v2 logs)
+Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):
+  V3: missing input
+  V4: missing input
+  V5: missing input
+Ranking against the identity arm, oneshot: Kendall tau-a=n/a, largest rank shift=0 (1 models)
+Ranking against the identity arm, loadtest: Kendall tau-a=n/a, largest rank shift=0 (0 models)
+
+## Arm latency-A100-40GB-x1.1: 149 of 162 tasks kept in 46 cells (162 changed by the arm, 13 dropped: no oracle passing >= 4 of 5 validation seeds)
+V3 comparator: plan_probe (registered rule: the stronger of template_probe and plan_probe on the scored set, chosen on the --tasks set); this subset's means of task means over 0 shared tasks: template_probe=nan plan_probe=nan
+V3 Opus 5.5 loadtest - plan_probe: n/a (no v2 logs or no plan_probe baseline rows)
+V4 Opus 5.5 oneshot - queueing_v2: n/a (no v2 logs or no queueing_v2 baseline rows)
+V4 reference (descriptive): Opus 5.5 oneshot - fixed_template: n/a (no v2 logs or no fixed_template baseline rows)
+V5 Opus - Haiku oneshot: n/a (no v2 logs)
+Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):
+  V3: missing input
+  V4: missing input
+  V5: missing input
+Ranking against the identity arm, oneshot: Kendall tau-a=n/a, largest rank shift=0 (1 models)
+Ranking against the identity arm, loadtest: Kendall tau-a=n/a, largest rank shift=0 (0 models)
+
+## Arm latency-L40S+A100-40GB-x0.9: 147 of 162 tasks kept in 48 cells (162 changed by the arm, 15 dropped: no oracle passing >= 4 of 5 validation seeds)
+V3 comparator: plan_probe (registered rule: the stronger of template_probe and plan_probe on the scored set, chosen on the --tasks set); this subset's means of task means over 0 shared tasks: template_probe=nan plan_probe=nan
+V3 Opus 5.5 loadtest - plan_probe: n/a (no v2 logs or no plan_probe baseline rows)
+V4 Opus 5.5 oneshot - queueing_v2: n/a (no v2 logs or no queueing_v2 baseline rows)
+V4 reference (descriptive): Opus 5.5 oneshot - fixed_template: n/a (no v2 logs or no fixed_template baseline rows)
+V5 Opus - Haiku oneshot: n/a (no v2 logs)
+Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):
+  V3: missing input
+  V4: missing input
+  V5: missing input
+Ranking against the identity arm, oneshot: Kendall tau-a=n/a, largest rank shift=0 (1 models)
+Ranking against the identity arm, loadtest: Kendall tau-a=n/a, largest rank shift=0 (0 models)
+
+## Arm latency-L40S+A100-40GB-x1.1: 138 of 162 tasks kept in 47 cells (162 changed by the arm, 24 dropped: no oracle passing >= 4 of 5 validation seeds)
+V3 comparator: plan_probe (registered rule: the stronger of template_probe and plan_probe on the scored set, chosen on the --tasks set); this subset's means of task means over 0 shared tasks: template_probe=nan plan_probe=nan
+V3 Opus 5.5 loadtest - plan_probe: n/a (no v2 logs or no plan_probe baseline rows)
+V4 Opus 5.5 oneshot - queueing_v2: n/a (no v2 logs or no queueing_v2 baseline rows)
+V4 reference (descriptive): Opus 5.5 oneshot - fixed_template: n/a (no v2 logs or no fixed_template baseline rows)
+V5 Opus - Haiku oneshot: n/a (no v2 logs)
+Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):
+  V3: missing input
+  V4: missing input
+  V5: missing input
+Ranking against the identity arm, oneshot: Kendall tau-a=n/a, largest rank shift=0 (1 models)
+Ranking against the identity arm, loadtest: Kendall tau-a=n/a, largest rank shift=0 (0 models)
+
+## Arm arrival-off: 156 of 162 tasks kept in 48 cells (20 changed by the arm, 6 dropped: no oracle passing >= 4 of 5 validation seeds)
+V3 comparator: plan_probe (registered rule: the stronger of template_probe and plan_probe on the scored set, chosen on the --tasks set); this subset's means of task means over 0 shared tasks: template_probe=nan plan_probe=nan
+V3 Opus 5.5 loadtest - plan_probe: n/a (no v2 logs or no plan_probe baseline rows)
+V4 Opus 5.5 oneshot - queueing_v2: n/a (no v2 logs or no queueing_v2 baseline rows)
+V4 reference (descriptive): Opus 5.5 oneshot - fixed_template: n/a (no v2 logs or no fixed_template baseline rows)
+V5 Opus - Haiku oneshot: n/a (no v2 logs)
+Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):
+  V3: missing input
+  V4: missing input
+  V5: missing input
+Ranking against the identity arm, oneshot: Kendall tau-a=n/a, largest rank shift=0 (1 models)
+Ranking against the identity arm, loadtest: Kendall tau-a=n/a, largest rank shift=0 (0 models)
+
+## Arm arrival-tick: 157 of 162 tasks kept in 48 cells (20 changed by the arm, 5 dropped: no oracle passing >= 4 of 5 validation seeds)
+V3 comparator: plan_probe (registered rule: the stronger of template_probe and plan_probe on the scored set, chosen on the --tasks set); this subset's means of task means over 0 shared tasks: template_probe=nan plan_probe=nan
+V3 Opus 5.5 loadtest - plan_probe: n/a (no v2 logs or no plan_probe baseline rows)
+V4 Opus 5.5 oneshot - queueing_v2: n/a (no v2 logs or no queueing_v2 baseline rows)
+V4 reference (descriptive): Opus 5.5 oneshot - fixed_template: n/a (no v2 logs or no fixed_template baseline rows)
+V5 Opus - Haiku oneshot: n/a (no v2 logs)
+Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):
+  V3: missing input
+  V4: missing input
+  V5: missing input
+Ranking against the identity arm, oneshot: Kendall tau-a=n/a, largest rank shift=0 (1 models)
+Ranking against the identity arm, loadtest: Kendall tau-a=n/a, largest rank shift=0 (0 models)
+
+## Arm arrival-gamma: 147 of 162 tasks kept in 46 cells (20 changed by the arm, 15 dropped: no oracle passing >= 4 of 5 validation seeds)
+V3 comparator: plan_probe (registered rule: the stronger of template_probe and plan_probe on the scored set, chosen on the --tasks set); this subset's means of task means over 0 shared tasks: template_probe=nan plan_probe=nan
+V3 Opus 5.5 loadtest - plan_probe: n/a (no v2 logs or no plan_probe baseline rows)
+V4 Opus 5.5 oneshot - queueing_v2: n/a (no v2 logs or no queueing_v2 baseline rows)
+V4 reference (descriptive): Opus 5.5 oneshot - fixed_template: n/a (no v2 logs or no fixed_template baseline rows)
+V5 Opus - Haiku oneshot: n/a (no v2 logs)
+Confirmatory family (Holm across V3-V5; predicted sign > 0 for all three):
+  V3: missing input
+  V4: missing input
+  V5: missing input
+Ranking against the identity arm, oneshot: Kendall tau-a=n/a, largest rank shift=0 (1 models)
+Ranking against the identity arm, loadtest: Kendall tau-a=n/a, largest rank shift=0 (0 models)
+

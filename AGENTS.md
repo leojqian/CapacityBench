@@ -109,6 +109,14 @@ Each of these holds up the benchmark's validity. A "simplification" here quietly
       - `modal_serving/*.py` (the open-weight serving apps: context, parsers, revisions, vLLM version)
       - `analysis/{v2_report,sensitivity,robust_regrade,calibrate_v1,variant_compare}.py` and the modules they import: `analysis/{report,_logs,slack}.py`
       - `data/v2/prices.json` (the dated price sheet passed to `v2_report --prices`)
+      - from spec 10 (`docs/tasks/10-frozen-v2.md`, "What may change"):
+        - `capacitybench/{generate_v2,set_diagnostics,shortcut_gate,tune_v2,realism}.py`
+        - `analysis/{profile_settings,robustness_arms,scored_set_gate}.py`
+        - `data/v2/{profiles_rebuilt,profiles_v2b,profiles_embed_ext,subsecond_fit,realism_reference,tierc_results,replicates,scored_seed}.json`
+        - `data/measured/bge_m3_ext/` (the sweep file and `session.json`)
+        - `results/v2/profile_choice.json`, `results/v2/{scored_set_diagnostics,scored_set_gate,seed_audit}.json` and `results/v2/tuning/`
+        - `docs/tasks/{02-tierc-reporting,10-frozen-v2}.md`
+        - `requirements-lock.txt`
 11. **Choose reserve swaps at G2 by baseline difficulty,** never by pilot-model scores, and never swap out a pilot task. The H5 model pair is named in `models.txt` before the freeze.
 12. **60 s warm-up.** Only requests arriving at t ≥ 0 are measured, and billing and idle spend count from t = 0. Unit tests pass `warmup_s=0`.
 13. **The oracle's mean cost uses full simulations only.** A trace that fail-fast cut short is re-simulated without fail-fast before its cost enters a mean.

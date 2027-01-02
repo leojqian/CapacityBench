@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use CapacityBench, please cite it as below."
+title: "CapacityBench: do AI agents buy the cheapest GPU capacity that meets the SLO?"
+type: software
+version: "2.0.0-frozen"
+repository-code: "https://github.com/leojqian/CapacityBench"
+license: MIT  # code; the files under data/ are CC-BY-4.0 (data/LICENSE)
+authors:
+  - family-names: Qian
+    given-names: Leo

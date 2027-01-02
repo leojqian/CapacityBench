@@ -1,0 +1,9 @@
+plan embed-ext: $4.16  by kind {'sweep': 4.16}
+  session 1: $4.16  ['A10', 'A100-40GB', 'L4', 'L40S', 'T4']
+plan 'embed-ext-s1': estimated $4.16 of $6.50; prior total $171.13
+run sweep T4 bge-m3 (budget $0.6086)
+run sweep L4 bge-m3 (budget $0.7135)
+run sweep A10 bge-m3 (budget $0.894)
+run sweep L40S bge-m3 (budget $2.0122)
+run sweep A100-40GB bge-m3 (budget $2.2592)
+reported spend $3.94

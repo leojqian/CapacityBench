@@ -1,0 +1,257 @@
+{
+ "phases": [
+  {
+   "gpu": "T4",
+   "container_index": 0,
+   "load": 0.5,
+   "ratio_registered": 0.9815985929763217,
+   "ratio_exact": 0.981712328565412,
+   "log_ratio_diff": 0.00011586100598701826,
+   "host_gap_ms": [
+    136.20000000003074,
+    136.20000000003074
+   ],
+   "n_busy_gaps": [
+    603,
+    604
+   ],
+   "busy_pairs_disagree": 0.0022338049143708115,
+   "clock_check_on_t_sched": {
+    "excluded": false,
+    "n_violating": 0,
+    "max_violation_ms": -137.38014115122496,
+    "two_sided_objective_ms": 0.0,
+    "min_band_ms": 139.66900000002352
+   },
+   "envelope_minus_fifo_offset_ms": 1.2731077879434451
+  },
+  {
+   "gpu": "T4",
+   "container_index": 0,
+   "load": 0.8,
+   "ratio_registered": 0.9834190718555631,
+   "ratio_exact": 0.9834190718555631,
+   "log_ratio_diff": 0.0,
+   "host_gap_ms": [
+    161.2999999999829,
+    161.2999999999829
+   ],
+   "n_busy_gaps": [
+    673,
+    673
+   ],
+   "busy_pairs_disagree": 0.0011098779134295228,
+   "clock_check_on_t_sched": {
+    "excluded": true,
+    "n_violating": 1,
+    "max_violation_ms": 2346.707306629629,
+    "two_sided_objective_ms": 2346.617148815294,
+    "min_band_ms": -1109.3409999998985
+   },
+   "envelope_minus_fifo_offset_ms": -0.4164235827047378
+  },
+  {
+   "gpu": "T4",
+   "container_index": 1,
+   "load": 0.5,
+   "ratio_registered": 1.0067086113813617,
+   "ratio_exact": 1.0060936667585882,
+   "log_ratio_diff": -0.0006110333325683552,
+   "host_gap_ms": [
+    141.70000000001437,
+    141.70000000001437
+   ],
+   "n_busy_gaps": [
+    552,
+    558
+   ],
+   "busy_pairs_disagree": 0.004662004662004662,
+   "clock_check_on_t_sched": {
+    "excluded": false,
+    "n_violating": 0,
+    "max_violation_ms": -107.94244832848199,
+    "two_sided_objective_ms": 0.0,
+    "min_band_ms": 124.73699999996461
+   },
+   "envelope_minus_fifo_offset_ms": 1.2546287480799947
+  },
+  {
+   "gpu": "T4",
+   "container_index": 2,
+   "load": 0.5,
+   "ratio_registered": 0.9626979753174597,
+   "ratio_exact": 0.9624258371582619,
+   "log_ratio_diff": -0.0002827227622939632,
+   "host_gap_ms": [
+    130.29999999994857,
+    130.29999999992015
+   ],
+   "n_busy_gaps": [
+    580,
+    584
+   ],
+   "busy_pairs_disagree": 0.002886002886002886,
+   "clock_check_on_t_sched": {
+    "excluded": false,
+    "n_violating": 0,
+    "max_violation_ms": -106.86190632349462,
+    "two_sided_objective_ms": 0.0,
+    "min_band_ms": 118.01800000001094
+   },
+   "envelope_minus_fifo_offset_ms": -1.6687068750034086
+  },
+  {
+   "gpu": "T4",
+   "container_index": 2,
+   "load": 0.8,
+   "ratio_registered": 0.993686281137524,
+   "ratio_exact": 0.993686281137524,
+   "log_ratio_diff": 0.0,
+   "host_gap_ms": [
+    131.89999999997326,
+    131.89999999997326
+   ],
+   "n_busy_gaps": [
+    757,
+    757
+   ],
+   "busy_pairs_disagree": 0.0,
+   "clock_check_on_t_sched": {
+    "excluded": true,
+    "n_violating": 1,
+    "max_violation_ms": 51.81238234892953,
+    "two_sided_objective_ms": 42.70677600414088,
+    "min_band_ms": 117.27799999993294
+   },
+   "envelope_minus_fifo_offset_ms": 0.3229562967317179
+  },
+  {
+   "gpu": "L4",
+   "container_index": 0,
+   "load": 0.8,
+   "ratio_registered": 0.9769491127821561,
+   "ratio_exact": 0.9769491127821561,
+   "log_ratio_diff": 0.0,
+   "host_gap_ms": [
+    148.00000000013824,
+    148.00000000013824
+   ],
+   "n_busy_gaps": [
+    901,
+    901
+   ],
+   "busy_pairs_disagree": 0.0,
+   "clock_check_on_t_sched": {
+    "excluded": true,
+    "n_violating": 1,
+    "max_violation_ms": 182.4485085797496,
+    "two_sided_objective_ms": 182.44864043585997,
+    "min_band_ms": 130.97100000013597
+   },
+   "envelope_minus_fifo_offset_ms": -1.282784606446512
+  },
+  {
+   "gpu": "L4",
+   "container_index": 1,
+   "load": 0.5,
+   "ratio_registered": 0.9867518728717206,
+   "ratio_exact": 0.9855006584919535,
+   "log_ratio_diff": -0.001268817788523986,
+   "host_gap_ms": [
+    146.59999999997808,
+    146.59999999997808
+   ],
+   "n_busy_gaps": [
+    761,
+    763
+   ],
+   "busy_pairs_disagree": 0.0017211703958691911,
+   "clock_check_on_t_sched": {
+    "excluded": true,
+    "n_violating": 1,
+    "max_violation_ms": 468.0569167836511,
+    "two_sided_objective_ms": 468.05720262561965,
+    "min_band_ms": -253.9769999999553
+   },
+   "envelope_minus_fifo_offset_ms": -1.1011641619552393
+  },
+  {
+   "gpu": "L4",
+   "container_index": 1,
+   "load": 0.8,
+   "ratio_registered": 0.9694358193371674,
+   "ratio_exact": 0.9701626935219145,
+   "log_ratio_diff": 0.0007495099774060092,
+   "host_gap_ms": [
+    148.69999999996253,
+    148.69999999996253
+   ],
+   "n_busy_gaps": [
+    939,
+    942
+   ],
+   "busy_pairs_disagree": 0.00247320692497939,
+   "clock_check_on_t_sched": {
+    "excluded": true,
+    "n_violating": 1,
+    "max_violation_ms": 647.4362829681486,
+    "two_sided_objective_ms": 647.4047655586731,
+    "min_band_ms": -447.02800000004936
+   },
+   "envelope_minus_fifo_offset_ms": -0.4383729115361348
+  },
+  {
+   "gpu": "L4",
+   "container_index": 2,
+   "load": 0.8,
+   "ratio_registered": 0.9766941610232112,
+   "ratio_exact": 0.9766941610232112,
+   "log_ratio_diff": 0.0,
+   "host_gap_ms": [
+    134.399999999971,
+    134.399999999971
+   ],
+   "n_busy_gaps": [
+    850,
+    850
+   ],
+   "busy_pairs_disagree": 0.0,
+   "clock_check_on_t_sched": {
+    "excluded": false,
+    "n_violating": 0,
+    "max_violation_ms": -55.308370155398734,
+    "two_sided_objective_ms": 0.0,
+    "min_band_ms": 108.62899999995716
+   },
+   "envelope_minus_fifo_offset_ms": -4.115342994919047
+  },
+  {
+   "gpu": "A10",
+   "container_index": 0,
+   "load": 0.5,
+   "ratio_registered": 1.030072960611385,
+   "ratio_exact": 1.0303670654791603,
+   "log_ratio_diff": 0.0002854777290759586,
+   "host_gap_ms": [
+    157.60000000000218,
+    157.60000000000218
+   ],
+   "n_busy_gaps": [
+    1045,
+    1052
+   ],
+   "busy_pairs_disagree": 0.00354251012145749,
+   "clock_check_on_t_sched": {
+    "excluded": false,
+    "n_violating": 0,
+    "max_violation_ms": -126.25263403037388,
+    "two_sided_objective_ms": 0.0,
+    "min_band_ms": 130.63300000000163
+   },
+   "envelope_minus_fifo_offset_ms": -1.8389201132231392
+  }
+ ],
+ "max_abs_log_ratio_diff": 0.001268817788523986,
+ "mean_log_ratio_diff": -0.00010117251709173183,
+ "note": "pilot phases the registered FIFO rule kept; membership from the FIFO assignment; t_send = t_sched"
+}

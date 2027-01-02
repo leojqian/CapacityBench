@@ -12,9 +12,9 @@ from pathlib import Path
 
 import numpy as np
 
-from capacitybench.generate import heuristic_config, random_configs, read_jsonl
+from capacitybench.generate import fastest_gpu, heuristic_config, random_configs, read_jsonl, reference_config
 from capacitybench.grade import grade
-from capacitybench.schema import KNOBS, Config, GradeResult, SimResult, TaskSpec, derive_seed
+from capacitybench.schema import KNOBS, Config, GradeResult, SimResult, TaskSpec, derive_seed, interp_latency
 from capacitybench.sim import meets, simulate
 from capacitybench.slots import load_slots
 from capacitybench.traffic import arrivals
@@ -26,7 +26,7 @@ History = list[tuple[Config, SimResult]]
 def dev_probe(task: TaskSpec) -> Probe:
     """Same simulation as the agents' load_test tool: dev trace, no fail-fast."""
     arr = arrivals(task.traffic, task.dev_seed)
-    return lambda c: simulate(task, c, arr, fail_fast=False)
+    return lambda c: simulate(task, c, arr, fail_fast=False, trace_seed=task.dev_seed)
 
 
 def n_unmet(task: TaskSpec, r: SimResult) -> int:
@@ -255,6 +255,68 @@ def plan_probe_search(task, probe: Probe, budget: int, margin: float) -> History
     return [(c, probe(c)) for c in pick]
 
 
+def _largest_batch(task: TaskSpec, gpu: str) -> int:
+    return max(b for b in task.space.max_batch_size if b <= task.gpus[gpu].max_batch)
+
+
+def template_gpus(task: TaskSpec) -> tuple[str, ...]:
+    """Registered GPU rule of `template_probe` (prompt facts only): the fastest GPU (lowest batch-32
+    latency, `generate.fastest_gpu`), then among the others the lowest price_per_s * latency(b*) / b*,
+    b* = the largest grid batch the GPU allows (ties: space order). Length min(2, n_gpus)."""
+    first = fastest_gpu(task)
+    rest = [g for g in task.space.gpus if g in task.gpus and g != first]
+    if not rest:
+        return (first,)
+
+    def per_request(g: str) -> float:
+        b = _largest_batch(task, g)
+        return task.gpus[g].price_per_s * interp_latency(task.gpus[g], b) / b
+
+    return (first, min(rest, key=per_request))
+
+
+def template_config(task: TaskSpec, gpu: str, min_containers: int, scaledown_window_s: int | None = None) -> Config:
+    """The cost-minimal template: largest allowed grid batch, smallest wait, buffer and scaledown (or the
+    given `scaledown_window_s`), and the smallest max_containers >= min_containers."""
+    sp = task.space
+    return Config(gpu=gpu, max_batch_size=_largest_batch(task, gpu), wait_ms=min(sp.wait_ms),
+                  min_containers=min_containers, buffer_containers=min(sp.buffer_containers),
+                  max_containers=min(v for v in sp.max_containers if v >= min_containers),
+                  scaledown_window_s=min(sp.scaledown_window_s) if scaledown_window_s is None else scaledown_window_s)
+
+
+def template_probe_search(task, probe: Probe, budget: int = 8, rng=None, scaledown_window_s: int | None = None) -> History:
+    """Red-team B1's 8-probe rule: `template_gpus` x min_containers ascending (GPU 1 first), each as
+    `template_config`, truncated to `budget`. Deterministic; `rng` is unused."""
+    cfgs = [template_config(task, g, m, scaledown_window_s)
+            for g in template_gpus(task) for m in sorted(task.space.min_containers)]
+    return [(c, probe(c)) for c in cfgs[:budget]]
+
+
+LONG_SCALEDOWN_S = 180  # prereg 3.1 F1: template_probe_long
+
+
+def template_probe_long_search(task, probe: Probe, budget: int = 8, rng=None) -> History:
+    """Shortcut-family member (prereg 3.1 F1): `template_probe`'s probe set with scaledown_window_s = 180.
+    Every real grid has 180 (it is the grid maximum); a synthetic test grid without it uses its own maximum."""
+    sd = LONG_SCALEDOWN_S if LONG_SCALEDOWN_S in task.space.scaledown_window_s else max(task.space.scaledown_window_s)
+    return template_probe_search(task, probe, budget, rng, scaledown_window_s=sd)
+
+
+def reference_rule_config(task: TaskSpec) -> Config:
+    """Shortcut-family member (prereg 3.1 F1): `generate.reference_config`, the rule that sets the v1 targets. No calls."""
+    return reference_config(task)
+
+
+FIXED_TEMPLATE: dict = dict(gpu="A100-40GB", max_batch_size=32, wait_ms=0, min_containers=1, buffer_containers=0,
+                            max_containers=4, scaledown_window_s=10)
+
+
+def fixed_template_config(task: TaskSpec) -> Config:
+    """The single fixed v1-modal config, a oneshot reference beside V4 (the same on every task)."""
+    return Config(**FIXED_TEMPLATE)
+
+
 # tuned on v1 only (results/v2/calibration_v1.md, pass 2; at margin 1.1 all four deltas tie, the rule
 # takes the smallest), frozen before any v2 model run
 DELTA_STAR = 0.0
@@ -297,9 +359,13 @@ def run_task(task: TaskSpec, budget: int = 8, reps: int = 10, others: Sequence[T
     rows.append(_row(task, "dev_exhaustive", 0, dev_exhaustive(task, probe)))
     from capacitybench import analytic  # late import: analytic imports this module
     add("plan_probe", 0, plan_probe_search(task, probe, budget, analytic.PLANNER_MARGIN))
+    add("template_probe", 0, template_probe_search(task, probe, budget))
+    add("template_probe_long", 0, template_probe_long_search(task, probe, budget))
     guesses = [("queueing", analytic.queueing_planner(task)),
                ("queueing_v2", analytic.queueing_planner_v2(task, analytic.PLANNER_MARGIN)),
-               ("constant", analytic.constant_guess(task, others, slots))]
+               ("constant", analytic.constant_guess(task, others, slots)),
+               ("fixed_template", fixed_template_config(task)),
+               ("reference_rule", reference_rule_config(task))]
     sib = analytic.sibling_guess(task, others, slots) if slots is not None else None
     if sib is not None:
         guesses.append(("sibling", sib))
@@ -323,7 +389,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     tasks = list(read_jsonl(a.tasks))
-    slots = load_slots(a.slots) if a.slots else None
+    from capacitybench import generate_v2 as g2
+
+    # --slots is a v2 path: the v2b cell map, (slot_index - 400) % 48 (slots.py defaults are 200/24 until Task 7)
+    slots = load_slots(a.slots, base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS, replicates=g2.REPLICATES) if a.slots else None
     jobs = [(t, a.budget, a.reps, tasks, slots) for t in tasks]
     with ProcessPoolExecutor(max_workers=a.workers) as ex:
         rows = [r for rs in ex.map(_run, jobs) for r in rs]

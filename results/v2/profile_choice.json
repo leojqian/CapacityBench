@@ -1,0 +1,1179 @@
+{
+ "P": [
+  "rerank-std",
+  "rerank-deep",
+  "rerank-qwen3-std",
+  "embed-bge-m3-k8"
+ ],
+ "chosen": "embed-bge-m3-k8",
+ "candidates": {
+  "rerank-std": {
+   "stages": [
+    {
+     "stage": "full",
+     "M": [
+      "T4",
+      "L4",
+      "A10",
+      "L40S",
+      "A100-40GB"
+     ],
+     "e": 182.85,
+     "c": 15.277,
+     "ref": "rerank-std",
+     "menu": [
+      200,
+      350,
+      500
+     ],
+     "rate": [
+      5.0,
+      40.0
+     ],
+     "need": {
+      "T4": 12,
+      "L4": 8,
+      "A10": 5,
+      "L40S": 3,
+      "A100-40GB": 2
+     },
+     "minp": {
+      "T4": 20,
+      "L4": 20,
+      "A10": 20,
+      "L40S": 10,
+      "A100-40GB": 10
+     },
+     "failing": {}
+    }
+   ],
+   "exclude": [],
+   "fails": [],
+   "verdict": "non-degenerate"
+  },
+  "rerank-deep": {
+   "stages": [
+    {
+     "stage": "full",
+     "M": [
+      "T4",
+      "L4",
+      "A10",
+      "L40S",
+      "A100-40GB"
+     ],
+     "e": 459.58,
+     "c": 3.036,
+     "ref": "rerank-deep",
+     "menu": [
+      500,
+      750,
+      1000
+     ],
+     "rate": [
+      2.0,
+      10.0
+     ],
+     "need": {
+      "L4": 9,
+      "A10": 7,
+      "L40S": 3,
+      "A100-40GB": 3
+     },
+     "minp": {
+      "T4": 10,
+      "L4": 10,
+      "A10": 10,
+      "L40S": 10,
+      "A100-40GB": 10
+     },
+     "failing": {}
+    }
+   ],
+   "exclude": [],
+   "fails": [],
+   "verdict": "non-degenerate"
+  },
+  "rerank-qwen3-std": {
+   "stages": [
+    {
+     "stage": "full",
+     "M": [
+      "T4",
+      "L4",
+      "A10",
+      "L40S",
+      "A100-40GB"
+     ],
+     "e": 320.71,
+     "c": 5.65,
+     "ref": "rerank-deep",
+     "menu": [
+      350,
+      500,
+      700
+     ],
+     "rate": [
+      3.7,
+      18.6
+     ],
+     "need": {
+      "L4": 10,
+      "A10": 7,
+      "L40S": 4,
+      "A100-40GB": 3
+     },
+     "minp": {
+      "T4": 50,
+      "L4": 10,
+      "A10": 10,
+      "L40S": 10,
+      "A100-40GB": 10
+     },
+     "failing": {
+      "N2": [
+       "T4"
+      ],
+      "N5": [
+       "T4"
+      ]
+     }
+    },
+    {
+     "stage": "removed",
+     "M": [
+      "L4",
+      "A10",
+      "L40S",
+      "A100-40GB"
+     ],
+     "e": 262.65,
+     "c": 7.74,
+     "ref": "rerank-std",
+     "menu": [
+      300,
+      500,
+      700
+     ],
+     "rate": [
+      2.5,
+      20.3
+     ],
+     "need": {
+      "L4": 11,
+      "A10": 8,
+      "L40S": 4,
+      "A100-40GB": 3
+     },
+     "minp": {
+      "L4": 10,
+      "A10": 10,
+      "L40S": 10,
+      "A100-40GB": 10
+     },
+     "failing": {}
+    }
+   ],
+   "exclude": [
+    "T4"
+   ],
+   "fails": [],
+   "verdict": "non-degenerate"
+  },
+  "rerank-qwen3-deep": {
+   "stages": [
+    {
+     "stage": "full",
+     "M": [
+      "T4",
+      "L4",
+      "A10",
+      "L40S",
+      "A100-40GB"
+     ],
+     "e": 1005.72,
+     "c": 1.145,
+     "ref": "rerank-deep",
+     "menu": [
+      1100,
+      1650,
+      2200
+     ],
+     "rate": [
+      0.8,
+      3.8
+     ],
+     "need": {
+      "L4": 9,
+      "A10": 6,
+      "L40S": 4,
+      "A100-40GB": 2
+     },
+     "minp": {
+      "T4": 160,
+      "L4": 10,
+      "A10": 10,
+      "L40S": 10,
+      "A100-40GB": 10
+     },
+     "failing": {
+      "N2": [
+       "T4"
+      ],
+      "N5": [
+       "T4"
+      ]
+     }
+    },
+    {
+     "stage": "removed",
+     "M": [
+      "L4",
+      "A10",
+      "L40S",
+      "A100-40GB"
+     ],
+     "e": 803.67,
+     "c": 1.589,
+     "ref": "rerank-deep",
+     "menu": [
+      850,
+      1300,
+      1750
+     ],
+     "rate": [
+      1.0,
+      5.2
+     ],
+     "need": {
+      "A10": 8,
+      "L40S": 5,
+      "A100-40GB": 3
+     },
+     "minp": {
+      "L4": 10,
+      "A10": 10,
+      "L40S": 10,
+      "A100-40GB": 10
+     },
+     "failing": {}
+    }
+   ],
+   "exclude": [
+    "T4"
+   ],
+   "fails": [],
+   "verdict": "non-degenerate"
+  },
+  "embed-bge-m3-k1": {
+   "stages": [
+    {
+     "stage": "full",
+     "M": [
+      "T4",
+      "L4",
+      "A10",
+      "L40S",
+      "A100-40GB"
+     ],
+     "e": 149.73,
+     "c": 93.392,
+     "ref": "rerank-std",
+     "menu": [
+      150,
+      300,
+      400
+     ],
+     "rate": [
+      30.6,
+      244.5
+     ],
+     "need": {
+      "T4": 12,
+      "L4": 7,
+      "A10": 6,
+      "L40S": 3,
+      "A100-40GB": 3
+     },
+     "minp": {
+      "T4": 1,
+      "L4": 1,
+      "A10": 1,
+      "L40S": 1,
+      "A100-40GB": 1
+     },
+     "failing": {
+      "N3": []
+     }
+    }
+   ],
+   "exclude": [],
+   "fails": [
+    "N3"
+   ],
+   "verdict": "degenerate"
+  },
+  "embed-bge-m3-k2": {
+   "stages": [
+    {
+     "stage": "full",
+     "M": [
+      "T4",
+      "L4",
+      "A10",
+      "L40S",
+      "A100-40GB"
+     ],
+     "e": 149.73,
+     "c": 59.398,
+     "ref": "rerank-std",
+     "menu": [
+      150,
+      300,
+      400
+     ],
+     "rate": [
+      19.4,
+      155.5
+     ],
+     "need": {
+      "T4": 15,
+      "L4": 9,
+      "A10": 7,
+      "L40S": 4,
+      "A100-40GB": 2
+     },
+     "minp": {
+      "T4": 1,
+      "L4": 1,
+      "A10": 1,
+      "L40S": 1,
+      "A100-40GB": 1
+     },
+     "failing": {
+      "N3": []
+     }
+    }
+   ],
+   "exclude": [],
+   "fails": [
+    "N3"
+   ],
+   "verdict": "degenerate"
+  },
+  "embed-bge-m3-k4": {
+   "stages": [
+    {
+     "stage": "full",
+     "M": [
+      "T4",
+      "L4",
+      "A10",
+      "L40S",
+      "A100-40GB"
+     ],
+     "e": 157.09,
+     "c": 33.91,
+     "ref": "rerank-std",
+     "menu": [
+      150,
+      300,
+      450
+     ],
+     "rate": [
+      11.1,
+      88.8
+     ],
+     "need": {
+      "T4": 17,
+      "L4": 10,
+      "A10": 8,
+      "L40S": 4,
+      "A100-40GB": 3
+     },
+     "minp": {
+      "T4": 1,
+      "L4": 1,
+      "A10": 1,
+      "L40S": 1,
+      "A100-40GB": 1
+     },
+     "failing": {
+      "N3": []
+     }
+    }
+   ],
+   "exclude": [],
+   "fails": [
+    "N3"
+   ],
+   "verdict": "degenerate"
+  },
+  "embed-bge-m3-k8": {
+   "stages": [
+    {
+     "stage": "full",
+     "M": [
+      "T4",
+      "L4",
+      "A10",
+      "L40S",
+      "A100-40GB"
+     ],
+     "e": 186.65,
+     "c": 18.048,
+     "ref": "rerank-std",
+     "menu": [
+      200,
+      350,
+      500
+     ],
+     "rate": [
+      5.9,
+      47.3
+     ],
+     "need": {
+      "T4": 18,
+      "L4": 10,
+      "A10": 6,
+      "L40S": 3,
+      "A100-40GB": 3
+     },
+     "minp": {
+      "T4": 1,
+      "L4": 1,
+      "A10": 1,
+      "L40S": 1,
+      "A100-40GB": 1
+     },
+     "failing": {}
+    }
+   ],
+   "exclude": [],
+   "fails": [],
+   "verdict": "non-degenerate"
+  }
+ },
+ "settings": {
+  "rerank-std": {
+   "menu": [
+    200,
+    350,
+    500
+   ],
+   "rate": [
+    5.0,
+    40.0
+   ],
+   "exclude": [],
+   "workload": "k=20 x 256 tokens"
+  },
+  "rerank-deep": {
+   "menu": [
+    500,
+    750,
+    1000
+   ],
+   "rate": [
+    2.0,
+    10.0
+   ],
+   "exclude": [],
+   "workload": "k=50 x 512 tokens"
+  },
+  "rerank-qwen3-std": {
+   "menu": [
+    300,
+    500,
+    700
+   ],
+   "rate": [
+    2.5,
+    20.3
+   ],
+   "exclude": [
+    "T4"
+   ],
+   "workload": "k=20 x 256 tokens"
+  },
+  "embed-bge-m3-k8": {
+   "menu": [
+    200,
+    350,
+    500
+   ],
+   "rate": [
+    5.9,
+    47.3
+   ],
+   "exclude": [],
+   "workload": "k=8 x 512 tokens"
+  }
+ },
+ "ext_source_sha256": "ff0ef79d489b9a76844369d43650ec286241eb7e094f0afaf4194f808a048062",
+ "ext_sha256": "621a76a2835778b542d0edbc2b88ecd05c95bbd2ce282f6b1160c91e76a51115",
+ "measured_sha256": {
+  "bge-reranker-v2-m3.json": "42412270a6d59591cb7175537d19f7415dc2d66862e6b780eac81bdf847eda02",
+  "qwen3-reranker-0.6b.json": "2a105082f50b2d0b1dcfae901b3cd2b850f8bcb1a960007897b936f22423f76d",
+  "bge-m3.json": "4a81ce1e7a40cf6cd3f1fa923aa15dc14995e49707df24b60135f69b3dec7907"
+ },
+ "provenance_rebuild_equal": true,
+ "s10_anchor": {
+  "s10": "d2ab3957a3a2849167b83e4cca138bff9b9f3517",
+  "s10_push_time": 1798746931.0,
+  "push_record": {
+   "activity_type": "push",
+   "actor": {
+    "avatar_url": "https://avatars.githubusercontent.com/u/113803000?v=4",
+    "events_url": "https://api.github.com/users/leojqian/events{/privacy}",
+    "followers_url": "https://api.github.com/users/leojqian/followers",
+    "following_url": "https://api.github.com/users/leojqian/following{/other_user}",
+    "gists_url": "https://api.github.com/users/leojqian/gists{/gist_id}",
+    "gravatar_id": "",
+    "html_url": "https://github.com/leojqian",
+    "id": 113803000,
+    "login": "leojqian",
+    "node_id": "U_kgDOBsh--A",
+    "organizations_url": "https://api.github.com/users/leojqian/orgs",
+    "received_events_url": "https://api.github.com/users/leojqian/received_events",
+    "repos_url": "https://api.github.com/users/leojqian/repos",
+    "site_admin": false,
+    "starred_url": "https://api.github.com/users/leojqian/starred{/owner}{/repo}",
+    "subscriptions_url": "https://api.github.com/users/leojqian/subscriptions",
+    "type": "User",
+    "url": "https://api.github.com/users/leojqian",
+    "user_view_type": "public"
+   },
+   "after": "d2ab3957a3a2849167b83e4cca138bff9b9f3517",
+   "before": "bb6a15637b89102e47d3e841cec69ec1e52dea41",
+   "id": 57810841391,
+   "node_id": "PSH_kwLOWIFOyM8AAAANdctvLw",
+   "ref": "refs/heads/v2-integrate",
+   "timestamp": "2026-12-31T19:55:31Z"
+  },
+  "earliest_container_time": 1798746996.469,
+  "session_stamp": [
+   1798746972.0
+  ],
+  "spend_booked": true,
+  "fallback": null,
+  "unreadable": []
+ },
+ "properties": {
+  "low_rate_clip": {
+   "rerank-std": 0.47588190717357626,
+   "rerank-deep": 0.4325714178649184,
+   "rerank-qwen3-std": 0.3311255408576136,
+   "embed-bge-m3-k8": 0.5531479589162717
+  },
+  "burst_peak": {
+   "rerank-std": [
+    5.0,
+    9.0
+   ],
+   "rerank-deep": [
+    2.0,
+    9.0
+   ],
+   "rerank-qwen3-std": [
+    2.5,
+    9.0
+   ],
+   "embed-bge-m3-k8": [
+    5.9,
+    9.0
+   ]
+  },
+  "subsecond_share": {
+   "rerank-std": 0.6666666666666667,
+   "rerank-deep": 0.0,
+   "rerank-qwen3-std": 0.33807267285089726,
+   "embed-bge-m3-k8": 0.7465202717730453
+  },
+  "tight_gpus": {
+   "rerank-std": [
+    "A10",
+    "L40S",
+    "A100-40GB"
+   ],
+   "rerank-deep": [
+    "A10",
+    "L40S",
+    "A100-40GB"
+   ],
+   "rerank-qwen3-std": [
+    "L40S",
+    "A100-40GB"
+   ],
+   "embed-bge-m3-k8": [
+    "A10",
+    "L40S",
+    "A100-40GB"
+   ]
+  },
+  "tierc_feasible": {
+   "rerank-std": {
+    "200": [
+     "A10"
+    ],
+    "350": [
+     "T4",
+     "L4",
+     "A10"
+    ],
+    "500": [
+     "T4",
+     "L4",
+     "A10"
+    ]
+   },
+   "rerank-deep": {
+    "500": [
+     "A10"
+    ],
+    "750": [
+     "L4",
+     "A10"
+    ],
+    "1000": [
+     "T4",
+     "L4",
+     "A10"
+    ]
+   },
+   "rerank-qwen3-std": {
+    "300": [],
+    "500": [
+     "L4",
+     "A10"
+    ],
+    "700": [
+     "L4",
+     "A10"
+    ]
+   },
+   "embed-bge-m3-k8": {
+    "200": [
+     "A10"
+    ],
+    "350": [
+     "T4",
+     "L4",
+     "A10"
+    ],
+    "500": [
+     "T4",
+     "L4",
+     "A10"
+    ]
+   }
+  }
+ },
+ "s10_code_output": {
+  "chosen": "embed-bge-m3-k8",
+  "settings": {
+   "rerank-std": {
+    "menu": [
+     200,
+     350,
+     500
+    ],
+    "rate": [
+     5.0,
+     40.0
+    ],
+    "exclude": [],
+    "workload": "k=20 x 256 tokens"
+   },
+   "rerank-deep": {
+    "menu": [
+     500,
+     750,
+     1000
+    ],
+    "rate": [
+     2.0,
+     10.0
+    ],
+    "exclude": [],
+    "workload": "k=50 x 512 tokens"
+   },
+   "rerank-qwen3-std": {
+    "menu": [
+     300,
+     500,
+     700
+    ],
+    "rate": [
+     2.5,
+     20.3
+    ],
+    "exclude": [
+     "T4"
+    ],
+    "workload": "k=20 x 256 tokens"
+   },
+   "embed-bge-m3-k8": {
+    "menu": [
+     200,
+     350,
+     500
+    ],
+    "rate": [
+     5.9,
+     47.3
+    ],
+    "exclude": [],
+    "workload": "k=8 x 512 tokens"
+   }
+  },
+  "candidates": {
+   "rerank-std": {
+    "stages": [
+     {
+      "stage": "full",
+      "M": [
+       "T4",
+       "L4",
+       "A10",
+       "L40S",
+       "A100-40GB"
+      ],
+      "e": 182.85,
+      "c": 15.277,
+      "ref": "rerank-std",
+      "menu": [
+       200,
+       350,
+       500
+      ],
+      "rate": [
+       5.0,
+       40.0
+      ],
+      "need": {
+       "T4": 12,
+       "L4": 8,
+       "A10": 5,
+       "L40S": 3,
+       "A100-40GB": 2
+      },
+      "minp": {
+       "T4": 20,
+       "L4": 20,
+       "A10": 20,
+       "L40S": 10,
+       "A100-40GB": 10
+      },
+      "failing": {}
+     }
+    ],
+    "exclude": [],
+    "fails": [],
+    "verdict": "non-degenerate"
+   },
+   "rerank-deep": {
+    "stages": [
+     {
+      "stage": "full",
+      "M": [
+       "T4",
+       "L4",
+       "A10",
+       "L40S",
+       "A100-40GB"
+      ],
+      "e": 459.58,
+      "c": 3.036,
+      "ref": "rerank-deep",
+      "menu": [
+       500,
+       750,
+       1000
+      ],
+      "rate": [
+       2.0,
+       10.0
+      ],
+      "need": {
+       "L4": 9,
+       "A10": 7,
+       "L40S": 3,
+       "A100-40GB": 3
+      },
+      "minp": {
+       "T4": 10,
+       "L4": 10,
+       "A10": 10,
+       "L40S": 10,
+       "A100-40GB": 10
+      },
+      "failing": {}
+     }
+    ],
+    "exclude": [],
+    "fails": [],
+    "verdict": "non-degenerate"
+   },
+   "rerank-qwen3-std": {
+    "stages": [
+     {
+      "stage": "full",
+      "M": [
+       "T4",
+       "L4",
+       "A10",
+       "L40S",
+       "A100-40GB"
+      ],
+      "e": 320.71,
+      "c": 5.65,
+      "ref": "rerank-deep",
+      "menu": [
+       350,
+       500,
+       700
+      ],
+      "rate": [
+       3.7,
+       18.6
+      ],
+      "need": {
+       "L4": 10,
+       "A10": 7,
+       "L40S": 4,
+       "A100-40GB": 3
+      },
+      "minp": {
+       "T4": 50,
+       "L4": 10,
+       "A10": 10,
+       "L40S": 10,
+       "A100-40GB": 10
+      },
+      "failing": {
+       "N2": [
+        "T4"
+       ],
+       "N5": [
+        "T4"
+       ]
+      }
+     },
+     {
+      "stage": "removed",
+      "M": [
+       "L4",
+       "A10",
+       "L40S",
+       "A100-40GB"
+      ],
+      "e": 262.65,
+      "c": 7.74,
+      "ref": "rerank-std",
+      "menu": [
+       300,
+       500,
+       700
+      ],
+      "rate": [
+       2.5,
+       20.3
+      ],
+      "need": {
+       "L4": 11,
+       "A10": 8,
+       "L40S": 4,
+       "A100-40GB": 3
+      },
+      "minp": {
+       "L4": 10,
+       "A10": 10,
+       "L40S": 10,
+       "A100-40GB": 10
+      },
+      "failing": {}
+     }
+    ],
+    "exclude": [
+     "T4"
+    ],
+    "fails": [],
+    "verdict": "non-degenerate"
+   },
+   "rerank-qwen3-deep": {
+    "stages": [
+     {
+      "stage": "full",
+      "M": [
+       "T4",
+       "L4",
+       "A10",
+       "L40S",
+       "A100-40GB"
+      ],
+      "e": 1005.72,
+      "c": 1.145,
+      "ref": "rerank-deep",
+      "menu": [
+       1100,
+       1650,
+       2200
+      ],
+      "rate": [
+       0.8,
+       3.8
+      ],
+      "need": {
+       "L4": 9,
+       "A10": 6,
+       "L40S": 4,
+       "A100-40GB": 2
+      },
+      "minp": {
+       "T4": 160,
+       "L4": 10,
+       "A10": 10,
+       "L40S": 10,
+       "A100-40GB": 10
+      },
+      "failing": {
+       "N2": [
+        "T4"
+       ],
+       "N5": [
+        "T4"
+       ]
+      }
+     },
+     {
+      "stage": "removed",
+      "M": [
+       "L4",
+       "A10",
+       "L40S",
+       "A100-40GB"
+      ],
+      "e": 803.67,
+      "c": 1.589,
+      "ref": "rerank-deep",
+      "menu": [
+       850,
+       1300,
+       1750
+      ],
+      "rate": [
+       1.0,
+       5.2
+      ],
+      "need": {
+       "A10": 8,
+       "L40S": 5,
+       "A100-40GB": 3
+      },
+      "minp": {
+       "L4": 10,
+       "A10": 10,
+       "L40S": 10,
+       "A100-40GB": 10
+      },
+      "failing": {}
+     }
+    ],
+    "exclude": [
+     "T4"
+    ],
+    "fails": [],
+    "verdict": "non-degenerate"
+   },
+   "embed-bge-m3-k1": {
+    "stages": [
+     {
+      "stage": "full",
+      "M": [
+       "T4",
+       "L4",
+       "A10",
+       "L40S",
+       "A100-40GB"
+      ],
+      "e": 149.73,
+      "c": 93.392,
+      "ref": "rerank-std",
+      "menu": [
+       150,
+       300,
+       400
+      ],
+      "rate": [
+       30.6,
+       244.5
+      ],
+      "need": {
+       "T4": 12,
+       "L4": 7,
+       "A10": 6,
+       "L40S": 3,
+       "A100-40GB": 3
+      },
+      "minp": {
+       "T4": 1,
+       "L4": 1,
+       "A10": 1,
+       "L40S": 1,
+       "A100-40GB": 1
+      },
+      "failing": {
+       "N3": []
+      }
+     }
+    ],
+    "exclude": [],
+    "fails": [
+     "N3"
+    ],
+    "verdict": "degenerate"
+   },
+   "embed-bge-m3-k2": {
+    "stages": [
+     {
+      "stage": "full",
+      "M": [
+       "T4",
+       "L4",
+       "A10",
+       "L40S",
+       "A100-40GB"
+      ],
+      "e": 149.73,
+      "c": 59.398,
+      "ref": "rerank-std",
+      "menu": [
+       150,
+       300,
+       400
+      ],
+      "rate": [
+       19.4,
+       155.5
+      ],
+      "need": {
+       "T4": 15,
+       "L4": 9,
+       "A10": 7,
+       "L40S": 4,
+       "A100-40GB": 2
+      },
+      "minp": {
+       "T4": 1,
+       "L4": 1,
+       "A10": 1,
+       "L40S": 1,
+       "A100-40GB": 1
+      },
+      "failing": {
+       "N3": []
+      }
+     }
+    ],
+    "exclude": [],
+    "fails": [
+     "N3"
+    ],
+    "verdict": "degenerate"
+   },
+   "embed-bge-m3-k4": {
+    "stages": [
+     {
+      "stage": "full",
+      "M": [
+       "T4",
+       "L4",
+       "A10",
+       "L40S",
+       "A100-40GB"
+      ],
+      "e": 157.09,
+      "c": 33.91,
+      "ref": "rerank-std",
+      "menu": [
+       150,
+       300,
+       450
+      ],
+      "rate": [
+       11.1,
+       88.8
+      ],
+      "need": {
+       "T4": 17,
+       "L4": 10,
+       "A10": 8,
+       "L40S": 4,
+       "A100-40GB": 3
+      },
+      "minp": {
+       "T4": 1,
+       "L4": 1,
+       "A10": 1,
+       "L40S": 1,
+       "A100-40GB": 1
+      },
+      "failing": {
+       "N3": []
+      }
+     }
+    ],
+    "exclude": [],
+    "fails": [
+     "N3"
+    ],
+    "verdict": "degenerate"
+   },
+   "embed-bge-m3-k8": {
+    "stages": [
+     {
+      "stage": "full",
+      "M": [
+       "T4",
+       "L4",
+       "A10",
+       "L40S",
+       "A100-40GB"
+      ],
+      "e": 186.65,
+      "c": 18.048,
+      "ref": "rerank-std",
+      "menu": [
+       200,
+       350,
+       500
+      ],
+      "rate": [
+       5.9,
+       47.3
+      ],
+      "need": {
+       "T4": 18,
+       "L4": 10,
+       "A10": 6,
+       "L40S": 3,
+       "A100-40GB": 3
+      },
+      "minp": {
+       "T4": 1,
+       "L4": 1,
+       "A10": 1,
+       "L40S": 1,
+       "A100-40GB": 1
+      },
+      "failing": {}
+     }
+    ],
+    "exclude": [],
+    "fails": [],
+    "verdict": "non-degenerate"
+   }
+  }
+ }
+}

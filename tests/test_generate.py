@@ -486,3 +486,20 @@ def test_v2_ids_and_slot_indices_disjoint_from_v1():
     assert not v1_ids & {s.task_id(a) for s in v2 for a in range(s.n_attempts)}
     combos = [(s.scenario, s.profile, s.tightness) for s in gen.main_slots(24)]
     assert [(s.scenario, s.profile, s.tightness) for s in v2] == combos * 4
+
+
+def test_v1_sample_task_reproduces_committed_tasks():
+    pytest.importorskip("capacitybench.sim")
+    log = {r["task_id"]: r for r in map(json.loads, open(gen.REPO / "data/generation_log.jsonl")) if r.get("accepted")}
+    for t in gen.read_jsonl(gen.REPO / "data/tasks.jsonl"):
+        r = log[t.task_id]
+        s = gen.sample_task(np.random.default_rng([0, r["slot_index"], r["attempt"]]), t.scenario, t.profile,
+                            r["tightness"], task_id=t.task_id)
+        assert (s.traffic, s.targets, s.trace_sha256, s.gpus) == (t.traffic, t.targets, t.trace_sha256, t.gpus)
+
+
+def test_default_sampler_is_v1(fakes, tmp_path):
+    called = []
+    fakes.setattr(gen, "sample_task", lambda *a, **k: called.append(k["task_id"]) or _fake_sample_task(*a, **k))
+    gen.generate(gen.main_slots(24)[:1], [], seed=0, out=tmp_path / "o.jsonl", workers=1)
+    assert called == ["steady-embed-small-t0.8-a0"]

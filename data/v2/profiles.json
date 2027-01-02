@@ -1,0 +1,241 @@
+{
+  "_meta": {
+    "prices_source": "https://modal.com/pricing",
+    "fetched_at": "2026-12-05",
+    "note": "prices taken from the task brief; not re-fetched at build time",
+    "synthetic_profiles": [
+      "embed-large",
+      "rerank-xl"
+    ],
+    "price_note": "price_per_s values are Modal list prices; v2b tasks use them unchanged (no price multipliers: Modal has no counterpart)",
+    "profiles_note": "embed-small and rerank-large are copied unchanged from data/profiles.json (latency tables synthetic in both; only embed-small cold starts were measured on Modal). embed-large and rerank-xl are synthetic: every latency and cold start is a source value times the recorded scale factor, nothing is measured"
+  },
+  "embed-small": {
+    "nonblocking_overhead_ms": 0.0,
+    "provenance": "latency synthetic (measured bge-small is 3-5x faster, see A9); cold starts measured",
+    "formula": "t0*(1+k*(b-1)^0.8)",
+    "k": 0.08,
+    "gpus": {
+      "T4": {
+        "name": "T4",
+        "price_per_s": 0.00015,
+        "cold_start_ms": 18157,
+        "max_batch": 32,
+        "latency_ms": {
+          "1": 40.0,
+          "2": 43.2,
+          "4": 47.706,
+          "8": 55.178,
+          "16": 67.927,
+          "32": 89.916
+        },
+        "provenance": "latency: synthetic; cold_start: measured on Modal 2026-12-05: BAAI/bge-small-en-v1.5 (see data/measured/embed_small.json), median of 3 cold starts"
+      },
+      "L4": {
+        "name": "L4",
+        "price_per_s": 0.000206,
+        "cold_start_ms": 13069,
+        "max_batch": 32,
+        "latency_ms": {
+          "1": 25.0,
+          "2": 27.0,
+          "4": 29.816,
+          "8": 34.487,
+          "16": 42.454,
+          "32": 56.197
+        },
+        "provenance": "latency: synthetic; cold_start: measured on Modal 2026-12-05: BAAI/bge-small-en-v1.5 (see data/measured/embed_small.json), median of 3 cold starts"
+      },
+      "A100-40GB": {
+        "name": "A100-40GB",
+        "price_per_s": 0.000608,
+        "cold_start_ms": 15168,
+        "max_batch": 32,
+        "latency_ms": {
+          "1": 12.0,
+          "2": 12.96,
+          "4": 14.312,
+          "8": 16.554,
+          "16": 20.378,
+          "32": 26.975
+        },
+        "provenance": "latency: synthetic; cold_start: measured on Modal 2026-12-05: BAAI/bge-small-en-v1.5 (see data/measured/embed_small.json), median of 3 cold starts; requested A100-40GB, Modal ran it on A100-SXM4-80GB"
+      }
+    }
+  },
+  "rerank-large": {
+    "nonblocking_overhead_ms": 0.0,
+    "provenance": "synthetic",
+    "formula": "t0*(1+k*(b-1)^0.8)",
+    "k": 0.06,
+    "gpus": {
+      "T4": {
+        "name": "T4",
+        "price_per_s": 0.00015,
+        "cold_start_ms": 14000,
+        "max_batch": 32,
+        "latency_ms": {
+          "1": 180.0,
+          "2": 190.8,
+          "4": 206.009,
+          "8": 231.227,
+          "16": 274.253,
+          "32": 348.466
+        },
+        "provenance": "synthetic"
+      },
+      "L4": {
+        "name": "L4",
+        "price_per_s": 0.000206,
+        "cold_start_ms": 12000,
+        "max_batch": 32,
+        "latency_ms": {
+          "1": 110.0,
+          "2": 116.6,
+          "4": 125.894,
+          "8": 141.306,
+          "16": 167.599,
+          "32": 212.952
+        },
+        "provenance": "synthetic"
+      },
+      "A100-40GB": {
+        "name": "A100-40GB",
+        "price_per_s": 0.000608,
+        "cold_start_ms": 20000,
+        "max_batch": 32,
+        "latency_ms": {
+          "1": 50.0,
+          "2": 53.0,
+          "4": 57.225,
+          "8": 64.23,
+          "16": 76.181,
+          "32": 96.796
+        },
+        "provenance": "synthetic"
+      }
+    }
+  },
+  "embed-large": {
+    "nonblocking_overhead_ms": 0.0,
+    "provenance": "synthetic: scaled from embed-small; not measured",
+    "synthetic": true,
+    "derived_from": "embed-small",
+    "scale": {
+      "latency": {
+        "T4": 26.25,
+        "L4": 21.875,
+        "A100-40GB": 22.8
+      },
+      "cold_start": 1.5
+    },
+    "gpus": {
+      "T4": {
+        "name": "T4",
+        "price_per_s": 0.00015,
+        "cold_start_ms": 27236,
+        "max_batch": 32,
+        "latency_ms": {
+          "1": 1050.0,
+          "2": 1134.0,
+          "4": 1252.283,
+          "8": 1448.422,
+          "16": 1783.084,
+          "32": 2360.295
+        },
+        "provenance": "synthetic: scaled from embed-small (latency x26.25, cold start x1.5); not measured"
+      },
+      "L4": {
+        "name": "L4",
+        "price_per_s": 0.000206,
+        "cold_start_ms": 19604,
+        "max_batch": 32,
+        "latency_ms": {
+          "1": 546.875,
+          "2": 590.625,
+          "4": 652.225,
+          "8": 754.403,
+          "16": 928.681,
+          "32": 1229.309
+        },
+        "provenance": "synthetic: scaled from embed-small (latency x21.875, cold start x1.5); not measured"
+      },
+      "A100-40GB": {
+        "name": "A100-40GB",
+        "price_per_s": 0.000608,
+        "cold_start_ms": 22752,
+        "max_batch": 32,
+        "latency_ms": {
+          "1": 273.6,
+          "2": 295.488,
+          "4": 326.314,
+          "8": 377.431,
+          "16": 464.618,
+          "32": 615.03
+        },
+        "provenance": "synthetic: scaled from embed-small (latency x22.8, cold start x1.5); not measured"
+      }
+    }
+  },
+  "rerank-xl": {
+    "nonblocking_overhead_ms": 0.0,
+    "provenance": "synthetic: scaled from rerank-large; not measured",
+    "synthetic": true,
+    "derived_from": "rerank-large",
+    "scale": {
+      "latency": {
+        "T4": 5.075,
+        "L4": 5.8,
+        "A100-40GB": 6.38
+      },
+      "cold_start": 1.25
+    },
+    "gpus": {
+      "T4": {
+        "name": "T4",
+        "price_per_s": 0.00015,
+        "cold_start_ms": 17500,
+        "max_batch": 32,
+        "latency_ms": {
+          "1": 913.5,
+          "2": 968.31,
+          "4": 1045.496,
+          "8": 1173.477,
+          "16": 1391.834,
+          "32": 1768.465
+        },
+        "provenance": "synthetic: scaled from rerank-large (latency x5.075, cold start x1.25); not measured"
+      },
+      "L4": {
+        "name": "L4",
+        "price_per_s": 0.000206,
+        "cold_start_ms": 15000,
+        "max_batch": 32,
+        "latency_ms": {
+          "1": 638.0,
+          "2": 676.28,
+          "4": 730.185,
+          "8": 819.575,
+          "16": 972.074,
+          "32": 1235.122
+        },
+        "provenance": "synthetic: scaled from rerank-large (latency x5.8, cold start x1.25); not measured"
+      },
+      "A100-40GB": {
+        "name": "A100-40GB",
+        "price_per_s": 0.000608,
+        "cold_start_ms": 25000,
+        "max_batch": 32,
+        "latency_ms": {
+          "1": 319.0,
+          "2": 338.14,
+          "4": 365.096,
+          "8": 409.787,
+          "16": 486.035,
+          "32": 617.558
+        },
+        "provenance": "synthetic: scaled from rerank-large (latency x6.38, cold start x1.25); not measured"
+      }
+    }
+  }
+}

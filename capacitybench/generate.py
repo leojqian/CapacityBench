@@ -105,11 +105,15 @@ def _trace_ok(task: TaskSpec, r: SimResult) -> bool:
 # ---------------------------------------------------------------- ids, seeds, hashes, io
 
 def make_task_id(scenario: str, profile: str, tightness: float, attempt: int, reserve_k: int | None = None,
-                 replicate: int | None = None) -> str:
+                 replicate: int | None = None, namespace: str | None = None) -> str:
+    """v1: `{base}-a{attempt}`; v2 Amendment A: `{base}-k{replicate}-a{attempt}`. A namespace (v2b, dev rounds)
+    prefixes the ID: seeds derive from the task ID only, so a fresh namespace gives fresh trace seeds."""
     base = f"{scenario}-{profile}-t{tightness}"
     if replicate is not None:
-        return f"{base}-k{replicate}-a{attempt}"
-    return f"{base}-a{attempt}" if reserve_k is None else f"{base}-r{reserve_k}-a{attempt}"
+        tid = f"{base}-k{replicate}-a{attempt}"
+    else:
+        tid = f"{base}-a{attempt}" if reserve_k is None else f"{base}-r{reserve_k}-a{attempt}"
+    return tid if namespace is None else f"{namespace}-{tid}"
 
 
 def task_seeds(task_id: str) -> dict:
@@ -382,13 +386,15 @@ class Slot:
     tightness: float  # the slot's own tightness; attempts may move looser
     reserve_k: int | None = None
     replicate: int | None = None  # v2: replicate k of a v1 slot combination
+    namespace: str | None = None  # v2b: task-ID prefix (v2b, dev<N>), so every namespace has its own seeds
 
     @property
     def name(self) -> str:
         base = f"{self.scenario}-{self.profile}-t{self.tightness}"
         if self.replicate is not None:
             base = f"{base}-k{self.replicate}"
-        return base if self.reserve_k is None else f"{base}-r{self.reserve_k}"
+        base = base if self.reserve_k is None else f"{base}-r{self.reserve_k}"
+        return base if self.namespace is None else f"{self.namespace}-{base}"
 
     @property
     def levels(self) -> tuple[float, ...]:
@@ -403,7 +409,7 @@ class Slot:
 
     def task_id(self, a: int) -> str:
         return make_task_id(self.scenario, self.profile, self.attempt_tightness(a), a, self.reserve_k,
-                            self.replicate)
+                            self.replicate, self.namespace)
 
 
 def main_slots(n: int = 24) -> list[Slot]:
@@ -437,7 +443,8 @@ def _resolve(results: dict[int, bool], n_attempts: int) -> tuple[str, int | None
 
 
 def _run_attempt(job: dict) -> dict:
-    """One slot attempt, run in a worker process: sample, then accept."""
+    """One slot attempt, run in a worker process: sample (job["sampler"], default the v1 `sample_task`), then
+    accept. A sampler must be a module-level function so it pickles into the worker."""
     slot: Slot = job["slot"]
     a: int = job["attempt"]
     t0 = time.perf_counter()
@@ -446,7 +453,7 @@ def _run_attempt(job: dict) -> dict:
                  "tightness": tight, "accepted": False, "step": None}
     try:
         rng = np.random.default_rng([job["seed"], slot.index, a])
-        task = sample_task(rng, slot.scenario, slot.profile, tight, task_id=rec["task_id"])
+        task = (job.get("sampler") or sample_task)(rng, slot.scenario, slot.profile, tight, task_id=rec["task_id"])
         rec["targets"] = task.targets.model_dump()
         if not (math.isfinite(task.targets.p95_ms) and task.targets.idle_budget_usd > 0):
             rec["step"] = "reference"
@@ -498,7 +505,8 @@ class SlotOutcome:
 
 def run_slots(slots: list[Slot], seed: int, workers: int | None = None,
               on_resolved: Callable[[SlotOutcome], None] | None = None,
-              on_attempt: Callable[[dict], None] | None = None) -> list[SlotOutcome]:
+              on_attempt: Callable[[dict], None] | None = None,
+              sampler: Callable | None = None) -> list[SlotOutcome]:
     """Fill every slot. Priority is list order; idle workers go to the slot with the fewest
     attempts in flight (ties: list order), so attempts for many slots run at once."""
     workers = workers or os.cpu_count() or 1
@@ -523,7 +531,8 @@ def run_slots(slots: list[Slot], seed: int, workers: int | None = None,
                 a = st.next_attempt
                 st.next_attempt += 1
                 st.inflight.add(a)
-                fut = executor.submit(_run_attempt, {"slot": st.slot, "attempt": a, "seed": seed})
+                fut = executor.submit(_run_attempt, {"slot": st.slot, "attempt": a, "seed": seed,
+                                                     "sampler": sampler})
                 inflight[fut] = (st.slot.index, a)
             if not inflight:
                 break
@@ -568,7 +577,8 @@ def _interleave(main: list[Slot], reserves: list[Slot]) -> list[Slot]:
 
 def generate(main: list[Slot], reserves: list[Slot], *, seed: int, out: str | Path,
              reserve_out: str | Path | None = None, workers: int | None = None,
-             log_path: str | Path | None = None, echo: Callable[[str], None] | None = None) -> dict:
+             log_path: str | Path | None = None, echo: Callable[[str], None] | None = None,
+             sampler: Callable | None = None) -> dict:
     """Run the loop, appending each task to its file as its slot resolves, then rewrite each file
     sorted by slot order (deterministic)."""
     echo = echo or (lambda s: print(s, file=sys.stderr, flush=True))
@@ -601,7 +611,7 @@ def generate(main: list[Slot], reserves: list[Slot], *, seed: int, out: str | Pa
 
     try:
         states = run_slots(_interleave(main, reserves), seed=seed, workers=workers,
-                           on_resolved=on_resolved, on_attempt=on_attempt)
+                           on_resolved=on_resolved, on_attempt=on_attempt, sampler=sampler)
     finally:
         if log_f:
             log_f.close()
@@ -667,6 +677,21 @@ def check(path: str | Path, echo: Callable[[str], None] = print) -> int:
                 n_checked += 1
     echo(f"trace-hash check: {n_checked} traces match; "
          f"{sum('trace hash' in p for p in problems)} missing or mismatched")
+    # Gap/handler table hashes (preregistration B1.4): only tasks that carry a model.
+    model_tasks = [t for t in tasks if t.gap_model is not None or t.handler_model is not None]
+    if model_tasks:
+        from capacitybench import sim
+
+        n_gap = 0
+        for t in model_tasks:
+            for s in [t.dev_seed, *t.oracle_seeds, *t.heldout_seeds, *t.validation_seeds]:
+                if s not in t.gap_sha256:
+                    problems.append(f"{t.task_id}: no gap hash for seed {s}")
+                elif t.gap_sha256[s] != sim.model_tables_sha256(t, s):
+                    problems.append(f"{t.task_id}: gap hash mismatch for seed {s}")
+                else:
+                    n_gap += 1
+        echo(f"gap-hash check: {n_gap} seeds match; {sum('gap hash' in p for p in problems)} missing or mismatched")
     # Oracle held-out passes (R3: reported, not an acceptance requirement).
     hp = [t.oracle.heldout_passes for t in with_o]
     if hp:

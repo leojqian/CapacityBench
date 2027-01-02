@@ -1,0 +1,1036 @@
+{
+ "echo_probe": {
+  "calls_per_container": 200,
+  "containers_per_gpu": 3,
+  "cost_usd_per_session": 1.3062,
+  "cost_usd_two_sessions": 2.6123,
+  "gpus": [
+   "T4",
+   "L4",
+   "A10",
+   "L40S",
+   "A100-40GB"
+  ],
+  "plan": "probe-echo",
+  "region": "us-west",
+  "sessions_for_the_separability_rule": 2,
+  "status": "code only; needs the owner's go-ahead before any run"
+ },
+ "estimate": {
+  "bootstrap": {
+   "B": 10000,
+   "method": "percentile 2.5/97.5 of the mean of the per-GPU values resampled with replacement",
+   "report_only": true,
+   "seed_key": [
+    "overhead",
+    "stability",
+    0
+   ]
+  },
+  "ci95_bootstrap_ms": [
+   -5.682254600007747,
+   13.237606600001333
+  ],
+  "ci95_method": "mean +- t(0.975, df=4) * sd(ddof=1) / sqrt(5) over the per-GPU values",
+  "ci95_ms": [
+   -10.888001751731924,
+   19.095929351727847
+  ],
+  "n_o1_containers": {
+   "A10": 1,
+   "A100-40GB": 1,
+   "L4": 1,
+   "L40S": 1,
+   "T4": 1
+  },
+  "n_o3_containers": {
+   "A10": 1,
+   "A100-40GB": 1,
+   "L4": 1,
+   "L40S": 1,
+   "T4": 1
+  },
+  "per_gpu_ci95_ms": {
+   "A10": null,
+   "A100-40GB": null,
+   "L4": null,
+   "L40S": null,
+   "T4": null
+  },
+  "per_gpu_unclipped_ms": {
+   "A10": 9.490183000018249,
+   "A100-40GB": 16.05460799999392,
+   "L4": -11.693150500008187,
+   "L40S": -5.626138500014463,
+   "T4": 12.29431700000029
+  },
+  "pooled_ms": 4.1039637999979615,
+  "resampling_unit": "GPU, not container: each GPU's value is one O1 container median minus one O3 container gap, treated as constant + container noise under the pooled model",
+  "separable": false,
+  "separable_note": "not established: per-GPU intervals not estimable from 1 container each",
+  "skipped_gpus": {}
+ },
+ "sensitivity": {
+  "by_task": {
+   "dev8-burst-rerank-deep-t0.6-k0-a3": {
+    "0": "A10",
+    "16.1": "A10",
+    "ci_high": "A10",
+    "ci_low": "A100-40GB",
+    "pooled": "A10"
+   },
+   "dev8-burst-rerank-deep-t0.6-k1-a0": {
+    "0": "L40S",
+    "16.1": "A10",
+    "ci_high": "A10",
+    "ci_low": "A100-40GB",
+    "pooled": "L40S"
+   },
+   "dev8-burst-rerank-deep-t0.8-k0-a4": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-burst-rerank-deep-t1.0-k0-a2": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-burst-rerank-deep-t1.0-k1-a0": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "L40S",
+    "pooled": "A100-40GB"
+   },
+   "dev8-burst-rerank-deep-t1.0-k1-a20": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-burst-rerank-deep-t1.5-k0-a0": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-burst-rerank-deep-t1.5-k1-a0": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-burst-rerank-std-t0.6-k0-a4": {
+    "0": "A10",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "A10",
+    "pooled": "A10"
+   },
+   "dev8-burst-rerank-std-t0.6-k1-a1": {
+    "0": "A10",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "A10",
+    "pooled": "A10"
+   },
+   "dev8-burst-rerank-std-t0.8-k1-a1": {
+    "0": "A10",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "A10",
+    "pooled": "A10"
+   },
+   "dev8-burst-rerank-std-t1.0-k0-a1": {
+    "0": null,
+    "16.1": "L4",
+    "ci_high": "L4",
+    "ci_low": null,
+    "pooled": "A10"
+   },
+   "dev8-burst-rerank-std-t1.0-k0-a16": {
+    "0": "A10",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "L40S",
+    "pooled": "A10"
+   },
+   "dev8-burst-rerank-std-t1.0-k1-a4": {
+    "0": "L40S",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "L40S",
+    "pooled": "L40S"
+   },
+   "dev8-burst-rerank-std-t1.5-k0-a2": {
+    "0": "L4",
+    "16.1": "L4",
+    "ci_high": "L4",
+    "ci_low": "A10",
+    "pooled": "L4"
+   },
+   "dev8-burst-rerank-std-t1.5-k1-a10": {
+    "0": "A100-40GB",
+    "16.1": "L4",
+    "ci_high": "L4",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-ramp-rerank-deep-t0.6-k1-a12": {
+    "0": "L40S",
+    "16.1": "A10",
+    "ci_high": "A10",
+    "ci_low": "L40S",
+    "pooled": "L40S"
+   },
+   "dev8-ramp-rerank-deep-t0.8-k0-a19": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "L40S",
+    "pooled": "A100-40GB"
+   },
+   "dev8-ramp-rerank-deep-t0.8-k0-a7": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-ramp-rerank-deep-t0.8-k1-a0": {
+    "0": "L40S",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "L40S",
+    "pooled": "L40S"
+   },
+   "dev8-ramp-rerank-deep-t1.0-k0-a0": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "L40S",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-ramp-rerank-deep-t1.0-k1-a1": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "L40S",
+    "pooled": "A100-40GB"
+   },
+   "dev8-ramp-rerank-deep-t1.5-k1-a1": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-ramp-rerank-std-t0.6-k0-a1": {
+    "0": "L40S",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "L40S",
+    "pooled": "L40S"
+   },
+   "dev8-ramp-rerank-std-t0.6-k1-a0": {
+    "0": "L4",
+    "16.1": "L4",
+    "ci_high": "L4",
+    "ci_low": "A10",
+    "pooled": "L4"
+   },
+   "dev8-ramp-rerank-std-t0.8-k0-a0": {
+    "0": "L40S",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "A100-40GB",
+    "pooled": "L40S"
+   },
+   "dev8-ramp-rerank-std-t0.8-k1-a9": {
+    "0": "L40S",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "L40S",
+    "pooled": "L40S"
+   },
+   "dev8-ramp-rerank-std-t1.0-k1-a6": {
+    "0": "L40S",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "L40S",
+    "pooled": "L40S"
+   },
+   "dev8-ramp-rerank-std-t1.5-k0-a16": {
+    "0": "L40S",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "L40S",
+    "pooled": "A100-40GB"
+   },
+   "dev8-ramp-rerank-std-t1.5-k0-a5": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-steady-rerank-deep-t0.6-k0-a2": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-steady-rerank-deep-t0.6-k1-a0": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-steady-rerank-deep-t0.8-k0-a3": {
+    "0": "A100-40GB",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-steady-rerank-deep-t0.8-k1-a1": {
+    "0": "L40S",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "L40S",
+    "pooled": "L40S"
+   },
+   "dev8-steady-rerank-deep-t1.0-k0-a2": {
+    "0": "L40S",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "L40S",
+    "pooled": "L40S"
+   },
+   "dev8-steady-rerank-deep-t1.0-k1-a9": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   },
+   "dev8-steady-rerank-deep-t1.5-k1-a3": {
+    "0": null,
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": null,
+    "pooled": "L40S"
+   },
+   "dev8-steady-rerank-std-t0.6-k0-a4": {
+    "0": "A10",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "A10",
+    "pooled": "A10"
+   },
+   "dev8-steady-rerank-std-t0.6-k1-a2": {
+    "0": "A10",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "A10",
+    "pooled": "A10"
+   },
+   "dev8-steady-rerank-std-t0.8-k0-a0": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "L40S",
+    "pooled": "A100-40GB"
+   },
+   "dev8-steady-rerank-std-t0.8-k1-a0": {
+    "0": null,
+    "16.1": "T4",
+    "ci_high": "T4",
+    "ci_low": null,
+    "pooled": null
+   },
+   "dev8-steady-rerank-std-t1.0-k0-a0": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "L40S",
+    "pooled": "A100-40GB"
+   },
+   "dev8-steady-rerank-std-t1.0-k1-a1": {
+    "0": "A10",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "A10",
+    "pooled": "A10"
+   },
+   "dev8-steady-rerank-std-t1.5-k0-a0": {
+    "0": "L40S",
+    "16.1": "L40S",
+    "ci_high": "L40S",
+    "ci_low": "L40S",
+    "pooled": "L40S"
+   },
+   "dev8-steady-rerank-std-t1.5-k1-a4": {
+    "0": "A100-40GB",
+    "16.1": "A100-40GB",
+    "ci_high": "A100-40GB",
+    "ci_low": "A100-40GB",
+    "pooled": "A100-40GB"
+   }
+  },
+  "c_ms": {
+   "0": 0.0,
+   "16.1": 16.1,
+   "ci_high": 19.1,
+   "ci_low": -10.9,
+   "pooled": 4.2
+  },
+  "end_to_end_target_ms": {
+   "dev8-burst-rerank-deep-t0.6-k0-a3": {
+    "0": 750.0,
+    "16.1": 750.0,
+    "ci_high": 750.0,
+    "ci_low": 750.0,
+    "pooled": 750.0
+   },
+   "dev8-burst-rerank-deep-t0.6-k1-a0": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-burst-rerank-deep-t0.8-k0-a4": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-burst-rerank-deep-t1.0-k0-a2": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-burst-rerank-deep-t1.0-k1-a0": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-burst-rerank-deep-t1.0-k1-a20": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-burst-rerank-deep-t1.5-k0-a0": {
+    "0": 500.0,
+    "16.1": 750.0,
+    "ci_high": 750.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-burst-rerank-deep-t1.5-k1-a0": {
+    "0": 750.0,
+    "16.1": 750.0,
+    "ci_high": 750.0,
+    "ci_low": 750.0,
+    "pooled": 750.0
+   },
+   "dev8-burst-rerank-std-t0.6-k0-a4": {
+    "0": 200.0,
+    "16.1": 200.0,
+    "ci_high": 200.0,
+    "ci_low": 200.0,
+    "pooled": 200.0
+   },
+   "dev8-burst-rerank-std-t0.6-k1-a1": {
+    "0": 200.0,
+    "16.1": 200.0,
+    "ci_high": 200.0,
+    "ci_low": 200.0,
+    "pooled": 200.0
+   },
+   "dev8-burst-rerank-std-t0.8-k1-a1": {
+    "0": 200.0,
+    "16.1": 200.0,
+    "ci_high": 200.0,
+    "ci_low": 200.0,
+    "pooled": 200.0
+   },
+   "dev8-burst-rerank-std-t1.0-k0-a1": {
+    "0": 200.0,
+    "16.1": 350.0,
+    "ci_high": 350.0,
+    "ci_low": 200.0,
+    "pooled": 350.0
+   },
+   "dev8-burst-rerank-std-t1.0-k0-a16": {
+    "0": 350.0,
+    "16.1": 350.0,
+    "ci_high": 350.0,
+    "ci_low": 350.0,
+    "pooled": 350.0
+   },
+   "dev8-burst-rerank-std-t1.0-k1-a4": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-burst-rerank-std-t1.5-k0-a2": {
+    "0": 350.0,
+    "16.1": 350.0,
+    "ci_high": 350.0,
+    "ci_low": 350.0,
+    "pooled": 350.0
+   },
+   "dev8-burst-rerank-std-t1.5-k1-a10": {
+    "0": 350.0,
+    "16.1": 350.0,
+    "ci_high": 350.0,
+    "ci_low": 350.0,
+    "pooled": 350.0
+   },
+   "dev8-ramp-rerank-deep-t0.6-k1-a12": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-ramp-rerank-deep-t0.8-k0-a19": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-ramp-rerank-deep-t0.8-k0-a7": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-ramp-rerank-deep-t0.8-k1-a0": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-ramp-rerank-deep-t1.0-k0-a0": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-ramp-rerank-deep-t1.0-k1-a1": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-ramp-rerank-deep-t1.5-k1-a1": {
+    "0": 750.0,
+    "16.1": 750.0,
+    "ci_high": 750.0,
+    "ci_low": 750.0,
+    "pooled": 750.0
+   },
+   "dev8-ramp-rerank-std-t0.6-k0-a1": {
+    "0": 350.0,
+    "16.1": 350.0,
+    "ci_high": 350.0,
+    "ci_low": 350.0,
+    "pooled": 350.0
+   },
+   "dev8-ramp-rerank-std-t0.6-k1-a0": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 350.0,
+    "pooled": 500.0
+   },
+   "dev8-ramp-rerank-std-t0.8-k0-a0": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-ramp-rerank-std-t0.8-k1-a9": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-ramp-rerank-std-t1.0-k1-a6": {
+    "0": 350.0,
+    "16.1": 350.0,
+    "ci_high": 350.0,
+    "ci_low": 350.0,
+    "pooled": 350.0
+   },
+   "dev8-ramp-rerank-std-t1.5-k0-a16": {
+    "0": 350.0,
+    "16.1": 350.0,
+    "ci_high": 350.0,
+    "ci_low": 350.0,
+    "pooled": 350.0
+   },
+   "dev8-ramp-rerank-std-t1.5-k0-a5": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-steady-rerank-deep-t0.6-k0-a2": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-steady-rerank-deep-t0.6-k1-a0": {
+    "0": 1000.0,
+    "16.1": 1000.0,
+    "ci_high": 1000.0,
+    "ci_low": 1000.0,
+    "pooled": 1000.0
+   },
+   "dev8-steady-rerank-deep-t0.8-k0-a3": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-steady-rerank-deep-t0.8-k1-a1": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-steady-rerank-deep-t1.0-k0-a2": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-steady-rerank-deep-t1.0-k1-a9": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-steady-rerank-deep-t1.5-k1-a3": {
+    "0": 500.0,
+    "16.1": 750.0,
+    "ci_high": 750.0,
+    "ci_low": 500.0,
+    "pooled": 750.0
+   },
+   "dev8-steady-rerank-std-t0.6-k0-a4": {
+    "0": 200.0,
+    "16.1": 200.0,
+    "ci_high": 200.0,
+    "ci_low": 200.0,
+    "pooled": 200.0
+   },
+   "dev8-steady-rerank-std-t0.6-k1-a2": {
+    "0": 200.0,
+    "16.1": 200.0,
+    "ci_high": 200.0,
+    "ci_low": 200.0,
+    "pooled": 200.0
+   },
+   "dev8-steady-rerank-std-t0.8-k0-a0": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-steady-rerank-std-t0.8-k1-a0": {
+    "0": 200.0,
+    "16.1": 350.0,
+    "ci_high": 350.0,
+    "ci_low": 200.0,
+    "pooled": 200.0
+   },
+   "dev8-steady-rerank-std-t1.0-k0-a0": {
+    "0": 350.0,
+    "16.1": 350.0,
+    "ci_high": 350.0,
+    "ci_low": 350.0,
+    "pooled": 350.0
+   },
+   "dev8-steady-rerank-std-t1.0-k1-a1": {
+    "0": 200.0,
+    "16.1": 200.0,
+    "ci_high": 200.0,
+    "ci_low": 200.0,
+    "pooled": 200.0
+   },
+   "dev8-steady-rerank-std-t1.5-k0-a0": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   },
+   "dev8-steady-rerank-std-t1.5-k1-a4": {
+    "0": 500.0,
+    "16.1": 500.0,
+    "ci_high": 500.0,
+    "ci_low": 500.0,
+    "pooled": 500.0
+   }
+  },
+  "generation_log": "results/v2/tuning/dev8/generation_log.jsonl",
+  "gpu_changes_vs_pooled": {
+   "0": [
+    {
+     "gpu_at_c": null,
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-std-t1.0-k0-a1"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A100-40GB",
+     "task_id": "dev8-ramp-rerank-std-t1.5-k0-a16"
+    },
+    {
+     "gpu_at_c": null,
+     "gpu_at_pooled": "L40S",
+     "task_id": "dev8-steady-rerank-deep-t1.5-k1-a3"
+    }
+   ],
+   "16.1": [
+    {
+     "gpu_at_c": "A10",
+     "gpu_at_pooled": "L40S",
+     "task_id": "dev8-burst-rerank-deep-t0.6-k1-a0"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-std-t0.6-k0-a4"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-std-t0.6-k1-a1"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-std-t0.8-k1-a1"
+    },
+    {
+     "gpu_at_c": "L4",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-std-t1.0-k0-a1"
+    },
+    {
+     "gpu_at_c": "A100-40GB",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-std-t1.0-k0-a16"
+    },
+    {
+     "gpu_at_c": "L4",
+     "gpu_at_pooled": "A100-40GB",
+     "task_id": "dev8-burst-rerank-std-t1.5-k1-a10"
+    },
+    {
+     "gpu_at_c": "A10",
+     "gpu_at_pooled": "L40S",
+     "task_id": "dev8-ramp-rerank-deep-t0.6-k1-a12"
+    },
+    {
+     "gpu_at_c": "A100-40GB",
+     "gpu_at_pooled": "L40S",
+     "task_id": "dev8-ramp-rerank-std-t0.6-k0-a1"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A100-40GB",
+     "task_id": "dev8-steady-rerank-deep-t0.8-k0-a3"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-steady-rerank-std-t0.6-k0-a4"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-steady-rerank-std-t0.6-k1-a2"
+    },
+    {
+     "gpu_at_c": "T4",
+     "gpu_at_pooled": null,
+     "task_id": "dev8-steady-rerank-std-t0.8-k1-a0"
+    },
+    {
+     "gpu_at_c": "A100-40GB",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-steady-rerank-std-t1.0-k1-a1"
+    }
+   ],
+   "ci_high": [
+    {
+     "gpu_at_c": "A10",
+     "gpu_at_pooled": "L40S",
+     "task_id": "dev8-burst-rerank-deep-t0.6-k1-a0"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-std-t0.6-k0-a4"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-std-t0.6-k1-a1"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-std-t0.8-k1-a1"
+    },
+    {
+     "gpu_at_c": "L4",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-std-t1.0-k0-a1"
+    },
+    {
+     "gpu_at_c": "A100-40GB",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-std-t1.0-k0-a16"
+    },
+    {
+     "gpu_at_c": "L4",
+     "gpu_at_pooled": "A100-40GB",
+     "task_id": "dev8-burst-rerank-std-t1.5-k1-a10"
+    },
+    {
+     "gpu_at_c": "A10",
+     "gpu_at_pooled": "L40S",
+     "task_id": "dev8-ramp-rerank-deep-t0.6-k1-a12"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A100-40GB",
+     "task_id": "dev8-ramp-rerank-deep-t1.0-k0-a0"
+    },
+    {
+     "gpu_at_c": "A100-40GB",
+     "gpu_at_pooled": "L40S",
+     "task_id": "dev8-ramp-rerank-std-t0.6-k0-a1"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A100-40GB",
+     "task_id": "dev8-steady-rerank-deep-t0.8-k0-a3"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-steady-rerank-std-t0.6-k0-a4"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-steady-rerank-std-t0.6-k1-a2"
+    },
+    {
+     "gpu_at_c": "T4",
+     "gpu_at_pooled": null,
+     "task_id": "dev8-steady-rerank-std-t0.8-k1-a0"
+    },
+    {
+     "gpu_at_c": "A100-40GB",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-steady-rerank-std-t1.0-k1-a1"
+    }
+   ],
+   "ci_low": [
+    {
+     "gpu_at_c": "A100-40GB",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-deep-t0.6-k0-a3"
+    },
+    {
+     "gpu_at_c": "A100-40GB",
+     "gpu_at_pooled": "L40S",
+     "task_id": "dev8-burst-rerank-deep-t0.6-k1-a0"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A100-40GB",
+     "task_id": "dev8-burst-rerank-deep-t1.0-k1-a0"
+    },
+    {
+     "gpu_at_c": null,
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-std-t1.0-k0-a1"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A10",
+     "task_id": "dev8-burst-rerank-std-t1.0-k0-a16"
+    },
+    {
+     "gpu_at_c": "A10",
+     "gpu_at_pooled": "L4",
+     "task_id": "dev8-burst-rerank-std-t1.5-k0-a2"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A100-40GB",
+     "task_id": "dev8-ramp-rerank-deep-t0.8-k0-a19"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A100-40GB",
+     "task_id": "dev8-ramp-rerank-deep-t1.0-k1-a1"
+    },
+    {
+     "gpu_at_c": "A10",
+     "gpu_at_pooled": "L4",
+     "task_id": "dev8-ramp-rerank-std-t0.6-k1-a0"
+    },
+    {
+     "gpu_at_c": "A100-40GB",
+     "gpu_at_pooled": "L40S",
+     "task_id": "dev8-ramp-rerank-std-t0.8-k0-a0"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A100-40GB",
+     "task_id": "dev8-ramp-rerank-std-t1.5-k0-a16"
+    },
+    {
+     "gpu_at_c": null,
+     "gpu_at_pooled": "L40S",
+     "task_id": "dev8-steady-rerank-deep-t1.5-k1-a3"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A100-40GB",
+     "task_id": "dev8-steady-rerank-std-t0.8-k0-a0"
+    },
+    {
+     "gpu_at_c": "L40S",
+     "gpu_at_pooled": "A100-40GB",
+     "task_id": "dev8-steady-rerank-std-t1.0-k0-a0"
+    }
+   ]
+  },
+  "gpu_mix": {
+   "0": {
+    "A10": 8,
+    "A100-40GB": 20,
+    "L4": 2,
+    "L40S": 12,
+    "none": 3
+   },
+   "16.1": {
+    "A10": 3,
+    "A100-40GB": 22,
+    "L4": 4,
+    "L40S": 15,
+    "T4": 1
+   },
+   "ci_high": {
+    "A10": 3,
+    "A100-40GB": 21,
+    "L4": 4,
+    "L40S": 16,
+    "T4": 1
+   },
+   "ci_low": {
+    "A10": 8,
+    "A100-40GB": 18,
+    "L40S": 16,
+    "none": 3
+   },
+   "pooled": {
+    "A10": 9,
+    "A100-40GB": 21,
+    "L4": 2,
+    "L40S": 12,
+    "none": 1
+   }
+  },
+  "method": "each accepted dev8 draw re-drawn at c (same rng [seed, slot_index, attempt], tightness, reference and idle multiplier; only the snapped target moves) and its oracle re-solved (oracle.solve, no acceptance); c = 16.1 uses the stored dev8 oracles (drawn at 16.1, redraw verified to reproduce every stored target)",
+  "n_tasks": 45,
+  "no_finite_target": {
+   "0": [],
+   "16.1": [],
+   "ci_high": [],
+   "ci_low": [],
+   "pooled": []
+  },
+  "profiles": "data/v2/profiles_measured.json",
+  "seed": 1008,
+  "tasks": "results/v2/tuning/dev8/tasks.jsonl",
+  "tasks_whose_oracle_gpu_changes": [
+   "dev8-burst-rerank-deep-t0.6-k0-a3",
+   "dev8-burst-rerank-deep-t0.6-k1-a0",
+   "dev8-burst-rerank-deep-t1.0-k1-a0",
+   "dev8-burst-rerank-std-t0.6-k0-a4",
+   "dev8-burst-rerank-std-t0.6-k1-a1",
+   "dev8-burst-rerank-std-t0.8-k1-a1",
+   "dev8-burst-rerank-std-t1.0-k0-a1",
+   "dev8-burst-rerank-std-t1.0-k0-a16",
+   "dev8-burst-rerank-std-t1.5-k0-a2",
+   "dev8-burst-rerank-std-t1.5-k1-a10",
+   "dev8-ramp-rerank-deep-t0.6-k1-a12",
+   "dev8-ramp-rerank-deep-t0.8-k0-a19",
+   "dev8-ramp-rerank-deep-t1.0-k0-a0",
+   "dev8-ramp-rerank-deep-t1.0-k1-a1",
+   "dev8-ramp-rerank-std-t0.6-k0-a1",
+   "dev8-ramp-rerank-std-t0.6-k1-a0",
+   "dev8-ramp-rerank-std-t0.8-k0-a0",
+   "dev8-ramp-rerank-std-t1.5-k0-a16",
+   "dev8-steady-rerank-deep-t0.8-k0-a3",
+   "dev8-steady-rerank-deep-t1.5-k1-a3",
+   "dev8-steady-rerank-std-t0.6-k0-a4",
+   "dev8-steady-rerank-std-t0.6-k1-a2",
+   "dev8-steady-rerank-std-t0.8-k0-a0",
+   "dev8-steady-rerank-std-t0.8-k1-a0",
+   "dev8-steady-rerank-std-t1.0-k0-a0",
+   "dev8-steady-rerank-std-t1.0-k1-a1"
+  ]
+ },
+ "shipped_nonblocking_overhead_ms": 4.2,
+ "shipped_rule": "pooled_ms clipped at 0, rounded up to 0.1 ms; written as the profile-level nonblocking_overhead_ms of every profile in data/v2/profiles_measured.json",
+ "source": "data/measured/bge-reranker-v2-m3.json"
+}

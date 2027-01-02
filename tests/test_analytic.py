@@ -107,8 +107,9 @@ def test_predict_v2_wait0_low_load_batch_near_one(tiny_task):
     c = _cfg(wait_ms=0)
     assert analytic.effective_batch(tiny_task, c) == 1.0
     p = analytic.predict_v2(tiny_task, c)
-    # one live container, busy half the time: p95 = s(1) + residual s(1) * (1 - 0.05 / 0.5) (pass 2)
-    assert math.isclose(p.p95_ms, interp_latency(g, 1) * (2 - 0.05 / 0.5), rel_tol=1e-9)
+    # one container serving, busy about half the time: a request waits less than one batch-1 service (spec 09:
+    # the bulk-service chain replaced pass 2's residual formula s(1) * (2 - 0.05 / 0.5))
+    assert interp_latency(g, 1) < p.p95_ms < 2 * interp_latency(g, 1)
     assert p.p95_ms < analytic.predict(tiny_task, c).p95_ms
 
 
@@ -132,7 +133,9 @@ def test_predict_v2_bills_buffer_containers(tiny_task):
     p1 = analytic.predict_v2(tiny_task, _cfg(buffer_containers=1))
     extra = tiny_task.gpus["HAND"].price_per_s * tiny_task.traffic.horizon_s  # one buffer container, whole horizon
     assert math.isclose(p1.cost_usd - p0.cost_usd, extra, rel_tol=1e-9)
-    assert math.isclose(p1.idle_usd - p0.idle_usd, extra, rel_tol=1e-9)
+    # the buffer's time is idle except what the busy model puts on it (spec 09 unit I: busy rests on the serving
+    # count, which includes the buffer while in use; the base and unit Q's busy ignore the buffer: exactly extra)
+    assert 0.0 < p1.idle_usd - p0.idle_usd <= extra * (1 + 1e-9)
     # v1 never billed it
     assert analytic.predict(tiny_task, _cfg(buffer_containers=1)).cost_usd == analytic.predict(tiny_task, _cfg()).cost_usd
     # a buffer inside the min pool costs nothing extra
@@ -279,6 +282,71 @@ def test_residual_service_grows_with_load_and_fades_with_wait(tiny_task):
     g = tiny_task.gpus["HAND"]
     p95s = [analytic.predict_v2(_steady(tiny_task, r), _cfg(wait_ms=0)).p95_ms for r in (1.0, 2.0, 4.0)]  # batch ~1
     assert all(x > interp_latency(g, 1) for x in p95s) and p95s == sorted(p95s) and p95s[0] < p95s[-1]
-    c = _cfg(wait_ms=200)    # wait >= service time: a forming batch absorbs arrivals, no residual term
-    be = analytic.effective_batch(tiny_task, c)
-    assert analytic.predict_v2(tiny_task, c).p95_ms == c.wait_ms + interp_latency(g, round(be))
+    c = _cfg(wait_ms=200)    # a batch that cannot fill waits its whole window (spec 09: the chain replaced wait + s(b_eff))
+    assert analytic.predict_v2(tiny_task, c).p95_ms >= c.wait_ms + interp_latency(g, 1)
+
+
+def test_analytic_uses_wait_plus_rearm(tiny_task):
+    # R = 61.3, W = 20 must predict exactly what W' = 81.3 predicts with no R (81.3 is off-grid: model_construct).
+    r = tiny_task.model_copy(update={"rearm_ms": 61.3})
+    c = _cfg(wait_ms=20)
+    c_eq = Config.model_construct(**{**c.model_dump(), "wait_ms": 81.3})
+    assert analytic.predict_v2(r, c) == analytic.predict_v2(tiny_task, c_eq)
+    assert analytic.predict_v2(r, c) != analytic.predict_v2(tiny_task, c)
+    # W = 0 executes at once: R adds nothing
+    c0 = _cfg(wait_ms=0)
+    assert analytic.predict_v2(r, c0) == analytic.predict_v2(tiny_task, c0)
+    assert analytic._eff_wait(r, c) == 81.3 and analytic._eff_wait(r, c0) == 0 and analytic._eff_wait(tiny_task, c) == 20
+
+
+def test_eff_wait_no_rearm_at_batch_one(tiny_task):
+    """Review finding 7 (docs/tasks/03-deferred-review-fixes.md): at max_batch_size 1 every batch is full when it
+    opens, so the simulator executes it at once and never adds R (sim.open_batch); _eff_wait must not add it."""
+    r = tiny_task.model_copy(update={"rearm_ms": 61.3})
+    c1 = _cfg(max_batch_size=1, wait_ms=20)
+    assert analytic._eff_wait(r, c1) == 20
+    assert analytic.predict_v2(r, c1) == analytic.predict_v2(tiny_task, c1)
+    assert analytic._eff_wait(r, _cfg(max_batch_size=4, wait_ms=20)) == 81.3  # B > 1 still adds R
+
+
+def _shifted(task, ms):
+    """The task with every latency-table entry raised by ms (interp_latency is linear, so every batch size is)."""
+    gpus = {n: g.model_copy(update={"latency_ms": {b: v + ms for b, v in g.latency_ms.items()}})
+            for n, g in task.gpus.items()}
+    return task.model_copy(update={"gpus": gpus})
+
+
+def test_predict_v2_uses_the_gap_model_median(tiny_task):
+    """Review finding 3 (docs/tasks/03-deferred-review-fixes.md): planner v2 adds the gap model's median to every
+    batch's service time (the simulator runs a batch for h(b) x m + gap); the handler model, whose median multiplier
+    is exactly 1, changes nothing."""
+    from capacitybench.schema import GapModel, HandlerModel
+
+    gm = GapModel()
+    g = tiny_task.model_copy(update={"gap_model": gm, "rearm_ms": 61.3})
+    sh = _shifted(tiny_task.model_copy(update={"rearm_ms": 61.3}), gm.median_ms)
+    for kw in ({}, {"wait_ms": 0}, {"max_batch_size": 1}, {"min_containers": 0, "buffer_containers": 1}):
+        c = _cfg(**kw)
+        assert analytic.predict_v2(g, c) == analytic.predict_v2(sh, c), kw
+        assert analytic.effective_batch(g, c) == analytic.effective_batch(sh, c), kw
+    no_gap = tiny_task.model_copy(update={"rearm_ms": 61.3})
+    assert analytic.predict_v2(g, _cfg()) != analytic.predict_v2(no_gap, _cfg())
+    h = tiny_task.model_copy(update={"handler_model": HandlerModel()})
+    assert analytic.predict_v2(h, _cfg()) == analytic.predict_v2(tiny_task, _cfg())
+
+
+def test_predict_v2_cold_start_when_only_buffer_covers_need(tiny_task):
+    """Spec 08 F2 (docs/tasks/08-planner-fixes.md): a buffer container counts only while a request is outstanding
+    (AGENTS.md rule 4, sim.autoscale), so between bursts the pool falls to min_containers and each burst waits
+    through a cold start. min 0 + buffer 1 >= n = 1 must still get the cold term; min >= n must not."""
+    t = tiny_task.model_copy(update={"traffic": TrafficSpec(kind="burst", base_rps=0.5, peak_rps=30.0, horizon_s=120,
+                                                            bursts=[(30, 40)])})
+    cold = t.gpus["HAND"].cold_start_ms
+    c = _cfg(min_containers=0, buffer_containers=1, wait_ms=0)
+    assert analytic._containers_needed(t, c) == 1
+    mean, peak = analytic.traffic_rates(t.traffic)
+    assert min(cold / 1000.0, 40) * peak / (mean * t.traffic.horizon_s) > 0.05  # the cold start is over the 5% share
+    assert analytic.predict_v2(t, c).p95_ms >= cold
+    for mn in (1, 2):  # min_containers >= n: no cold term, with or without a buffer
+        for buf in (0, 1):
+            assert analytic.predict_v2(t, _cfg(min_containers=mn, buffer_containers=buf, wait_ms=0)).p95_ms < cold

@@ -24,9 +24,17 @@ Semantics, all from thesis A5 unless marked "Ruling":
   or a drop (at its deadline), so containers kept up for a request that later times out are billed.
 - Billing is continuous: container-ms from start request to shutdown (or end), clipped to [0, end].
   idle = (billed - busy - cold) * price.
+- Optional per-container gap and handler factor (preregistration B1.4-B1.5), off unless the task sets
+  `gap_model` or `handler_model`. Container k (creation order in this run, warm-up and scale-ups included) takes
+  entry k of 4096-entry tables keyed by the trace seed, so configs share draws (common random numbers). Its batch
+  time is latency(b) * m_k + g_k; an absent model contributes m = 1 or g = 0. A run needing more than 4096
+  containers raises.
+- Routing diagnostic (report only): `_simulate_run(..., routing="random")` sends an arrival to a free container picked
+  uniformly from stream k = 5 of the trace seed, instead of the most recently idle one. Grading always uses "mru".
 """
 from __future__ import annotations
 
+import hashlib
 import heapq
 from collections import deque
 from dataclasses import dataclass
@@ -35,9 +43,11 @@ from typing import Literal
 
 import numpy as np
 
-from capacitybench.schema import Config, SimResult, TaskSpec, interp_latency
+from capacitybench.schema import Config, GapModel, HandlerModel, SimResult, TaskSpec, interp_latency
 
 TICK_MS = 1000.0
+TABLE_SIZE = 4096  # entries per gap / handler table; container k uses entry k
+_GAP_STREAM, _HANDLER_STREAM, _ROUTING_STREAM = 3, 4, 5  # SeedSequence spawn keys (preregistration B1.1)
 
 # Event kinds. ARRIVAL never goes on the heap (see module docstring); the rest do.
 ARRIVAL, BATCH_CLOSE, BATCH_DONE, CONTAINER_READY, TICK, IDLE_EXPIRE = range(6)
@@ -59,6 +69,45 @@ def p95(lat: np.ndarray) -> float:
     if a.size == 0:
         return 0.0
     return float(np.percentile(a, 95, method="inverted_cdf"))
+
+
+def _stream(trace_seed: int, k: int) -> np.random.Generator:
+    return np.random.default_rng(np.random.SeedSequence(trace_seed, spawn_key=(k,)))
+
+
+def gap_table(gm: GapModel, trace_seed: int) -> np.ndarray:
+    """4096 per-container gaps (ms) for one trace: g = clip(exp(ln median + scale * T), lo, cap), then stragglers.
+
+    Stream 3 of the trace seed: one call for the 4096 T values, then one for 4096 straggler uniforms. Where
+    u < straggler_p, g is multiplied by (1 + straggler_boost) after clipping, so a boosted gap may exceed cap_ms.
+    """
+    rng = _stream(trace_seed, _GAP_STREAM)
+    if gm.family == "log_t":
+        t = rng.standard_t(gm.df, TABLE_SIZE)
+    else:
+        t = rng.standard_normal(TABLE_SIZE)
+    u = rng.random(TABLE_SIZE)
+    g = np.clip(np.exp(np.log(gm.median_ms) + gm.scale * t), gm.lo_ms, gm.cap_ms)
+    return np.where(u < gm.straggler_p, g * (1.0 + gm.straggler_boost), g)
+
+
+def handler_table(hm: HandlerModel, trace_seed: int) -> np.ndarray:
+    """4096 per-container handler multipliers for one trace: clip(exp(sigma_log * Z), lo, hi), stream 4."""
+    z = _stream(trace_seed, _HANDLER_STREAM).standard_normal(TABLE_SIZE)
+    return np.clip(np.exp(hm.sigma_log * z), hm.lo, hm.hi)
+
+
+def model_tables_sha256(task: TaskSpec, trace_seed: int) -> str:
+    """sha256 of the seed's float64 gap table bytes followed by its handler table bytes (absent models omitted).
+
+    The value stored in `TaskSpec.gap_sha256`; the grader refuses to score on a mismatch.
+    """
+    h = hashlib.sha256()
+    if task.gap_model is not None:
+        h.update(gap_table(task.gap_model, trace_seed).tobytes())
+    if task.handler_model is not None:
+        h.update(handler_table(task.handler_model, trace_seed).tobytes())
+    return h.hexdigest()
 
 
 @lru_cache(maxsize=4096)
@@ -96,10 +145,12 @@ class SimRun:
 
 
 class _Container:
-    __slots__ = ("cid", "start", "ready", "stop", "warm", "state", "idle_since", "tok", "batch", "expired")
+    __slots__ = ("cid", "start", "ready", "stop", "warm", "state", "idle_since", "tok", "batch", "expired", "gap", "mult")
 
-    def __init__(self, cid: int, start: float, warm: bool):
+    def __init__(self, cid: int, start: float, warm: bool, gap: float = 0.0, mult: float = 1.0):
         self.cid = cid
+        self.gap = gap  # g_k, ms added to every batch on this container
+        self.mult = mult  # m_k, multiplier on the handler time latency(b)
         self.start = start
         self.ready = start if warm else None
         self.stop = None
@@ -120,12 +171,31 @@ def _simulate_run(
     seed: int = 0,
     fail_fast: bool = False,
     warmup_s: int = 60,
+    trace_seed: int | None = None,
+    routing: Literal["mru", "random"] = "mru",
 ) -> SimRun:
     if service not in ("table", "exp"):
         raise ValueError(f"service must be 'table' or 'exp', got {service!r}")
+    if routing not in ("mru", "random"):
+        raise ValueError(f"routing must be 'mru' or 'random', got {routing!r}")
+    route_rng = None
+    if routing == "random":
+        if trace_seed is None:
+            raise ValueError("routing='random' needs trace_seed (its draws come from stream 5 of the trace seed)")
+        route_rng = _stream(trace_seed, _ROUTING_STREAM)
+    gm, hm = task.gap_model, task.handler_model
+    models = gm is not None or hm is not None
+    if models:
+        if service == "exp":
+            raise ValueError("service='exp' cannot be combined with a gap or handler model")
+        if trace_seed is None:
+            raise ValueError(f"{task.task_id}: a task with a gap or handler model needs trace_seed (never a silent seed)")
+        g_tab = gap_table(gm, trace_seed).tolist() if gm is not None else None
+        m_tab = handler_table(hm, trace_seed).tolist() if hm is not None else None
     gpu = task.gpus[config.gpu]
     B = int(config.max_batch_size)
     W = float(config.wait_ms)
+    R = 0.0 if task.rearm_ms is None else float(task.rearm_ms)  # v2 D1: a non-full batch closes at open + W + R
     mn = int(config.min_containers)
     buf = int(config.buffer_containers)
     mx = int(config.max_containers)
@@ -193,7 +263,13 @@ def _simulate_run(
 
     def start_container(t: float, warm: bool) -> _Container:
         nonlocal seq, cold_commit
-        c = _Container(len(containers), t, warm)
+        k = len(containers)
+        if models:
+            if k >= TABLE_SIZE:
+                raise ValueError(f"{task.task_id}: run needs more than {TABLE_SIZE} containers, the gap/handler table limit")
+            c = _Container(k, t, warm, g_tab[k] if g_tab is not None else 0.0, m_tab[k] if m_tab is not None else 1.0)
+        else:
+            c = _Container(k, t, warm)
         containers.append(c)
         live_change(t, 1)
         if warm:
@@ -220,6 +296,8 @@ def _simulate_run(
         nonlocal seq, busy_ms, draws, di
         batch = c.batch
         d = lat_tab[len(batch)]
+        if models:
+            d = d * c.mult + c.gap
         if rng is not None:
             if di == len(draws):
                 draws = rng.standard_exponential(4096).tolist()
@@ -245,7 +323,7 @@ def _simulate_run(
             c.state = _FORMING
             c.tok += 1
             forming.append(c)
-            heapq.heappush(heap, (t + W, seq, BATCH_CLOSE, (c, c.tok)))
+            heapq.heappush(heap, (t + W + R, seq, BATCH_CLOSE, (c, c.tok)))
             seq += 1
 
     def autoscale(t: float) -> None:
@@ -324,7 +402,7 @@ def _simulate_run(
                     forming.popleft()
                     execute(c, t)
             elif free:
-                c = free.pop()
+                c = free.pop() if route_rng is None else free.pop(int(route_rng.integers(len(free))))
                 c.tok += 1
                 if c.expired:
                     c.expired = False
@@ -490,15 +568,19 @@ def simulate(
     seed: int = 0,
     fail_fast: bool = False,
     warmup_s: int = 60,
+    trace_seed: int | None = None,
 ) -> SimResult:
     """Simulate `config` on one arrival trace (sorted ms, in [-warmup_s*1000, horizon)).
 
     service="exp" draws exponential service times with mean latency(b) from default_rng(seed); it
     exists only for the Erlang C test. fail_fast=True stops once failure is certain and returns
     aborted=True; only the oracle and acceptance use it, never grading or load_test.
+    trace_seed: the seed the arrivals came from. Required (ValueError otherwise) when the task has a gap or handler
+    model, whose per-container tables it keys; ignored otherwise.
     """
     return _simulate_run(
-        task, config, arrivals, service=service, seed=seed, fail_fast=fail_fast, warmup_s=warmup_s
+        task, config, arrivals, service=service, seed=seed, fail_fast=fail_fast, warmup_s=warmup_s,
+        trace_seed=trace_seed,
     ).result
 
 
@@ -511,9 +593,11 @@ def simulate_detailed(
     seed: int = 0,
     fail_fast: bool = False,
     warmup_s: int = 60,
+    trace_seed: int | None = None,
 ) -> tuple[SimResult, np.ndarray]:
     """As `simulate`, plus per-request queue waits (ms) for measured requests; inf if dropped."""
     run = _simulate_run(
-        task, config, arrivals, service=service, seed=seed, fail_fast=fail_fast, warmup_s=warmup_s
+        task, config, arrivals, service=service, seed=seed, fail_fast=fail_fast, warmup_s=warmup_s,
+        trace_seed=trace_seed,
     )
     return run.result, run.waits

@@ -181,9 +181,14 @@ def test_run_task_deltas_and_unprobed_rows(tiny_task_with_oracle):
     rows = search.run_task(t, budget=8, reps=2, others=[t, sib], slots=sl)
     names = {r["baseline"] for r in rows}
     assert names == {"random", "local", "tpe", "tpe_warm", "local_rs", "gpbo", "dev_exhaustive",
-                     "queueing", "queueing_v2", "plan_probe", "constant", "sibling"}
+                     "queueing", "queueing_v2", "plan_probe", "constant", "sibling", "template_probe", "fixed_template",
+                     "reference_rule", "template_probe_long"}
     pp = [r for r in rows if r["baseline"] == "plan_probe"]
     assert len(pp) == 4 and {r["delta"] for r in pp} == set(search.DELTAS) and all(r["n_probes"] == 8 for r in pp)
+    tp = [r for r in rows if r["baseline"] == "template_probe"]
+    assert len(tp) == 4 and {r["delta"] for r in tp} == set(search.DELTAS)
+    ft = [r for r in rows if r["baseline"] == "fixed_template"]
+    assert len(ft) == 1 and ft[0]["n_probes"] == 0 and ft[0]["delta"] == 0.0 and ft[0]["valid"] is False  # no A100 on HAND
     for name in ("random", "tpe", "tpe_warm", "local_rs", "gpbo"):
         rs = [r for r in rows if r["baseline"] == name]
         assert len(rs) == 2 * 4 and {r["delta"] for r in rs} == set(search.DELTAS)
@@ -216,15 +221,17 @@ def test_searchers_ignore_oracle_and_non_dev_seeds(tiny_task_with_oracle):
             return search.plan_probe_search(task, p, 8, analytic.PLANNER_MARGIN)
         if name == "dev_exhaustive":
             return search.dev_exhaustive(task, p)
+        if name == "template_probe":
+            return search.template_probe_search(task, p, 8)
         return search.SEARCHERS[name](task, p, 8, np.random.default_rng(3))
 
-    for name in [*search.SEARCHERS, "plan_probe", "dev_exhaustive"]:
+    for name in [*search.SEARCHERS, "plan_probe", "dev_exhaustive", "template_probe"]:
         assert hist(poisoned, name) == hist(t, name), name
     assert analytic.queueing_planner_v2(poisoned, analytic.PLANNER_MARGIN) == analytic.queueing_planner_v2(
         t, analytic.PLANNER_MARGIN)
 
 
-V2_TASKS_SHA256 = "3733a7c70a2b901336c450eb56903651f7f797b9fabc6ecd9755b5538b5d7609"
+V2_TASKS_SHA256 = "24717be88c70c57c813c52175313d6ed12b26dd95c660fce641b1d23d83b1ac7"  # the v2b scored set (spec 10 step 6)
 
 
 def test_v2_task_file_pinned_and_baselines_cover_exactly_its_tasks():
@@ -236,5 +243,118 @@ def test_v2_task_file_pinned_and_baselines_cover_exactly_its_tasks():
     assert hashlib.sha256(tasks.read_bytes()).hexdigest() == V2_TASKS_SHA256
     ids = {json.loads(ln)["task_id"] for ln in tasks.read_text().splitlines() if ln.strip()}
     with open(root / "results" / "v2" / "search_baselines.csv", newline="") as f:
-        assert {r["task_id"] for r in csv.DictReader(f)} == ids
-    assert len(ids) == 96
+        rows = list(csv.DictReader(f))
+    assert {r["task_id"] for r in rows} == ids
+    assert len(ids) == 129
+    assert {r["baseline"] for r in rows} >= {"gpbo", "local", "local_rs", "plan_probe", "random", "template_probe",
+                                              "template_probe_long", "tpe", "tpe_warm"}
+
+
+# ---- v2b Task 4: template_probe (red-team B1) and the fixed-template oneshot reference
+
+def _three_gpu_task(profile, price_scale=None):
+    from capacitybench import generate as gen
+    from capacitybench.schema import ConfigSpace, Targets, TaskSpec, TrafficSpec
+    scale = price_scale or {}
+    gpus = {n: g.model_copy(update={"price_per_s": g.price_per_s * scale.get(n, 1.0)})
+            for n, g in gen.load_profiles(gen.PROFILES_PATH)[profile].items()}
+    tid = f"hand-steady-{profile}"
+    return TaskSpec(task_id=tid, scenario="steady", profile=profile, gpus=gpus,
+                    traffic=TrafficSpec(kind="steady", base_rps=20.0), targets=Targets(p95_ms=10_000.0, idle_budget_usd=10.0),
+                    space=ConfigSpace(), **gen.task_seeds(tid))
+
+
+def test_template_gpus_fastest_plus_cheapest_throughput():
+    assert search.template_gpus(_three_gpu_task("embed-small")) == ("A100-40GB", "L4")
+
+
+def test_template_gpus_follow_price_changes():
+    assert search.template_gpus(_three_gpu_task("embed-small", price_scale={"T4": 0.5})) == ("A100-40GB", "T4")
+
+
+def test_template_probe_is_eight_fixed_configs():
+    t = _three_gpu_task("embed-small"); h = search.template_probe_search(t, search.dev_probe(t), 8)
+    assert [c.model_dump() for c, _ in h] == [dict(gpu=g, max_batch_size=32, wait_ms=0, min_containers=m, buffer_containers=0,
+              max_containers=4, scaledown_window_s=10) for g in ("A100-40GB", "L4") for m in (0, 1, 2, 4)]
+
+
+def test_fixed_template_config():
+    assert search.fixed_template_config(_three_gpu_task("embed-small")) == Config(
+        gpu="A100-40GB", max_batch_size=32, wait_ms=0, min_containers=1, buffer_containers=0, max_containers=4, scaledown_window_s=10)
+
+
+def test_template_probe_on_single_gpu_tiny_task(tiny_task_with_oracle):
+    t = tiny_task_with_oracle
+    assert [c.min_containers for c, _ in search.template_probe_search(t, search.dev_probe(t), 8)] == [0, 1]
+
+
+def test_main_loads_the_v2b_cell_map(tmp_path, monkeypatch):
+    """--slots is a v2 path (leave-slot-out constant, sibling): cells are (slot_index - 400) % 48, never 200/24."""
+    from capacitybench import generate_v2 as g2
+
+    seen = {}
+
+    def fake_load(path, **kw):
+        seen.update(kw)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(search, "load_slots", fake_load)
+    monkeypatch.setattr(search, "read_jsonl", lambda p: iter(()))
+    with pytest.raises(SystemExit):
+        search.main(["--tasks", "x.jsonl", "--slots", "log.jsonl", "--out", str(tmp_path / "o.csv")])
+    assert seen == dict(base=g2.V2B_SLOT_BASE, n_slots=g2.N_CELLS, replicates=g2.REPLICATES)
+    assert (g2.V2B_SLOT_BASE, g2.N_CELLS) == (400, 48) and g2.REPLICATES in (2, 3)  # R from data/v2/replicates.json
+
+
+# ---- shortcut-family members (prereg 3.1 F1): reference_rule and template_probe_long
+
+def test_template_probe_long_is_the_same_eight_probes_at_180s():
+    t = _three_gpu_task("embed-small")
+    short = search.template_probe_search(t, search.dev_probe(t), 8)
+    long = search.template_probe_long_search(t, search.dev_probe(t), 8)
+    assert [c.model_dump() for c, _ in long] == [dict(c.model_dump(), scaledown_window_s=180) for c, _ in short]
+    assert [c.model_dump() for c, _ in long] == [dict(gpu=g, max_batch_size=32, wait_ms=0, min_containers=m,
+            buffer_containers=0, max_containers=4, scaledown_window_s=180) for g in ("A100-40GB", "L4") for m in (0, 1, 2, 4)]
+    assert len(long) == len(short) == 8  # the same 8-probe dev-trace budget
+
+
+def test_template_probe_default_scaledown_unchanged():
+    t = _three_gpu_task("embed-small")
+    assert {c.scaledown_window_s for c, _ in search.template_probe_search(t, search.dev_probe(t), 8)} == {10}
+
+
+def test_reference_rule_config_is_generate_reference_config():
+    from capacitybench import generate as gen
+    t = _three_gpu_task("embed-small")
+    c = search.reference_rule_config(t)
+    assert c == gen.reference_config(t)
+    assert c.model_dump() == dict(gpu=gen.mid_gpu(t), max_batch_size=16, wait_ms=20, min_containers=1,
+                                  buffer_containers=1, max_containers=8, scaledown_window_s=60)
+
+
+def test_run_task_emits_both_new_family_members(tiny_task_with_oracle):
+    rows = search.run_task(tiny_task_with_oracle, budget=8, reps=1)
+    by = {}
+    for r in rows:
+        by.setdefault(r["baseline"], []).append(r)
+    assert {"reference_rule", "template_probe_long"} <= set(by)
+    assert {r["n_probes"] for r in by["reference_rule"]} == {0}
+    assert {r["n_probes"] for r in by["template_probe_long"]} == {2}  # tiny task: one GPU x min_containers {0,1}
+    from capacitybench import generate as gen
+    assert json.loads(by["reference_rule"][0]["config"]) == gen.reference_config(tiny_task_with_oracle).model_dump()
+
+
+def test_template_probe_long_on_a_grid_without_180_uses_the_grid_maximum(tiny_task_with_oracle):
+    t = tiny_task_with_oracle  # synthetic grid [10, 60]
+    assert {c.scaledown_window_s for c, _ in search.template_probe_long_search(t, search.dev_probe(t), 8)} == {60}
+
+
+def test_probe_passes_dev_seed_to_models(tiny_task_with_oracle):
+    from capacitybench.schema import GapModel, HandlerModel
+
+    t = tiny_task_with_oracle.model_copy(update={"gap_model": GapModel(), "handler_model": HandlerModel()})
+    c = t.oracle.config
+    arr = traffic.arrivals(t.traffic, t.dev_seed)
+    want = sim.simulate(t, c, arr, fail_fast=False, trace_seed=t.dev_seed)
+    assert search.dev_probe(t)(c) == want
+    assert want != sim.simulate(t, c, arr, fail_fast=False, trace_seed=t.dev_seed + 1)
